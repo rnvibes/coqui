@@ -1,0 +1,772 @@
+//! Creole 1.0 with the Coqui additions, parsed into a node tree.
+//!
+//! Inline: `**bold**`, `//italic//`, `--strike--`, `__underline__`, `^^sup^^`,
+//! `,,sub,,`, `` `code` ``, `[[target|label]]`, `{{{nowiki}}}`, `\\` break,
+//! and `~` to escape a syntax character. Blocks: headings (`= Title`, a space
+//! after the `=` is required), `*` and `#` lists, tables, `----`, `{{{` blocks,
+//! and `<script>` blocks (not run yet; shown as source).
+
+use crate::node::Node;
+
+const ESCAPABLE: &str = "*/=_^,-`[]{}|~#\\<>";
+
+pub fn parse(src: &str) -> Node {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut blocks: Vec<Node> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            i += 1;
+        } else if line.starts_with("<script>") {
+            let mut buf = String::new();
+            let mut j = i;
+            while j < lines.len() {
+                buf.push_str(lines[j]);
+                buf.push('\n');
+                j += 1;
+                if buf.contains("</script>") {
+                    break;
+                }
+            }
+            let inner = buf["<script>".len()..].split("</script>").next().unwrap_or("").trim().to_string();
+            blocks.push(Node::el_attrs("pre", vec![("class", "script".into())], vec![Node::text(inner)]));
+            i = j;
+        } else if trimmed == "{{{" {
+            let mut buf: Vec<&str> = Vec::new();
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim_end() != "}}}" {
+                let l = lines[j];
+                // a space before `}}}` makes the line content (Creole's escape), minus that space
+                buf.push(if l.starts_with(' ') && l.trim() == "}}}" { &l[1..] } else { l });
+                j += 1;
+            }
+            blocks.push(Node::el("pre", vec![Node::text(buf.join("\n"))]));
+            i = (j + 1).min(lines.len().max(j + 1));
+        } else if trimmed.len() >= 4 && trimmed.chars().all(|c| c == '-') {
+            blocks.push(Node::el("hr", vec![]));
+            i += 1;
+        } else if let Some((level, text)) = heading(line) {
+            blocks.push(Node::el(&format!("h{level}"), inline(text)));
+            i += 1;
+        } else if list_item(line).is_some() {
+            let mut items = Vec::new();
+            while i < lines.len() {
+                match list_item(lines[i]) {
+                    Some(item) => items.push(item),
+                    None => break,
+                }
+                i += 1;
+            }
+            let mut pos = 0;
+            while pos < items.len() {
+                let level = items[pos].0;
+                blocks.push(build_list(&items, &mut pos, level));
+            }
+        } else if line.starts_with('|') {
+            let mut rows = Vec::new();
+            while i < lines.len() && lines[i].starts_with('|') {
+                rows.push(lines[i]);
+                i += 1;
+            }
+            blocks.push(table(&rows));
+        } else {
+            let mut text = String::new();
+            while i < lines.len() {
+                let l = lines[i];
+                if l.trim().is_empty()
+                    || l.starts_with("<script>")
+                    || l.trim() == "{{{"
+                    || heading(l).is_some()
+                    || list_item(l).is_some()
+                    || l.starts_with('|')
+                {
+                    break;
+                }
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(l.trim());
+                i += 1;
+            }
+            blocks.push(Node::el("p", inline(&text)));
+        }
+    }
+    Node::Fragment(blocks)
+}
+
+/// `= Title`, `== Section ==`: one to six `=`, then a space.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let level = line.chars().take_while(|&c| c == '=').count();
+    if level == 0 || level > 6 {
+        return None;
+    }
+    let rest = &line[level..];
+    if !rest.starts_with(' ') {
+        return None;
+    }
+    let text = rest.trim().trim_end_matches('=').trim();
+    Some((level, text))
+}
+
+/// `* item`, `** nested`, `# item`: a run of one marker, then a space.
+fn list_item(line: &str) -> Option<(usize, char, String)> {
+    let level = line.chars().take_while(|&c| c == '*' || c == '#').count();
+    if level == 0 {
+        return None;
+    }
+    let rest = &line[level..]; // the markers are ASCII
+    if !rest.starts_with(' ') {
+        return None;
+    }
+    let marker = line[..level].chars().last()?;
+    Some((level, marker, rest.trim().to_string()))
+}
+
+fn build_list(items: &[(usize, char, String)], pos: &mut usize, level: usize) -> Node {
+    let kind = items[*pos].1;
+    let mut lis: Vec<Node> = Vec::new();
+    while *pos < items.len() && items[*pos].0 >= level {
+        if items[*pos].0 > level {
+            let deeper = items[*pos].0;
+            let nested = build_list(items, pos, deeper);
+            match lis.last_mut() {
+                Some(Node::Element { children, .. }) => children.push(nested),
+                _ => lis.push(Node::el("li", vec![nested])),
+            }
+            continue;
+        }
+        if items[*pos].1 != kind {
+            break;
+        }
+        lis.push(Node::el("li", inline(&items[*pos].2)));
+        *pos += 1;
+    }
+    Node::el(if kind == '*' { "ul" } else { "ol" }, lis)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Align {
+    Left,
+    Center,
+    Right,
+    Neutral,
+}
+
+/// Alignment from spaces inside a cell: two or more on a side is "wide".
+fn align_of(raw: &str) -> Align {
+    let before = raw.len() - raw.trim_start().len();
+    let after = raw.len() - raw.trim_end().len();
+    match (before >= 2, after >= 2) {
+        (true, true) => Align::Center,
+        (true, false) => Align::Right,
+        (false, true) => Align::Left,
+        (false, false) => Align::Neutral,
+    }
+}
+
+/// Split on `|`, except an escaped `~|` and any pipe inside a link, image,
+/// nowiki or code span, which belongs to it.
+fn split_cells(row: &str) -> Vec<String> {
+    let chars: Vec<char> = row.chars().collect();
+    let mut cells = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '~' && i + 1 < chars.len() && ESCAPABLE.contains(chars[i + 1]) {
+            cur.push(chars[i]);
+            cur.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        let unit = [("[[", "]]"), ("{{{", "}}}"), ("{{", "}}"), ("`", "`")].iter().find_map(|(open, close)| {
+            if starts(&chars, i, open) {
+                find(&chars, i + open.len(), close).map(|end| end + close.len())
+            } else {
+                None
+            }
+        });
+        if let Some(end) = unit {
+            cur.extend(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        if chars[i] == '|' {
+            cells.push(std::mem::take(&mut cur));
+            i += 1;
+            continue;
+        }
+        cur.push(chars[i]);
+        i += 1;
+    }
+    cells.push(cur);
+    cells
+}
+
+fn table(rows: &[&str]) -> Node {
+    let mut head: Vec<Node> = Vec::new();
+    let mut body: Vec<Node> = Vec::new();
+    for row in rows {
+        let mut cells = split_cells(row.trim_end());
+        cells.remove(0); // before the leading `|`
+        if cells.last().is_some_and(|c| c.trim().is_empty()) {
+            cells.pop(); // after the trailing `|`
+        }
+        let mut all_header = !cells.is_empty();
+        let mut nodes = Vec::new();
+        for raw in &cells {
+            let is_header = raw.starts_with('=');
+            all_header &= is_header;
+            let raw = if is_header { &raw[1..] } else { raw.as_str() };
+            let attrs = match align_of(raw) {
+                Align::Left => vec![("style", "text-align: left".to_string())],
+                Align::Center => vec![("style", "text-align: center".to_string())],
+                Align::Right => vec![("style", "text-align: right".to_string())],
+                Align::Neutral => vec![],
+            };
+            nodes.push(Node::el_attrs(if is_header { "th" } else { "td" }, attrs, inline(raw.trim())));
+        }
+        let tr = Node::el("tr", nodes);
+        if all_header && body.is_empty() {
+            head.push(tr);
+        } else {
+            body.push(tr);
+        }
+    }
+    let mut parts = Vec::new();
+    if !head.is_empty() {
+        parts.push(Node::el("thead", head));
+    }
+    parts.push(Node::el("tbody", body));
+    Node::el("table", parts)
+}
+
+fn starts(chars: &[char], i: usize, pat: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    chars.len() >= i + p.len() && chars[i..i + p.len()] == p[..]
+}
+
+fn find(chars: &[char], from: usize, pat: &str) -> Option<usize> {
+    (from..chars.len()).find(|&j| starts(chars, j, pat))
+}
+
+const PAIRS: &[(&str, &str)] =
+    &[("**", "strong"), ("//", "em"), ("--", "del"), ("__", "ins"), ("^^", "sup"), (",,", "sub")];
+
+pub fn inline(s: &str) -> Vec<Node> {
+    let chars: Vec<char> = s.chars().collect();
+    inline_chars(&chars)
+}
+
+fn inline_chars(chars: &[char]) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::new();
+    let mut text = String::new();
+    let flush = |text: &mut String, out: &mut Vec<Node>| {
+        if !text.is_empty() {
+            out.push(Node::Text(std::mem::take(text)));
+        }
+    };
+    let n = chars.len();
+    let mut i = 0;
+    'outer: while i < n {
+        let c = chars[i];
+        if c == '~' && i + 1 < n && ESCAPABLE.contains(chars[i + 1]) {
+            text.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        if starts(chars, i, "\\\\") {
+            flush(&mut text, &mut out);
+            out.push(Node::el("br", vec![]));
+            i += 2;
+            continue;
+        }
+        if starts(chars, i, "{{{") {
+            if let Some(end) = find(chars, i + 3, "}}}") {
+                text.extend(&chars[i + 3..end]);
+                i = end + 3;
+                continue;
+            }
+        }
+        if c == '`' {
+            if let Some(end) = find(chars, i + 1, "`") {
+                flush(&mut text, &mut out);
+                out.push(Node::el("code", vec![Node::Text(chars[i + 1..end].iter().collect())]));
+                i = end + 1;
+                continue;
+            }
+        }
+        if starts(chars, i, "{{") && !starts(chars, i, "{{{") {
+            if let Some(end) = find(chars, i + 2, "}}") {
+                let inner: String = chars[i + 2..end].iter().collect();
+                let (target, alt) = match inner.split_once('|') {
+                    Some((t, a)) => (t.trim().to_string(), Some(a.trim().to_string())),
+                    None => (inner.trim().to_string(), None),
+                };
+                if !target.is_empty() && !inner.contains(['\n', '{', '}']) {
+                    flush(&mut text, &mut out);
+                    let mut attrs = vec![("src", target)];
+                    if let Some(a) = alt.filter(|a| !a.is_empty()) {
+                        attrs.push(("alt", a));
+                    }
+                    out.push(Node::el_attrs("img", attrs, vec![]));
+                    i = end + 2;
+                    continue;
+                }
+            }
+        }
+        if starts(chars, i, "[[") {
+            if let Some(end) = find(chars, i + 2, "]]") {
+                let inner: String = chars[i + 2..end].iter().collect();
+                if !inner.is_empty() && !inner.contains(['\n', '[', ']']) {
+                    let (target, label) = match inner.split_once('|') {
+                        Some((t, l)) if !l.trim().is_empty() => (t.trim().to_string(), l.trim().to_string()),
+                        Some((t, _)) => (t.trim().to_string(), t.trim().to_string()),
+                        None => (inner.trim().to_string(), inner.trim().to_string()),
+                    };
+                    if !target.is_empty() {
+                        flush(&mut text, &mut out);
+                        let attrs = if crate::links::is_external(&target) {
+                            vec![("href", target)]
+                        } else {
+                            vec![("data-target", target)]
+                        };
+                        out.push(Node::el_attrs("a", attrs, vec![Node::Text(label)]));
+                        i = end + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        for (delim, tag) in PAIRS {
+            if !starts(chars, i, delim) {
+                continue;
+            }
+            let len = delim.len();
+            // `//` inside a URL (`http://`) is not italic
+            if *delim == "//" && i > 0 && chars[i - 1] == ':' {
+                continue;
+            }
+            // `--` is strikethrough only as a word-edge pair: a non-space just inside, and no
+            // letter, digit or dash outside, so `a -- b`, `5--10`, `---` and `--help` stay plain
+            if *delim == "--" {
+                let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '-');
+                let inside_ok = chars.get(i + len).is_some_and(|c| !c.is_whitespace() && *c != '-');
+                if !(before_ok && inside_ok) {
+                    continue;
+                }
+            }
+            let mut j = i + len;
+            let close = loop {
+                match find(chars, j, delim) {
+                    None => break None,
+                    Some(k) if k == i + len => j = k + 1, // empty
+                    Some(k) => {
+                        let escaped = chars[k - 1] == '~';
+                        let url_colon = *delim == "//" && chars[k - 1] == ':';
+                        let bad_dashes = *delim == "--"
+                            && (chars[k - 1].is_whitespace()
+                                || chars[k - 1] == '-'
+                                || chars.get(k + len).is_some_and(|c| c.is_alphanumeric() || *c == '-'));
+                        if escaped || url_colon || bad_dashes {
+                            j = k + 1;
+                        } else {
+                            break Some(k);
+                        }
+                    }
+                }
+            };
+            if let Some(k) = close {
+                flush(&mut text, &mut out);
+                out.push(Node::el(tag, inline_chars(&chars[i + len..k])));
+                i = k + len;
+                continue 'outer;
+            }
+        }
+        text.push(c);
+        i += 1;
+    }
+    flush(&mut text, &mut out);
+    out
+}
+
+/// Give each note link its state: a resolved link looks like a link (`href`);
+/// one whose note does not exist yet is plain text with a tooltip.
+pub fn mark_links(node: &mut Node, exists: &dyn Fn(&str) -> bool) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| mark_links(c, exists)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "a" {
+                if let Some(target) = attrs.iter().find(|(k, _)| k == "data-target").map(|(_, v)| v.clone()) {
+                    if exists(&target) {
+                        attrs.push(("href".into(), "#".into()));
+                    } else {
+                        attrs.push(("class".into(), "missing".into()));
+                        attrs.push(("title".into(), format!("no note titled \"{target}\" yet")));
+                    }
+                }
+            }
+            children.iter_mut().for_each(|c| mark_links(c, exists));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node::to_html;
+
+    fn html(src: &str) -> String {
+        to_html(&parse(src))
+    }
+
+    #[test]
+    fn headings_need_a_space() {
+        assert_eq!(html("= Title"), "<h1>Title</h1>");
+        assert_eq!(html("== Section =="), "<h2>Section</h2>");
+        // no space: not a heading, just text
+        assert_eq!(html("==Title== rest"), "<p>==Title== rest</p>");
+    }
+
+    #[test]
+    fn inline_formats() {
+        assert_eq!(html("a **b** //c// --d-- __e__ ^^f^^ ,,g,, `h`"),
+            "<p>a <strong>b</strong> <em>c</em> <del>d</del> <ins>e</ins> <sup>f</sup> <sub>g</sub> <code>h</code></p>");
+        assert_eq!(html("**bold //both// bold**"), "<p><strong>bold <em>both</em> bold</strong></p>");
+    }
+
+    #[test]
+    fn equals_with_spaces_is_plain_text() {
+        assert_eq!(html("a == b and c == d"), "<p>a == b and c == d</p>");
+    }
+
+    #[test]
+    fn urls_are_not_italic_and_tilde_escapes() {
+        assert_eq!(html("see http://example.com/x now"), "<p>see http://example.com/x now</p>");
+        assert_eq!(html("~**not bold~**"), "<p>**not bold**</p>");
+        assert_eq!(html("about ~5 mg"), "<p>about ~5 mg</p>");
+    }
+
+    #[test]
+    fn html_in_notes_is_text() {
+        assert_eq!(html("<b>x</b> & <img src=x onerror=y>"), "<p>&lt;b&gt;x&lt;/b&gt; &amp; &lt;img src=x onerror=y&gt;</p>");
+    }
+
+    #[test]
+    fn lists_nest() {
+        assert_eq!(html("* a\n** b\n* c"), "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>");
+        assert_eq!(html("# one\n# two"), "<ol><li>one</li><li>two</li></ol>");
+        // bold at the start of a line is not a list
+        assert_eq!(html("**bold** x"), "<p><strong>bold</strong> x</p>");
+    }
+
+    #[test]
+    fn tables_align_from_spaces() {
+        let src = "|=Tissue  |=  Receptor  |=      Result|\n|SA node  |   beta1     |      slower rate|\n| a | b |";
+        let h = html(src);
+        assert!(h.contains("<th style=\"text-align: left\">Tissue</th>"));
+        assert!(h.contains("<th style=\"text-align: center\">Receptor</th>"));
+        assert!(h.contains("<th style=\"text-align: right\">Result</th>"));
+        assert!(h.contains("<td style=\"text-align: left\">SA node</td>"));
+        assert!(h.contains("<td>a</td><td>b</td>"), "{h}");
+        assert!(h.contains("<thead>"));
+    }
+
+    #[test]
+    fn literal_pipe_in_a_cell() {
+        assert!(html("|a ~| b|c|").contains("<td>a | b</td>"));
+    }
+
+    #[test]
+    fn nowiki_and_script_blocks() {
+        assert_eq!(html("{{{\n**raw**\n}}}"), "<pre>**raw**</pre>");
+        let h = html("<script>\n(+ 1 2)\n</script>");
+        assert_eq!(h, "<pre class=\"script\">(+ 1 2)</pre>");
+        assert!(!h.contains("<script"));
+    }
+
+    #[test]
+    fn links_and_breaks() {
+        assert_eq!(html("[[Berserk|that one]]"), "<p><a data-target=\"Berserk\">that one</a></p>");
+        assert_eq!(html("[[https://e.com|site]]"), "<p><a href=\"https://e.com\">site</a></p>");
+        assert_eq!(html("a\\\\b"), "<p>a<br>b</p>");
+    }
+
+    #[test]
+    fn hr_and_paragraphs() {
+        assert_eq!(html("one\ntwo\n\n----\nthree"), "<p>one\ntwo</p><hr><p>three</p>");
+    }
+
+    /// The links the parser made, as (target, label), in order.
+    fn parsed_links(node: &Node, out: &mut Vec<(String, String)>) {
+        match node {
+            Node::Text(_) => {}
+            Node::Fragment(c) => c.iter().for_each(|n| parsed_links(n, out)),
+            Node::Element { tag, attrs, children } => {
+                if tag == "a" {
+                    let target = attrs.iter().find(|(k, _)| k == "data-target" || k == "href").map(|(_, v)| v.clone());
+                    let label = children.iter().map(|c| match c { Node::Text(t) => t.clone(), _ => String::new() }).collect::<String>();
+                    out.push((target.unwrap_or_default(), label));
+                }
+                children.iter().for_each(|n| parsed_links(n, out));
+            }
+        }
+    }
+
+    #[test]
+    fn the_scanner_and_the_parser_agree_on_what_a_link_is() {
+        let corpus = [
+            "[[A]]",
+            "x [[A|a]] y [[B]]",
+            "**[[A]]** and //[[B|b]]//",
+            "= Heading with [[A]]",
+            "* item [[A]]\n* item [[B|b]]",
+            "|[[A]]|[[B|b]]|",
+            "`[[A]]` and [[B]]",
+            "{{{\n[[A]]\n}}}\n[[B]]",
+            "x {{{[[A]]}}} [[B]]",
+            "<script>\n[[A]]\n</script>\n[[B]]",
+            "~[[A]] [[B]]",
+            "[[https://example.com|site]] and [[A]]",
+            "[[]] [[ ]] [[|x]] [[a [b]] [[A]]",
+            "line one [[A\nB]] line two",
+            "para one\n[[A]] second line\n\n[[B]]",
+            "a -- b [[A]] --c--",
+            "[[A|]] and [[ B | b ]]",
+            "é [[Ünï]] ü",
+        ];
+        for src in corpus {
+            let mut parsed = Vec::new();
+            parsed_links(&parse(src), &mut parsed);
+            let scanned: Vec<(String, String)> = crate::links::scan_links(src)
+                .into_iter()
+                .map(|l| (l.target.clone(), l.label.unwrap_or(l.target)))
+                .collect();
+            assert_eq!(parsed, scanned, "disagree on {src:?}");
+        }
+    }
+
+    #[test]
+    fn missing_links_are_plain_text_resolved_ones_are_links() {
+        let mut tree = parse("[[Here]] and [[Gone]]");
+        mark_links(&mut tree, &|t| t == "Here");
+        assert_eq!(
+            html_of(&tree),
+            "<p><a data-target=\"Here\" href=\"#\">Here</a> and <a data-target=\"Gone\" class=\"missing\" title=\"no note titled &quot;Gone&quot; yet\">Gone</a></p>"
+        );
+    }
+
+    fn html_of(n: &Node) -> String {
+        to_html(n)
+    }
+
+    #[test]
+    fn a_pipe_inside_a_link_image_or_code_stays_in_its_cell() {
+        let h = html("|[[A|a]]|{{pic.png|a picture}}|`x|y`|{{{p|q}}}|");
+        assert_eq!(h.matches("<td>").count(), 4, "{h}");
+        assert!(h.contains("<a data-target=\"A\">a</a>"));
+        assert!(h.contains("<img src=\"pic.png\" alt=\"a picture\">"));
+        assert!(h.contains("<code>x|y</code>"));
+        assert!(h.contains("<td>p|q</td>"));
+    }
+
+    #[test]
+    fn images_and_their_urls() {
+        assert_eq!(html("{{pic.png}}"), "<p><img src=\"pic.png\"></p>");
+        assert_eq!(html("{{files/pic.png|a pic}}"), "<p><img src=\"files/pic.png\" alt=\"a pic\"></p>");
+        // the renderer refuses a data: or javascript: source
+        assert_eq!(html("{{data:image/png;base64,AA|x}}"), "<p><img alt=\"x\"></p>");
+    }
+
+    #[test]
+    fn bullets_inside_numbers_and_back() {
+        assert_eq!(html("# one\n#* sub\n# two"), "<ol><li>one<ul><li>sub</li></ul></li><li>two</li></ol>");
+        assert_eq!(html("* a\n*# b\n* c"), "<ul><li>a<ol><li>b</li></ol></li><li>c</li></ul>");
+    }
+
+    // ---- the guide: Creole described in Creole, run through the renderer ----
+
+    const GUIDE: &str = include_str!("../../examples/how-to-write-creole.creole");
+
+    #[test]
+    fn the_guide_uses_every_markup_and_renders_all_of_it() {
+        let h = html(GUIDE);
+        for needle in [
+            "<h1>", "<h2>", "<h3>", "<h4>", "<h5>", "<h6>", "<strong>", "<em>", "<del>", "<ins>", "<sup>", "<sub>",
+            "<code>", "<ul>", "<ol>", "<li>", "<table>", "<thead>", "<tbody>", "<th ", "<td>", "<hr>", "<br>",
+            "<pre>", "<pre class=\"script\">", "<img ",
+        ] {
+            assert!(h.contains(needle), "the guide never produces {needle}");
+        }
+        // nesting, mixed lists
+        assert!(h.contains("<li>A bullet<ul><li>A nested bullet</li></ul></li>"));
+        assert!(h.contains("<li>A nested number<ul><li>A bullet inside a number</li></ul></li>") || h.contains("<ul><li>A bullet inside a number</li></ul>"));
+        // all three alignments
+        for a in ["text-align: left", "text-align: center", "text-align: right"] {
+            assert!(h.contains(a), "no {a}");
+        }
+        // links: a note, a missing note (same markup, resolved later), a URL, an email
+        assert!(h.contains("data-target=\"How to write Creole\""));
+        assert!(h.contains("data-target=\"No such note yet\""));
+        assert!(h.contains("href=\"https://example.com\""));
+        assert!(h.contains("href=\"mailto:me@example.com\""));
+        // images keep their alt text; the image itself is a relative path
+        assert!(h.contains("<img src=\"files/diagram.png\" alt=\"A diagram"));
+        // raw HTML in a note is text
+        assert!(h.contains("&lt;b&gt;bold&lt;/b&gt;") && h.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!h.contains("<script"), "a script tag reached the output");
+        assert!(!h.contains("onerror") && !h.contains("javascript:"));
+        // script blocks are shown, never read as markup
+        assert!(h.contains("<pre class=\"script\">(callout"));
+        assert!(h.contains("[[Not a link]] and **not bold**."));
+    }
+
+    #[test]
+    fn every_you_type_example_is_exactly_what_the_you_get_cell_renders() {
+        let mut in_examples = false;
+        let mut checked = 0;
+        for line in GUIDE.lines() {
+            if !line.starts_with('|') {
+                in_examples = false;
+                continue;
+            }
+            if line.trim_end() == "|=You type|=You get|" {
+                in_examples = true;
+                continue;
+            }
+            if !in_examples {
+                continue;
+            }
+            let cells = split_cells(line.trim_end());
+            let (typed, got) = (cells[1].trim(), cells[2].trim());
+            let source = typed.strip_prefix("{{{").and_then(|t| t.strip_suffix("}}}"))
+                .unwrap_or_else(|| panic!("the 'you type' cell is not nowiki: {typed}"));
+            assert_eq!(got, source, "the guide shows one thing and renders another");
+            // and it is not a no-op: unless it only shows an escape, it makes an element
+            let rendered = to_html(&Node::Fragment(inline(source)));
+            let mut plain = String::new();
+            crate::node::escape(source, &mut plain);
+            if !source.contains('~') {
+                assert_ne!(rendered, plain, "{source:?} renders as plain text");
+            }
+            // the same markup in a table cell must render the same as outside one
+            let in_table = html(&format!("|x|{got}|"));
+            assert!(in_table.contains(&format!("<td>{rendered}</td>")), "{source:?} renders differently in a table: {in_table}");
+            checked += 1;
+        }
+        assert_eq!(checked, 17, "the guide has 17 you-type/you-get examples");
+    }
+
+    #[test]
+    fn the_guides_note_links_are_what_the_link_scanner_finds() {
+        let mut parsed = Vec::new();
+        parsed_links(&parse(GUIDE), &mut parsed);
+        let scanned: Vec<(String, String)> = crate::links::scan_links(GUIDE)
+            .into_iter()
+            .map(|l| (l.target.clone(), l.label.unwrap_or(l.target)))
+            .collect();
+        assert_eq!(parsed, scanned);
+        assert_eq!(parsed.len(), 7, "the guide has 7 live links");
+    }
+
+    #[test]
+    fn renaming_a_target_rewrites_the_guide_without_touching_examples() {
+        let renamed = crate::links::rename_target(GUIDE, "How to write Creole", "Creole Guide");
+        // live links changed; the nowiki examples that merely show the syntax did not
+        assert!(renamed.contains("|[[Creole Guide]]|"));
+        assert!(renamed.contains("{{{[[How to write Creole]]}}}"));
+        assert!(!crate::links::scan_links(&renamed).iter().any(|l| l.target == "How to write Creole"));
+    }
+
+    #[test]
+    fn the_parser_survives_every_cut_of_the_guide() {
+        // each prefix and each suffix, split on a char boundary: no panic, nothing unsafe out
+        for (i, _) in GUIDE.char_indices() {
+            for part in [&GUIDE[..i], &GUIDE[i..]] {
+                let h = html(part);
+                assert!(!h.contains("<script") && !h.contains("onerror"), "unsafe output for a cut at {i}");
+                let _ = crate::links::scan_links(part);
+            }
+        }
+    }
+
+    #[test]
+    fn the_parser_survives_markers_dropped_anywhere_in_the_guide() {
+        let marks = ["*", "/", "=", "_", "^", ",", "`", "[", "]", "{", "}", "|", "~", "\\", "\n", "<", "é"];
+        for (i, _) in GUIDE.char_indices().step_by(23) {
+            for m in marks {
+                let mutated = format!("{}{}{}", &GUIDE[..i], m, &GUIDE[i..]);
+                let h = html(&mutated);
+                assert!(!h.contains("<script"), "unsafe output for {m:?} at {i}");
+                let scanned = crate::links::scan_links(&mutated);
+                assert!(scanned.iter().all(|l| mutated.is_char_boundary(l.start) && mutated.is_char_boundary(l.end)));
+            }
+        }
+    }
+
+    #[test]
+    fn deleting_any_single_character_leaves_a_page() {
+        for (i, c) in GUIDE.char_indices().step_by(11) {
+            let mutated = format!("{}{}", &GUIDE[..i], &GUIDE[i + c.len_utf8()..]);
+            assert!(!html(&mutated).is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "writes the rendered guide to $GUIDE_HTML_OUT, for looking at"]
+    fn dump_the_rendered_guide() {
+        if let Ok(path) = std::env::var("GUIDE_HTML_OUT") {
+            let page = format!("<!doctype html><meta charset=\"utf-8\"><title>Guide</title>{}", html(GUIDE));
+            std::fs::write(path, page).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_cell_starting_with_strikethrough_is_a_cell_and_header_cells_still_work() {
+        assert_eq!(
+            html("|--struck--|=Head|"),
+            "<table><tbody><tr><td><del>struck</del></td><th>Head</th></tr></tbody></table>"
+        );
+        assert!(html("|=A|= B|=|").contains("<th>A</th><th>B</th><th></th>"));
+        // `==` is plain text now, so a cell opening with it is a header cell that keeps the rest
+        assert!(html("|==a|").contains("<th>=a</th>"));
+    }
+
+    #[test]
+    fn strikethrough_is_a_word_edge_pair_of_double_dashes() {
+        assert_eq!(html("a --struck-- b"), "<p>a <del>struck</del> b</p>");
+        assert_eq!(html("--two words--"), "<p><del>two words</del></p>");
+        assert_eq!(html("**--both--**"), "<p><strong><del>both</del></strong></p>");
+        assert_eq!(html("(--aside--)"), "<p>(<del>aside</del>)</p>");
+        for plain in [
+            "a -- b and c -- d",
+            "range 5--10 and 15--20",
+            "use --help or --version",
+            "wait --- what ---",
+            "----x----",
+            "--  spaced  --",
+            "word--word--word",
+        ] {
+            assert_eq!(html(plain), format!("<p>{plain}</p>"), "{plain:?} should stay plain");
+        }
+        // a tilde shows the dashes as typed
+        assert_eq!(html("~--not struck--"), "<p>--not struck--</p>");
+        // four dashes alone are still a rule
+        assert_eq!(html("----"), "<hr>");
+    }
+
+    #[test]
+    fn a_space_before_the_closing_braces_makes_them_content() {
+        assert_eq!(html("{{{\nfn x() {}\n }}}\n}}}"), "<pre>fn x() {}\n}}}</pre>");
+        assert_eq!(html("{{{\na\n   }}}\nb\n}}}"), "<pre>a\n  }}}\nb</pre>");
+        // trailing spaces after the real closer are fine
+        assert_eq!(html("{{{\na\n}}}  \nafter"), "<pre>a</pre><p>after</p>");
+        // links after the block are still found by the scanner
+        let src = "{{{\n[[A]]\n }}}\n[[B]]\n}}}\n[[C]]";
+        let t: Vec<String> = crate::links::scan_links(src).into_iter().map(|l| l.target).collect();
+        assert_eq!(t, ["C"]);
+        assert_eq!(html(src), "<pre>[[A]]\n}}}\n[[B]]</pre><p><a data-target=\"C\">C</a></p>");
+    }
+}

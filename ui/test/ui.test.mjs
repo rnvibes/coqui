@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { INLINE_FORMATS, isActive, toggleInline } from '../inline-format.js';
+import { modelineText, countWords, scrollPercent, scrollLabel } from '../modeline.js';
+import { DoubleEsc } from '../double-esc.js';
+import { isBlankDraft } from '../draft.js';
+import { readFileSync } from 'node:fs';
+import { noteLabel } from '../sidebar.js';
+import { boundValue, bindingOf } from '../bound-value.js';
+import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from '../content-types.js';
+
+const fmt = (id) => INLINE_FORMATS.find((f) => f.id === id);
+const apply = (text, r) => {
+  // changes all refer to the original text; apply from the end
+  let out = text;
+  for (const c of [...r.changes].sort((a, b) => b.from - a.from)) out = out.slice(0, c.from) + c.insert + out.slice(c.to);
+  return out;
+};
+
+test('wraps a selection and takes the markers off again', () => {
+  const text = 'a word here';
+  const on = toggleInline(text, 2, 6, fmt('bold'));
+  assert.equal(apply(text, on), 'a **word** here');
+  assert.deepEqual(on.selection, { anchor: 4, head: 8 });
+  const wrapped = 'a **word** here';
+  assert.ok(isActive(wrapped, 4, 8, fmt('bold')));
+  assert.equal(apply(wrapped, toggleInline(wrapped, 4, 8, fmt('bold'))), 'a word here');
+});
+
+test('takes markers off when they are inside the selection', () => {
+  const text = 'a **word** here';
+  assert.equal(apply(text, toggleInline(text, 2, 10, fmt('bold'))), 'a word here');
+});
+
+test('every format uses its own markers; an empty selection leaves the cursor between', () => {
+  assert.deepEqual(INLINE_FORMATS.map((f) => f.open), ['**', '_', '~', '__', '`']);
+  const r = toggleInline('ab', 1, 1, fmt('italic'));
+  assert.equal(apply('ab', r), 'a__b');
+  assert.deepEqual(r.selection, { anchor: 2, head: 2 });
+});
+
+test('italic is not read as active inside an underline', () => {
+  const text = 'a __word__ here';
+  assert.equal(isActive(text, 4, 8, fmt('italic')), false);
+  assert.ok(isActive(text, 4, 8, fmt('underline')));
+});
+
+test('the modeline shows mode, title, tags and scratch on the left', () => {
+  const v = modelineText({ mode: 'view', title: 'Diazepam', tags: ['drug'], scratch: true, words: 1, scroll: 'Top' });
+  assert.equal(v.left, 'VIEW ▸ Diazepam ▸ drug ▸ scratch');
+  assert.equal(v.right, '1 word ◂ Top');
+  const e = modelineText({ mode: 'insert', title: '', words: 163, line: 1, col: 2, lines: 22 });
+  assert.equal(e.left, 'INSERT ▸ Untitled Note');
+  assert.equal(e.right, '163 words ◂ Ln 1, Col 2 ◂ Top');
+  assert.ok(modelineText({ mode: 'visual line' }).left.startsWith('V-LINE'));
+});
+
+test('word counts and scroll labels', () => {
+  assert.equal(countWords('  one two\nthree '), 3);
+  assert.equal(countWords(''), 0);
+  assert.equal(scrollPercent(1, 1), 'All');
+  assert.equal(scrollPercent(5, 10), '44%');
+  assert.equal(scrollLabel(0, 500, 500), 'All');
+  assert.equal(scrollLabel(0, 1000, 500), 'Top');
+  assert.equal(scrollLabel(500, 1000, 500), 'Bot');
+});
+
+test('Esc Esc is a double click: a second Esc inside the window', () => {
+  let t = 0;
+  const esc = new DoubleEsc(400, () => t);
+  t = 1000;
+  assert.equal(esc.press(), false);
+  t = 1300;
+  assert.equal(esc.press(), true);
+  // the double was consumed: the next Esc starts over
+  t = 1350;
+  assert.equal(esc.press(), false);
+});
+
+test('a slow second Esc is just a first one', () => {
+  let t = 0;
+  const esc = new DoubleEsc(400, () => t);
+  t = 1000;
+  assert.equal(esc.press(), false);
+  t = 1500;
+  assert.equal(esc.press(), false);
+  t = 1700;
+  assert.equal(esc.press(), true);
+});
+
+test('a promised note with only its title is still blank, so backing out leaves no row', () => {
+  const draft = { title: 'Dose table', content: '', tags: [], fields: [] };
+  assert.equal(isBlankDraft(draft, 'Dose table'), true);
+  assert.equal(isBlankDraft({ ...draft, content: 'x' }, 'Dose table'), false);
+  assert.equal(isBlankDraft({ ...draft, tags: ['t'] }, 'Dose table'), false);
+  // a title the writer typed is not the promise
+  assert.equal(isBlankDraft({ ...draft, title: 'Other' }, 'Dose table'), false);
+  assert.equal(isBlankDraft(draft, null), false);
+});
+
+test('the editor offers exactly the content types the backend can show', () => {
+  const rust = readFileSync(new URL('../../src-tauri/src/content_type.rs', import.meta.url), 'utf8');
+  const all = rust.match(/pub const ALL[^=]*= &\[(.*?)\];/s)[1];
+  const consts = Object.fromEntries([...rust.matchAll(/pub const (\w+): &str = "([^"]+)";/g)].map((m) => [m[1], m[2]]));
+  const labels = [...all.matchAll(/\((\w+), "([^"]+)"\)/g)].map((m) => [consts[m[1]], m[2]]);
+  assert.deepEqual(CONTENT_TYPES, labels);
+  assert.equal(NOTE_TYPE, consts.NOTE);
+  assert.ok(isMarkupType(NOTE_TYPE));
+  assert.ok(!isMarkupType('text/plain'));
+});
+
+test('a bound control is read as the text the backend stores', () => {
+  assert.equal(boundValue({ type: 'checkbox', checked: true, value: 'on' }), 'true');
+  assert.equal(boundValue({ type: 'checkbox', checked: false, value: 'on' }), 'false');
+  assert.equal(boundValue({ type: 'range', value: '7' }), '7');
+  assert.equal(boundValue({ type: 'time', value: '09:15' }), 'T09:15');
+  assert.equal(boundValue({ type: 'time', value: '' }), '');
+  assert.equal(boundValue({ type: 'datetime-local', value: '2026-11-09T14:30' }), '2026-11-09T14:30');
+  assert.equal(boundValue({ type: 'select-one', value: 'done' }), 'done');
+  assert.deepEqual(bindingOf({ bind: 'fields.dose', note: 'abc' }), { prop: 'fields.dose', noteId: 'abc' });
+  assert.equal(bindingOf({ bind: 'title' }), null);
+  assert.equal(bindingOf({}), null);
+});
+
+test('a sidebar entry is the title, or something to click when there is none', () => {
+  assert.equal(noteLabel({ id: 'abcdef123456', title: 'Dune' }), 'Dune');
+  assert.equal(noteLabel({ id: 'abcdef123456', title: '  Dune  ' }), 'Dune');
+  assert.equal(noteLabel({ id: 'abcdef123456', title: '' }), 'Untitled (abcdef12)');
+  assert.equal(noteLabel({ id: 'abcdef123456', title: '   ' }), 'Untitled (abcdef12)');
+});

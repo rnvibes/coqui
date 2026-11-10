@@ -1,0 +1,222 @@
+# Coqui markup (draft)
+
+What the parser in `src-tauri/src/markup.rs` does today. Prose is small; everything else is a tag. The guide note "How to write a note" (`examples/how-to-write.coqui`) teaches this to a writer.
+
+## Content types
+
+Every note has a content type, a MIME type chosen in the editor's **Type** dropdown:
+
+| Type | Name | Reads the text as |
+|---|---|---|
+| `text/vnd.coqui` | Note (default) | This markup. Links in it are edges, and renames rewrite them |
+| `text/plain` | Plain text | Nothing: shown exactly as typed, with no edges and no rewriting |
+
+`text/vnd.coqui` is the vendor form (as TiddlyWiki uses `text/vnd.tiddlywiki`), since a subtype like `text/note` is not registered. A type the app does not know is shown as typed. `type` is a built-in property name, so it can't be a field. Transcluding a plain-text note shows it as typed.
+
+## Principles
+
+- **Tags carry meaning, not looks.** A tag with a registered view renders as that view. A tag without one is stripped and its body kept, so a missing view never breaks a note.
+- **Prose never contains code.** Computation lives in script blocks and built-in tags, never in prose syntax.
+- **Nothing stops the page.** Mistakes are listed with line numbers above the note, the rest still renders, and saving is never blocked.
+- **No raw HTML.** The parser makes nodes; one writer turns nodes into HTML with tag, attribute, style and URL allowlists.
+- **No whitespace significance** for structure (lists nest by marks, not indentation).
+
+## Blocks
+
+A block starts at the start of a line. A blank line separates paragraphs. A paragraph ends at a blank line or at the start of another block.
+
+| Block | Syntax |
+|---|---|
+| Paragraph | Lines joined with `\n` (rendered as a space) |
+| Heading | `#` to `######`, then a space |
+| Quote | Lines starting `>` (one optional space after). A bare `>` separates paragraphs. A line without `>` ends the quote. Blocks nest inside |
+| Table | Rows of cells between `\|`. Outer pipes optional. A row of `---` cells under the first row makes it the header; colons align (`:---` left, `:---:` centre, `---:` right). A pipe in a cell is `\|` or inside backticks. A table starts at a line beginning `\|`, or at a line with a pipe followed by a separator row |
+| List | See below |
+| Block tag | See Tags |
+
+### Lists
+
+A list line is a chain of `*` (bullet) and `+` (numbered), then a space: `+* a bullet inside a numbered item`.
+
+- The chain length is the depth; its last character is the item's type.
+- `[ ]`, `[x]` or `[X]` after the marks makes a task. Rendered as `☐` / `☑` with `data-task="open|done"`.
+- A line without marks continues the item above. A blank line ends the list. A heading, quote, table or block tag line also ends it.
+- A type change at one level starts a new list.
+- An item may be one level deeper than the one before it, at most. A deeper jump is an error and is clamped.
+- A chain whose leading marks differ from the items above it is an error.
+- Numbering starts at 1. Items hold inline text only (no blocks) for now.
+
+## Inline
+
+| Element | Syntax |
+|---|---|
+| Bold | `**text**` |
+| Italic | `_text_` |
+| Underline | `__text__` |
+| Strikethrough | `~text~` |
+| Code | `` `text` `` (verbatim; ends at the next backtick) |
+| Em-dash | `--` becomes `—` |
+| Ellipsis | `...` becomes `…` |
+
+A single `*` is never a format; it is a list marker at a line start and text elsewhere.
+
+**Flanking.** A delimiter opens when it is at the start of the text (or of a tag body) or follows whitespace, and is followed by a non-space. It closes when it follows a non-space and is followed by whitespace, punctuation or the end. So `user_profile_id`, `2 * 3` and `x < y` stay text. A closer takes the nearest opener of its own kind. A delimiter that never pairs is text.
+
+**Containment.** A format cannot cross a tag boundary: delimiters pair only inside one scope (a paragraph, heading, cell, list item or tag body). A format left open in a tag body, or left open in a paragraph that contains a tag after it, is an error.
+
+**Escapes.** A backslash before any of `\ * _ ~ ` < > # | - . +` makes that character literal. A backslash before anything else is a backslash.
+
+## Tags
+
+```
+<name attr="value" other='v' bare=v flag>body</name>
+<name attr="value"/>
+```
+
+- A tag opens only when `<` is followed by an ASCII letter. `x < y` and `<= 10` are text. A `<` with no closing `>` is text.
+- Names are letters, digits and `-`. Attribute values are quoted or bare; a name alone is a flag. Values are strings.
+- Same-name tags nest. A close tag may have spaces before `>`.
+- `inline`, `block` and `whitespace` are reserved: as a tag name they are an error. As attributes they are flags.
+
+**Layout.** A tag is a block by default: a paragraph break before and after. With the `inline` flag it flows in the paragraph, and with `block` it stands apart. `link`, `image`, `input` and `view` are inline by default. A block tag at the start of a line is a block; mid-line it splits the paragraph.
+
+**Whitespace.** By default one newline after the opening tag and one before the closing tag are dropped. With the `whitespace` flag the body is kept verbatim, including every space and newline, and is not split into blocks (marks still apply).
+
+**Raw bodies.** The bodies of `code` and `script` are verbatim: no prose, no inner tags. They end at the first `</code>` or `</script>`.
+
+**Void tags.** `image` and `transclude` have no body. Write `<tag .../>`; an immediately following `</tag>` is accepted.
+
+**Fallback.** An unregistered block tag renders its body as blocks. An unregistered inline tag renders its body inline. The name and attributes are dropped.
+
+## Built-in tags
+
+| Tag | Attributes | Renders |
+|---|---|---|
+| `link` | `to` (note title or `http`, `https`, `mailto` address) | A link. The body is the label (default: the target). A note target is a link when the note exists. When it does not, the link is italic with a tooltip, and clicking it starts that note as a draft |
+| `image` | `src`, `alt` | An image. Only `http`, `https`, `mailto` and relative URLs pass |
+| `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
+| `script` | none | The source in `<pre><code class="script">`. Not run yet |
+| `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
+| `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
+| `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
+
+## Inputs
+
+`<input bind="NAME" note="Title" type="CONTROL"/>` is inline and has no body. `note` is the exact title of the note to bind to, and defaults to the note in scope: the one being shown, or inside a `transclude` the included note. Naming a note is a reference like a link: it is an edge, and a rename rewrites it.
+
+`bind` names a property or a field. Properties are checked first and any other name is a field, so `bind="dose"` is the field `dose`. That is why the property names cannot be field names.
+
+| `bind` | Holds | Writable |
+|---|---|---|
+| `title` | text | yes |
+| `content` | text (a textarea by default) | yes |
+| any other name | whatever that field holds; the name may contain dots | yes |
+| `created`, `modified`, `id` | text | no (shown read-only) |
+
+`tags`, `size` and `type` are properties too, but an input cannot be bound to them.
+
+**Controls by kind.** The field's inferred type fixes its kind, and `type` picks a control within it. Every HTML input type that can hold a value is available under its HTML name, plus `textarea`, `dropdown`, `radio` (a group, from `options`), `slider` (same as `range`), `switch` and `datetime` (same as `datetime-local`):
+
+| Kind | `type` | Default |
+|---|---|---|
+| number | `number`, `slider`/`range` (needs `min`, `max`; `step` default 1), `dropdown`, `radio` | `number` |
+| true or false | `checkbox`, `switch` | `checkbox` |
+| date or time | `date`, `time`, `datetime`/`datetime-local` | by what the value holds |
+| text | `text`, `textarea`, `search`, `email`, `url`, `tel`, `password`, `color`, `month`, `week`, `dropdown`, `radio` | `text` |
+
+`dropdown` and `radio` need `options="a, b, c"`. `month` and `week` hold their browser text (`2026-11`, `2026-W45`), so they are text. Not available, with an error saying why: `file` (no file storage yet), `hidden` (nothing to bind), and `button`, `submit`, `reset`, `image` (nothing here submits a form).
+
+**What the browser checks.** `placeholder`, `pattern`, `minlength`, `maxlength` and `required` are passed to the control, and `min`, `max` and `step` too (numeric for numbers and sliders, as the browser reads them for dates). The page lets the browser validate first: an invalid value is reported by the browser and not saved.
+
+- A control from another kind is an error beside the control, which falls back to the default.
+- A field that does not exist yet takes its kind from the control chosen.
+- A change in the rendered page saves that one property (`set_bound`), bumping the note's revision and `modified`, then the page redraws. A field that holds a kind of value refuses a value of another kind; an empty value is always allowed. Saving a title renames through links like any rename.
+- A `note` title that names no note shows an italic "no note titled ... yet" in place of the control. With no note in scope at all the control is shown disabled. A note not yet saved is created by its first bound change.
+- Only these control types reach the page: text, number, range, checkbox, date, time, datetime-local. Event handlers are never kept.
+
+## Time fields and relations (data, not markup)
+
+A time field is stored as a half-open span in UTC: a bare date is the whole local day, a minute is one minute, a second is one second. Spans are compared with Allen's 13 relations (`temporal.rs`, brought over from teke's `teke-time`), available in SQL as
+
+```
+allen(a_start, a_end, b_start, b_end)
+```
+
+which gives `before`, `meets`, `overlaps`, `starts`, `during`, `finishes`, `equal`, `after`, `met_by`, `overlapped_by`, `started_by`, `contains` or `finished_by`, and NULL when either span is missing, empty or not a time. Example: the notes whose `when` field falls in a window is one query over `note_field.value_time_start` and `value_time_end`.
+
+Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rules, and occurrences for a window). It is in `temporal.rs` waiting for a field type and for queries and scripts to use it.
+
+## Views
+
+`<view note="Title" field="NAME" [block]/>` shows a value read-only. `note` is the exact title of the note and defaults to the one in scope. `field` is a property (`title`, `content`, `created`, `modified`, `id`) or a field name, with properties first as for inputs, and defaults to `content`. At least one of `note` and `field` must be given; `<view/>` is an error.
+
+- Text that is markup is read as markup: a field always is, and so is the content of a note of type Note. The result is resolved with the viewed note as the scope, so inputs and inclusions in it belong to that note. Titles and times are shown as text.
+- A view flows in the paragraph by default, so it shows text without block structure (a note's headings and lists are text there). The `block` flag shows the page as blocks.
+**Format.** `format="..."` says how the value is shown. The value's kind (as inferred for a field; `created` and `modified` are times, the rest of the properties are text) decides which formats it may have, as for inputs:
+
+| Kind | `format` | Default | Shows |
+|---|---|---|---|
+| text | `markup`, `plain`, `code` | `markup`; `plain` for `title` and `id` | read as markup; exactly as typed (every space and line break kept); monospace as typed |
+| number | `plain`, `fixed`, `percent` | `plain` | as stored; rounded to `digits` places (default 2); times 100 with `%` (`digits` default 0) |
+| true or false | `plain`, `yesno`, `check` | `plain` | as stored; `yes` or `no`; ☑ or ☐ |
+| date or time | `iso`, `date`, `time`, `datetime`, `relative` | `iso` | as stored; the local date, `HH:MM` (`HH:MM:SS` when given to the second), or both; "3 days ago", "in 2 hours", "just now" |
+
+`digits` is a whole number from 0 to 20. A format that does not exist, or a bad `digits`, is an error at its line. A format from the wrong kind shows an error beside the value, which is shown in its default format. Time formats read the first instant of the value's span and use the local time zone.
+
+- A missing note shows the italic "no note titled X yet". A missing or empty field shows nothing.
+- A view that shows itself, in any loop, or nests past 8, shows an error in its place. Naming a note is a reference like a link: an edge, rewritten on rename.
+
+## Links and renames
+
+- A note is named by its exact, case-sensitive title.
+- Links and transclusions are found by the parser, which records the span of each `to` / `note` value. Renaming a note rewrites exactly those values, in other notes and in field text.
+- Links inside `code`, `script`, backticks and escapes are not links.
+- A title cannot contain `|`, `[`, `]`, `"` or a line break.
+- **Deep rename.** Links in a note's fields are found the same way and are edges like links in its content, so renaming a note rewrites the links in other notes' text and in their fields, and in its own fields. Fields are always read as markup, whatever the note's type.
+
+## Errors
+
+Each is a line number and a message, shown above the note:
+
+- a tag never closed
+- `inline` or `whitespace` used as a tag name
+- `link`, `image` or `transclude` missing its attribute
+- a format opened but not closed in the same tag
+- a list item more than one level deeper than the one before, or a chain that does not continue its parent
+- tags nested more than 40 deep
+
+## Not yet
+
+- Running scripts, and putting a result into the page
+- Attribute values other than strings
+- Blocks (paragraphs, code) inside a list item; numbered-list start numbers
+- Clickable task boxes
+- Footnotes, horizontal rules, table cell spans, syntax highlighting
+- Markdown to this markup converter (the old one produced Creole and is retired)
+
+## Implementation
+
+`src-tauri/src/markup/`, one job per file:
+
+| File | Job |
+|---|---|
+| `mod.rs` | Public API (`parse_full`, `parse`), the error and link types, the shared parse state |
+| `tag.rs` | Reading an opening tag, its attributes, and where its body ends |
+| `views.rs` | The tag registry and each built-in tag's view |
+| `block.rs` | Headings, quotes, paragraphs, and handing off to lists, tables and block tags |
+| `list.rs`, `table.rs` | Lists, pipe tables |
+| `inline.rs` | Formats, escapes, code spans, inline tags, delimiter pairing |
+| `passes.rs` | Transclusion expansion and link marking, run on the finished tree |
+| `tests.rs` | Parser tests, including that every built-in tag is in the guide and this spec |
+
+The pipeline: **source text, parse (a node tree plus links and errors), expand transclusions, mark which links resolve, write HTML.** Only the last step produces HTML, and it is the one place with allowlists (`node.rs`). `note.rs::render_page` runs the passes against the vault.
+
+To add a built-in tag: add one entry to `REGISTRY` in `views.rs` (layout, raw or void, and its view function), then add an example to the guide and a row to the table above. A test fails until both exist.
+
+## Decided for scripts (not built)
+
+- **Evaluation and transclusion are one recursive walk that carries scope.** Evaluating note A runs its scripts with `self = A`. On a `transclude`, the walk loads B, parses it, evaluates it with `self = B`, and splices the result in. Today's expansion pass becomes this walk.
+- **Computed links count as edges.** A link a script produces (such as `(link "x")`) is a backlink target like a written one. So edges come from the evaluated page, not only from the source text.
+- **Written and computed edges are kept apart** (`kind` on the edge row). A rename rewrites written links in the source. A computed link has no source text to rewrite, so it is rebuilt the next time the note is evaluated.
+- **Computed edges refresh when a change is saved, never while typing.** Once the save commits, the change is propagated: every note that depends on the changed note is re-evaluated and its computed edges rebuilt. While a note is evaluated, the walk records every read it makes at any depth (notes transcluded or loaded, queries run), so a note that reads B, which reads C, also has C in its own record. Saving C therefore finds both notes directly, with no graph to walk. A re-evaluation can change edges but not saved text, so it does not trigger further saves. This needs a dependency table beside the edge table.
+- **Open:** how a query dependency is recorded, since "everything tagged x" depends on notes that don't exist yet. The simple answer is to re-evaluate every note that ran any query whenever any note is saved, which is correct but costs more as a vault grows.

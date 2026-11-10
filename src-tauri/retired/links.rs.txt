@@ -1,0 +1,177 @@
+//! `[[target|label]]` links in note text: finding them, and renaming a target.
+//!
+//! The Creole parser and this scanner must agree on what a link is. A test
+//! walks a corpus through both and compares. Links are never read inside
+//! `<script>` blocks, `{{{ }}}` blocks and spans, backtick code, or after `~`.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRef {
+    /// Byte span of the whole `[[...]]`.
+    pub start: usize,
+    pub end: usize,
+    /// What was written before any `|`, trimmed.
+    pub target: String,
+    pub label: Option<String>,
+}
+
+/// Targets that point outside the vault are not note links.
+pub fn is_external(target: &str) -> bool {
+    target.starts_with("http://") || target.starts_with("https://") || target.starts_with("mailto:")
+}
+
+/// Why `title` cannot be a note title, or None. These characters would make
+/// the title impossible to write inside `[[ ]]`.
+pub fn title_problem(title: &str) -> Option<String> {
+    if title.contains(['|', '[', ']', '\n', '\r']) {
+        return Some("a title can't contain | [ ] or a line break, because a link could not be written to it".into());
+    }
+    None
+}
+
+/// Every note-or-URL link in `src`, in order.
+pub fn scan_links(src: &str) -> Vec<LinkRef> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    let mut in_script = false;
+    let mut in_nowiki = false;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let body = line.trim_end_matches(['\n', '\r']);
+        if in_script {
+            if line.contains("</script>") {
+                in_script = false;
+            }
+        } else if in_nowiki {
+            if body.trim_end() == "}}}" {
+                in_nowiki = false;
+            }
+        } else if line.starts_with("<script>") {
+            in_script = !line.contains("</script>");
+        } else if trimmed == "{{{" {
+            in_nowiki = true;
+        } else {
+            scan_line(body, offset, &mut out);
+        }
+        offset += line.len();
+    }
+    out
+}
+
+fn scan_line(line: &str, base: usize, out: &mut Vec<LinkRef>) {
+    let mut i = 0;
+    while i < line.len() {
+        let rest = &line[i..];
+        let c = rest.chars().next().unwrap();
+        if c == '~' {
+            // an escaped character is literal
+            i += 1;
+            if let Some(next) = line[i..].chars().next() {
+                if "*/=_^,-`[]{}|~#\\<>".contains(next) {
+                    i += next.len_utf8();
+                }
+            }
+            continue;
+        }
+        if rest.starts_with("{{{") {
+            if let Some(end) = rest[3..].find("}}}") {
+                i += 3 + end + 3;
+                continue;
+            }
+        }
+        if c == '`' {
+            if let Some(end) = rest[1..].find('`') {
+                i += 1 + end + 1;
+                continue;
+            }
+        }
+        if rest.starts_with("[[") {
+            if let Some(end) = rest[2..].find("]]") {
+                let inner = &rest[2..2 + end];
+                if !inner.is_empty() && !inner.contains(['[', ']']) {
+                    let (target, label) = match inner.split_once('|') {
+                        Some((t, l)) if !l.trim().is_empty() => (t.trim(), Some(l.trim().to_string())),
+                        Some((t, _)) => (t.trim(), None),
+                        None => (inner.trim(), None),
+                    };
+                    let stop = i + 2 + end + 2;
+                    if !target.is_empty() {
+                        out.push(LinkRef { start: base + i, end: base + stop, target: target.to_string(), label });
+                    }
+                    i = stop;
+                    continue;
+                }
+            }
+        }
+        i += c.len_utf8();
+    }
+}
+
+/// `src` with `old` replaced by `new` as the target of every link that names
+/// it exactly (case-sensitive). Labels are kept.
+pub fn rename_target(src: &str, old: &str, new: &str) -> String {
+    let mut out = src.to_string();
+    for l in scan_links(src).iter().rev().filter(|l| l.target == old) {
+        let text = match &l.label {
+            Some(label) => format!("[[{new}|{label}]]"),
+            None => format!("[[{new}]]"),
+        };
+        out.replace_range(l.start..l.end, &text);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn targets(src: &str) -> Vec<(String, Option<String>)> {
+        scan_links(src).into_iter().map(|l| (l.target, l.label)).collect()
+    }
+
+    #[test]
+    fn finds_links_with_and_without_labels() {
+        assert_eq!(
+            targets("a [[Berserk]] b [[Dune|that one]] c [[ spaced | x ]] d"),
+            [("Berserk".into(), None), ("Dune".into(), Some("that one".into())), ("spaced".into(), Some("x".into()))]
+        );
+        let src = "x [[a]] é [[b]]";
+        let l = &scan_links(src)[1];
+        assert_eq!(&src[l.start..l.end], "[[b]]");
+    }
+
+    #[test]
+    fn code_nowiki_scripts_and_escapes_hold_no_links() {
+        let src = "`[[a]]`\n{{{\n[[b]]\n}}}\nx {{{[[c]]}}} y\n<script>\n(list [[d]])\n</script>\n~[[e]]\n[[ok]]";
+        assert_eq!(targets(src), [("ok".into(), None)]);
+    }
+
+    #[test]
+    fn malformed_brackets_are_not_links() {
+        assert!(targets("[[]] [[ ]] [[a\nb]] [[a [b]] [[unterminated [[|x]]").is_empty());
+        assert!(targets("[x] [@cite] [text](url)").is_empty());
+    }
+
+    #[test]
+    fn external_targets_are_recognised() {
+        assert!(is_external("https://example.com"));
+        assert!(is_external("mailto:a@b.c"));
+        assert!(!is_external("Berserk"));
+    }
+
+    #[test]
+    fn renaming_a_target_keeps_labels_and_leaves_lookalikes() {
+        let src = "[[Old]] and [[Old|the old one]] and [[old]] and [[Older]] and `[[Old]]`";
+        assert_eq!(
+            rename_target(src, "Old", "New"),
+            "[[New]] and [[New|the old one]] and [[old]] and [[Older]] and `[[Old]]`"
+        );
+    }
+
+    #[test]
+    fn titles_that_cannot_be_linked_are_refused() {
+        assert!(title_problem("a|b").is_some());
+        assert!(title_problem("a [b]").is_some());
+        assert!(title_problem("two\nlines").is_some());
+        assert!(title_problem("C# and Na/K pump, 100% (done)").is_none());
+    }
+}

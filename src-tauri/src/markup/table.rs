@@ -1,0 +1,146 @@
+//! Pipe tables.
+
+use super::block::line_end;
+use super::inline::inline;
+use super::Ctx;
+use crate::node::Node;
+
+// ---------------------------------------------------------------------- tables
+
+/// Byte ranges of the cells of a row, relative to the line. A pipe is a
+/// separator unless escaped or inside a backtick span.
+pub(super) fn split_row(line: &str) -> Vec<(usize, usize)> {
+    let mut s = line.len() - line.trim_start().len();
+    let mut e = line.trim_end().len();
+    if line[s..].starts_with('|') {
+        s += 1;
+    }
+    if e > s && line[..e].ends_with('|') && !line[..e - 1].ends_with('\\') {
+        e -= 1;
+    }
+    let s = s.min(e);
+    let mut cells = Vec::new();
+    let mut from = s;
+    let mut i = s;
+    while i < e {
+        let c = line[i..].chars().next().unwrap();
+        match c {
+            '\\' => i += 1 + line[i + 1..e].chars().next().map_or(0, char::len_utf8),
+            '`' => match line[i + 1..e].find('`') {
+                Some(close) => i += close + 2,
+                None => i += 1,
+            },
+            '|' => {
+                cells.push((from, i));
+                from = i + 1;
+                i += 1;
+            }
+            _ => i += c.len_utf8(),
+        }
+    }
+    cells.push((from, e));
+    cells
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Align {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+pub(super) fn separator(line: &str) -> Option<Vec<Align>> {
+    if !line.contains('|') {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (a, b) in split_row(line) {
+        let c = line[a..b].trim();
+        let (l, r) = (c.starts_with(':'), c.ends_with(':') && c.len() > 1);
+        let dashes = c.trim_start_matches(':').trim_end_matches(':');
+        if dashes.is_empty() || !dashes.bytes().all(|b| b == b'-') {
+            return None;
+        }
+        out.push(match (l, r) {
+            (true, true) => Align::Center,
+            (true, false) => Align::Left,
+            (false, true) => Align::Right,
+            _ => Align::None,
+        });
+    }
+    Some(out)
+}
+
+pub(super) fn looks_like_table(src: &str, pos: usize) -> bool {
+    let le = line_end(src, pos);
+    let line = &src[pos..le];
+    if line.trim_start().starts_with('|') {
+        return true;
+    }
+    if !line.contains('|') || le + 1 >= src.len() {
+        return false;
+    }
+    let next = &src[le + 1..line_end(src, le + 1)];
+    separator(next).is_some()
+}
+
+pub(super) fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: usize) -> Option<(Node, usize)> {
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut p = pos;
+    while p < src.len() {
+        let e = line_end(src, p);
+        let l = &src[p..e];
+        if l.trim().is_empty() || !l.contains('|') {
+            break;
+        }
+        lines.push((p, e));
+        p = e + 1;
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let aligns = if lines.len() >= 2 { separator(&src[lines[1].0..lines[1].1]) } else { None };
+    let header = aligns.is_some();
+    let aligns = aligns.unwrap_or_default();
+
+    let mut head = Vec::new();
+    let mut body = Vec::new();
+    for (n, &(ls, le)) in lines.iter().enumerate() {
+        if header && n == 1 {
+            continue;
+        }
+        let line = &src[ls..le];
+        let is_head = header && n == 0;
+        let cells: Vec<Node> = split_row(line)
+            .into_iter()
+            .enumerate()
+            .map(|(col, (a, b))| {
+                let raw = &line[a..b];
+                let lead = raw.len() - raw.trim_start().len();
+                let kids = inline(raw.trim(), base + ls + a + lead, ctx, depth, false);
+                let style = match aligns.get(col) {
+                    Some(Align::Left) => Some("text-align: left"),
+                    Some(Align::Center) => Some("text-align: center"),
+                    Some(Align::Right) => Some("text-align: right"),
+                    _ => None,
+                };
+                let attrs = style.map(|s| vec![("style", s.to_string())]).unwrap_or_default();
+                Node::el_attrs(if is_head { "th" } else { "td" }, attrs, kids)
+            })
+            .collect();
+        let row = Node::el("tr", cells);
+        if is_head {
+            head.push(row);
+        } else {
+            body.push(row);
+        }
+    }
+    let mut parts = Vec::new();
+    if !head.is_empty() {
+        parts.push(Node::el("thead", head));
+    }
+    parts.push(Node::el("tbody", body));
+    Some((Node::el("table", parts), p))
+}
+

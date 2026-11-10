@@ -1,0 +1,195 @@
+//! Prose inside a paragraph, heading, cell, list item or tag body.
+
+use super::tag::{is_inline, open_tag, reserved, tag_extent};
+use super::views::build;
+use super::{Ctx, ESC, MAX_DEPTH};
+use crate::node::Node;
+
+// ---------------------------------------------------------------------- inline
+
+pub(super) enum Tok {
+    Text(String),
+    Delim { ch: char, len: usize, open: bool, close: bool, at: usize },
+    Elem(Node),
+}
+
+pub(super) fn is_punct(c: char) -> bool {
+    c.is_ascii_punctuation() || (!c.is_alphanumeric() && !c.is_whitespace())
+}
+
+pub(super) fn wrap(ch: char, len: usize, kids: Vec<Node>) -> Node {
+    match (ch, len) {
+        ('*', _) => Node::el("strong", kids),
+        ('_', 1) => Node::el("em", kids),
+        ('_', _) => Node::el_attrs("span", vec![("style", "text-decoration: underline".into())], kids),
+        _ => Node::el("del", kids),
+    }
+}
+
+pub(super) fn merge_text(nodes: Vec<Node>) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::new();
+    for n in nodes {
+        match (out.last_mut(), n) {
+            (Some(Node::Text(a)), Node::Text(b)) => a.push_str(&b),
+            (_, n) => out.push(n),
+        }
+    }
+    out.retain(|n| !matches!(n, Node::Text(t) if t.is_empty()));
+    out
+}
+
+/// Prose in a paragraph, a heading, a cell or a tag body. `in_tag` is true for
+/// a tag body, where a format left open is an error.
+pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: bool) -> Vec<Node> {
+    if depth > MAX_DEPTH {
+        ctx.err(base, "tags are nested too deeply");
+        return vec![Node::text(s)];
+    }
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut buf = String::new();
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let c = rest.chars().next().unwrap();
+        let flush = |buf: &mut String, toks: &mut Vec<Tok>| {
+            if !buf.is_empty() {
+                toks.push(Tok::Text(std::mem::take(buf)));
+            }
+        };
+        match c {
+            '\r' => i += 1,
+            '\\' => match rest[1..].chars().next().filter(|n| ESC.contains(*n)) {
+                Some(n) => {
+                    buf.push(n);
+                    i += 1 + n.len_utf8();
+                }
+                None => {
+                    buf.push('\\');
+                    i += 1;
+                }
+            },
+            '`' => match rest[1..].find('`') {
+                Some(e) => {
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(Node::el("code", vec![Node::text(&rest[1..1 + e])])));
+                    i += e + 2;
+                }
+                None => {
+                    buf.push('`');
+                    i += 1;
+                }
+            },
+            '<' => match open_tag(rest) {
+                Some(tag) if reserved(&tag) => {
+                    ctx.err(base + i, format!("`<{}>` is a reserved word, not a tag name", tag.name));
+                    buf.push('<');
+                    i += 1;
+                }
+                Some(tag) => {
+                    let block = !is_inline(&tag);
+                    let (bs, be, next) = tag_extent(s, i, &tag, ctx, base);
+                    let node = build(&tag, base + i, &s[bs..be], base + bs, block, ctx, depth + 1);
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(node));
+                    i = next;
+                }
+                None => {
+                    buf.push('<');
+                    i += 1;
+                }
+            },
+            '-' if rest.starts_with("--") => {
+                buf.push('—');
+                i += 2;
+            }
+            '.' if rest.starts_with("...") => {
+                buf.push('…');
+                i += 3;
+            }
+            '*' | '_' | '~' => {
+                let len = match c {
+                    '_' if rest.starts_with("__") => 2,
+                    '*' if rest.starts_with("**") => 2,
+                    // one star is only ever a list marker, never a format
+                    '*' => {
+                        buf.push('*');
+                        i += 1;
+                        continue;
+                    }
+                    _ => 1,
+                };
+                let prev = s[..i].chars().next_back();
+                let next = s[i + len..].chars().next();
+                let open = prev.is_none_or(char::is_whitespace) && next.is_some_and(|n| !n.is_whitespace());
+                let close = prev.is_some_and(|p| !p.is_whitespace()) && next.is_none_or(|n| n.is_whitespace() || is_punct(n));
+                flush(&mut buf, &mut toks);
+                toks.push(Tok::Delim { ch: c, len, open, close, at: i });
+                i += len;
+            }
+            _ => {
+                buf.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+    if !buf.is_empty() {
+        toks.push(Tok::Text(buf));
+    }
+
+    // pair delimiters: a closer takes the nearest opener of its own kind
+    #[derive(Clone, Copy, PartialEq)]
+    enum Role {
+        Lit,
+        Open,
+        Close,
+    }
+    let mut roles = vec![Role::Lit; toks.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for idx in 0..toks.len() {
+        let Tok::Delim { ch, len, open, close, .. } = toks[idx] else { continue };
+        let mut matched = false;
+        if close {
+            let found = stack.iter().rposition(|&j| {
+                j + 1 != idx && matches!(toks[j], Tok::Delim { ch: c2, len: l2, .. } if c2 == ch && l2 == len)
+            });
+            if let Some(at) = found {
+                roles[stack[at]] = Role::Open;
+                roles[idx] = Role::Close;
+                stack.truncate(at);
+                matched = true;
+            }
+        }
+        if !matched && open {
+            stack.push(idx);
+        }
+    }
+    for &j in &stack {
+        if let Tok::Delim { ch, len, at, .. } = toks[j] {
+            let crosses = in_tag || toks[j + 1..].iter().any(|t| matches!(t, Tok::Elem(_)));
+            if crosses {
+                let marker: String = std::iter::repeat_n(ch, len).collect();
+                ctx.err(base + at, format!("`{marker}` is opened here but not closed in the same tag; formats cannot cross a tag boundary"));
+            }
+        }
+    }
+
+    let mut frames: Vec<(char, usize, Vec<Node>)> = vec![(' ', 0, Vec::new())];
+    for (idx, tok) in toks.into_iter().enumerate() {
+        match tok {
+            Tok::Text(t) => frames.last_mut().unwrap().2.push(Node::Text(t)),
+            Tok::Elem(n) => frames.last_mut().unwrap().2.push(n),
+            Tok::Delim { ch, len, .. } => match roles[idx] {
+                Role::Open => frames.push((ch, len, Vec::new())),
+                Role::Close => {
+                    let (c, l, kids) = frames.pop().unwrap();
+                    frames.last_mut().unwrap().2.push(wrap(c, l, merge_text(kids)));
+                }
+                Role::Lit => {
+                    let marker: String = std::iter::repeat_n(ch, len).collect();
+                    frames.last_mut().unwrap().2.push(Node::Text(marker));
+                }
+            },
+        }
+    }
+    merge_text(frames.swap_remove(0).2)
+}

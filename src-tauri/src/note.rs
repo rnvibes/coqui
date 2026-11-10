@@ -1,0 +1,1601 @@
+//! Notes: typed fields, saving, loading, and rendering.
+
+use rusqlite::{Connection, OptionalExtension};
+use jiff::{civil, tz::TimeZone, SignedDuration, Timestamp, Zoned};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::links::{is_external, rename_target, scan_links, title_problem};
+use crate::vault::AppState;
+
+/// Names a note's own fields cannot take.
+pub const RESERVED: [&str; 8] = ["title", "created", "modified", "tags", "id", "size", "type", "content"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldValue {
+    Text(String),
+    Number(f64),
+    Boolean(bool),
+    /// A span [start, end) in UTC. A bare date is the whole day it names.
+    Time { start: String, end: String },
+}
+
+fn number_text(n: f64) -> String {
+    if n.fract() == 0.0 && n.abs() < 9e15 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+fn digits(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_clock(s: &str) -> Option<(civil::Time, SignedDuration)> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if !(parts.len() == 2 || parts.len() == 3) || !parts.iter().all(|p| digits(p, 2)) {
+        return None;
+    }
+    let h: i8 = parts[0].parse().ok()?;
+    let m: i8 = parts[1].parse().ok()?;
+    let sec: i8 = if parts.len() == 3 { parts[2].parse().ok()? } else { 0 };
+    let time = civil::Time::new(h, m, sec, 0).ok()?;
+    let precision = SignedDuration::from_secs(if parts.len() == 3 { 1 } else { 60 });
+    Some((time, precision))
+}
+
+fn parse_date(s: &str) -> Option<civil::Date> {
+    let p: Vec<&str> = s.split('-').collect();
+    if p.len() != 3 || !digits(p[0], 4) || !digits(p[1], 2) || !digits(p[2], 2) {
+        return None;
+    }
+    civil::Date::new(p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?).ok()
+}
+
+fn instant(date: civil::Date, time: civil::Time, precision: SignedDuration) -> Option<FieldValue> {
+    let zoned = date.to_datetime(time).to_zoned(TimeZone::system()).ok()?;
+    let start = zoned.timestamp();
+    let end = start.checked_add(precision).ok()?;
+    Some(FieldValue::Time { start: start.to_string(), end: end.to_string() })
+}
+
+/// A time as typed: `2026-11-09` (the whole day), `2026-11-09T14:30`,
+/// `2026-11-09 14:30:15`, or `T14:30` (today). Local time, stored as UTC.
+fn parse_time(s: &str) -> Option<FieldValue> {
+    if let Some(rest) = s.strip_prefix('T') {
+        let (time, precision) = parse_clock(rest)?;
+        return instant(Zoned::now().date(), time, precision);
+    }
+    if let Some(date) = parse_date(s) {
+        let tz = TimeZone::system();
+        let start = date.to_zoned(tz.clone()).ok()?.timestamp();
+        let end = date.tomorrow().ok()?.to_zoned(tz).ok()?.timestamp();
+        return Some(FieldValue::Time { start: start.to_string(), end: end.to_string() });
+    }
+    let (d, t) = s.split_once(['T', ' '])?;
+    let date = parse_date(d)?;
+    let (time, precision) = parse_clock(t)?;
+    instant(date, time, precision)
+}
+
+/// The value a typed text means: quotes force text; `true`/`false`, a number
+/// that prints back exactly as written, and the time forms above are typed;
+/// anything else is text.
+pub fn infer(raw: &str) -> FieldValue {
+    let t = raw.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        return FieldValue::Text(t[1..t.len() - 1].to_string());
+    }
+    match t.to_ascii_lowercase().as_str() {
+        "true" | "#t" => return FieldValue::Boolean(true),
+        "false" | "#f" => return FieldValue::Boolean(false),
+        _ => {}
+    }
+    if let Ok(n) = t.parse::<f64>() {
+        if n.is_finite() && number_text(n) == t {
+            return FieldValue::Number(n);
+        }
+    }
+    parse_time(t).unwrap_or_else(|| FieldValue::Text(raw.to_string()))
+}
+
+#[derive(Deserialize)]
+pub struct FieldIn {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct NoteIn {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    /// A MIME type from `content_type::ALL`.
+    #[serde(default = "default_type")]
+    pub content_type: String,
+    pub tags: Vec<String>,
+    pub fields: Vec<FieldIn>,
+}
+
+fn default_type() -> String {
+    crate::content_type::NOTE.to_string()
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteOut {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub content_type: String,
+    pub tags: Vec<String>,
+    pub fields: Vec<FieldOut>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FieldOut {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Saved {
+    pub revision: i64,
+    pub modified: String,
+    /// The text as saved: a rename can rewrite links to the note inside its own text.
+    pub content: String,
+    /// The fields as saved: a rename can rewrite links in their text too.
+    pub fields: Vec<FieldOut>,
+}
+
+fn no_vault() -> String {
+    "no vault is open".to_string()
+}
+
+/// The note a written link target means: an exact, case-sensitive title.
+fn resolve(conn: &Connection, target: &str) -> Result<Option<String>, String> {
+    conn.query_row("SELECT id FROM notes WHERE title = ?1", [target], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
+fn type_of(conn: &Connection, id: &str) -> Result<String, String> {
+    conn.query_row("SELECT content_type FROM notes WHERE id = ?1", [id], |r| r.get(0)).map_err(|e| e.to_string())
+}
+
+/// Rebuild the link edges a note makes: from its text, when that is markup, and
+/// from its fields, which are always markup. Links to URLs are not edges.
+pub fn reindex_edges(conn: &Connection, src: &str, content: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM note_edge WHERE src_id = ?1 AND kind = 'link'", [src]).map_err(|e| e.to_string())?;
+    let mut texts: Vec<String> = Vec::new();
+    if crate::content_type::is_markup(&type_of(conn, src)?) {
+        texts.push(content.to_string());
+    }
+    let fields: Vec<String> = conn
+        .prepare("SELECT value_text FROM note_field WHERE note_id = ?1 ORDER BY name")
+        .map_err(|e| e.to_string())?
+        .query_map([src], |r| Ok(r.get::<_, Option<String>>(0)?.unwrap_or_default()))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    texts.extend(fields);
+    let links = texts.iter().flat_map(|t| scan_links(t)).filter(|l| !is_external(&l.target));
+    for (ord, link) in links.enumerate() {
+        let dst = resolve(conn, &link.target)?;
+        conn.execute(
+            "INSERT INTO note_edge (src_id, dst_id, kind, ord, written) VALUES (?1, ?2, 'link', ?3, ?4)",
+            rusqlite::params![src, dst, ord as i64, link.target],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Index the links of every note (for vaults that predate edges).
+pub fn reindex_all(conn: &Connection) -> Result<(), String> {
+    let notes: Vec<(String, String)> = conn
+        .prepare("SELECT id, content FROM notes")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    for (id, content) in notes {
+        reindex_edges(conn, &id, &content)?;
+    }
+    Ok(())
+}
+
+/// Save a note in one transaction: the row, its tags, its fields and its links.
+/// Each field keeps the text as typed in `value_text`, plus the typed columns.
+///
+/// Renaming a note rewrites, in the same transaction, every place that names it:
+/// tags, and link tags in other notes' text. Those notes get a new revision but
+/// keep their `modified` time. Links to a title nobody has yet are kept and start
+/// resolving when a note takes that title.
+pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
+    for f in &note.fields {
+        let name = f.name.trim();
+        if RESERVED.contains(&name) {
+            return Err(format!(
+                "`{name}` is a built-in note property; name your own field with a prefix, such as book.{name}"
+            ));
+        }
+    }
+    if !crate::content_type::known(&note.content_type) {
+        return Err(format!("`{}` is not a content type this app can show", note.content_type));
+    }
+    let title = note.title.trim();
+    if let Some(problem) = title_problem(title) {
+        return Err(problem);
+    }
+    if !title.is_empty() {
+        let clash: Option<String> = conn
+            .query_row("SELECT id FROM notes WHERE title = ?1 AND id <> ?2", rusqlite::params![title, note.id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if clash.is_some() {
+            return Err(format!("a note titled \"{title}\" already exists"));
+        }
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let now = Timestamp::now().to_string();
+    let old_title: Option<String> = tx
+        .query_row("SELECT title FROM notes WHERE id = ?1", [&note.id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    // the title this note is leaving, if it has one and is changing it
+    let renamed_from = old_title.filter(|o| !o.is_empty() && o != title);
+    // ...and, when it moves to a real title, the one to rewrite references to
+    let renaming = renamed_from.as_ref().filter(|_| !title.is_empty());
+
+    // a link from the note's own text follows the rename
+    let content = match renaming {
+        Some(old) if crate::content_type::is_markup(&note.content_type) => rename_target(&note.content, old, title),
+        _ => note.content.clone(),
+    };
+
+    tx.execute(
+        "INSERT INTO notes (id, revision, title, content, content_type, created, modified)
+         VALUES (?1, 1, ?2, ?3, ?5, ?4, ?4)
+         ON CONFLICT(id) DO UPDATE SET revision = revision + 1, title = ?2, content = ?3, content_type = ?5, modified = ?4",
+        rusqlite::params![note.id, title, content, now, note.content_type],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // A tag is the title of a note. Renaming a note renames it wherever it is used as a tag
+    // (case-sensitive, like titles). A note already carrying the new title just drops the old tag.
+    if let Some(old) = renaming {
+        tx.execute("UPDATE OR IGNORE note_tag SET tag = ?1 WHERE tag = ?2", [title, old.as_str()])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM note_tag WHERE tag = ?1", [old]).map_err(|e| e.to_string())?;
+    }
+
+    tx.execute("DELETE FROM note_tag WHERE note_id = ?1", [&note.id]).map_err(|e| e.to_string())?;
+    for tag in note.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        tx.execute("INSERT OR IGNORE INTO note_tag (note_id, tag) VALUES (?1, ?2)", [&note.id, tag])
+            .map_err(|e| e.to_string())?;
+    }
+
+    tx.execute("DELETE FROM note_field WHERE note_id = ?1", [&note.id]).map_err(|e| e.to_string())?;
+    let mut saved_fields: Vec<FieldOut> = Vec::new();
+    for f in note.fields.iter().filter(|f| !f.name.trim().is_empty()) {
+        let name = f.name.trim();
+        // a link in the note's own fields follows the rename too
+        let text = match renaming {
+            Some(old) => rename_target(&f.text, old, title),
+            None => f.text.clone(),
+        };
+        let (kind, num, boolean, start, end) = match infer(&text) {
+            FieldValue::Text(_) => ("text", None, None, None, None),
+            FieldValue::Number(n) => ("number", Some(n), None, None, None),
+            FieldValue::Boolean(b) => ("boolean", None, Some(b as i64), None, None),
+            FieldValue::Time { start, end } => ("time", None, None, Some(start), Some(end)),
+        };
+        tx.execute(
+            "INSERT OR REPLACE INTO note_field
+             (note_id, name, ord, value_type, value_text, value_num, value_bool, value_time_start, value_time_end)
+             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![note.id, name, kind, text, num, boolean, start, end],
+        )
+        .map_err(|e| e.to_string())?;
+        match saved_fields.iter_mut().find(|x| x.name == name) {
+            Some(existing) => existing.text = text,
+            None => saved_fields.push(FieldOut { name: name.to_string(), text }),
+        }
+    }
+
+    // links: rewrite the other notes that name the old title, in the same transaction
+    if let Some(old) = renaming {
+        let sources: Vec<String> = tx
+            .prepare("SELECT DISTINCT src_id FROM note_edge WHERE dst_id = ?1 AND kind = 'link' AND src_id <> ?1")
+            .map_err(|e| e.to_string())?
+            .query_map([&note.id], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        for src in sources {
+            let (text, ty): (String, String) = tx
+                .query_row("SELECT content, content_type FROM notes WHERE id = ?1", [&src], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?;
+            let rewritten = if crate::content_type::is_markup(&ty) { rename_target(&text, old, title) } else { text.clone() };
+            let mut changed = rewritten != text;
+            if changed {
+                tx.execute("UPDATE notes SET content = ?1 WHERE id = ?2", [&rewritten, &src]).map_err(|e| e.to_string())?;
+            }
+            // deep rename: links in the fields of the notes that point here follow it as well
+            let fields: Vec<(String, String)> = tx
+                .prepare("SELECT name, value_text FROM note_field WHERE note_id = ?1")
+                .map_err(|e| e.to_string())?
+                .query_map([&src], |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            for (name, value) in fields {
+                let new = rename_target(&value, old, title);
+                if new != value {
+                    tx.execute("UPDATE note_field SET value_text = ?1 WHERE note_id = ?2 AND name = ?3", [&new, &src, &name])
+                        .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+            }
+            if changed {
+                tx.execute("UPDATE notes SET revision = revision + 1 WHERE id = ?1", [&src]).map_err(|e| e.to_string())?;
+            }
+            reindex_edges(&tx, &src, &rewritten)?;
+        }
+    } else if renamed_from.is_some() {
+        // the title was blanked: links to it keep their text and dangle
+        tx.execute("UPDATE note_edge SET dst_id = NULL WHERE dst_id = ?1", [&note.id]).map_err(|e| e.to_string())?;
+    }
+    reindex_edges(&tx, &note.id, &content)?;
+    if !title.is_empty() {
+        // links that were waiting for a note with this title
+        tx.execute(
+            "UPDATE note_edge SET dst_id = ?1 WHERE kind = 'link' AND dst_id IS NULL AND written = ?2",
+            [&note.id, title],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    let revision: i64 = tx
+        .query_row("SELECT revision FROM notes WHERE id = ?1", [&note.id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Saved { revision, modified: now, content, fields: saved_fields })
+}
+
+#[tauri::command]
+pub fn save_note(state: State<AppState>, note: NoteIn) -> Result<Saved, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    write_note(&session.conn, &note)
+}
+
+pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String> {
+    let row = conn.query_row("SELECT title, content, content_type FROM notes WHERE id = ?1", [id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    });
+    let (title, content, content_type) = match row {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut stmt = conn.prepare("SELECT tag FROM note_tag WHERE note_id = ?1 ORDER BY tag").map_err(|e| e.to_string())?;
+    let tags = stmt
+        .query_map([id], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT name, value_text FROM note_field WHERE note_id = ?1 ORDER BY name")
+        .map_err(|e| e.to_string())?;
+    let fields = stmt
+        .query_map([id], |r| Ok(FieldOut { name: r.get(0)?, text: r.get::<_, Option<String>>(1)?.unwrap_or_default() }))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, tags, fields }))
+}
+
+#[tauri::command]
+pub fn get_note(state: State<AppState>, id: String) -> Result<Option<NoteOut>, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    load_note(&session.conn, &id)
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteRef {
+    pub id: String,
+    pub title: String,
+}
+
+/// Every note, titled ones first by title (ignoring case), untitled ones last.
+pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
+    conn.prepare("SELECT id, title FROM notes ORDER BY title = '', lower(title), title, id")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok(NoteRef { id: r.get(0)?, title: r.get(1)? }))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_notes(state: State<AppState>) -> Result<Vec<NoteRef>, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    list_notes_in(&session.conn)
+}
+
+/// The note `:open` means. Titles are unique and case-sensitive, so an exact
+/// title is one note; failing that, a title prefix (also case-sensitive) that
+/// picks exactly one.
+pub fn find_note_id(conn: &Connection, title: &str) -> Result<String, String> {
+    let wanted = title.trim();
+    if wanted.is_empty() {
+        return Err("say which note: :open title".into());
+    }
+    let exact: Option<String> = conn
+        .query_row("SELECT id FROM notes WHERE title = ?1", [wanted], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(id) = exact {
+        return Ok(id);
+    }
+    let starts: Vec<(String, String)> = conn
+        .prepare("SELECT id, title FROM notes WHERE substr(title, 1, ?2) = ?1 ORDER BY title")
+        .map_err(|e| e.to_string())?
+        .query_map(rusqlite::params![wanted, wanted.chars().count() as i64], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    match starts.len() {
+        1 => Ok(starts[0].0.clone()),
+        0 => {
+            // a title that differs only in case is the likeliest typo: say so
+            let near: Vec<String> = conn
+                .prepare("SELECT title FROM notes WHERE title = ?1 COLLATE NOCASE ORDER BY title LIMIT 3")
+                .map_err(|e| e.to_string())?
+                .query_map([wanted], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            if near.is_empty() {
+                Err(format!("no note titled \"{wanted}\""))
+            } else {
+                let names: Vec<String> = near.iter().map(|t| format!("\"{t}\"")).collect();
+                Err(format!("no note titled \"{wanted}\"; did you mean {}?", names.join(" or ")))
+            }
+        }
+        _ => {
+            let names: Vec<&str> = starts.iter().take(5).map(|(_, t)| t.as_str()).collect();
+            Err(format!("several notes start with \"{wanted}\": {}", names.join(", ")))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn open_note(state: State<AppState>, title: String) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    let id = find_note_id(&session.conn, &title)?;
+    load_note(&session.conn, &id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+/// The vault, as a page sees it while it is resolved.
+pub struct ConnVault<'a>(pub &'a Connection);
+
+impl crate::markup::Vault for ConnVault<'_> {
+    fn load(&self, title: &str) -> Option<crate::markup::Loaded> {
+        self.0
+            .query_row("SELECT id, content, content_type FROM notes WHERE title = ?1", [title], |r| {
+                Ok(crate::markup::Loaded { id: r.get(0)?, content: r.get(1)?, content_type: r.get(2)? })
+            })
+            .ok()
+    }
+
+    fn value(&self, note_id: &str, prop: &str) -> Option<String> {
+        match prop {
+            "title" | "content" | "created" | "modified" | "id" | "content_type" => self
+                .0
+                .query_row(&format!("SELECT {prop} FROM notes WHERE id = ?1"), [note_id], |r| r.get::<_, String>(0))
+                .ok(),
+            _ => {
+                let name = prop.strip_prefix("fields.")?;
+                self.0
+                    .query_row("SELECT value_text FROM note_field WHERE note_id = ?1 AND name = ?2", [note_id, name], |r| {
+                        r.get::<_, Option<String>>(0)
+                    })
+                    .ok()
+                    .flatten()
+            }
+        }
+    }
+}
+
+/// The fully rendered note, as HTML written by the renderer. A link to a note
+/// that exists is a link; one to a note that does not is italic with a tooltip.
+/// `note_id` is the note being shown, which is what `note` means to its inputs.
+#[tauri::command]
+pub fn render(state: State<AppState>, content: String, content_type: Option<String>, note_id: Option<String>) -> String {
+    let guard = state.session.lock().unwrap();
+    render_page(
+        guard.as_ref().map(|s| &s.conn),
+        &content,
+        content_type.as_deref().unwrap_or(crate::content_type::NOTE),
+        note_id.as_deref(),
+    )
+}
+
+/// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
+pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
+    use crate::markup::{mark_links, resolve, NoVault, Vault};
+    let mut tree = crate::content_type::page(content, content_type);
+    match conn {
+        Some(conn) => {
+            let vault = ConnVault(conn);
+            // the note being shown counts as already included, so it cannot include itself
+            let mut stack: Vec<String> = note_id.and_then(|id| vault.value(id, "title")).filter(|t| !t.is_empty()).into_iter().collect();
+            resolve(&mut tree, &vault, note_id, &mut stack);
+            mark_links(&mut tree, &|t| matches!(self::resolve(conn, t), Ok(Some(_))));
+        }
+        None => {
+            resolve(&mut tree, &NoVault, None, &mut Vec::new());
+            mark_links(&mut tree, &|_| false);
+        }
+    }
+    crate::node::to_html(&tree)
+}
+
+fn kind_name(v: &FieldValue) -> &'static str {
+    match v {
+        FieldValue::Text(_) => "text",
+        FieldValue::Number(_) => "a number",
+        FieldValue::Boolean(_) => "true or false",
+        FieldValue::Time { .. } => "a date or time",
+    }
+}
+
+/// Change one property of a note from a bound input: `title`, `content`, or
+/// `fields.NAME`. A note that has not been saved yet is created. A field that
+/// already holds a kind of value keeps it: a number field takes only numbers.
+pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Result<NoteOut, String> {
+    let mut note = load_note(conn, note_id)?.unwrap_or_else(|| NoteOut {
+        id: note_id.to_string(),
+        title: String::new(),
+        content: String::new(),
+        content_type: crate::content_type::NOTE.to_string(),
+        tags: vec![],
+        fields: vec![],
+    });
+    match prop {
+        "title" => note.title = value.to_string(),
+        "content" => note.content = value.to_string(),
+        _ => {
+            let name = prop.strip_prefix("fields.").map(str::trim).filter(|n| !n.is_empty());
+            let Some(name) = name else {
+                return Err(format!("`{prop}` cannot be changed here"));
+            };
+            if RESERVED.contains(&name) {
+                return Err(format!("`{name}` is a built-in note property, not a field"));
+            }
+            match note.fields.iter_mut().find(|f| f.name == name) {
+                Some(f) => {
+                    let (old, new) = (infer(&f.text), infer(value));
+                    if !f.text.trim().is_empty() && !value.trim().is_empty() && std::mem::discriminant(&old) != std::mem::discriminant(&new) {
+                        return Err(format!("`{name}` holds {}, and \"{value}\" is {}", kind_name(&old), kind_name(&new)));
+                    }
+                    f.text = value.to_string();
+                }
+                None => note.fields.push(FieldOut { name: name.to_string(), text: value.to_string() }),
+            }
+        }
+    }
+    write_note(
+        conn,
+        &NoteIn {
+            id: note.id.clone(),
+            title: note.title.clone(),
+            content: note.content.clone(),
+            content_type: note.content_type.clone(),
+            tags: note.tags.clone(),
+            fields: note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
+        },
+    )?;
+    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+#[tauri::command]
+pub fn set_bound(state: State<AppState>, note_id: String, prop: String, value: String) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    bind_set(&session.conn, &note_id, &prop, &value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_typed_by_what_it_says() {
+        assert_eq!(infer("true"), FieldValue::Boolean(true));
+        assert_eq!(infer("False"), FieldValue::Boolean(false));
+        assert_eq!(infer("5"), FieldValue::Number(5.0));
+        assert_eq!(infer("-3"), FieldValue::Number(-3.0));
+        assert_eq!(infer("2.5"), FieldValue::Number(2.5));
+        assert_eq!(infer("\"007\""), FieldValue::Text("007".into()));
+        assert_eq!(infer("\"5\""), FieldValue::Text("5".into()));
+        for s in ["007", "1e3", "+5", ".5", "yes", "hello", "", "1:10", "1:1000", "14:30"] {
+            assert_eq!(infer(s), FieldValue::Text(s.into()), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_date_is_the_whole_day() {
+        let FieldValue::Time { start, end } = infer("2026-11-09") else { panic!("not a time") };
+        let (s, e) = (start.parse::<Timestamp>().unwrap(), end.parse::<Timestamp>().unwrap());
+        let hours = e.duration_since(s).as_secs() / 3600;
+        assert!((23..=25).contains(&hours), "{hours} hours");
+    }
+
+    #[test]
+    fn a_datetime_is_a_span_of_its_precision() {
+        for (text, secs) in [("2026-11-09T14:30", 60), ("2026-11-09 14:30", 60), ("2026-11-09T14:30:15", 1)] {
+            let FieldValue::Time { start, end } = infer(text) else { panic!("{text} is not a time") };
+            let d = end.parse::<Timestamp>().unwrap().duration_since(start.parse::<Timestamp>().unwrap());
+            assert_eq!(d.as_secs(), secs, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_time_with_a_t_is_today() {
+        let FieldValue::Time { start, .. } = infer("T14:30") else { panic!("not a time") };
+        let local = start.parse::<Timestamp>().unwrap().to_zoned(TimeZone::system());
+        assert_eq!(local.date(), Zoned::now().date());
+        assert_eq!((local.hour(), local.minute()), (14, 30));
+    }
+
+    #[test]
+    fn bad_dates_stay_text() {
+        for s in ["2026-13-09", "2026-11-31", "2026-11-09T25:00", "2026-1-9", "T9:30"] {
+            assert_eq!(infer(s), FieldValue::Text(s.into()), "{s:?}");
+        }
+    }
+
+    fn note_in(id: &str, title: &str) -> NoteIn {
+        NoteIn { id: id.into(), title: title.into(), content: format!("body of {title}"), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() }
+    }
+
+    #[test]
+    fn a_note_round_trips_with_tags_and_fields() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut n = note_in("n1", "Diazepam");
+        n.tags = vec!["drug".into(), " benzodiazepine ".into(), "drug".into(), "".into()];
+        n.fields = vec![
+            FieldIn { name: "dose".into(), text: "5".into() },
+            FieldIn { name: "seen".into(), text: "2026-11-09".into() },
+            FieldIn { name: "".into(), text: "ignored".into() },
+        ];
+        let first = write_note(&conn, &n).unwrap();
+        assert_eq!(first.revision, 1);
+        assert_eq!(write_note(&conn, &n).unwrap().revision, 2);
+
+        let back = load_note(&conn, "n1").unwrap().unwrap();
+        assert_eq!(back.title, "Diazepam");
+        assert_eq!(back.content, "body of Diazepam");
+        assert_eq!(back.tags, ["benzodiazepine", "drug"]);
+        let fields: Vec<(String, String)> = back.fields.iter().map(|f| (f.name.clone(), f.text.clone())).collect();
+        assert_eq!(fields, [("dose".into(), "5".into()), ("seen".into(), "2026-11-09".into())]);
+        // typed columns hold the types
+        let kinds: Vec<String> = conn
+            .prepare("SELECT value_type FROM note_field WHERE note_id = 'n1' ORDER BY name").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(kinds, ["number", "time"]);
+        assert!(load_note(&conn, "nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn reserved_field_names_are_refused() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut n = note_in("n1", "T");
+        n.fields = vec![FieldIn { name: "title".into(), text: "x".into() }];
+        assert!(write_note(&conn, &n).unwrap_err().contains("built-in note property"));
+        assert!(load_note(&conn, "n1").unwrap().is_none(), "nothing was written");
+    }
+
+    #[test]
+    fn open_is_case_sensitive_and_hints_at_a_case_typo() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("n1", "Metoprolol")).unwrap();
+        assert_eq!(find_note_id(&conn, "Metoprolol").unwrap(), "n1");
+        assert_eq!(find_note_id(&conn, "  Metoprolol ").unwrap(), "n1");
+        let err = find_note_id(&conn, "metoprolol").unwrap_err();
+        assert!(err.contains("no note titled") && err.contains("did you mean \"Metoprolol\""), "{err}");
+        assert!(find_note_id(&conn, "Zzz").unwrap_err().ends_with("\"Zzz\""));
+    }
+
+    #[test]
+    fn open_takes_a_unique_prefix_but_not_an_ambiguous_one() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("n1", "Metoprolol")).unwrap();
+        write_note(&conn, &note_in("n2", "Metformin")).unwrap();
+        write_note(&conn, &note_in("n3", "Diazepam")).unwrap();
+        assert_eq!(find_note_id(&conn, "Dia").unwrap(), "n3");
+        assert!(find_note_id(&conn, "dia").is_err(), "a prefix is case-sensitive too");
+        let err = find_note_id(&conn, "Met").unwrap_err();
+        assert!(err.contains("several notes") && err.contains("Metformin") && err.contains("Metoprolol"), "{err}");
+        assert!(find_note_id(&conn, "   ").is_err());
+    }
+
+    #[test]
+    fn open_does_not_treat_percent_or_underscore_as_wildcards() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("n1", "100% done")).unwrap();
+        write_note(&conn, &note_in("n2", "other")).unwrap();
+        assert!(find_note_id(&conn, "%").unwrap_err().contains("no note titled"));
+        assert!(find_note_id(&conn, "_ther").unwrap_err().contains("no note titled"));
+        assert_eq!(find_note_id(&conn, "100%").unwrap(), "n1");
+    }
+
+    #[test]
+    fn titles_are_unique_and_case_sensitive() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("n1", "Title")).unwrap();
+        // the same title on another note is refused, and nothing is written
+        let err = write_note(&conn, &note_in("n2", "Title")).unwrap_err();
+        assert_eq!(err, "a note titled \"Title\" already exists");
+        assert!(load_note(&conn, "n2").unwrap().is_none());
+        // surrounding spaces do not make a different title
+        assert!(write_note(&conn, &note_in("n2", "  Title ")).is_err());
+        // but a different case is a different note
+        write_note(&conn, &note_in("n3", "title")).unwrap();
+        assert_eq!(find_note_id(&conn, "Title").unwrap(), "n1");
+        assert_eq!(find_note_id(&conn, "title").unwrap(), "n3");
+        // a note can be saved again under its own title
+        assert_eq!(write_note(&conn, &note_in("n1", "Title")).unwrap().revision, 2);
+    }
+
+    #[test]
+    fn untitled_notes_are_exempt() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("a", "")).unwrap();
+        write_note(&conn, &note_in("b", "   ")).unwrap();
+        write_note(&conn, &note_in("c", "")).unwrap();
+    }
+
+    #[test]
+    fn the_database_itself_refuses_duplicate_titles() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("n1", "Title")).unwrap();
+        let direct = conn.execute(
+            "INSERT INTO notes (id, title, content, created, modified) VALUES ('x', 'Title', '', 'a', 'a')",
+            [],
+        );
+        assert!(direct.is_err(), "the index backs up the check in write_note");
+    }
+
+    fn tags_of(conn: &Connection, id: &str) -> Vec<String> {
+        load_note(conn, id).unwrap().unwrap().tags
+    }
+
+    #[test]
+    fn renaming_a_note_renames_the_tags_that_name_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("drug", "Drugs")).unwrap();
+        let mut a = note_in("a", "Diazepam");
+        a.tags = vec!["Drugs".into(), "sedative".into()];
+        write_note(&conn, &a).unwrap();
+        let mut b = note_in("b", "Metoprolol");
+        b.tags = vec!["Drugs".into()];
+        write_note(&conn, &b).unwrap();
+
+        write_note(&conn, &note_in("drug", "Medications")).unwrap();
+        assert_eq!(tags_of(&conn, "a"), ["Medications", "sedative"]);
+        assert_eq!(tags_of(&conn, "b"), ["Medications"]);
+    }
+
+    #[test]
+    fn a_rename_is_case_sensitive_and_leaves_other_tags_alone() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("d", "Diazepam")).unwrap();
+        let mut a = note_in("a", "Alcohol Withdrawal");
+        a.tags = vec!["diazepam".into(), "Diazepam".into()];
+        write_note(&conn, &a).unwrap();
+        write_note(&conn, &note_in("d", "Valium")).unwrap();
+        assert_eq!(tags_of(&conn, "a"), ["Valium", "diazepam"]);
+    }
+
+    #[test]
+    fn renaming_onto_a_tag_a_note_already_has_does_not_duplicate_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("d", "Old")).unwrap();
+        let mut a = note_in("a", "A");
+        a.tags = vec!["Old".into(), "New".into()];
+        write_note(&conn, &a).unwrap();
+        write_note(&conn, &note_in("d", "New")).unwrap();
+        assert_eq!(tags_of(&conn, "a"), ["New"]);
+    }
+
+    #[test]
+    fn blanking_a_title_leaves_tags_that_named_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &note_in("d", "Drugs")).unwrap();
+        let mut a = note_in("a", "A");
+        a.tags = vec!["Drugs".into()];
+        write_note(&conn, &a).unwrap();
+        write_note(&conn, &note_in("d", "")).unwrap();
+        assert_eq!(tags_of(&conn, "a"), ["Drugs"]);
+    }
+
+    fn with_content(id: &str, title: &str, content: &str) -> NoteIn {
+        NoteIn { id: id.into(), title: title.into(), content: content.into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() }
+    }
+
+    fn edges_of(conn: &Connection, src: &str) -> Vec<(String, Option<String>)> {
+        conn.prepare("SELECT written, dst_id FROM note_edge WHERE src_id = ?1 ORDER BY ord").unwrap()
+            .query_map([src], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+            .collect::<Result<_, _>>().unwrap()
+    }
+
+    fn content_of(conn: &Connection, id: &str) -> String {
+        load_note(conn, id).unwrap().unwrap().content
+    }
+
+    fn column(conn: &Connection, col: &str, id: &str) -> String {
+        conn.query_row(&format!("SELECT {col} FROM notes WHERE id = ?1"), [id], |r| r.get::<_, String>(0)).unwrap_or_default()
+    }
+
+    #[test]
+    fn links_become_edges_and_wait_for_a_note_that_does_not_exist_yet() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("a", "A", "<link to=\"B\"/> and <link to=\"Missing\"/> and <link to=\"https://x.com\">x</link>")).unwrap();
+        assert_eq!(edges_of(&conn, "a"), [("B".into(), None), ("Missing".into(), None)]);
+        write_note(&conn, &with_content("b", "B", "")).unwrap();
+        assert_eq!(edges_of(&conn, "a"), [("B".into(), Some("b".into())), ("Missing".into(), None)]);
+    }
+
+    #[test]
+    fn what_points_at_a_note_is_one_query() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Target", "")).unwrap();
+        write_note(&conn, &with_content("a", "A", "<link to=\"Target\"/>")).unwrap();
+        write_note(&conn, &with_content("b", "B", "x <link to=\"Target\">t</link> y")).unwrap();
+        let srcs: Vec<String> = conn.prepare("SELECT src_id FROM note_edge WHERE dst_id = 't' ORDER BY src_id").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(srcs, ["a", "b"]);
+    }
+
+    #[test]
+    fn renaming_a_note_rewrites_links_to_it_in_other_notes() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "")).unwrap();
+        write_note(&conn, &with_content("a", "A", "see <link to=\"Old\"/> and <link to=\"Old\">the old one</link> and <link to=\"old\"/> and `<link to=\"Old\"/>`")).unwrap();
+        write_note(&conn, &with_content("b", "B", "<link to=\"Old\"/>")).unwrap();
+        write_note(&conn, &with_content("c", "C", "<link to=\"Other\"/>")).unwrap();
+        let modified_before = column(&conn, "modified", "a");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+
+        write_note(&conn, &with_content("t", "New", "")).unwrap();
+
+        assert_eq!(content_of(&conn, "a"), "see <link to=\"New\"/> and <link to=\"New\">the old one</link> and <link to=\"old\"/> and `<link to=\"Old\"/>`");
+        assert_eq!(content_of(&conn, "b"), "<link to=\"New\"/>");
+        assert_eq!(content_of(&conn, "c"), "<link to=\"Other\"/>");
+        assert_eq!(edges_of(&conn, "a"), [
+            ("New".into(), Some("t".into())),
+            ("New".into(), Some("t".into())),
+            ("old".into(), None),
+        ]);
+        // rewritten notes get a new revision, not a new modified time
+        assert_eq!(column(&conn, "modified", "a"), modified_before);
+        let rev = |id: &str| conn.query_row("SELECT revision FROM notes WHERE id = ?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((rev("a"), rev("b"), rev("c")), (2, 2, 1));
+    }
+
+    #[test]
+    fn a_link_in_the_notes_own_text_follows_its_rename() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "")).unwrap();
+        let saved = write_note(&conn, &with_content("t", "New", "I am <link to=\"Old\"/>")).unwrap();
+        assert_eq!(saved.content, "I am <link to=\"New\"/>");
+        assert_eq!(content_of(&conn, "t"), "I am <link to=\"New\"/>");
+        assert_eq!(edges_of(&conn, "t"), [("New".into(), Some("t".into()))]);
+    }
+
+    #[test]
+    fn renaming_a_note_to_a_title_a_link_was_waiting_for_connects_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("a", "A", "<link to=\"Future\"/>")).unwrap();
+        write_note(&conn, &with_content("n", "Draft", "")).unwrap();
+        assert_eq!(edges_of(&conn, "a"), [("Future".into(), None)]);
+        write_note(&conn, &with_content("n", "Future", "")).unwrap();
+        assert_eq!(edges_of(&conn, "a"), [("Future".into(), Some("n".into()))]);
+        assert_eq!(content_of(&conn, "a"), "<link to=\"Future\"/>", "the text did not change");
+    }
+
+    #[test]
+    fn blanking_a_title_leaves_the_link_text_and_dangles_the_edge() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Gone", "")).unwrap();
+        write_note(&conn, &with_content("a", "A", "<link to=\"Gone\"/>")).unwrap();
+        write_note(&conn, &with_content("t", "", "")).unwrap();
+        assert_eq!(content_of(&conn, "a"), "<link to=\"Gone\"/>");
+        assert_eq!(edges_of(&conn, "a"), [("Gone".into(), None)]);
+        // and it connects again when a note takes the title
+        write_note(&conn, &with_content("t", "Gone", "")).unwrap();
+        assert_eq!(edges_of(&conn, "a"), [("Gone".into(), Some("t".into()))]);
+    }
+
+    #[test]
+    fn a_rename_is_atomic() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "")).unwrap();
+        write_note(&conn, &with_content("a", "A", "<link to=\"Old\"/>")).unwrap();
+        write_note(&conn, &with_content("x", "Taken", "")).unwrap();
+        // the rename is refused (title taken), so nothing else changes
+        assert!(write_note(&conn, &with_content("t", "Taken", "")).is_err());
+        assert_eq!(content_of(&conn, "a"), "<link to=\"Old\"/>");
+        assert_eq!(column(&conn, "title", "t"), "Old");
+    }
+
+    #[test]
+    fn titles_that_could_not_be_linked_are_refused() {
+        let conn = crate::db::open_scratch().unwrap();
+        assert!(write_note(&conn, &with_content("a", "a|b", "")).unwrap_err().contains("can't contain"));
+        assert!(write_note(&conn, &with_content("a", "a [b]", "")).is_err());
+        write_note(&conn, &with_content("a", "C# and Na/K pump", "")).unwrap();
+    }
+
+    #[test]
+    fn existing_notes_get_their_edges_once() {
+        let conn = crate::db::open_scratch().unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, created, modified) VALUES ('a', 'A', '<link to=\"B\"/>', 'x', 'x')", []).unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, created, modified) VALUES ('b', 'B', '', 'x', 'x')", []).unwrap();
+        assert!(edges_of(&conn, "a").is_empty());
+        reindex_all(&conn).unwrap();
+        assert_eq!(edges_of(&conn, "a"), [("B".into(), Some("b".into()))]);
+    }
+
+    #[test]
+    fn rendering_resolves_links_includes_notes_and_marks_missing_ones() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("d", "Dose table", "| Drug | mg |\n|---|---|\n| X | 5 |")).unwrap();
+        write_note(&conn, &with_content("a", "A", "see <link to=\"Dose table\"/> and <link to=\"Nowhere\"/>")).unwrap();
+        let html = render_page(
+            Some(&conn),
+            "# Page\n\n<link to=\"A\">a</link> <link to=\"Gone\"/>\n\n<transclude note=\"Dose table\"/>\n\n<transclude note=\"Absent\"/>",
+            crate::content_type::NOTE,
+            None,
+        );
+        assert!(html.contains("<a data-target=\"A\" href=\"#\">a</a>"), "{html}");
+        assert!(html.contains("class=\"missing\""));
+        assert!(html.contains("<td>5</td>"), "the included note's table is in the page");
+        assert!(html.contains("no note titled &quot;Absent&quot; yet"));
+        // links inside an included note are marked too
+        let html = render_page(Some(&conn), "<transclude note=\"A\"/>", crate::content_type::NOTE, None);
+        assert!(html.contains("<a data-target=\"Dose table\" href=\"#\">Dose table</a>"), "{html}");
+        assert!(html.contains("data-target=\"Nowhere\"") && html.contains("class=\"missing\""));
+    }
+
+    #[test]
+    fn a_note_that_includes_itself_or_loops_renders_with_an_error_not_a_hang() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("a", "A", "a: <transclude note=\"B\"/>")).unwrap();
+        write_note(&conn, &with_content("b", "B", "b: <transclude note=\"A\"/>")).unwrap();
+        let html = render_page(Some(&conn), "<transclude note=\"A\"/>", crate::content_type::NOTE, None);
+        assert!(html.contains("loops or nests too deeply"));
+        let own = render_page(Some(&conn), "<transclude note=\"A\"/>\n\n<transclude note=\"A\"/>", crate::content_type::NOTE, None);
+        assert_eq!(own.matches("loops or nests too deeply").count(), 2);
+    }
+
+    #[test]
+    fn rendering_without_a_vault_marks_every_link_missing() {
+        let html = render_page(None, "<link to=\"A\"/>", crate::content_type::NOTE, None);
+        assert!(html.contains("class=\"missing\""));
+    }
+
+    #[test]
+    fn the_edges_follow_a_transclusion_so_a_rename_rewrites_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "x")).unwrap();
+        write_note(&conn, &with_content("a", "A", "<transclude note=\"Old\"/> and <link to=\"Old\"/>")).unwrap();
+        write_note(&conn, &with_content("t", "New", "x")).unwrap();
+        assert_eq!(content_of(&conn, "a"), "<transclude note=\"New\"/> and <link to=\"New\"/>");
+    }
+
+    fn plain(id: &str, title: &str, content: &str) -> NoteIn {
+        NoteIn { content_type: crate::content_type::PLAIN.into(), ..with_content(id, title, content) }
+    }
+
+    #[test]
+    fn a_note_keeps_its_content_type_and_defaults_to_the_note_type() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("a", "A", "x")).unwrap();
+        write_note(&conn, &plain("p", "P", "x")).unwrap();
+        assert_eq!(load_note(&conn, "a").unwrap().unwrap().content_type, "text/vnd.coqui");
+        assert_eq!(load_note(&conn, "p").unwrap().unwrap().content_type, "text/plain");
+        // the type can be changed later, and an input without one is a note
+        write_note(&conn, &NoteIn { content_type: "text/vnd.coqui".into(), ..plain("p", "P", "x") }).unwrap();
+        assert_eq!(load_note(&conn, "p").unwrap().unwrap().content_type, "text/vnd.coqui");
+        let input: NoteIn = serde_json::from_str(r#"{"id":"z","title":"","content":"","tags":[],"fields":[]}"#).unwrap();
+        assert_eq!(input.content_type, "text/vnd.coqui");
+    }
+
+    #[test]
+    fn a_type_the_app_cannot_show_is_refused() {
+        let conn = crate::db::open_scratch().unwrap();
+        let bad = NoteIn { content_type: "text/note".into(), ..with_content("a", "A", "x") };
+        assert!(write_note(&conn, &bad).unwrap_err().contains("not a content type"));
+        let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn type_is_a_built_in_property_not_a_field_name() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut n = with_content("a", "A", "x");
+        n.fields = vec![FieldIn { name: "type".into(), text: "book".into() }];
+        assert!(write_note(&conn, &n).unwrap_err().contains("built-in note property"));
+    }
+
+    #[test]
+    fn plain_text_makes_no_edges_and_a_rename_leaves_it_alone() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "x")).unwrap();
+        write_note(&conn, &plain("p", "P", "<link to=\"Old\"/> as typed")).unwrap();
+        write_note(&conn, &with_content("n", "N", "<link to=\"Old\"/>")).unwrap();
+        let edges: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'p'", [], |r| r.get(0)).unwrap();
+        assert_eq!(edges, 0);
+        write_note(&conn, &with_content("t", "New", "x")).unwrap();
+        assert_eq!(content_of(&conn, "p"), "<link to=\"Old\"/> as typed", "plain text is never rewritten");
+        assert_eq!(content_of(&conn, "n"), "<link to=\"New\"/>");
+        // a plain note that names itself keeps its text when it is renamed
+        write_note(&conn, &plain("p", "P2", "<link to=\"P\"/>")).unwrap();
+        write_note(&conn, &plain("p", "P3", "<link to=\"P2\"/>")).unwrap();
+        assert_eq!(content_of(&conn, "p"), "<link to=\"P2\"/>");
+    }
+
+    #[test]
+    fn plain_text_renders_as_typed_and_is_included_as_typed() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &plain("p", "Log", "**not bold** <link to=\"A\"/>")).unwrap();
+        let shown = render_page(Some(&conn), "**not bold** <link to=\"A\"/>", crate::content_type::PLAIN, None);
+        assert_eq!(shown, "<pre>**not bold** &lt;link to=&quot;A&quot;/&gt;</pre>");
+        let included = render_page(Some(&conn), "<transclude note=\"Log\"/>", crate::content_type::NOTE, None);
+        assert_eq!(included, "<pre>**not bold** &lt;link to=&quot;A&quot;/&gt;</pre>");
+    }
+
+    #[test]
+    fn notes_from_before_the_type_was_settled_are_migrated() {
+        let conn = crate::db::open_scratch().unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('o', 'O', 'x', 'text/x-creole', 'x', 'x')", []).unwrap();
+        crate::db::init(&conn).unwrap();
+        assert_eq!(load_note(&conn, "o").unwrap().unwrap().content_type, "text/vnd.coqui");
+    }
+
+    fn with_fields(id: &str, title: &str, fields: &[(&str, &str)]) -> NoteIn {
+        NoteIn {
+            fields: fields.iter().map(|(n, t)| FieldIn { name: n.to_string(), text: t.to_string() }).collect(),
+            ..with_content(id, title, "x")
+        }
+    }
+
+    fn shown(conn: &Connection, id: &str, src: &str) -> String {
+        render_page(Some(conn), src, crate::content_type::NOTE, Some(id))
+    }
+
+    #[test]
+    fn a_number_field_can_be_a_number_box_a_slider_or_a_dropdown_but_not_a_checkbox() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("dose", "5")])).unwrap();
+        let h = shown(&conn, "a", "<input bind=\"dose\"/>");
+        assert!(h.contains("<input data-bind=\"fields.dose\" data-note=\"a\" type=\"number\" step=\"any\" value=\"5\">"), "{h}");
+        let h = shown(&conn, "a", "<input bind=\"dose\" type=\"slider\" min=\"0\" max=\"10\"/>");
+        assert!(h.contains("type=\"range\" min=\"0\" max=\"10\" step=\"1\" value=\"5\""), "{h}");
+        let h = shown(&conn, "a", "<input bind=\"dose\" type=\"dropdown\" options=\"1, 5, 10\"/>");
+        assert!(h.contains("<option value=\"5\" selected=\"\">5</option>") && h.contains("<option value=\"1\">1</option>"), "{h}");
+        let h = shown(&conn, "a", "<input bind=\"dose\" type=\"checkbox\"/>");
+        assert!(h.contains("`checkbox` does not fit dose") && h.contains("holds a number"), "{h}");
+        assert!(h.contains("type=\"number\""), "it falls back to the number box");
+    }
+
+    #[test]
+    fn booleans_text_and_times_get_their_own_controls() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("done", "true"), ("note", "hello"), ("when", "2026-11-09T14:30"), ("day", "2026-11-09"), ("at", "T09:15")])).unwrap();
+        let h = shown(&conn, "a", "<input bind=\"done\" type=\"switch\"/>");
+        assert!(h.contains("type=\"checkbox\" role=\"switch\" checked=\"\""), "{h}");
+        let h = shown(&conn, "a", "<input bind=\"done\"/>");
+        assert!(h.contains("type=\"checkbox\" checked=\"\"") && !h.contains("role"), "{h}");
+        let h = shown(&conn, "a", "<input bind=\"note\" type=\"textarea\"/>");
+        assert!(h.contains("<textarea data-bind=\"fields.note\" data-note=\"a\" rows=\"4\">hello</textarea>"), "{h}");
+        let h = shown(&conn, "a", "<input bind=\"note\" type=\"slider\" min=\"0\" max=\"1\"/>");
+        assert!(h.contains("does not fit") && h.contains("text, textarea, dropdown"), "{h}");
+        assert!(shown(&conn, "a", "<input bind=\"when\"/>").contains("type=\"datetime-local\" value=\"2026-11-09T14:30\""));
+        assert!(shown(&conn, "a", "<input bind=\"day\"/>").contains("type=\"date\" value=\"2026-11-09\""));
+        assert!(shown(&conn, "a", "<input bind=\"at\"/>").contains("type=\"time\" value=\"09:15\""));
+        assert!(shown(&conn, "a", "<input bind=\"when\" type=\"date\"/>").contains("type=\"date\" value=\"2026-11-09\""));
+        assert!(shown(&conn, "a", "<input bind=\"day\" type=\"datetime\"/>").contains("value=\"2026-11-09T00:00\""));
+    }
+
+    #[test]
+    fn a_missing_field_takes_its_kind_from_the_control_you_chose() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[])).unwrap();
+        let h = shown(&conn, "a", "<input bind=\"level\" type=\"slider\" min=\"0\" max=\"9\"/>");
+        assert!(h.contains("type=\"range\"") && !h.contains("class=\"error\""), "{h}");
+        assert!(shown(&conn, "a", "<input bind=\"flag\" type=\"switch\"/>").contains("role=\"switch\""));
+        assert!(shown(&conn, "a", "<input bind=\"plain\"/>").contains("type=\"text\""));
+        let h = shown(&conn, "a", "<input bind=\"pick\" type=\"dropdown\" options=\"a,b\"/>");
+        assert!(h.contains("<option value=\"\" selected=\"\"></option>"), "an empty choice comes first: {h}");
+    }
+
+    #[test]
+    fn title_and_content_are_text_and_the_rest_are_read_only() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("a", "A <b>", "the body")).unwrap();
+        assert!(shown(&conn, "a", "<input bind=\"title\"/>").contains("type=\"text\" value=\"A &lt;b&gt;\""));
+        assert!(shown(&conn, "a", "<input bind=\"content\"/>").contains("<textarea data-bind=\"content\" data-note=\"a\" rows=\"10\">the body</textarea>"));
+        let h = shown(&conn, "a", "<input bind=\"modified\"/>");
+        assert!(h.contains("readonly=\"\"") && h.contains("value=\"20"), "{h}");
+        assert!(shown(&conn, "a", "<input bind=\"id\"/>").contains("value=\"a\""));
+    }
+
+    #[test]
+    fn a_page_with_no_note_or_no_vault_shows_disabled_controls() {
+        let conn = crate::db::open_scratch().unwrap();
+        let h = render_page(Some(&conn), "<input bind=\"title\"/>", crate::content_type::NOTE, None);
+        assert!(h.contains("disabled=\"\""), "{h}");
+        let h = render_page(None, "<input bind=\"title\"/>", crate::content_type::NOTE, None);
+        assert!(h.contains("disabled=\"\""), "{h}");
+        // an unsaved note is in scope, with nothing yet to show
+        let h = shown(&conn, "draft", "<input bind=\"x\"/>");
+        assert!(h.contains("data-note=\"draft\"") && !h.contains("disabled"), "{h}");
+    }
+
+    #[test]
+    fn a_note_cannot_include_itself_and_inputs_in_an_included_note_bind_to_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("m", "Me", "self <transclude note=\"Me\"/>")).unwrap();
+        let h = shown(&conn, "m", "<transclude note=\"Me\"/>");
+        assert_eq!(h.matches("loops or nests too deeply").count(), 1, "{h}");
+        assert!(!h.contains("self"), "no copy of the note inside itself");
+        write_note(&conn, &with_fields("w", "Widget", &[("qty", "3")])).unwrap();
+        write_note(&conn, &NoteIn { content: "<input bind=\"qty\"/>".into(), ..with_fields("w", "Widget", &[("qty", "3")]) }).unwrap();
+        let h = shown(&conn, "other", "<transclude note=\"Widget\"/>");
+        assert!(h.contains("data-note=\"w\"") && h.contains("value=\"3\""), "{h}");
+    }
+
+    #[test]
+    fn setting_a_bound_value_saves_it_and_keeps_the_rest_of_the_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &NoteIn { tags: vec!["t".into()], ..with_fields("a", "A", &[("dose", "5"), ("done", "false")]) }).unwrap();
+        let n = bind_set(&conn, "a", "fields.dose", "8").unwrap();
+        assert_eq!(n.fields.iter().find(|f| f.name == "dose").unwrap().text, "8");
+        assert_eq!(n.fields.iter().find(|f| f.name == "done").unwrap().text, "false");
+        assert_eq!(n.tags, ["t"]);
+        let (rev, ty): (i64, String) = conn
+            .query_row("SELECT revision, value_type FROM notes JOIN note_field ON note_id = id WHERE name = 'dose'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((rev, ty.as_str()), (2, "number"));
+        assert_eq!(bind_set(&conn, "a", "fields.done", "true").unwrap().fields.len(), 2);
+        assert_eq!(bind_set(&conn, "a", "content", "new body").unwrap().content, "new body");
+    }
+
+    #[test]
+    fn a_field_keeps_its_kind_and_read_only_things_refuse() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("dose", "5")])).unwrap();
+        let e = bind_set(&conn, "a", "fields.dose", "lots").unwrap_err();
+        assert!(e.contains("holds a number"), "{e}");
+        assert!(bind_set(&conn, "a", "fields.dose", "").is_ok(), "clearing is allowed");
+        assert!(bind_set(&conn, "a", "fields.dose", "lots").is_ok(), "an empty field holds no kind");
+        assert!(bind_set(&conn, "a", "modified", "x").unwrap_err().contains("cannot be changed"));
+        assert!(bind_set(&conn, "a", "id", "x").is_err());
+        assert!(bind_set(&conn, "a", "fields.title", "x").unwrap_err().contains("built-in"));
+        assert!(bind_set(&conn, "a", "fields. ", "x").is_err());
+    }
+
+    #[test]
+    fn setting_a_value_on_an_unsaved_note_creates_it_and_a_new_title_renames_through_links() {
+        let conn = crate::db::open_scratch().unwrap();
+        let n = bind_set(&conn, "fresh", "fields.level", "3").unwrap();
+        assert_eq!(n.id, "fresh");
+        assert_eq!(n.content_type, "text/vnd.coqui");
+        write_note(&conn, &with_content("t", "Old", "x")).unwrap();
+        write_note(&conn, &with_content("l", "L", "<link to=\"Old\"/>")).unwrap();
+        bind_set(&conn, "t", "title", "New").unwrap();
+        assert_eq!(content_of(&conn, "l"), "<link to=\"New\"/>");
+        assert!(bind_set(&conn, "t", "title", "bad|title").is_err());
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_property_is_a_field() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("dose", "5"), ("book.title", "Dune")])).unwrap();
+        let h = shown(&conn, "a", "<input bind=\"dose\" type=\"slider\" min=\"0\" max=\"9\"/>");
+        assert!(h.contains("data-bind=\"fields.dose\"") && h.contains("value=\"5\""), "{h}");
+        assert!(shown(&conn, "a", "<input bind=\"book.title\"/>").contains("value=\"Dune\""));
+        // a property wins over a field, which is why a property name cannot be a field
+        assert!(shown(&conn, "a", "<input bind=\"title\"/>").contains("value=\"A\""));
+        let mut n = with_fields("b", "B", &[("content", "x")]);
+        assert!(write_note(&conn, &n).unwrap_err().contains("built-in note property"));
+        n.fields.clear();
+        assert!(write_note(&conn, &n).is_ok());
+    }
+
+    #[test]
+    fn an_input_can_name_another_note_and_defaults_to_the_current_one() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("w", "Widget", &[("qty", "3")])).unwrap();
+        write_note(&conn, &with_fields("h", "Here", &[("qty", "9")])).unwrap();
+        let h = shown(&conn, "h", "<input bind=\"qty\"/> <input note=\"Widget\" bind=\"qty\"/>");
+        assert!(h.contains("data-note=\"h\"") && h.contains("value=\"9\""), "{h}");
+        assert!(h.contains("data-note=\"w\"") && h.contains("value=\"3\""), "{h}");
+        let gone = shown(&conn, "h", "<input note=\"Nowhere\" bind=\"qty\"/>");
+        assert!(gone.contains("class=\"missing\"") && gone.contains("no note titled &quot;Nowhere&quot; yet"), "{gone}");
+        assert!(!gone.contains("<input"));
+        // naming a note is a reference: it is an edge, and a rename rewrites it
+        write_note(&conn, &with_content("r", "R", "<input note=\"Widget\" bind=\"qty\"/>")).unwrap();
+        let to_widget: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'r' AND dst_id = 'w'", [], |r| r.get(0)).unwrap();
+        assert_eq!(to_widget, 1);
+        write_note(&conn, &with_fields("w", "Gadget", &[("qty", "3")])).unwrap();
+        assert_eq!(content_of(&conn, "r"), "<input note=\"Gadget\" bind=\"qty\"/>");
+    }
+
+    #[test]
+    fn every_browser_input_that_holds_a_value_is_available() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("who", "ann@example.com"), ("n", "5")])).unwrap();
+        // a field that does not exist yet becomes text, and the browser checks its shape
+        for kind in ["email", "url", "tel", "search", "password", "month", "week", "color"] {
+            let h = shown(&conn, "a", &format!("<input bind=\"new_{kind}\" type=\"{kind}\"/>"));
+            assert!(h.contains(&format!("type=\"{kind}\"")) && !h.contains("class=\"error\""), "{kind}: {h}");
+        }
+        let h = shown(&conn, "a", "<input bind=\"who\" type=\"email\" placeholder=\"you@site\" required maxlength=\"40\" pattern=\".+@.+\"/>");
+        assert!(h.contains("type=\"email\"") && h.contains("value=\"ann@example.com\""), "{h}");
+        assert!(h.contains("placeholder=\"you@site\"") && h.contains("required=\"\"") && h.contains("maxlength=\"40\"") && h.contains("pattern=\".+@.+\""), "{h}");
+        // an email is text, so it does not fit a field that holds a number
+        let h = shown(&conn, "a", "<input bind=\"n\" type=\"email\"/>");
+        assert!(h.contains("does not fit n") && h.contains("holds a number"), "{h}");
+        // the html names work as well as ours
+        assert!(shown(&conn, "a", "<input bind=\"n\" type=\"range\" min=\"0\" max=\"9\"/>").contains("type=\"range\""));
+        assert!(shown(&conn, "a", "<input bind=\"when\" type=\"datetime-local\"/>").contains("type=\"datetime-local\""));
+    }
+
+    #[test]
+    fn a_radio_group_marks_the_current_choice_and_is_one_group() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("shirt", "m"), ("lvl", "2")])).unwrap();
+        let h = shown(&conn, "a", "<input bind=\"shirt\" type=\"radio\" options=\"s, m, l\"/>");
+        assert_eq!(h.matches("type=\"radio\"").count(), 3, "{h}");
+        assert_eq!(h.matches("name=\"a:fields.shirt\"").count(), 3);
+        assert!(h.contains("value=\"m\" checked=\"\""), "{h}");
+        assert!(h.contains("data-bind=\"fields.shirt\"") && h.contains("data-note=\"a\""));
+        // numbers can be a radio group too
+        assert!(shown(&conn, "a", "<input bind=\"lvl\" type=\"radio\" options=\"1,2,3\"/>").contains("value=\"2\" checked=\"\""));
+    }
+
+    #[test]
+    fn dates_take_any_limits_the_browser_reads_and_numbers_take_numbers() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("day", "2026-11-09")])).unwrap();
+        let h = shown(&conn, "a", "<input bind=\"day\" min=\"2026-01-01\" max=\"2026-12-31\"/>");
+        assert!(h.contains("min=\"2026-01-01\"") && h.contains("max=\"2026-12-31\"") && !h.contains("class=\"error\""), "{h}");
+        assert_eq!(crate::markup::parse_full("<input bind=\"x\" type=\"number\" min=\"soon\"/>").errors.len(), 1);
+    }
+
+    #[test]
+    fn input_types_that_cannot_hold_a_note_value_say_why() {
+        for (t, why) in [("file", "no file storage"), ("hidden", "shows nothing"), ("submit", "submits a form"), ("button", "submits a form"), ("image", "submits a form"), ("reset", "submits a form")] {
+            let e = crate::markup::parse_full(&format!("<input bind=\"x\" type=\"{t}\"/>")).errors;
+            assert_eq!(e.len(), 1, "{t}");
+            assert!(e[0].msg.contains(why), "{t}: {}", e[0].msg);
+        }
+        let e = crate::markup::parse_full("<input bind=\"x\" type=\"knob\"/>").errors;
+        assert!(e[0].msg.contains("use one of") && e[0].msg.contains("email") && e[0].msg.contains("datetime-local"));
+    }
+
+    fn relation(conn: &Connection, a: &str, b: &str) -> Option<String> {
+        conn.query_row(
+            "SELECT allen(x.value_time_start, x.value_time_end, y.value_time_start, y.value_time_end)
+             FROM note_field x, note_field y WHERE x.name = ?1 AND y.name = ?2",
+            [a, b],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn stored_time_fields_are_compared_with_allens_relations_in_sql() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &with_fields(
+                "a",
+                "A",
+                &[("mon", "2026-11-09"), ("tue", "2026-11-10"), ("wed", "2026-11-11"), ("lunch", "2026-11-09T12:00"), ("month", "2026-11-09"), ("note", "hello")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(relation(&conn, "mon", "tue").as_deref(), Some("meets"), "a day ends where the next begins");
+        assert_eq!(relation(&conn, "tue", "mon").as_deref(), Some("met_by"));
+        assert_eq!(relation(&conn, "mon", "wed").as_deref(), Some("before"));
+        assert_eq!(relation(&conn, "wed", "mon").as_deref(), Some("after"));
+        assert_eq!(relation(&conn, "mon", "month").as_deref(), Some("equal"));
+        assert_eq!(relation(&conn, "lunch", "mon").as_deref(), Some("during"), "a minute at noon is during that day");
+        assert_eq!(relation(&conn, "mon", "lunch").as_deref(), Some("contains"));
+        assert_eq!(relation(&conn, "mon", "note"), None, "a text field is not a span");
+    }
+
+    #[test]
+    fn notes_whose_time_falls_in_a_window_are_one_query() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("when", "2026-11-09T10:00")])).unwrap();
+        write_note(&conn, &with_fields("b", "B", &[("when", "2027-03-01")])).unwrap();
+        write_note(&conn, &with_fields("c", "C", &[("when", "2026-11-20")])).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT n.title FROM note_field f JOIN notes n ON n.id = f.note_id
+                 WHERE f.name = 'when'
+                   AND allen(f.value_time_start, f.value_time_end, ?1, ?2) IN ('during', 'starts', 'finishes', 'equal')
+                 ORDER BY n.title",
+            )
+            .unwrap();
+        // November 2026 in UTC, wide enough that the local time zone cannot matter for these days
+        let hits: Vec<String> = stmt
+            .query_map(["2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(hits, ["A", "C"]);
+    }
+
+    #[test]
+    fn allen_is_also_available_in_a_vault_file() {
+        let dir = std::env::temp_dir().join(format!("coqui-allen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("v.coqui");
+        let scratch = crate::db::open_scratch().unwrap();
+        crate::db::export_encrypted(&scratch, &path, "pw").unwrap();
+        let conn = crate::db::open_vault(&path, "pw").unwrap();
+        let r: Option<String> = conn
+            .query_row("SELECT allen('2024-01-01T02:00:00Z','2024-01-01T05:00:00Z','2024-01-01T05:00:00Z','2024-01-01T09:00:00Z')", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(r.as_deref(), Some("meets"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn field_text(conn: &Connection, id: &str, name: &str) -> String {
+        conn.query_row("SELECT value_text FROM note_field WHERE note_id = ?1 AND name = ?2", [id, name], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_link_in_a_field_is_an_edge_and_follows_a_rename() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "x")).unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("author", "by <link to=\"Old\">them</link>"), ("dose", "5"), ("see", "<view note=\"Old\" field=\"f\"/> and <input note=\"Old\" bind=\"q\"/>")])).unwrap();
+        let edges: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'a' AND dst_id = 't'", [], |r| r.get(0)).unwrap();
+        assert_eq!(edges, 3, "a field's links, views and inputs that name a note are edges");
+        let rev: i64 = conn.query_row("SELECT revision FROM notes WHERE id = 'a'", [], |r| r.get(0)).unwrap();
+        write_note(&conn, &with_content("t", "New", "x")).unwrap();
+        assert_eq!(field_text(&conn, "a", "author"), "by <link to=\"New\">them</link>");
+        assert_eq!(field_text(&conn, "a", "see"), "<view note=\"New\" field=\"f\"/> and <input note=\"New\" bind=\"q\"/>");
+        assert_eq!(field_text(&conn, "a", "dose"), "5", "other fields are untouched");
+        let (rev2, kind): (i64, String) = conn
+            .query_row("SELECT revision, value_type FROM notes JOIN note_field ON note_id = id WHERE id = 'a' AND name = 'dose'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((rev2, kind.as_str()), (rev + 1, "number"), "one new revision, and typed values are still typed");
+        let still: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'a' AND dst_id = 't'", [], |r| r.get(0)).unwrap();
+        assert_eq!(still, 3);
+    }
+
+    #[test]
+    fn a_note_whose_only_link_is_in_a_field_is_still_found_by_the_rename() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Old", "x")).unwrap();
+        write_note(&conn, &NoteIn { content: "no links here".into(), ..with_fields("a", "A", &[("ref", "<link to=\"Old\"/>")]) }).unwrap();
+        write_note(&conn, &with_content("t", "New", "x")).unwrap();
+        assert_eq!(field_text(&conn, "a", "ref"), "<link to=\"New\"/>");
+        assert_eq!(content_of(&conn, "a"), "no links here");
+    }
+
+    #[test]
+    fn a_link_in_the_notes_own_field_follows_its_own_rename_and_save_says_so() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("t", "Old", &[("me", "I am <link to=\"Old\"/>"), ("n", "1")])).unwrap();
+        let saved = write_note(&conn, &with_fields("t", "New", &[("me", "I am <link to=\"Old\"/>"), ("n", "1")])).unwrap();
+        let me = saved.fields.iter().find(|f| f.name == "me").unwrap();
+        assert_eq!(me.text, "I am <link to=\"New\"/>", "the editor is told the text that was saved");
+        assert_eq!(field_text(&conn, "t", "me"), "I am <link to=\"New\"/>");
+        assert_eq!(saved.fields.len(), 2);
+    }
+
+    #[test]
+    fn a_field_link_that_waits_for_a_note_connects_when_it_appears_and_plain_notes_still_have_field_edges() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &NoteIn { content_type: "text/plain".into(), ..with_fields("p", "P", &[("ref", "<link to=\"Future\"/>")]) }).unwrap();
+        let dangling: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'p' AND dst_id IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(dangling, 1, "fields are markup even in a plain-text note");
+        write_note(&conn, &with_content("f", "Future", "x")).unwrap();
+        let linked: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'p' AND dst_id = 'f'", [], |r| r.get(0)).unwrap();
+        assert_eq!(linked, 1);
+        // the plain text of that note is still never read as links
+        write_note(&conn, &NoteIn { content_type: "text/plain".into(), content: "<link to=\"Future\"/>".into(), ..with_fields("p", "P", &[]) }).unwrap();
+        let none: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'p'", [], |r| r.get(0)).unwrap();
+        assert_eq!(none, 0);
+    }
+
+    #[test]
+    fn what_points_at_a_note_includes_the_fields_that_do() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("t", "Target", "x")).unwrap();
+        write_note(&conn, &with_content("c", "InContent", "<link to=\"Target\"/>")).unwrap();
+        write_note(&conn, &with_fields("f", "InField", &[("r", "<link to=\"Target\"/>")])).unwrap();
+        let mut stmt = conn.prepare("SELECT n.title FROM note_edge e JOIN notes n ON n.id = e.src_id WHERE e.dst_id = 't' ORDER BY n.title").unwrap();
+        let who: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(who, ["InContent", "InField"]);
+    }
+
+    #[test]
+    fn view_defaults_the_field_to_content_and_the_note_to_the_current_one() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &NoteIn { content: "# Big\n\nbody **b**".into(), ..with_fields("o", "Other", &[("dose", "5 mg"), ("rich", "see <link to=\"Here\">here</link> and **bold**")]) }).unwrap();
+        write_note(&conn, &with_fields("h", "Here", &[("dose", "9 mg")])).unwrap();
+        // the current note's field
+        assert_eq!(shown(&conn, "h", "Dose: <view field=\"dose\"/>."), "<p>Dose: 9 mg.</p>");
+        // another note's field
+        assert_eq!(shown(&conn, "h", "Dose: <view note=\"Other\" field=\"dose\"/>."), "<p>Dose: 5 mg.</p>");
+        // another note, no field: its content, flowing in the paragraph, so no block syntax
+        let inline = shown(&conn, "h", "<view note=\"Other\"/>");
+        assert!(inline.starts_with("<p># Big") && inline.contains("<strong>b</strong>"), "{inline}");
+        // ...or as the page with the block flag
+        let page = shown(&conn, "h", "<view note=\"Other\" block/>");
+        assert!(page.starts_with("<h1>Big</h1><p>body <strong>b</strong></p>"), "{page}");
+        // a field is markup: its links resolve and its marks apply
+        let rich = shown(&conn, "h", "<view note=\"Other\" field=\"rich\"/>");
+        assert!(rich.contains("<a data-target=\"Here\" href=\"#\">here</a>") && rich.contains("<strong>bold</strong>"), "{rich}");
+    }
+
+    #[test]
+    fn view_shows_properties_and_says_nothing_for_a_missing_field() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_content("a", "A <b>", "x")).unwrap();
+        assert_eq!(shown(&conn, "a", "t: <view field=\"title\"/>"), "<p>t: A &lt;b&gt;</p>");
+        assert!(shown(&conn, "a", "m: <view field=\"modified\"/>").contains("m: 20"));
+        assert_eq!(shown(&conn, "a", "x<view field=\"nope\"/>y"), "<p>xy</p>");
+        let gone = shown(&conn, "a", "<view note=\"Nowhere\" field=\"f\"/>");
+        assert!(gone.contains("class=\"missing\"") && gone.contains("no note titled &quot;Nowhere&quot; yet"), "{gone}");
+    }
+
+    #[test]
+    fn view_is_blank_without_a_note_or_a_field() {
+        let e = crate::markup::parse_full("<view/>").errors;
+        assert_eq!(e.len(), 1);
+        assert!(e[0].msg.contains("note=") && e[0].msg.contains("field="));
+        assert_eq!(crate::markup::parse_full("<view note=\"\"/>").errors.len(), 1);
+        assert_eq!(crate::markup::parse_full("<view field=\"tags\"/>").errors.len(), 1, "a built-in that is not shown");
+        assert_eq!(crate::markup::parse_full("<view field=\"dose\"/>").errors.len(), 0);
+        assert_eq!(crate::markup::parse_full("<view note=\"X\"/>").errors.len(), 0);
+    }
+
+    #[test]
+    fn a_field_that_shows_itself_or_loops_stops_with_an_error() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("f", "a:<view note=\"B\" field=\"g\"/>")])).unwrap();
+        write_note(&conn, &with_fields("b", "B", &[("g", "b:<view note=\"A\" field=\"f\"/>"), ("me", "<view field=\"me\"/>")])).unwrap();
+        let h = shown(&conn, "a", "<view field=\"f\"/>");
+        assert!(h.contains("loops or nests too deeply") && h.contains("a:") && h.contains("b:"), "{h}");
+        let own = shown(&conn, "b", "<view field=\"me\"/>");
+        assert_eq!(own.matches("loops or nests too deeply").count(), 1, "{own}");
+        // showing the note's own content inside its content is a loop too
+        write_note(&conn, &with_content("c", "C", "again <view field=\"content\" block/>")).unwrap();
+        let c = shown(&conn, "c", "<view field=\"content\" block/>");
+        assert_eq!(c.matches("loops or nests too deeply").count(), 1, "{c}");
+    }
+
+    #[test]
+    fn inputs_in_a_viewed_field_belong_to_the_note_it_came_from() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("w", "Widget", &[("qty", "3"), ("ui", "Qty <input bind=\"qty\"/>")])).unwrap();
+        let h = shown(&conn, "other", "<view note=\"Widget\" field=\"ui\"/>");
+        assert!(h.contains("data-note=\"w\"") && h.contains("value=\"3\""), "{h}");
+    }
+
+    #[test]
+    fn a_plain_text_notes_content_is_shown_as_typed() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &NoteIn { content_type: "text/plain".into(), ..with_content("p", "Log", "**not bold** <b>") }).unwrap();
+        assert_eq!(shown(&conn, "x", "<view note=\"Log\"/>"), "<p>**not bold** &lt;b&gt;</p>");
+        assert_eq!(shown(&conn, "x", "<view note=\"Log\" block/>"), "<pre>**not bold** &lt;b&gt;</pre>");
+    }
+
+    #[test]
+    fn view_formats_numbers_booleans_text_and_times_by_what_the_value_is() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                content: "line one\n**line** two".into(),
+                ..with_fields(
+                    "a",
+                    "A",
+                    &[("pi", "3.14159"), ("ratio", "0.256"), ("done", "true"), ("off", "false"), ("when", "2026-11-09T14:30"), ("old", "2000-01-01"), ("txt", "see **this**")],
+                )
+            },
+        )
+        .unwrap();
+        let v = |src: &str| shown(&conn, "a", src);
+        assert_eq!(v("<view field=\"pi\"/>"), "<p>3.14159</p>");
+        assert_eq!(v("<view field=\"pi\" format=\"fixed\"/>"), "<p>3.14</p>");
+        assert_eq!(v("<view field=\"pi\" format=\"fixed\" digits=\"4\"/>"), "<p>3.1416</p>");
+        assert_eq!(v("<view field=\"ratio\" format=\"percent\"/>"), "<p>26%</p>");
+        assert_eq!(v("<view field=\"ratio\" format=\"percent\" digits=\"1\"/>"), "<p>25.6%</p>");
+        assert_eq!(v("<view field=\"done\" format=\"yesno\"/> <view field=\"off\" format=\"yesno\"/>"), "<p>yes no</p>");
+        assert_eq!(v("<view field=\"done\" format=\"check\"/><view field=\"off\" format=\"check\"/>"), "<p>☑☐</p>");
+        assert_eq!(v("<view field=\"when\"/>"), "<p>2026-11-09T14:30</p>");
+        assert_eq!(v("<view field=\"when\" format=\"time\"/>"), "<p>14:30</p>");
+        assert_eq!(v("<view field=\"when\" format=\"datetime\"/>"), "<p>2026-11-09 14:30</p>");
+        assert!(v("<view field=\"old\" format=\"relative\"/>").contains("years ago"));
+        assert_eq!(v("<view field=\"old\" format=\"date\"/>"), "<p>2000-01-01</p>");
+        // created and modified are times, so they have time formats
+        assert!(v("<view field=\"modified\" format=\"relative\"/>").contains("just now"));
+        assert_eq!(v("<view field=\"modified\" format=\"date\"/>").len(), "<p>2026-11-09</p>".len());
+        // text: markup by default, or exactly as typed
+        assert_eq!(v("<view field=\"txt\"/>"), "<p>see <strong>this</strong></p>");
+        assert_eq!(v("<view field=\"txt\" format=\"plain\"/>"), "<p>see **this**</p>");
+        assert_eq!(v("<view field=\"txt\" format=\"code\"/>"), "<p><code>see **this**</code></p>");
+        assert_eq!(v("<view field=\"txt\" format=\"code\" block/>"), "<pre><code>see **this**</code></pre>");
+        assert_eq!(v("<view field=\"txt\" format=\"plain\" block/>"), "<div style=\"white-space: pre-wrap\">see **this**</div>");
+        assert_eq!(v("<view field=\"content\" format=\"plain\" block/>"), "<div style=\"white-space: pre-wrap\">line one\n**line** two</div>");
+        // block puts a formatted value in its own paragraph
+        assert_eq!(v("a <view field=\"pi\" format=\"fixed\" block/> b"), "<p>a</p><p>3.14</p><p>b</p>");
+    }
+
+    #[test]
+    fn a_format_from_the_wrong_kind_is_an_error_beside_the_default() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("a", "A", &[("n", "5"), ("t", "hello"), ("b", "true"), ("d", "2026-11-09")])).unwrap();
+        let v = |src: &str| shown(&conn, "a", src);
+        let h = v("<view field=\"n\" format=\"yesno\"/>");
+        assert!(h.starts_with("<p>5<span class=\"error\">") && h.contains("`yesno` does not fit n: this holds a number, so use plain, fixed, percent"), "{h}");
+        assert!(v("<view field=\"t\" format=\"fixed\"/>").contains("holds text, so use markup, plain, code"));
+        assert!(v("<view field=\"b\" format=\"percent\"/>").contains("holds true or false"));
+        assert!(v("<view field=\"d\" format=\"markup\"/>").contains("holds a date or time"));
+        assert!(v("<view field=\"title\" format=\"date\"/>").contains("class=\"error\""));
+        // a title is a name, so it is plain by default, and may be asked for as markup
+        write_note(&conn, &with_content("m", "Mark **me**", "x")).unwrap();
+        assert_eq!(shown(&conn, "m", "<view field=\"title\"/>"), "<p>Mark **me**</p>");
+        assert_eq!(shown(&conn, "m", "<view field=\"title\" format=\"markup\"/>"), "<p>Mark <strong>me</strong></p>");
+        // an empty field shows nothing whatever the format
+        write_note(&conn, &with_fields("e", "E", &[("n", "")])).unwrap();
+        assert_eq!(shown(&conn, "e", "x<view field=\"n\" format=\"fixed\"/>y"), "<p>xy</p>");
+    }
+
+    #[test]
+    fn view_checks_its_format_and_digits_when_it_is_read() {
+        let errs = |src: &str| crate::markup::parse_full(src).errors;
+        assert_eq!(errs("<view field=\"a\" format=\"fixed\" digits=\"3\"/>").len(), 0);
+        assert_eq!(errs("<view field=\"a\" format=\"bold\"/>").len(), 1);
+        assert!(errs("<view field=\"a\" format=\"bold\"/>")[0].msg.contains("use one of"));
+        assert_eq!(errs("<view field=\"a\" format=\"fixed\" digits=\"x\"/>").len(), 1);
+        assert_eq!(errs("<view field=\"a\" format=\"fixed\" digits=\"21\"/>").len(), 1);
+        assert_eq!(errs("<view field=\"a\" format=\"fixed\" digits=\"-1\"/>").len(), 1);
+    }
+
+    #[test]
+    fn the_note_list_is_every_note_by_title_with_untitled_ones_last() {
+        let conn = crate::db::open_scratch().unwrap();
+        assert!(list_notes_in(&conn).unwrap().is_empty());
+        write_note(&conn, &with_content("c", "cherry", "x")).unwrap();
+        write_note(&conn, &with_content("u", "", "x")).unwrap();
+        write_note(&conn, &with_content("b", "Banana", "x")).unwrap();
+        write_note(&conn, &with_content("a", "apple", "x")).unwrap();
+        let list = list_notes_in(&conn).unwrap();
+        let titles: Vec<&str> = list.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["apple", "Banana", "cherry", ""]);
+        assert_eq!(list[3].id, "u");
+        write_note(&conn, &with_content("a", "zebra", "x")).unwrap();
+        assert_eq!(list_notes_in(&conn).unwrap().iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Banana", "cherry", "zebra", ""]);
+    }
+}

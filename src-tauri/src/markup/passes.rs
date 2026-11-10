@@ -1,0 +1,102 @@
+//! Passes over a parsed page: resolving what depends on the vault (inclusions and
+//! bound inputs), then link marking.
+
+use crate::node::Node;
+
+/// Mark each note link as a link when its note exists, or as missing when not.
+pub fn mark_links(node: &mut Node, exists: &dyn Fn(&str) -> bool) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| mark_links(c, exists)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "a" {
+                if let Some(target) = attrs.iter().find(|(k, _)| k == "data-target").map(|(_, v)| v.clone()) {
+                    if exists(&target) {
+                        attrs.push(("href".into(), "#".into()));
+                    } else {
+                        // italic, so a promised note reads differently from a real one
+                        // even with no stylesheet; clicking it starts that note
+                        attrs.push(("class".into(), "missing".into()));
+                        attrs.push(("style".into(), "font-style: italic".into()));
+                        attrs.push(("title".into(), format!("no note titled \"{target}\" yet")));
+                    }
+                }
+            }
+            children.iter_mut().for_each(|c| mark_links(c, exists));
+        }
+    }
+}
+
+/// A note as the parts of a page need to see it.
+pub struct Loaded {
+    pub id: String,
+    pub content: String,
+    pub content_type: String,
+}
+
+/// What a page can ask of the vault while it is resolved.
+pub trait Vault {
+    /// The note with this exact title.
+    fn load(&self, title: &str) -> Option<Loaded>;
+    /// A property of a note as text: `title`, `content`, `created`, `modified`, `id`, or `fields.NAME`.
+    fn value(&self, note_id: &str, prop: &str) -> Option<String>;
+}
+
+/// No vault open: nothing to include, and every value is empty.
+pub struct NoVault;
+
+impl Vault for NoVault {
+    fn load(&self, _: &str) -> Option<Loaded> {
+        None
+    }
+    fn value(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Resolve the parts of a page that depend on the vault, in one walk that
+/// carries the scope. `scope` is the note being resolved, which is what `note`
+/// means to the inputs in it. A `transclude` is replaced by the page of the note
+/// it names, resolved with that note as the scope. A note that includes itself,
+/// in any loop, or nests too deep, shows an error in that place instead; `stack`
+/// holds the titles being resolved, starting with the note itself.
+pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| resolve(c, vault, scope, stack)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "note-view" {
+                *node = super::show::show(attrs, vault, scope, stack);
+                return;
+            }
+            if tag == "note-input" {
+                *node = super::bind::control(attrs, scope, vault);
+                return;
+            }
+            if tag != "transclude" {
+                children.iter_mut().for_each(|c| resolve(c, vault, scope, stack));
+                return;
+            }
+            let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.clone()).unwrap_or_default();
+            let problem = |msg: String| Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(msg)]);
+            *node = if stack.contains(&title) || stack.len() >= 8 {
+                problem(format!("transclusion of \"{title}\" loops or nests too deeply"))
+            } else {
+                match vault.load(&title) {
+                    None => Node::el_attrs(
+                        "div",
+                        vec![("class", "missing".into())],
+                        vec![Node::text(format!("no note titled \"{title}\" yet"))],
+                    ),
+                    Some(loaded) => {
+                        let mut tree = crate::content_type::tree(&loaded.content, &loaded.content_type);
+                        stack.push(title);
+                        resolve(&mut tree, vault, Some(&loaded.id), stack);
+                        stack.pop();
+                        tree
+                    }
+                }
+            };
+        }
+    }
+}

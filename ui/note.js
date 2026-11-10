@@ -1,0 +1,618 @@
+import { isBlankDraft } from './draft.js';
+import { boundValue, bindingOf } from './bound-value.js';
+import { noteLabel } from './sidebar.js';
+import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from './content-types.js';
+import { invoke } from '@tauri-apps/api/core';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { EditorView, basicSetup } from 'codemirror';
+import { EditorState } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { vim, Vim, getCM } from '@replit/codemirror-vim';
+
+import { el } from './dom.js';
+import { DoubleEsc } from './double-esc.js';
+import { INLINE_FORMATS, toggleInline } from './inline-format.js';
+import { countWords, modelineText, scrollLabel } from './modeline.js';
+
+let teardown = null;
+
+/**
+ * The one page: a single note. View mode shows it fully rendered; `i` opens
+ * the editor, Esc Esc (a double click) returns to the view. Notes are saved on
+ * leaving edit mode and with `:w`.
+ */
+export function showNote(root, status, onLock) {
+  if (teardown) teardown();
+  root.replaceChildren();
+
+  const note = { id: crypto.randomUUID(), title: '', content_type: NOTE_TYPE, tags: [], fields: [], content: '' };
+  let mode = 'view'; // 'view' or 'edit'
+  let vimMode = 'normal';
+  let scratch = status.mode === 'scratch';
+  let everSaved = false;
+  let promise = null; // the title of a note started from a missing link, until it is saved
+  let view = null;
+  const doubleEsc = new DoubleEsc();
+
+  // ---- elements -----------------------------------------------------------
+  const viewEl = el('div', '', { id: 'note-view' });
+  const editEl = el('div', '', { id: 'note-edit', hidden: true });
+  const message = el('p', '', { role: 'alert' });
+  const modeline = el('div', '', { id: 'modeline' });
+  const cmdForm = el('form', '', { hidden: true });
+  const cmdInput = el('input', '', { type: 'text', autocomplete: 'off' });
+  cmdForm.append(':', cmdInput);
+
+  const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off' });
+  const titleLabel = el('label', 'Title: ');
+  titleLabel.append(titleInput);
+
+  const typeSelect = el('select', '', { name: 'content_type' });
+  for (const [value, label] of CONTENT_TYPES) typeSelect.append(el('option', label, { value }));
+  const typeLabel = el('label', 'Type: ');
+  typeLabel.append(typeSelect);
+
+  const tagsEl = el('div');
+  const tagInput = el('input', '', { type: 'text', placeholder: 'add tag', autocomplete: 'off' });
+
+  const toolbar = el('div');
+  const editorHost = el('div');
+  const fieldsEl = el('div');
+  editEl.append(titleLabel, typeLabel, tagsEl, toolbar, editorHost, fieldsEl);
+  const aside = el('aside');
+  const noteList = el('ul');
+  aside.append(noteList);
+  root.append(aside, viewEl, editEl, cmdForm, message, modeline);
+
+  // The sidebar lists every note; the one on show is named, the others are links.
+  async function refreshSidebar() {
+    let notes;
+    try {
+      notes = await invoke('list_notes');
+    } catch {
+      return; // no vault yet; the list is simply empty
+    }
+    noteList.replaceChildren(
+      ...notes.map((n) => {
+        const item = el('li');
+        if (n.id === note.id) {
+          item.append(el('strong', noteLabel(n)));
+        } else {
+          const link = el('a', noteLabel(n), { href: '#' });
+          link.dataset.id = n.id;
+          item.append(link);
+        }
+        return item;
+      }),
+    );
+  }
+  aside.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[data-id]');
+    if (!a) return;
+    e.preventDefault();
+    openById(a.dataset.id);
+  });
+
+  // A link to a note that exists opens it; one that does not says so.
+  viewEl.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[data-target]');
+    if (!a) return;
+    e.preventDefault();
+    const target = a.dataset.target;
+    if (a.classList.contains('missing')) promiseNote(target);
+    else openNote(target);
+  });
+
+  // A bound control in the page saves the one property it shows, then the page is redrawn.
+  viewEl.addEventListener('change', async (e) => {
+    const bound = e.target.dataset && bindingOf(e.target.dataset);
+    if (!bound || e.target.readOnly || e.target.disabled) return;
+    // the browser's own checks (an email's shape, a pattern, a required value) come first
+    if (e.target.checkValidity && !e.target.checkValidity()) {
+      e.target.reportValidity();
+      return;
+    }
+    if (bound.noteId === note.id) {
+      syncFromEditor();
+      if (!(await save())) return;
+    }
+    try {
+      const saved = await invoke('set_bound', {
+        noteId: bound.noteId,
+        prop: bound.prop,
+        value: boundValue({ type: e.target.type, checked: e.target.checked, value: e.target.value }),
+      });
+      if (saved.id === note.id) {
+        // this note changed under us: take the saved version
+        note.title = saved.title;
+        note.content = saved.content;
+        note.content_type = saved.content_type;
+        note.tags = saved.tags;
+        note.fields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
+        everSaved = true;
+        promise = null;
+        titleInput.value = note.title;
+        if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+      }
+      setMessage('');
+    } catch (err) {
+      setMessage(String(err));
+    }
+    await paintView();
+    paintModeline();
+    void refreshSidebar();
+  });
+
+  const setMessage = (text) => {
+    message.textContent = text;
+  };
+
+  // ---- modeline -----------------------------------------------------------
+  function paintModeline() {
+    let info;
+    if (mode === 'edit' && view) {
+      const sel = view.state.selection.main;
+      const line = view.state.doc.lineAt(sel.head);
+      info = {
+        mode: vimMode,
+        line: line.number,
+        col: sel.head - line.from + 1,
+        lines: view.state.doc.lines,
+        words: countWords(view.state.doc.toString()),
+      };
+    } else {
+      const d = document.documentElement;
+      info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(d.scrollTop, d.scrollHeight, d.clientHeight) };
+    }
+    const t = modelineText({ ...info, title: note.title, tags: note.tags, scratch });
+    modeline.textContent = `${t.left}  ‖  ${t.right}`;
+  }
+
+  // ---- title, type, tags --------------------------------------------------
+  typeSelect.addEventListener('change', () => {
+    note.content_type = typeSelect.value;
+    toolbar.hidden = !isMarkupType(note.content_type);
+  });
+
+  titleInput.addEventListener('input', () => {
+    note.title = titleInput.value;
+    paintModeline();
+  });
+
+  function paintTags() {
+    tagsEl.replaceChildren('Tags: ');
+    for (const tag of note.tags) {
+      const remove = el('button', '×', { type: 'button', title: `Remove ${tag}` });
+      remove.addEventListener('click', () => {
+        note.tags = note.tags.filter((t) => t !== tag);
+        paintTags();
+        paintModeline();
+      });
+      tagsEl.append(el('span', tag), remove, ' ');
+    }
+    tagsEl.append(tagInput);
+  }
+  tagInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ',') return;
+    e.preventDefault();
+    const tag = tagInput.value.trim();
+    if (tag && !note.tags.includes(tag)) note.tags.push(tag);
+    tagInput.value = '';
+    paintTags();
+    tagInput.focus();
+    paintModeline();
+  });
+
+  // ---- fields -------------------------------------------------------------
+  function paintFields() {
+    fieldsEl.replaceChildren();
+    note.fields.forEach((f, index) => {
+      const input = el('input', '', { type: 'text', value: f.text, autocomplete: 'off' });
+      input.addEventListener('input', () => {
+        f.text = input.value;
+      });
+      const label = el('label', `${f.name}: `);
+      label.append(input);
+      const remove = el('button', 'Remove field', { type: 'button' });
+      remove.addEventListener('click', () => {
+        note.fields.splice(index, 1);
+        paintFields();
+      });
+      const row = el('div');
+      row.append(label, ' ', remove);
+      fieldsEl.append(row);
+    });
+
+    const nameIn = el('input', '', { type: 'text', placeholder: 'field name', autocomplete: 'off' });
+    const valueIn = el('input', '', { type: 'text', placeholder: 'field value', autocomplete: 'off' });
+    const add = el('button', '+ ADD', { type: 'button' });
+    const doAdd = () => {
+      const name = nameIn.value.trim();
+      if (!name) return;
+      const existing = note.fields.find((f) => f.name === name);
+      if (existing) existing.text = valueIn.value;
+      else note.fields.push({ name, text: valueIn.value });
+      paintFields();
+      fieldsEl.querySelector('input[placeholder="field name"]').focus();
+    };
+    add.addEventListener('click', doAdd);
+    nameIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        valueIn.focus();
+      }
+    });
+    valueIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doAdd();
+      }
+    });
+    const addRow = el('div');
+    addRow.append('Add a new field: ', nameIn, ' ', valueIn, ' ', add);
+    fieldsEl.append(addRow);
+  }
+
+  // ---- toolbar ------------------------------------------------------------
+  function applyFormat(fmt) {
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    const change = toggleInline(view.state.doc.toString(), from, to, fmt);
+    view.dispatch({ changes: change.changes, selection: change.selection });
+    view.focus();
+  }
+  for (const fmt of INLINE_FORMATS) {
+    const b = el('button', fmt.label, { type: 'button', title: fmt.title });
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
+    b.addEventListener('click', () => applyFormat(fmt));
+    toolbar.append(b, ' ');
+  }
+
+  // ---- saving -------------------------------------------------------------
+  function syncFromEditor() {
+    if (view) note.content = view.state.doc.toString();
+  }
+
+  function isBlank() {
+    return isBlankDraft(note, promise);
+  }
+
+  /** Save the note; a blank note that was never saved is not worth a row. */
+  async function save() {
+    syncFromEditor();
+    if (!everSaved && isBlank()) return true;
+    try {
+      const saved = await invoke('save_note', {
+        note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
+      });
+      everSaved = true;
+      promise = null;
+      setMessage('');
+      void refreshSidebar(); // a new note, or a new title, changes the list
+      // a rename can rewrite links inside this note's own fields
+      const savedFields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
+      if (JSON.stringify(savedFields) !== JSON.stringify(note.fields.filter((f) => f.name.trim()))) {
+        note.fields = savedFields;
+        if (mode === 'edit') paintFields();
+      }
+      if (saved.content !== note.content) {
+        // a rename rewrote a link in this note's own text
+        note.content = saved.content;
+        if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+      }
+      return true;
+    } catch (e) {
+      setMessage(String(e));
+      return false;
+    }
+  }
+
+  // ---- view and edit ------------------------------------------------------
+  async function paintView() {
+    try {
+      viewEl.innerHTML = await invoke('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+    } catch (e) {
+      viewEl.textContent = '';
+      setMessage(String(e));
+    }
+  }
+
+  function makeEditor() {
+    const state = EditorState.create({
+      doc: note.content,
+      extensions: [
+        vim(),
+        keymap.of(
+          INLINE_FORMATS.filter((f) => f.key).map((f) => ({
+            key: f.key,
+            run: () => {
+              applyFormat(f);
+              return true;
+            },
+          })),
+        ),
+        basicSetup,
+        EditorView.lineWrapping,
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged || u.selectionSet) paintModeline();
+        }),
+      ],
+    });
+    view = new EditorView({ state, parent: editorHost });
+    getCM(view).on('vim-mode-change', (e) => {
+      vimMode = e.mode + (e.subMode ? (e.subMode === 'linewise' ? ' line' : ' block') : '');
+      paintModeline();
+    });
+    // Esc, Esc as a double click. The first Esc is Vim's; a quick second one leaves the editor.
+    editorHost.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape' && doubleEsc.press()) {
+          e.preventDefault();
+          e.stopPropagation();
+          exitEdit();
+        }
+      },
+      true,
+    );
+  }
+
+  function enterEdit() {
+    if (mode === 'edit') return;
+    mode = 'edit';
+    setMessage('');
+    viewEl.hidden = true;
+    editEl.hidden = false;
+    titleInput.value = note.title;
+    typeSelect.value = note.content_type;
+    toolbar.hidden = !isMarkupType(note.content_type);
+    paintTags();
+    paintFields();
+    if (!view) makeEditor();
+    doubleEsc.reset();
+    view.focus();
+    Vim.handleKey(getCM(view), 'i', 'user'); // straight into INSERT
+    paintModeline();
+  }
+
+  async function exitEdit() {
+    syncFromEditor();
+    if (!(await save())) return; // stay in the editor if it could not be saved
+    mode = 'view';
+    editEl.hidden = true;
+    viewEl.hidden = false;
+    if (document.activeElement) document.activeElement.blur();
+    await paintView();
+    paintModeline();
+  }
+
+  // ---- commands: :w, :saveas, :lock ---------------------------------------
+  const dialogEl = el('dialog');
+  root.append(dialogEl);
+
+  function openSaveAs() {
+    if (!scratch) {
+      setMessage('This vault is already saved.');
+      return;
+    }
+    let chosen = null;
+    const pathText = el('span', '(no file chosen)');
+    const choose = el('button', 'Choose file…', { type: 'button' });
+    choose.addEventListener('click', async () => {
+      const p = await saveDialog({ defaultPath: 'notes.vault.db' });
+      if (p) {
+        chosen = p;
+        pathText.textContent = p;
+      }
+    });
+    const pass = el('input', '', { type: 'password', autocomplete: 'off' });
+    const confirm = el('input', '', { type: 'password', autocomplete: 'off' });
+    const err = el('p', '', { role: 'alert' });
+    const form = el('form', '', { method: 'dialog' });
+    const passLabel = el('label', 'Passphrase: ');
+    passLabel.append(pass);
+    const confirmLabel = el('label', 'Confirm: ');
+    confirmLabel.append(confirm);
+    form.append(
+      el('h2', 'Save as vault'),
+      el('div'),
+      choose,
+      ' ',
+      pathText,
+      el('p'),
+      passLabel,
+      el('br'),
+      confirmLabel,
+      el('p', 'If you lose this passphrase the vault cannot be recovered.'),
+      err,
+      el('button', 'Save', { type: 'submit' }),
+      ' ',
+    );
+    const cancel = el('button', 'Cancel', { type: 'button' });
+    cancel.addEventListener('click', () => dialogEl.close());
+    form.append(cancel);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!chosen) return void (err.textContent = 'Choose where to save the vault.');
+      if (!pass.value) return void (err.textContent = 'Enter a passphrase.');
+      if (pass.value !== confirm.value) return void (err.textContent = 'The passphrases do not match.');
+      if (!(await save())) return void (err.textContent = message.textContent);
+      try {
+        await invoke('save_scratch', { path: chosen, passphrase: pass.value });
+        scratch = false;
+        dialogEl.close();
+        paintModeline();
+      } catch (ex) {
+        err.textContent = String(ex);
+      }
+    });
+    dialogEl.replaceChildren(form);
+    dialogEl.showModal();
+  }
+
+  async function lockVault() {
+    if (scratch) {
+      const form = el('form', '', { method: 'dialog' });
+      const discard = el('button', 'Discard', { type: 'submit' });
+      const cancel = el('button', 'Cancel', { type: 'button' });
+      cancel.addEventListener('click', () => dialogEl.close());
+      form.append(
+        el('p', 'This scratch vault exists only in memory and will be lost. Use :saveas first to keep it.'),
+        discard,
+        ' ',
+        cancel,
+      );
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        dialogEl.close();
+        await invoke('lock');
+        onLock();
+      });
+      dialogEl.replaceChildren(form);
+      dialogEl.showModal();
+      return;
+    }
+    if (!(await save())) return;
+    await invoke('lock');
+    onLock();
+  }
+
+  /** `:open title`: save this note, then show the one with that title. */
+  async function openNote(title) {
+    syncFromEditor();
+    if (!(await save())) return;
+    let n;
+    try {
+      n = await invoke('open_note', { title });
+    } catch (e) {
+      setMessage(String(e));
+      return;
+    }
+    await showLoaded(n);
+  }
+
+  /** Open a note from the sidebar, by id. */
+  async function openById(id) {
+    syncFromEditor();
+    if (!(await save())) return;
+    let n;
+    try {
+      n = await invoke('get_note', { id });
+    } catch (e) {
+      setMessage(String(e));
+      return;
+    }
+    if (!n) {
+      setMessage('That note is gone.');
+      await refreshSidebar();
+      return;
+    }
+    await showLoaded(n);
+  }
+
+  /** Make a note loaded from the vault the one on show, in view mode. */
+  async function showLoaded(n) {
+    note.id = n.id;
+    note.title = n.title;
+    note.content_type = n.content_type || NOTE_TYPE;
+    note.content = n.content;
+    note.tags = n.tags;
+    note.fields = n.fields.map((f) => ({ name: f.name, text: f.text }));
+    everSaved = true;
+    promise = null;
+    mode = 'view';
+    if (view) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
+    }
+    titleInput.value = note.title;
+    editEl.hidden = true;
+    viewEl.hidden = false;
+    if (document.activeElement) document.activeElement.blur();
+    doubleEsc.reset();
+    setMessage('');
+    await paintView();
+    paintModeline();
+    await refreshSidebar();
+  }
+
+  /** Start the note a missing link promises: a blank draft with that title, in the editor. */
+  async function promiseNote(title) {
+    syncFromEditor();
+    if (!(await save())) return;
+    note.id = crypto.randomUUID();
+    note.title = title;
+    note.content_type = NOTE_TYPE;
+    note.content = '';
+    note.tags = [];
+    note.fields = [];
+    everSaved = false;
+    promise = title;
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
+    mode = 'view';
+    enterEdit();
+  }
+
+  async function runCommand(text) {
+    const trimmed = text.trim();
+    const name = trimmed.split(/\s+/)[0];
+    const rest = trimmed.slice(name.length).trim();
+    if (name === 'w' || name === 'write') await save();
+    else if (name === 'saveas' || name === 'sav') openSaveAs();
+    else if (name === 'lock') await lockVault();
+    else if (name === 'o' || name === 'open') await openNote(rest);
+    else if (name) setMessage(`Not an editor command: ${name}`);
+  }
+
+  Vim.defineEx('write', 'w', () => void runCommand('w'));
+  Vim.defineEx('saveas', 'sav', () => void runCommand('saveas'));
+  Vim.defineEx('lock', 'lock', () => void runCommand('lock'));
+  Vim.defineEx('open', 'o', (cm, params) => void runCommand(`open ${params.argString || ''}`));
+
+  // `:` in view mode opens a small command line with the same commands.
+  function openCmd() {
+    cmdForm.hidden = false;
+    cmdInput.value = '';
+    cmdInput.focus();
+  }
+  function closeCmd() {
+    cmdForm.hidden = true;
+    if (document.activeElement) document.activeElement.blur();
+  }
+  cmdForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = cmdInput.value;
+    closeCmd();
+    await runCommand(text);
+  });
+  cmdInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeCmd();
+  });
+
+  // ---- keys in view mode --------------------------------------------------
+  const onKey = (e) => {
+    if (mode !== 'view') return;
+    if (e.target.closest && e.target.closest('input, textarea, dialog, .cm-editor')) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'i') {
+      e.preventDefault();
+      enterEdit();
+    } else if (e.key === ':') {
+      e.preventDefault();
+      openCmd();
+    }
+  };
+  const onScroll = () => {
+    if (mode === 'view') paintModeline();
+  };
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('scroll', onScroll);
+  teardown = () => {
+    document.removeEventListener('keydown', onKey);
+    window.removeEventListener('scroll', onScroll);
+    if (view) view.destroy();
+    teardown = null;
+  };
+
+  paintView().then(paintModeline);
+  refreshSidebar();
+}

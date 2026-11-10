@@ -1,0 +1,445 @@
+use super::*;
+use crate::node::to_html;
+
+fn html(src: &str) -> String {
+    to_html(&parse(src))
+}
+
+fn errors(src: &str) -> Vec<Diag> {
+    parse_full(src).errors
+}
+
+#[test]
+fn inline_formats() {
+    assert_eq!(
+        html("The **warriors** _entered_ __battle__ with ~old~ `clean`"),
+        "<p>The <strong>warriors</strong> <em>entered</em> <span style=\"text-decoration: underline\">battle</span> with <del>old</del> <code>clean</code></p>"
+    );
+    assert_eq!(html("fight -- much... more"), "<p>fight — much… more</p>");
+}
+
+#[test]
+fn flanking_keeps_words_and_math_literal() {
+    assert_eq!(html("user_profile_id and 2 * 3 = 6"), "<p>user_profile_id and 2 * 3 = 6</p>");
+    assert_eq!(html("x < y and a <= 10 and 5 > 3"), "<p>x &lt; y and a &lt;= 10 and 5 &gt; 3</p>");
+    assert_eq!(html("~5 mg"), "<p>~5 mg</p>");
+    assert_eq!(html("*a *b"), "<p>*a *b</p>");
+    assert_eq!(html("*one star*"), "<p>*one star*</p>");
+    assert_eq!(html("(**not bold**)"), "<p>(**not bold**)</p>");
+    assert_eq!(html("**"), "<p>**</p>");
+}
+
+#[test]
+fn code_spans_are_verbatim() {
+    assert_eq!(html("`*a* -- <b>`"), "<p><code>*a* -- &lt;b&gt;</code></p>");
+}
+
+#[test]
+fn formats_nest() {
+    assert_eq!(html("**bold _and italic_ more**"), "<p><strong>bold <em>and italic</em> more</strong></p>");
+}
+
+#[test]
+fn headings_need_a_space_and_one_to_six_hashes() {
+    assert_eq!(html("# One\n## Two\n###### Six"), "<h1>One</h1><h2>Two</h2><h6>Six</h6>");
+    assert_eq!(html("#nope"), "<p>#nope</p>");
+    assert_eq!(html("####### seven"), "<p>####### seven</p>");
+    assert_eq!(html("\\# escaped"), "<p># escaped</p>");
+}
+
+#[test]
+fn quotes_hold_blocks_and_unprefixed_lines_leave() {
+    assert_eq!(
+        html("> one\n>\n> two **b**\nafter"),
+        "<blockquote><p>one</p><p>two <strong>b</strong></p></blockquote><p>after</p>"
+    );
+}
+
+#[test]
+fn tables_have_headers_alignment_and_optional_edge_pipes() {
+    assert_eq!(
+        html("| A | B | C |\n|:---|:---:|---:|\n| 1 | 2 | 3 |"),
+        "<table><thead><tr><th style=\"text-align: left\">A</th><th style=\"text-align: center\">B</th><th style=\"text-align: right\">C</th></tr></thead>\
+<tbody><tr><td style=\"text-align: left\">1</td><td style=\"text-align: center\">2</td><td style=\"text-align: right\">3</td></tr></tbody></table>"
+    );
+    assert_eq!(
+        html("A | B\n--|--\n1 | 2"),
+        "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
+    );
+    assert_eq!(html("| a | b |"), "<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>");
+    assert_eq!(html("| a \\| b | `c|d` |"), "<table><tbody><tr><td>a | b</td><td><code>c|d</code></td></tr></tbody></table>");
+}
+
+#[test]
+fn an_unregistered_block_tag_is_stripped_and_keeps_its_paragraphs() {
+    assert_eq!(
+        html("before\n<letter from=\"W\">\nTo all,\n\nBe ready.\n</letter>\nafter"),
+        "<p>before</p><p>To all,</p><p>Be ready.</p><p>after</p>"
+    );
+}
+
+#[test]
+fn an_unregistered_inline_tag_flows_in_the_paragraph() {
+    assert_eq!(
+        html("The officer wore a <badge inline tier=\"gold\">Vanguard</badge> on his collar."),
+        "<p>The officer wore a Vanguard on his collar.</p>"
+    );
+    assert_eq!(html("a <b>x</b> c"), "<p>a</p><p>x</p><p>c</p>");
+}
+
+#[test]
+fn the_whitespace_flag_keeps_every_space_and_newline() {
+    assert_eq!(
+        html("<poetry whitespace>\n    Two roads\n    diverged\n</poetry>"),
+        "<div style=\"white-space: pre-wrap\">\n    Two roads\n    diverged\n</div>"
+    );
+}
+
+#[test]
+fn formats_cannot_cross_a_tag_boundary() {
+    assert_eq!(
+        html("**bold <badge inline>inside</badge> continues bold**"),
+        "<p><strong>bold inside continues bold</strong></p>"
+    );
+    let bad = "**start <badge inline> text ** end</badge>";
+    assert_eq!(errors(bad).len(), 1);
+    assert_eq!(errors(bad)[0].line, 1);
+    assert!(html(bad).contains("class=\"error\""));
+    assert!(html(bad).contains("end"), "the page still renders");
+    assert_eq!(errors("<badge inline>**open</badge> x**").len(), 1);
+    assert!(errors("**plain open **x** and so on").is_empty(), "no tags involved, so literal text");
+}
+
+#[test]
+fn reserved_names_and_unclosed_tags_are_errors_with_lines() {
+    let e = errors("ok\n<inline>x</inline>");
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].line, 2);
+    let e = errors("a\nb\n<letter>never closed");
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].line, 3);
+    assert!(html("a\nb\n<letter>never closed").contains("never closed"));
+}
+
+#[test]
+fn escapes_make_markers_and_tags_literal() {
+    assert_eq!(html("\\*\\*not bold\\*\\* and \\<b>x\\</b>"), "<p>**not bold** and &lt;b&gt;x&lt;/b&gt;</p>");
+    assert_eq!(html("a \\\\ b \\q"), "<p>a \\ b \\q</p>");
+    assert_eq!(html("\\> not a quote"), "<p>&gt; not a quote</p>");
+}
+
+#[test]
+fn code_and_script_bodies_are_verbatim() {
+    assert_eq!(
+        html("<code lang=\"scheme\" highlight>\n(define *x* 5) -- <b>*no*</b> ...\n</code>"),
+        "<pre><code class=\"language-scheme\" data-highlight=\"\">(define *x* 5) -- &lt;b&gt;*no*&lt;/b&gt; ...</code></pre>"
+    );
+    assert_eq!(
+        html("<script>\n(display \"</b> a -- b\")\n</script>"),
+        "<pre><code class=\"script\">(display &quot;&lt;/b&gt; a -- b&quot;)</code></pre>"
+    );
+    assert_eq!(html("use <code inline>*a*</code> here"), "<p>use <code>*a*</code> here</p>");
+}
+
+#[test]
+fn links_are_tags_and_are_found_with_the_span_of_their_target() {
+    let src = "see <link to=\"Berserk\">that one</link> and <link to=\"Dune\"/> and <link to=\"https://x.org\">site</link>";
+    let p = parse_full(src);
+    assert!(p.errors.is_empty());
+    let t: Vec<&str> = p.links.iter().map(|l| l.target.as_str()).collect();
+    assert_eq!(t, ["Berserk", "Dune", "https://x.org"]);
+    for l in &p.links {
+        assert_eq!(&src[l.start..l.end], l.target);
+    }
+    let h = to_html(&p.tree);
+    assert!(h.contains("<a data-target=\"Berserk\">that one</a>"));
+    assert!(h.contains("<a data-target=\"Dune\">Dune</a>"));
+    assert!(h.contains("<a href=\"https://x.org\">site</a>"));
+}
+
+#[test]
+fn links_in_code_scripts_backticks_and_escapes_are_not_links() {
+    let src = "`<link to=\"a\"/>` \\<link to=\"b\"/> <code>\n<link to=\"c\"/>\n</code> <script>\n<link to=\"d\"/>\n</script> <link to=\"ok\"/>";
+    let t: Vec<String> = parse_full(src).links.into_iter().map(|l| l.target).collect();
+    assert_eq!(t, ["ok"]);
+}
+
+#[test]
+fn links_inside_tables_quotes_headings_and_tags_are_found_at_the_right_place() {
+    let src = "# <link to=\"H\"/>\n> q <link to=\"Q\"/>\n\n| <link to=\"T\"/> | x |\n\n<callout>\n<link to=\"C\"/>\n</callout>";
+    let p = parse_full(src);
+    let t: Vec<&str> = p.links.iter().map(|l| l.target.as_str()).collect();
+    assert_eq!(t, ["H", "Q", "T", "C"]);
+    for l in &p.links {
+        assert_eq!(&src[l.start..l.end], l.target);
+    }
+}
+
+#[test]
+fn a_link_without_a_target_is_an_error_and_keeps_its_label() {
+    let p = parse_full("<link>just text</link>");
+    assert_eq!(p.errors.len(), 1);
+    assert!(to_html(&p.tree).contains("just text"));
+}
+
+#[test]
+fn images_and_transclusions_are_void() {
+    assert_eq!(html("<image src=\"files/a.png\" alt=\"A\"/>"), "<p><img src=\"files/a.png\" alt=\"A\"></p>");
+    assert_eq!(html("a <image src=\"x.png\"></image> b"), "<p>a <img src=\"x.png\" alt=\"\"> b</p>");
+    let p = parse_full("x\n\n<transclude note=\"Other\"/>\n\ny");
+    assert_eq!(p.links.len(), 1);
+    assert_eq!(p.links[0].target, "Other");
+    assert!(errors("<image/>").len() == 1);
+}
+
+#[test]
+fn unsafe_things_never_reach_the_page() {
+    let h = html("<script>alert(1)</script> <img src=x onerror=y> <image src=\"javascript:x\"/> <a href=\"javascript:x\">k</a>");
+    assert!(!h.contains("<script"));
+    assert!(!h.contains("onerror"));
+    assert!(!h.contains("javascript:"));
+}
+
+#[test]
+fn the_comprehensive_example_parses_without_errors() {
+    let src = "# The March on Harrington Hill\n\nThe **warriors** _entered_ __battle__ expecting a `clean` fight, however -- much to their chagrin -- the battlefield's ~original-plan~ was **invalidated** by an alert from our scout with level < 5 clearance.\n\n<letter from=\"Commander Willis James Filtrent\">\nTo the combatants of Harrington Hill,\n\nYou _will_ obey the __crown__ which obliges all of us to heel.\n-- Commander Willis James Filtrent\n</letter>\n\nThe general issued a warning: <spoiler inline>the rear vanguard has already turned back</spoiler>.\n\n| Unit | Commander | Status |\n|---|---|---|\n| 1st Vanguard | Miller | Standby |\n| Iron Guard | Willis | Advancing |\n\n> Victory belongs to the disciplined.\n> -- Old Adage\n";
+    assert!(errors(src).is_empty(), "{:?}", errors(src));
+    let h = html(src);
+    assert!(h.starts_with("<h1>The March on Harrington Hill</h1>"));
+    assert!(h.contains("level &lt; 5 clearance"));
+    assert!(h.contains("<p>You <em>will</em>"));
+    assert!(h.contains("warning: the rear vanguard has already turned back.</p>"));
+    let flat = h.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("<blockquote><p>Victory belongs to the disciplined. — Old Adage</p></blockquote>"), "{flat}");
+}
+
+#[test]
+fn mark_links_marks_found_and_missing_notes() {
+    let mut t = parse("<link to=\"Here\"/> <link to=\"Gone\"/>");
+    mark_links(&mut t, &|n| n == "Here");
+    let h = to_html(&t);
+    assert!(h.contains("<a data-target=\"Here\" href=\"#\">Here</a>"));
+    assert!(h.contains("class=\"missing\" style=\"font-style: italic\""), "{h}");
+    assert!(h.contains("no note titled &quot;Gone&quot; yet"));
+    assert!(!h.contains("data-target=\"Here\" href=\"#\" style"), "a note that exists is not italic");
+}
+
+struct TestVault(Vec<(&'static str, &'static str)>);
+
+impl Vault for TestVault {
+    fn load(&self, title: &str) -> Option<Loaded> {
+        let (t, c) = self.0.iter().find(|(t, _)| *t == title)?;
+        Some(Loaded { id: format!("id-{t}"), content: c.to_string(), content_type: crate::content_type::NOTE.to_string() })
+    }
+    fn value(&self, id: &str, prop: &str) -> Option<String> {
+        let title = id.strip_prefix("id-")?;
+        self.0.iter().find(|(t, _)| *t == title)?;
+        Some(format!("{prop}@{title}"))
+    }
+}
+
+#[test]
+fn transclusion_expands_and_stops_loops() {
+    let vault = TestVault(vec![
+        ("A", "a says <transclude note=\"B\"/>"),
+        ("B", "b says <transclude note=\"A\"/>"),
+        ("C", "**c**"),
+    ]);
+    let mut t = parse("<transclude note=\"C\"/>\n\n<transclude note=\"Nope\"/>");
+    resolve(&mut t, &vault, None, &mut Vec::new());
+    let h = to_html(&t);
+    assert!(h.contains("<strong>c</strong>"));
+    assert!(h.contains("no note titled &quot;Nope&quot; yet"));
+    let mut t = parse("<transclude note=\"A\"/>");
+    resolve(&mut t, &vault, None, &mut Vec::new());
+    let h = to_html(&t);
+    assert!(h.contains("loops or nests too deeply"));
+    assert!(h.contains("a says"));
+}
+
+#[test]
+fn a_chain_of_inclusions_that_does_not_loop_is_fully_expanded() {
+    let vault = TestVault(vec![("A", "a <transclude note=\"B\"/>"), ("B", "b <transclude note=\"C\"/>"), ("C", "c <transclude note=\"D\"/>"), ("D", "d")]);
+    let mut t = parse("<transclude note=\"A\"/>");
+    resolve(&mut t, &vault, None, &mut Vec::new());
+    assert_eq!(to_html(&t), "<p>a</p><p>b</p><p>c</p><p>d</p>");
+}
+
+#[test]
+fn nesting_stops_at_eight_levels() {
+    let names: Vec<&'static str> = ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"].to_vec();
+    let bodies: Vec<&'static str> = (0..names.len())
+        .map(|i| -> &'static str {
+            let text = if i + 1 < names.len() { format!("x <transclude note=\"{}\"/>", names[i + 1]) } else { "end".to_string() };
+            Box::leak(text.into_boxed_str())
+        })
+        .collect();
+    let vault = TestVault(names.iter().cloned().zip(bodies).collect());
+    let mut t = parse("<transclude note=\"N0\"/>");
+    resolve(&mut t, &vault, None, &mut Vec::new());
+    let h = to_html(&t);
+    assert!(h.contains("loops or nests too deeply"));
+    assert!(!h.contains("end"));
+}
+
+#[test]
+fn the_note_that_is_being_resolved_counts_as_already_included() {
+    let vault = TestVault(vec![("Me", "self: <transclude note=\"Me\"/>")]);
+    let mut t = parse("<transclude note=\"Me\"/>");
+    resolve(&mut t, &vault, Some("id-Me"), &mut vec!["Me".to_string()]);
+    let h = to_html(&t);
+    assert_eq!(h.matches("loops or nests too deeply").count(), 1);
+    assert!(!h.contains("self:"), "no copy of the note inside itself");
+}
+
+#[test]
+fn an_input_in_an_included_note_is_bound_to_that_note() {
+    let vault = TestVault(vec![("Root", ""), ("Inner", "<input bind=\"title\"/>")]);
+    let mut t = parse("<input bind=\"title\"/>\n\n<transclude note=\"Inner\"/>");
+    resolve(&mut t, &vault, Some("id-Root"), &mut vec!["Root".to_string()]);
+    let h = to_html(&t);
+    assert!(h.contains("data-note=\"id-Root\"") && h.contains("value=\"title@Root\""), "{h}");
+    assert!(h.contains("data-note=\"id-Inner\"") && h.contains("value=\"title@Inner\""), "{h}");
+}
+
+// a deterministic generator of hostile text, built from the parser's own markers
+fn rng(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+const PIECES: &[&str] = &[
+    "*", "_", "__", "~", "`", "--", "...", "<", ">", "</", "/>", "<a", "<link to=\"x\">", "</link>", "<code>", "</code>",
+    "<script>", "</script>", "<letter>", "</letter>", "<x inline>", "</x>", "<image src=\"a\"/>", "<transclude note=\"n\"/>",
+    "\\", "**", "* ", "+ ", "*+ ", "* [ ] ", "|", "|---|", ":", "#", "# ", "> ", "\n", "\n\n", " ", "a", "word", "\"", "'", "=", "é", "\r\n", "<inline>",
+];
+
+#[test]
+fn hostile_text_never_panics_and_never_leaks_markup() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    for _ in 0..4000 {
+        let n = (rng(&mut seed) % 40) as usize;
+        let src: String = (0..n).map(|_| PIECES[(rng(&mut seed) % PIECES.len() as u64) as usize]).collect();
+        let p = parse_full(&src);
+        let h = to_html(&parse(&src));
+        assert!(!h.contains("<script"), "{src:?}");
+        for l in &p.links {
+            assert_eq!(src[l.start..l.end].trim(), l.target, "{src:?}");
+        }
+    }
+}
+
+#[test]
+fn every_cut_of_a_real_note_parses() {
+    let src = "# T\n\nThe *warriors* _entered_ <link to=\"A\">a</link> -- ok\n\n<letter x=\"1\">\n> q\n| a | b |\n|---|---|\n| <link to=\"B\"/> | `c` |\n</letter>\n\n<code>\n*x*\n</code>\n";
+    for end in 0..=src.len() {
+        if src.is_char_boundary(end) {
+            let _ = to_html(&parse(&src[..end]));
+        }
+    }
+    for start in 0..src.len() {
+        if src.is_char_boundary(start) {
+            let _ = to_html(&parse(&src[start..]));
+        }
+    }
+}
+
+#[test]
+fn every_built_in_tag_is_in_the_guide_and_the_spec() {
+    let guide = include_str!("../../../examples/how-to-write.coqui");
+    let spec = include_str!("../../../MARKUP_SPEC.md");
+    for d in views::REGISTRY {
+        assert!(guide.contains(&format!("<{}", d.name)), "the guide has no example of <{}>", d.name);
+        assert!(spec.contains(&format!("| `{}` |", d.name)), "the spec has no row for <{}>", d.name);
+    }
+}
+
+#[test]
+fn the_guide_shows_every_built_in_tag_without_running_any() {
+    let guide = include_str!("../../../examples/how-to-write.coqui");
+    let p = parse_full(guide);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let html = to_html(&p.tree);
+    assert!(!html.contains("<transclude") && !html.contains("<script"));
+}
+
+#[test]
+fn a_view_that_needs_an_attribute_says_so_and_never_panics() {
+    for src in ["<link/>", "<image/>", "<transclude/>", "<link to=\"\"/>", "<transclude note=' '/>"] {
+        let p = parse_full(src);
+        assert_eq!(p.errors.len(), 1, "{src}: {:?}", p.errors);
+        assert!(p.links.is_empty());
+    }
+}
+
+#[test]
+fn registered_layout_is_the_default_and_the_inline_flag_overrides_it_either_way() {
+    assert_eq!(html("a <code>x</code> b"), "<p>a</p><pre><code>x</code></pre><p>b</p>");
+    assert_eq!(html("a <code inline>x</code> b"), "<p>a <code>x</code> b</p>");
+    assert_eq!(html("a <link to=\"X\"/> b"), "<p>a <a data-target=\"X\">X</a> b</p>");
+    // a block tag in the middle of a line splits the paragraph around it
+    assert!(html("a <transclude note=\"X\"/> b").starts_with("<p>a</p>"));
+    assert!(html("a <transclude note=\"X\"/> b").ends_with("<p>b</p>"));
+}
+
+#[test]
+fn the_input_tag_is_checked_when_it_is_read() {
+    let errs = |src: &str| parse_full(src).errors.len();
+    assert_eq!(errs("<input/>"), 1);
+    assert_eq!(errs("<input bind=\"\"/>"), 1);
+    assert_eq!(errs("<input bind=\" \"/>"), 1);
+    assert_eq!(errs("<input bind=\"tags\"/>"), 1, "a built-in that cannot be bound");
+    assert_eq!(errs("<input bind=\"size\"/>"), 1);
+    assert_eq!(errs("<input bind=\"title\" type=\"knob\"/>"), 1);
+    assert_eq!(errs("<input bind=\"x\" type=\"slider\"/>"), 1, "a slider needs min and max");
+    assert_eq!(errs("<input bind=\"x\" type=\"slider\" min=\"a\" max=\"9\"/>"), 1);
+    assert_eq!(errs("<input bind=\"x\" type=\"dropdown\"/>"), 1, "a dropdown needs options");
+    assert_eq!(errs("<input bind=\"x\" note=\"\"/>"), 1, "an empty note title names nothing");
+    assert_eq!(errs("<input bind=\"x\" type=\"slider\" min=\"0\" max=\"9\"/>"), 0);
+    assert_eq!(errs("<input bind=\"book.title\"/>"), 0, "a field name may contain dots");
+    assert_eq!(errs("<input bind=\"created\"/>"), 0);
+    assert_eq!(errs("<input note=\"Other\" bind=\"dose\"/>"), 0);
+}
+
+#[test]
+fn an_input_flows_in_the_paragraph_and_never_reaches_the_page_unresolved() {
+    let h = html("Dose: <input bind=\"dose\"/> mg");
+    assert!(h.starts_with("<p>Dose: "), "{h}");
+    assert!(h.contains("render error"), "parse alone does not make a control: {h}");
+}
+
+#[test]
+fn a_name_that_is_not_a_property_is_a_field_and_properties_win() {
+    use super::bind::canonical;
+    assert_eq!(canonical("dose").unwrap(), "fields.dose");
+    assert_eq!(canonical(" dose ").unwrap(), "fields.dose");
+    assert_eq!(canonical("book.title").unwrap(), "fields.book.title", "dots belong to the field name");
+    for p in ["title", "content", "created", "modified", "id"] {
+        assert_eq!(canonical(p).unwrap(), p, "{p} is a property, never a field");
+    }
+    assert!(canonical("").is_err());
+    assert!(canonical("tags").unwrap_err().contains("built-in"));
+}
+
+#[test]
+fn the_note_an_input_names_is_a_reference_that_is_found_and_renamed() {
+    let src = "<input note=\"Widget\" bind=\"qty\"/> and <input bind=\"qty\"/>";
+    let p = parse_full(src);
+    assert_eq!(p.links.len(), 1);
+    assert_eq!(&src[p.links[0].start..p.links[0].end], "Widget");
+    assert_eq!(crate::links::rename_target(src, "Widget", "Gadget"), "<input note=\"Gadget\" bind=\"qty\"/> and <input bind=\"qty\"/>");
+}
+
+#[test]
+fn block_is_a_flag_on_any_tag_and_a_reserved_name() {
+    // link, image and input flow by default; block makes them stand apart
+    assert_eq!(html("a <link to=\"X\"/> b"), "<p>a <a data-target=\"X\">X</a> b</p>");
+    assert_eq!(html("a <link to=\"X\" block/> b"), "<p>a</p><p><a data-target=\"X\">X</a></p><p>b</p>");
+    // and a block tag can be told to flow
+    assert_eq!(html("a <code inline>x</code> b"), "<p>a <code>x</code> b</p>");
+    let e = errors("<block>x</block>");
+    assert_eq!(e.len(), 1);
+    assert!(e[0].msg.contains("reserved"));
+}

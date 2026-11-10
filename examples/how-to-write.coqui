@@ -1,0 +1,219 @@
+# How to write a note
+
+A note is plain text. Most of it is prose, and the few marks you need are shown here twice: what you type, and what you get.
+
+## Paragraphs
+
+A blank line starts a new paragraph. A single line break inside a paragraph is only a space, so these two lines run together.
+
+## Headings
+
+Start a line with one to six hashes and a space.
+
+| You type | You get |
+|---|---|
+| `# Heading` | Level 1, the title of the note |
+| `## Heading` | Level 2, a section |
+| `###### Heading` | Level 6 |
+
+Without the space it is not a heading: #like this.
+
+## Text styles
+
+| You type | You get |
+|---|---|
+| `**bold**` | **bold** |
+| `_italic_` | _italic_ |
+| `__underline__` | __underline__ |
+| `~strikethrough~` | ~strikethrough~ |
+| `` `code` `` | `code` |
+| `fight -- much` | fight -- much |
+| `Wait...` | Wait... |
+
+A mark opens after a space or at the start of a line, and closes before a space or punctuation. So user_profile_id, 2 * 3 = 6 and x < y stay exactly as typed. Marks nest: **bold _and italic_**.
+
+## Escaping
+
+A backslash before a mark makes it plain text.
+
+| You type | You get |
+|---|---|
+| `\*\*not bold\*\*` | \*\*not bold\*\* |
+| `\# not a heading` | \# not a heading |
+| `\<link to="x"/>` | \<link to="x"/> |
+
+## Lists
+
+A list line starts with marks, then a space. `*` is a bullet and `+` is a numbered item. Each mark is one level of nesting, so the line says where it sits and the types can alternate. A single star is only ever a bullet. A line that follows without marks continues the item above it, and a blank line ends the list.
+
+<code>
++ one
++ two
++* a bullet inside two
++* another bullet
++ three
++* a bullet inside three
++*+ a numbered item inside that bullet
+</code>
+
+Which gives:
+
++ one
++ two
++* a bullet inside two
++* another bullet
++ three
++* a bullet inside three
++*+ a numbered item inside that bullet
+
+Put `[ ]` or `[x]` after the marks for a task:
+
+* [ ] write the note
+* [x] open the guide
+
+An item can go one level deeper than the one above it, at most. Put a backslash before a mark at the start of a line, as in `\* text`, to keep it as text.
+
+## Quotes
+
+Start lines with `>`. A `>` on its own line separates paragraphs inside the quote, and a line without one ends the quote.
+
+> Stand firm, or the hill will be our tomb.
+>
+> A quote can hold *marks* too.
+
+## Tables
+
+Rows are lines of cells between pipes. A row of dashes under the first row makes it the header, and colons in that row align the columns. The pipes at the edges are optional, and a pipe inside a cell is written `\|`.
+
+| Tissue | Receptor | Result |
+|:---|:---:|---:|
+| SA node | beta1 | slower rate |
+| AV node | beta1 | slower conduction |
+| Kidney | beta1 | less renin |
+
+## Tags
+
+Everything beyond prose is a tag: a name, attributes, a body, and a closing tag with the same name.
+
+```
+<name attribute="value">body</name>
+```
+
+A tag opens only when the `<` is followed straight away by a letter. Adding the word `inline` makes a tag flow inside the paragraph instead of standing as its own block, and `whitespace` keeps every space and line break in its body.
+
+<code>
+<poetry whitespace>
+    Two roads diverged in a yellow wood,
+    And sorry I could not travel both
+</poetry>
+</code>
+
+A tag that has no view yet is not an error: its name and attributes are dropped and its text is shown. These tags have views.
+
+### Links
+
+A link names a note by its exact title, and case matters. Rename a note and the links to it are rewritten. A link to a note that does not exist yet is shown in italics, as a promise. Click it to start that note; it is created when you save something in it, and every link waiting for it starts working.
+
+| You type | You get |
+|---|---|
+| `<link to="How to write a note"/>` | <link to="How to write a note"/> |
+| `<link to="How to write a note">this guide</link>` | <link to="How to write a note">this guide</link> |
+| `<link to="No such note yet"/>` | <link to="No such note yet"/> |
+| `<link to="https://example.com">a website</link>` | <link to="https://example.com">a website</link> |
+
+A title cannot contain a pipe, square brackets or a double quote, because a link could not be written to it.
+
+### Code
+
+<code>
+<code lang="scheme" highlight>
+(define (square x) (* x x))
+</code>
+</code>
+
+The body of a code tag is shown exactly as typed, and nothing in it is a mark or a tag. Add `inline` to put it in a paragraph: <code inline>*as typed*</code>.
+
+### Images
+
+<code>
+<image src="files/diagram.png" alt="A diagram of the dose curve"/>
+</code>
+
+A tag with no body ends with a slash, as above.
+
+### Including another note
+
+<code>
+<transclude note="Dose table"/>
+</code>
+
+The other note's page appears in that place. A note that includes itself, directly or through others, shows an error there instead.
+
+### Inputs
+
+An input shows a property or field of a note and changes it when you change the control. It is bound to the note you are in unless it names another with `note`. Inside an included note, the note you are in is that included note.
+
+<code>
+<input bind="dose"/>
+<input bind="dose" type="slider" min="0" max="10"/>
+<input bind="status" type="dropdown" options="open, done, blocked"/>
+<input note="Dose table" bind="dose"/>
+<input bind="title"/>
+</code>
+
+`bind` can be `title`, `content`, or the name of any field, as in `dose`. The values `created`, `modified` and `id` are shown but cannot be changed. A note you name with `note` is a reference like a link, so renaming that note updates it.
+
+Any input type a browser has that can hold a value works, by its HTML name: `email`, `url`, `tel`, `search`, `password`, `color`, `month`, `week`, `range`, `date`, `time`, `datetime-local`, and the rest, with `placeholder`, `pattern`, `minlength`, `maxlength` and `required` as in HTML. The browser checks the value before it is saved. Not available are `file`, `hidden` and the buttons. Also available are `slider`, `switch`, `dropdown` and `radio` (both from `options`) and `textarea`.
+
+What a field already holds decides which controls it may have. A number can be a number box, a slider or a dropdown. True or false can be a checkbox or a switch. A date or time can be a date, a time or a date and time. Text can be a text box, a larger text area or a dropdown. A control from another kind is an error and the usual control is shown instead. A field that does not exist yet becomes the kind of the control you choose. Inputs change the note only when you are reading it, not while you are editing it.
+
+### Showing a field
+
+`view` shows a field or property of a note, read-only. Name the note, the field, or both. With only `note`, it shows that note's content. With only `field`, it shows that field of the note you are in. One of them must be there.
+
+<code>
+Dose: <view field="dose"/> mg
+<view note="Dose table"/>
+<view note="Dose table" field="notes" block/>
+</code>
+
+A field is read as markup, so a link or a bold mark in it shows as one. `field` can be `title`, `content`, `created`, `modified`, `id` or any field name. A `view` flows in the paragraph, so a note's content is shown without its headings and lists. Add `block` to show the whole page. A note that shows itself, directly or through others, shows an error there instead.
+
+`format` says how a value is shown, and what it may be depends on what the value is:
+
+| The value is | `format` | Shows |
+|---|---|---|
+| text | `markup` (the default), `plain`, `code` | read as markup, exactly as typed, or in monospace as typed |
+| a number | `plain` (default), `fixed`, `percent` | as stored, rounded to `digits` places (2 by default), or times 100 with a percent sign (0 places by default) |
+| true or false | `plain` (default), `yesno`, `check` | as stored, yes or no, or a tick box |
+| a date or time | `iso` (default), `date`, `time`, `datetime`, `relative` | as stored, in your local time, or as "3 days ago" |
+
+<code>
+<view field="dose" format="fixed" digits="1"/> mg
+Done: <view field="done" format="check"/>
+Due <view field="due" format="relative"/>
+</code>
+
+A format from the wrong kind is an error beside the value, and the usual format is shown instead. The times `created` and `modified` have the time formats. A title is a name, so it is shown as plain text unless you ask for `markup`.
+
+### Block and inline
+
+Most tags stand on their own lines (`block`). `link`, `image`, `input` and `view` flow in the paragraph (`inline`). Add `inline` or `block` to a tag to choose the other.
+
+### Scripts
+
+<code>
+<script>
+(table (query "drug"))
+</script>
+</code>
+
+Scripts are not run yet, so a script block is shown as its source.
+
+## Note type
+
+The Type dropdown in the editor says how a note's text is read. _Note_ is this markup. _Plain text_ is shown exactly as typed: no marks, no tags, and no links.
+
+## Mistakes
+
+A tag that is never closed, or a mark opened inside a tag and left open, is listed as an error above the note with its line number. The note still shows, and it can always be saved.

@@ -1,0 +1,1378 @@
+//! The note markup: text in, a node tree out. Also the one place that knows
+//! what a link is, because links are tags and the parser finds them.
+//!
+//! Prose is small: `# headings`, `> quotes`, pipe tables, `**bold**`, `_italic_`,
+//! `__underline__`, `~strike~`, `` `code` ``, `--` and `...`. Everything else is
+//! a tag, `<name attr="x">body</name>`. A tag that has a built-in view (`link`,
+//! `image`, `code`, `script`, `transclude`) renders as that view. Any other tag
+//! is stripped and its body kept, so a missing view never breaks a note.
+//!
+//! Tags are lexical scopes: a format opened outside a tag cannot close inside
+//! it. Mistakes are collected as errors with a line number and never stop the
+//! parse; the page still renders, with the errors shown above it.
+//!
+//! Every offset is a byte offset into the one source string, so a link's
+//! `to="..."` value can be rewritten in place when a note is renamed.
+
+use crate::node::Node;
+
+const MAX_DEPTH: usize = 40;
+/// Characters a backslash makes literal.
+const ESC: &str = "\\*_~`<>#|-.+";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diag {
+    pub line: usize,
+    pub msg: String,
+}
+
+/// A link or transclusion: the byte span of its `to`/`note` value, and the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRef {
+    pub start: usize,
+    pub end: usize,
+    pub target: String,
+}
+
+pub struct Parsed {
+    pub tree: Node,
+    pub errors: Vec<Diag>,
+    pub links: Vec<LinkRef>,
+}
+
+/// Targets that point outside the vault are not note links.
+pub fn is_external(target: &str) -> bool {
+    target.starts_with("http://") || target.starts_with("https://") || target.starts_with("mailto:")
+}
+
+struct Ctx<'a> {
+    full: &'a str,
+    errors: Vec<Diag>,
+    links: Vec<LinkRef>,
+}
+
+impl Ctx<'_> {
+    fn err(&mut self, at: usize, msg: impl Into<String>) {
+        let at = at.min(self.full.len());
+        let line = self.full.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+        self.errors.push(Diag { line, msg: msg.into() });
+    }
+}
+
+// ---------------------------------------------------------------- entry points
+
+pub fn parse_full(src: &str) -> Parsed {
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new() };
+    let page = blocks(src, 0, &mut ctx, 0);
+    ctx.links.sort_by_key(|l| l.start);
+    ctx.links.dedup();
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links }
+}
+
+/// The page, with any errors listed above it.
+pub fn parse(src: &str) -> Node {
+    let p = parse_full(src);
+    if p.errors.is_empty() {
+        return p.tree;
+    }
+    let mut out: Vec<Node> = p
+        .errors
+        .iter()
+        .map(|e| Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(format!("line {}: {}", e.line, e.msg))]))
+        .collect();
+    out.push(p.tree);
+    Node::Fragment(out)
+}
+
+/// Mark each note link as a link when its note exists, or as missing when not.
+pub fn mark_links(node: &mut Node, exists: &dyn Fn(&str) -> bool) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| mark_links(c, exists)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "a" {
+                if let Some(target) = attrs.iter().find(|(k, _)| k == "data-target").map(|(_, v)| v.clone()) {
+                    if exists(&target) {
+                        attrs.push(("href".into(), "#".into()));
+                    } else {
+                        attrs.push(("class".into(), "missing".into()));
+                        attrs.push(("title".into(), format!("no note titled \"{target}\" yet")));
+                    }
+                }
+            }
+            children.iter_mut().for_each(|c| mark_links(c, exists));
+        }
+    }
+}
+
+/// Replace each `transclude` element with the page of the note it names.
+/// `load` gives a note's text by exact title. A note that includes itself, in
+/// any loop, or nests too deep, shows an error in that place instead.
+pub fn expand_transclusions(node: &mut Node, load: &dyn Fn(&str) -> Option<String>, stack: &mut Vec<String>) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| expand_transclusions(c, load, stack)),
+        Node::Element { tag, attrs, children } => {
+            if tag != "transclude" {
+                children.iter_mut().for_each(|c| expand_transclusions(c, load, stack));
+                return;
+            }
+            let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.clone()).unwrap_or_default();
+            let problem = |msg: String| Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(msg)]);
+            *node = if stack.contains(&title) || stack.len() >= 8 {
+                problem(format!("transclusion of \"{title}\" loops or nests too deeply"))
+            } else {
+                match load(&title) {
+                    None => Node::el_attrs(
+                        "div",
+                        vec![("class", "missing".into())],
+                        vec![Node::text(format!("no note titled \"{title}\" yet"))],
+                    ),
+                    Some(text) => {
+                        let mut tree = parse_full(&text).tree;
+                        stack.push(title);
+                        expand_transclusions(&mut tree, load, stack);
+                        stack.pop();
+                        tree
+                    }
+                }
+            };
+        }
+    }
+}
+
+// ------------------------------------------------------------------------ tags
+
+struct Attr {
+    name: String,
+    value: Option<String>,
+    /// Byte span of the value, relative to the start of the tag.
+    vstart: usize,
+    vend: usize,
+}
+
+struct OpenTag {
+    name: String,
+    attrs: Vec<Attr>,
+    self_close: bool,
+    len: usize,
+}
+
+impl OpenTag {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|a| a.name == name).and_then(|a| a.value.as_deref())
+    }
+    fn flag(&self, name: &str) -> bool {
+        self.attrs.iter().any(|a| a.name == name)
+    }
+}
+
+/// `s` starts at `<`. A tag opens only when `<` is followed by an ASCII letter,
+/// so `x < y` and `<= 10` are text.
+fn open_tag(s: &str) -> Option<OpenTag> {
+    let b = s.as_bytes();
+    if b.len() < 2 || b[0] != b'<' || !b[1].is_ascii_alphabetic() {
+        return None;
+    }
+    let mut i = 1;
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'-') {
+        i += 1;
+    }
+    let name = s[1..i].to_string();
+    let mut attrs = Vec::new();
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() {
+            return None;
+        }
+        if b[i] == b'>' {
+            return Some(OpenTag { name, attrs, self_close: false, len: i + 1 });
+        }
+        if b[i] == b'/' && b.get(i + 1) == Some(&b'>') {
+            return Some(OpenTag { name, attrs, self_close: true, len: i + 2 });
+        }
+        if !b[i].is_ascii_alphabetic() {
+            return None;
+        }
+        let ns = i;
+        while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'-' | b'_' | b':' | b'.')) {
+            i += 1;
+        }
+        let aname = s[ns..i].to_string();
+        if b.get(i) != Some(&b'=') {
+            attrs.push(Attr { name: aname, value: None, vstart: i, vend: i });
+            continue;
+        }
+        i += 1;
+        match b.get(i) {
+            Some(&q) if q == b'"' || q == b'\'' => {
+                let vs = i + 1;
+                let rel = s[vs..].find(q as char)?;
+                attrs.push(Attr { name: aname, value: Some(s[vs..vs + rel].to_string()), vstart: vs, vend: vs + rel });
+                i = vs + rel + 1;
+            }
+            _ => {
+                let vs = i;
+                while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
+                    i += 1;
+                }
+                if b.get(i) == Some(&b'>') && i > vs && b[i - 1] == b'/' {
+                    attrs.push(Attr { name: aname, value: Some(s[vs..i - 1].to_string()), vstart: vs, vend: i - 1 });
+                    return Some(OpenTag { name, attrs, self_close: true, len: i + 1 });
+                }
+                attrs.push(Attr { name: aname, value: Some(s[vs..i].to_string()), vstart: vs, vend: i });
+            }
+        }
+    }
+}
+
+fn reserved(t: &OpenTag) -> bool {
+    t.name == "inline" || t.name == "whitespace"
+}
+
+/// Tags that flow in the paragraph unless told otherwise.
+fn default_inline(name: &str) -> bool {
+    matches!(name, "link" | "image")
+}
+
+/// Tags whose body is read verbatim: no prose, no inner tags.
+fn is_raw(name: &str) -> bool {
+    matches!(name, "code" | "script")
+}
+
+/// Tags with no body.
+fn is_void(name: &str) -> bool {
+    matches!(name, "image" | "transclude")
+}
+
+fn is_inline(t: &OpenTag) -> bool {
+    t.flag("inline") || default_inline(&t.name)
+}
+
+/// Length of `</name>` at the start of `s`, when it is one.
+fn close_len(s: &str, name: &str) -> Option<usize> {
+    let rest = s.strip_prefix("</")?.strip_prefix(name)?;
+    let trimmed = rest.trim_start();
+    trimmed.strip_prefix('>')?;
+    Some(2 + name.len() + (rest.len() - trimmed.len()) + 1)
+}
+
+/// The end of the body and the end of the closing tag, for the tag whose body
+/// starts at `from`. Same-name tags nest. A raw body ends at the first close.
+fn find_close(s: &str, from: usize, name: &str, raw: bool) -> Option<(usize, usize)> {
+    let mut depth = 1;
+    let mut i = from;
+    while let Some(p) = s[i..].find('<') {
+        let at = i + p;
+        if !raw && at > 0 && s.as_bytes()[at - 1] == b'\\' {
+            i = at + 1;
+            continue;
+        }
+        let rest = &s[at..];
+        if let Some(n) = close_len(rest, name) {
+            depth -= 1;
+            if depth == 0 {
+                return Some((at, at + n));
+            }
+            i = at + n;
+            continue;
+        }
+        if !raw {
+            if let Some(t) = open_tag(rest) {
+                if t.name == name && !t.self_close && !is_void(name) {
+                    depth += 1;
+                }
+                i = at + t.len;
+                continue;
+            }
+        }
+        i = at + 1;
+    }
+    None
+}
+
+/// Body start, body end, and where the text resumes, for the tag at `at`.
+fn tag_extent(s: &str, at: usize, tag: &OpenTag, ctx: &mut Ctx, base: usize) -> (usize, usize, usize) {
+    let from = at + tag.len;
+    if tag.self_close || is_void(&tag.name) {
+        let mut next = from;
+        if !tag.self_close {
+            if let Some(n) = close_len(&s[from..], &tag.name) {
+                next = from + n;
+            }
+        }
+        return (from, from, next);
+    }
+    match find_close(s, from, &tag.name, is_raw(&tag.name)) {
+        Some((end, after)) => (from, end, after),
+        None => {
+            ctx.err(base + at, format!("<{}> is never closed", tag.name));
+            (from, s.len(), s.len())
+        }
+    }
+}
+
+/// One newline right after the opening tag and one right before the closing tag go.
+fn trim_newlines(body: &str) -> (&str, usize) {
+    let mut start = 0;
+    if body.starts_with("\r\n") {
+        start = 2;
+    } else if body.starts_with('\n') {
+        start = 1;
+    }
+    let mut rest = &body[start..];
+    if let Some(r) = rest.strip_suffix("\r\n").or_else(|| rest.strip_suffix('\n')) {
+        rest = r;
+    }
+    (rest, start)
+}
+
+fn record(ctx: &mut Ctx, tag: &OpenTag, tag_abs: usize, attr: &str) -> Option<String> {
+    let a = tag.attrs.iter().find(|a| a.name == attr)?;
+    let value = a.value.as_deref()?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    ctx.links.push(LinkRef { start: tag_abs + a.vstart, end: tag_abs + a.vend, target: value.to_string() });
+    Some(value.to_string())
+}
+
+/// The node for a tag. `block` is its layout. Built-in tags render as their
+/// view; any other tag is stripped and its body kept.
+fn build(tag: &OpenTag, tag_abs: usize, body: &str, body_abs: usize, block: bool, ctx: &mut Ctx, depth: usize) -> Node {
+    match tag.name.as_str() {
+        "link" => {
+            let Some(to) = record(ctx, tag, tag_abs, "to") else {
+                ctx.err(tag_abs, "<link> needs a to=\"...\" attribute naming a note or a web address");
+                return Node::Fragment(inline(body, body_abs, ctx, depth, true));
+            };
+            let mut label = inline(body, body_abs, ctx, depth, true);
+            if label.iter().all(|n| matches!(n, Node::Text(t) if t.trim().is_empty())) {
+                label = vec![Node::text(to.clone())];
+            }
+            if is_external(&to) {
+                Node::el_attrs("a", vec![("href", to)], label)
+            } else {
+                Node::el_attrs("a", vec![("data-target", to)], label)
+            }
+        }
+        "image" => match tag.get("src") {
+            Some(src) => Node::el_attrs("img", vec![("src", src.to_string()), ("alt", tag.get("alt").unwrap_or("").to_string())], vec![]),
+            None => {
+                ctx.err(tag_abs, "<image> needs a src=\"...\" attribute");
+                Node::Fragment(vec![])
+            }
+        },
+        "transclude" => match record(ctx, tag, tag_abs, "note") {
+            Some(note) => Node::Element { tag: "transclude".into(), attrs: vec![("note".into(), note)], children: vec![] },
+            None => {
+                ctx.err(tag_abs, "<transclude> needs a note=\"...\" attribute naming a note");
+                Node::Fragment(vec![])
+            }
+        },
+        "code" | "script" => {
+            let (text, _) = trim_newlines(body);
+            let mut attrs = Vec::new();
+            if tag.name == "script" {
+                attrs.push(("class", "script".to_string()));
+            }
+            if let Some(lang) = tag.get("lang").filter(|l| !l.is_empty()) {
+                attrs.push(("class", format!("language-{lang}")));
+            }
+            if tag.flag("highlight") {
+                attrs.push(("data-highlight", String::new()));
+            }
+            let code = Node::el_attrs("code", attrs, vec![Node::text(text)]);
+            if block && tag.name == "code" || tag.name == "script" {
+                Node::el("pre", vec![code])
+            } else {
+                code
+            }
+        }
+        _ => {
+            if tag.flag("whitespace") {
+                let kids = inline(body, body_abs, ctx, depth, true);
+                let style = vec![("style", "white-space: pre-wrap".to_string())];
+                return Node::el_attrs(if block { "div" } else { "span" }, style, kids);
+            }
+            if block {
+                let (text, skipped) = trim_newlines(body);
+                Node::Fragment(blocks(text, body_abs + skipped, ctx, depth))
+            } else {
+                Node::Fragment(inline(body, body_abs, ctx, depth, true))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- blocks
+
+fn line_end(s: &str, pos: usize) -> usize {
+    s[pos..].find('\n').map_or(s.len(), |p| pos + p)
+}
+
+fn heading(t: &str) -> Option<(usize, usize)> {
+    let n = t.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&n) && matches!(t.as_bytes().get(n), Some(b' ' | b'\t')) {
+        Some((n, n + 1))
+    } else {
+        None
+    }
+}
+
+fn has_block_tag(t: &str) -> bool {
+    t.starts_with('<') && open_tag(t).is_some_and(|tag| !reserved(&tag) && !is_inline(&tag))
+}
+
+fn starts_block(src: &str, pos: usize, line: &str) -> bool {
+    let t = line.trim_start();
+    heading(t).is_some() || t.starts_with('>') || list_marker(t).is_some() || looks_like_table(src, pos) || has_block_tag(t)
+}
+
+fn blocks(src: &str, base: usize, ctx: &mut Ctx, depth: usize) -> Vec<Node> {
+    if depth > MAX_DEPTH {
+        ctx.err(base, "tags are nested too deeply");
+        return vec![Node::el("p", vec![Node::text(src)])];
+    }
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < src.len() {
+        let le = line_end(src, pos);
+        let line = &src[pos..le];
+        if line.trim().is_empty() {
+            pos = le + 1;
+            continue;
+        }
+        let ind = line.len() - line.trim_start().len();
+        let t = &line[ind..];
+
+        if let Some((level, skip)) = heading(t) {
+            let content = &t[skip..];
+            let lead = content.len() - content.trim_start().len();
+            let kids = inline(content.trim(), base + pos + ind + skip + lead, ctx, depth, false);
+            out.push(Node::el(&format!("h{level}"), kids));
+            pos = le + 1;
+            continue;
+        }
+
+        if t.starts_with('>') {
+            // Blank out the markers instead of removing them, so offsets stay true.
+            let mut inner = String::new();
+            let mut p = pos;
+            while p < src.len() {
+                let e = line_end(src, p);
+                let l = &src[p..e];
+                let lt = l.trim_start();
+                if !lt.starts_with('>') {
+                    break;
+                }
+                let lead = l.len() - lt.len();
+                let strip = 1 + usize::from(lt[1..].starts_with(' '));
+                inner.push_str(&" ".repeat(lead + strip));
+                inner.push_str(&l[lead + strip..]);
+                inner.push('\n');
+                p = e + 1;
+            }
+            out.push(Node::el("blockquote", blocks(&inner, base + pos, ctx, depth + 1)));
+            pos = p;
+            continue;
+        }
+
+        if list_marker(t).is_some() {
+            let (nodes, next) = list(src, pos, base, ctx, depth);
+            out.extend(nodes);
+            pos = next;
+            continue;
+        }
+
+        if looks_like_table(src, pos) {
+            if let Some((node, next)) = table(src, pos, base, ctx, depth) {
+                out.push(node);
+                pos = next;
+                continue;
+            }
+        }
+
+        if has_block_tag(t) {
+            let at = pos + ind;
+            let tag = open_tag(t).unwrap();
+            let (bs, be, next) = tag_extent(src, at, &tag, ctx, base);
+            let node = build(&tag, base + at, &src[bs..be], base + bs, true, ctx, depth + 1);
+            out.extend(split_blocks(vec![node]));
+            pos = next;
+            continue;
+        }
+
+        // a paragraph runs until a blank line or the start of another block
+        let mut p = le + 1;
+        while p < src.len() {
+            let e = line_end(src, p);
+            let l = &src[p..e];
+            if l.trim().is_empty() || starts_block(src, p, l) {
+                break;
+            }
+            p = e + 1;
+        }
+        let text = &src[pos..p.min(src.len())];
+        let lead = text.len() - text.trim_start().len();
+        let nodes = inline(text.trim(), base + pos + lead, ctx, depth, false);
+        out.extend(split_blocks(nodes));
+        pos = p;
+    }
+    out
+}
+
+fn is_block(n: &Node) -> bool {
+    match n {
+        Node::Text(_) => false,
+        Node::Fragment(c) => c.iter().any(is_block),
+        Node::Element { tag, .. } => matches!(
+            tag.as_str(),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "pre" | "table" | "blockquote" | "ul" | "ol"
+                | "section" | "article" | "figure" | "details" | "transclude" | "hr"
+        ),
+    }
+}
+
+/// Runs of inline nodes become paragraphs; block nodes stand alone, which
+/// gives a block tag its paragraph break before and after.
+fn split_blocks(nodes: Vec<Node>) -> Vec<Node> {
+    fn flush(run: &mut Vec<Node>, out: &mut Vec<Node>) {
+        let mut kids = std::mem::take(run);
+        if let Some(Node::Text(t)) = kids.first_mut() {
+            *t = t.trim_start().to_string();
+        }
+        if let Some(Node::Text(t)) = kids.last_mut() {
+            *t = t.trim_end().to_string();
+        }
+        if kids.iter().all(|n| matches!(n, Node::Text(t) if t.is_empty())) {
+            return;
+        }
+        out.push(Node::el("p", kids));
+    }
+    let mut out = Vec::new();
+    let mut run = Vec::new();
+    for n in nodes {
+        if is_block(&n) {
+            flush(&mut run, &mut out);
+            match n {
+                Node::Fragment(c) => out.extend(c),
+                other => out.push(other),
+            }
+        } else {
+            run.push(n);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+// ----------------------------------------------------------------------- lists
+
+/// A list line starts with a chain of `*` (bullet) and `+` (numbered), one
+/// character per level of nesting, then a space: `+* a bullet in a numbered
+/// item`. Returns the chain and the byte length of the chain and its space.
+fn list_marker(t: &str) -> Option<(Vec<char>, usize)> {
+    let n = t.bytes().take_while(|&b| b == b'*' || b == b'+').count();
+    match t.as_bytes().get(n) {
+        Some(b' ' | b'\t') if n > 0 => Some((t[..n].chars().collect(), n + 1)),
+        _ => None,
+    }
+}
+
+struct Item {
+    chain: Vec<char>,
+    depth: usize,
+    task: Option<bool>,
+    /// Byte range of the item's text in the source, from after the marker to the end of its last line.
+    start: usize,
+    end: usize,
+    /// Where the item's line starts, for errors.
+    at: usize,
+}
+
+fn list(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: usize) -> (Vec<Node>, usize) {
+    let mut items: Vec<Item> = Vec::new();
+    let mut p = pos;
+    while p < src.len() {
+        let e = line_end(src, p);
+        let l = &src[p..e];
+        if l.trim().is_empty() {
+            break;
+        }
+        let ind = l.len() - l.trim_start().len();
+        if let Some((chain, len)) = list_marker(&l[ind..]) {
+            let mut start = p + ind + len;
+            let rest = &src[start..e];
+            let trimmed = rest.trim_start();
+            let lead = rest.len() - trimmed.len();
+            let mut task = None;
+            for (pat, done) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
+                if let Some(after) = trimmed.strip_prefix(pat) {
+                    if after.is_empty() || after.starts_with([' ', '\t']) {
+                        task = Some(done);
+                        start += lead + pat.len();
+                        break;
+                    }
+                }
+            }
+            items.push(Item { chain, depth: 0, task, start, end: e, at: p + ind });
+        } else if starts_block(src, p, l) {
+            break;
+        } else if let Some(last) = items.last_mut() {
+            last.end = e;
+        }
+        p = e + 1;
+    }
+
+    // each item can go one level deeper than the one before it, at most
+    let mut prev = 0;
+    for it in &mut items {
+        let n = it.chain.len();
+        if n > prev + 1 {
+            ctx.err(base + it.at, format!("this list item is {n} levels deep right after one {prev} deep; an item can go one level deeper at most"));
+        }
+        it.depth = n.min(prev + 1).min(MAX_DEPTH);
+        prev = it.depth;
+    }
+
+    let mut nodes = Vec::new();
+    let mut at = 0;
+    while at < items.len() {
+        nodes.push(build_list(&items, &mut at, 1, &mut Vec::new(), src, base, ctx, depth));
+    }
+    (nodes, p)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_list(items: &[Item], at: &mut usize, level: usize, path: &mut Vec<char>, src: &str, base: usize, ctx: &mut Ctx, depth: usize) -> Node {
+    let ty = items[*at].chain[level - 1];
+    let mut lis = Vec::new();
+    while *at < items.len() && items[*at].depth == level && items[*at].chain[level - 1] == ty {
+        let it = &items[*at];
+        *at += 1;
+        if it.chain[..level - 1] != path[..] {
+            let (written, expected): (String, String) = (it.chain.iter().collect(), path.iter().collect());
+            ctx.err(base + it.at, format!("`{written}` does not continue the item above it, which is `{expected}`"));
+        }
+        let raw = &src[it.start..it.end];
+        let lead = raw.len() - raw.trim_start().len();
+        let mut kids = Vec::new();
+        if let Some(done) = it.task {
+            kids.push(Node::text(if done { "☑ " } else { "☐ " }));
+        }
+        kids.extend(inline(raw.trim(), base + it.start + lead, ctx, depth, false));
+        path.push(ty);
+        while *at < items.len() && items[*at].depth > level {
+            kids.push(build_list(items, at, level + 1, path, src, base, ctx, depth));
+        }
+        path.pop();
+        let attrs = match it.task {
+            Some(done) => vec![("data-task", if done { "done" } else { "open" }.to_string())],
+            None => vec![],
+        };
+        lis.push(Node::el_attrs("li", attrs, kids));
+    }
+    if lis.is_empty() {
+        *at += 1; // never stand still
+    }
+    Node::el(if ty == '+' { "ol" } else { "ul" }, lis)
+}
+
+// ---------------------------------------------------------------------- tables
+
+/// Byte ranges of the cells of a row, relative to the line. A pipe is a
+/// separator unless escaped or inside a backtick span.
+fn split_row(line: &str) -> Vec<(usize, usize)> {
+    let mut s = line.len() - line.trim_start().len();
+    let mut e = line.trim_end().len();
+    if line[s..].starts_with('|') {
+        s += 1;
+    }
+    if e > s && line[..e].ends_with('|') && !line[..e - 1].ends_with('\\') {
+        e -= 1;
+    }
+    let s = s.min(e);
+    let mut cells = Vec::new();
+    let mut from = s;
+    let mut i = s;
+    while i < e {
+        let c = line[i..].chars().next().unwrap();
+        match c {
+            '\\' => i += 1 + line[i + 1..e].chars().next().map_or(0, char::len_utf8),
+            '`' => match line[i + 1..e].find('`') {
+                Some(close) => i += close + 2,
+                None => i += 1,
+            },
+            '|' => {
+                cells.push((from, i));
+                from = i + 1;
+                i += 1;
+            }
+            _ => i += c.len_utf8(),
+        }
+    }
+    cells.push((from, e));
+    cells
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Align {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+fn separator(line: &str) -> Option<Vec<Align>> {
+    if !line.contains('|') {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (a, b) in split_row(line) {
+        let c = line[a..b].trim();
+        let (l, r) = (c.starts_with(':'), c.ends_with(':') && c.len() > 1);
+        let dashes = c.trim_start_matches(':').trim_end_matches(':');
+        if dashes.is_empty() || !dashes.bytes().all(|b| b == b'-') {
+            return None;
+        }
+        out.push(match (l, r) {
+            (true, true) => Align::Center,
+            (true, false) => Align::Left,
+            (false, true) => Align::Right,
+            _ => Align::None,
+        });
+    }
+    Some(out)
+}
+
+fn looks_like_table(src: &str, pos: usize) -> bool {
+    let le = line_end(src, pos);
+    let line = &src[pos..le];
+    if line.trim_start().starts_with('|') {
+        return true;
+    }
+    if !line.contains('|') || le + 1 >= src.len() {
+        return false;
+    }
+    let next = &src[le + 1..line_end(src, le + 1)];
+    separator(next).is_some()
+}
+
+fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: usize) -> Option<(Node, usize)> {
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut p = pos;
+    while p < src.len() {
+        let e = line_end(src, p);
+        let l = &src[p..e];
+        if l.trim().is_empty() || !l.contains('|') {
+            break;
+        }
+        lines.push((p, e));
+        p = e + 1;
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let aligns = if lines.len() >= 2 { separator(&src[lines[1].0..lines[1].1]) } else { None };
+    let header = aligns.is_some();
+    let aligns = aligns.unwrap_or_default();
+
+    let mut head = Vec::new();
+    let mut body = Vec::new();
+    for (n, &(ls, le)) in lines.iter().enumerate() {
+        if header && n == 1 {
+            continue;
+        }
+        let line = &src[ls..le];
+        let is_head = header && n == 0;
+        let cells: Vec<Node> = split_row(line)
+            .into_iter()
+            .enumerate()
+            .map(|(col, (a, b))| {
+                let raw = &line[a..b];
+                let lead = raw.len() - raw.trim_start().len();
+                let kids = inline(raw.trim(), base + ls + a + lead, ctx, depth, false);
+                let style = match aligns.get(col) {
+                    Some(Align::Left) => Some("text-align: left"),
+                    Some(Align::Center) => Some("text-align: center"),
+                    Some(Align::Right) => Some("text-align: right"),
+                    _ => None,
+                };
+                let attrs = style.map(|s| vec![("style", s.to_string())]).unwrap_or_default();
+                Node::el_attrs(if is_head { "th" } else { "td" }, attrs, kids)
+            })
+            .collect();
+        let row = Node::el("tr", cells);
+        if is_head {
+            head.push(row);
+        } else {
+            body.push(row);
+        }
+    }
+    let mut parts = Vec::new();
+    if !head.is_empty() {
+        parts.push(Node::el("thead", head));
+    }
+    parts.push(Node::el("tbody", body));
+    Some((Node::el("table", parts), p))
+}
+
+// ---------------------------------------------------------------------- inline
+
+enum Tok {
+    Text(String),
+    Delim { ch: char, len: usize, open: bool, close: bool, at: usize },
+    Elem(Node),
+}
+
+fn is_punct(c: char) -> bool {
+    c.is_ascii_punctuation() || (!c.is_alphanumeric() && !c.is_whitespace())
+}
+
+fn wrap(ch: char, len: usize, kids: Vec<Node>) -> Node {
+    match (ch, len) {
+        ('*', _) => Node::el("strong", kids),
+        ('_', 1) => Node::el("em", kids),
+        ('_', _) => Node::el_attrs("span", vec![("style", "text-decoration: underline".into())], kids),
+        _ => Node::el("del", kids),
+    }
+}
+
+fn merge_text(nodes: Vec<Node>) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::new();
+    for n in nodes {
+        match (out.last_mut(), n) {
+            (Some(Node::Text(a)), Node::Text(b)) => a.push_str(&b),
+            (_, n) => out.push(n),
+        }
+    }
+    out.retain(|n| !matches!(n, Node::Text(t) if t.is_empty()));
+    out
+}
+
+/// Prose in a paragraph, a heading, a cell or a tag body. `in_tag` is true for
+/// a tag body, where a format left open is an error.
+fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: bool) -> Vec<Node> {
+    if depth > MAX_DEPTH {
+        ctx.err(base, "tags are nested too deeply");
+        return vec![Node::text(s)];
+    }
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut buf = String::new();
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let c = rest.chars().next().unwrap();
+        let flush = |buf: &mut String, toks: &mut Vec<Tok>| {
+            if !buf.is_empty() {
+                toks.push(Tok::Text(std::mem::take(buf)));
+            }
+        };
+        match c {
+            '\r' => i += 1,
+            '\\' => match rest[1..].chars().next().filter(|n| ESC.contains(*n)) {
+                Some(n) => {
+                    buf.push(n);
+                    i += 1 + n.len_utf8();
+                }
+                None => {
+                    buf.push('\\');
+                    i += 1;
+                }
+            },
+            '`' => match rest[1..].find('`') {
+                Some(e) => {
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(Node::el("code", vec![Node::text(&rest[1..1 + e])])));
+                    i += e + 2;
+                }
+                None => {
+                    buf.push('`');
+                    i += 1;
+                }
+            },
+            '<' => match open_tag(rest) {
+                Some(tag) if reserved(&tag) => {
+                    ctx.err(base + i, format!("`<{}>` is a reserved word, not a tag name", tag.name));
+                    buf.push('<');
+                    i += 1;
+                }
+                Some(tag) => {
+                    let block = !is_inline(&tag);
+                    let (bs, be, next) = tag_extent(s, i, &tag, ctx, base);
+                    let node = build(&tag, base + i, &s[bs..be], base + bs, block, ctx, depth + 1);
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(node));
+                    i = next;
+                }
+                None => {
+                    buf.push('<');
+                    i += 1;
+                }
+            },
+            '-' if rest.starts_with("--") => {
+                buf.push('—');
+                i += 2;
+            }
+            '.' if rest.starts_with("...") => {
+                buf.push('…');
+                i += 3;
+            }
+            '*' | '_' | '~' => {
+                let len = match c {
+                    '_' if rest.starts_with("__") => 2,
+                    '*' if rest.starts_with("**") => 2,
+                    // one star is only ever a list marker, never a format
+                    '*' => {
+                        buf.push('*');
+                        i += 1;
+                        continue;
+                    }
+                    _ => 1,
+                };
+                let prev = s[..i].chars().next_back();
+                let next = s[i + len..].chars().next();
+                let open = prev.is_none_or(char::is_whitespace) && next.is_some_and(|n| !n.is_whitespace());
+                let close = prev.is_some_and(|p| !p.is_whitespace()) && next.is_none_or(|n| n.is_whitespace() || is_punct(n));
+                flush(&mut buf, &mut toks);
+                toks.push(Tok::Delim { ch: c, len, open, close, at: i });
+                i += len;
+            }
+            _ => {
+                buf.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+    if !buf.is_empty() {
+        toks.push(Tok::Text(buf));
+    }
+
+    // pair delimiters: a closer takes the nearest opener of its own kind
+    #[derive(Clone, Copy, PartialEq)]
+    enum Role {
+        Lit,
+        Open,
+        Close,
+    }
+    let mut roles = vec![Role::Lit; toks.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for idx in 0..toks.len() {
+        let Tok::Delim { ch, len, open, close, .. } = toks[idx] else { continue };
+        let mut matched = false;
+        if close {
+            let found = stack.iter().rposition(|&j| {
+                j + 1 != idx && matches!(toks[j], Tok::Delim { ch: c2, len: l2, .. } if c2 == ch && l2 == len)
+            });
+            if let Some(at) = found {
+                roles[stack[at]] = Role::Open;
+                roles[idx] = Role::Close;
+                stack.truncate(at);
+                matched = true;
+            }
+        }
+        if !matched && open {
+            stack.push(idx);
+        }
+    }
+    for &j in &stack {
+        if let Tok::Delim { ch, len, at, .. } = toks[j] {
+            let crosses = in_tag || toks[j + 1..].iter().any(|t| matches!(t, Tok::Elem(_)));
+            if crosses {
+                let marker: String = std::iter::repeat_n(ch, len).collect();
+                ctx.err(base + at, format!("`{marker}` is opened here but not closed in the same tag; formats cannot cross a tag boundary"));
+            }
+        }
+    }
+
+    let mut frames: Vec<(char, usize, Vec<Node>)> = vec![(' ', 0, Vec::new())];
+    for (idx, tok) in toks.into_iter().enumerate() {
+        match tok {
+            Tok::Text(t) => frames.last_mut().unwrap().2.push(Node::Text(t)),
+            Tok::Elem(n) => frames.last_mut().unwrap().2.push(n),
+            Tok::Delim { ch, len, .. } => match roles[idx] {
+                Role::Open => frames.push((ch, len, Vec::new())),
+                Role::Close => {
+                    let (c, l, kids) = frames.pop().unwrap();
+                    frames.last_mut().unwrap().2.push(wrap(c, l, merge_text(kids)));
+                }
+                Role::Lit => {
+                    let marker: String = std::iter::repeat_n(ch, len).collect();
+                    frames.last_mut().unwrap().2.push(Node::Text(marker));
+                }
+            },
+        }
+    }
+    merge_text(frames.swap_remove(0).2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node::to_html;
+
+    fn html(src: &str) -> String {
+        to_html(&parse(src))
+    }
+
+    fn errors(src: &str) -> Vec<Diag> {
+        parse_full(src).errors
+    }
+
+    #[test]
+    fn inline_formats() {
+        assert_eq!(
+            html("The **warriors** _entered_ __battle__ with ~old~ `clean`"),
+            "<p>The <strong>warriors</strong> <em>entered</em> <span style=\"text-decoration: underline\">battle</span> with <del>old</del> <code>clean</code></p>"
+        );
+        assert_eq!(html("fight -- much... more"), "<p>fight — much… more</p>");
+    }
+
+    #[test]
+    fn flanking_keeps_words_and_math_literal() {
+        assert_eq!(html("user_profile_id and 2 * 3 = 6"), "<p>user_profile_id and 2 * 3 = 6</p>");
+        assert_eq!(html("x < y and a <= 10 and 5 > 3"), "<p>x &lt; y and a &lt;= 10 and 5 &gt; 3</p>");
+        assert_eq!(html("~5 mg"), "<p>~5 mg</p>");
+        assert_eq!(html("*a *b"), "<p>*a *b</p>");
+        assert_eq!(html("*one star*"), "<p>*one star*</p>");
+        assert_eq!(html("(**not bold**)"), "<p>(**not bold**)</p>");
+        assert_eq!(html("**"), "<p>**</p>");
+    }
+
+    #[test]
+    fn code_spans_are_verbatim() {
+        assert_eq!(html("`*a* -- <b>`"), "<p><code>*a* -- &lt;b&gt;</code></p>");
+    }
+
+    #[test]
+    fn formats_nest() {
+        assert_eq!(html("**bold _and italic_ more**"), "<p><strong>bold <em>and italic</em> more</strong></p>");
+    }
+
+    #[test]
+    fn headings_need_a_space_and_one_to_six_hashes() {
+        assert_eq!(html("# One\n## Two\n###### Six"), "<h1>One</h1><h2>Two</h2><h6>Six</h6>");
+        assert_eq!(html("#nope"), "<p>#nope</p>");
+        assert_eq!(html("####### seven"), "<p>####### seven</p>");
+        assert_eq!(html("\\# escaped"), "<p># escaped</p>");
+    }
+
+    #[test]
+    fn quotes_hold_blocks_and_unprefixed_lines_leave() {
+        assert_eq!(
+            html("> one\n>\n> two **b**\nafter"),
+            "<blockquote><p>one</p><p>two <strong>b</strong></p></blockquote><p>after</p>"
+        );
+    }
+
+    #[test]
+    fn tables_have_headers_alignment_and_optional_edge_pipes() {
+        assert_eq!(
+            html("| A | B | C |\n|:---|:---:|---:|\n| 1 | 2 | 3 |"),
+            "<table><thead><tr><th style=\"text-align: left\">A</th><th style=\"text-align: center\">B</th><th style=\"text-align: right\">C</th></tr></thead>\
+<tbody><tr><td style=\"text-align: left\">1</td><td style=\"text-align: center\">2</td><td style=\"text-align: right\">3</td></tr></tbody></table>"
+        );
+        assert_eq!(
+            html("A | B\n--|--\n1 | 2"),
+            "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
+        );
+        assert_eq!(html("| a | b |"), "<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>");
+        assert_eq!(html("| a \\| b | `c|d` |"), "<table><tbody><tr><td>a | b</td><td><code>c|d</code></td></tr></tbody></table>");
+    }
+
+    #[test]
+    fn an_unregistered_block_tag_is_stripped_and_keeps_its_paragraphs() {
+        assert_eq!(
+            html("before\n<letter from=\"W\">\nTo all,\n\nBe ready.\n</letter>\nafter"),
+            "<p>before</p><p>To all,</p><p>Be ready.</p><p>after</p>"
+        );
+    }
+
+    #[test]
+    fn an_unregistered_inline_tag_flows_in_the_paragraph() {
+        assert_eq!(
+            html("The officer wore a <badge inline tier=\"gold\">Vanguard</badge> on his collar."),
+            "<p>The officer wore a Vanguard on his collar.</p>"
+        );
+        assert_eq!(html("a <b>x</b> c"), "<p>a</p><p>x</p><p>c</p>");
+    }
+
+    #[test]
+    fn the_whitespace_flag_keeps_every_space_and_newline() {
+        assert_eq!(
+            html("<poetry whitespace>\n    Two roads\n    diverged\n</poetry>"),
+            "<div style=\"white-space: pre-wrap\">\n    Two roads\n    diverged\n</div>"
+        );
+    }
+
+    #[test]
+    fn formats_cannot_cross_a_tag_boundary() {
+        assert_eq!(
+            html("**bold <badge inline>inside</badge> continues bold**"),
+            "<p><strong>bold inside continues bold</strong></p>"
+        );
+        let bad = "**start <badge inline> text ** end</badge>";
+        assert_eq!(errors(bad).len(), 1);
+        assert_eq!(errors(bad)[0].line, 1);
+        assert!(html(bad).contains("class=\"error\""));
+        assert!(html(bad).contains("end"), "the page still renders");
+        assert_eq!(errors("<badge inline>**open</badge> x**").len(), 1);
+        assert!(errors("**plain open **x** and so on").is_empty(), "no tags involved, so literal text");
+    }
+
+    #[test]
+    fn reserved_names_and_unclosed_tags_are_errors_with_lines() {
+        let e = errors("ok\n<inline>x</inline>");
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].line, 2);
+        let e = errors("a\nb\n<letter>never closed");
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].line, 3);
+        assert!(html("a\nb\n<letter>never closed").contains("never closed"));
+    }
+
+    #[test]
+    fn escapes_make_markers_and_tags_literal() {
+        assert_eq!(html("\\*\\*not bold\\*\\* and \\<b>x\\</b>"), "<p>**not bold** and &lt;b&gt;x&lt;/b&gt;</p>");
+        assert_eq!(html("a \\\\ b \\q"), "<p>a \\ b \\q</p>");
+        assert_eq!(html("\\> not a quote"), "<p>&gt; not a quote</p>");
+    }
+
+    #[test]
+    fn code_and_script_bodies_are_verbatim() {
+        assert_eq!(
+            html("<code lang=\"scheme\" highlight>\n(define *x* 5) -- <b>*no*</b> ...\n</code>"),
+            "<pre><code class=\"language-scheme\" data-highlight=\"\">(define *x* 5) -- &lt;b&gt;*no*&lt;/b&gt; ...</code></pre>"
+        );
+        assert_eq!(
+            html("<script>\n(display \"</b> a -- b\")\n</script>"),
+            "<pre><code class=\"script\">(display &quot;&lt;/b&gt; a -- b&quot;)</code></pre>"
+        );
+        assert_eq!(html("use <code inline>*a*</code> here"), "<p>use <code>*a*</code> here</p>");
+    }
+
+    #[test]
+    fn links_are_tags_and_are_found_with_the_span_of_their_target() {
+        let src = "see <link to=\"Berserk\">that one</link> and <link to=\"Dune\"/> and <link to=\"https://x.org\">site</link>";
+        let p = parse_full(src);
+        assert!(p.errors.is_empty());
+        let t: Vec<&str> = p.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(t, ["Berserk", "Dune", "https://x.org"]);
+        for l in &p.links {
+            assert_eq!(&src[l.start..l.end], l.target);
+        }
+        let h = to_html(&p.tree);
+        assert!(h.contains("<a data-target=\"Berserk\">that one</a>"));
+        assert!(h.contains("<a data-target=\"Dune\">Dune</a>"));
+        assert!(h.contains("<a href=\"https://x.org\">site</a>"));
+    }
+
+    #[test]
+    fn links_in_code_scripts_backticks_and_escapes_are_not_links() {
+        let src = "`<link to=\"a\"/>` \\<link to=\"b\"/> <code>\n<link to=\"c\"/>\n</code> <script>\n<link to=\"d\"/>\n</script> <link to=\"ok\"/>";
+        let t: Vec<String> = parse_full(src).links.into_iter().map(|l| l.target).collect();
+        assert_eq!(t, ["ok"]);
+    }
+
+    #[test]
+    fn links_inside_tables_quotes_headings_and_tags_are_found_at_the_right_place() {
+        let src = "# <link to=\"H\"/>\n> q <link to=\"Q\"/>\n\n| <link to=\"T\"/> | x |\n\n<callout>\n<link to=\"C\"/>\n</callout>";
+        let p = parse_full(src);
+        let t: Vec<&str> = p.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(t, ["H", "Q", "T", "C"]);
+        for l in &p.links {
+            assert_eq!(&src[l.start..l.end], l.target);
+        }
+    }
+
+    #[test]
+    fn a_link_without_a_target_is_an_error_and_keeps_its_label() {
+        let p = parse_full("<link>just text</link>");
+        assert_eq!(p.errors.len(), 1);
+        assert!(to_html(&p.tree).contains("just text"));
+    }
+
+    #[test]
+    fn images_and_transclusions_are_void() {
+        assert_eq!(html("<image src=\"files/a.png\" alt=\"A\"/>"), "<p><img src=\"files/a.png\" alt=\"A\"></p>");
+        assert_eq!(html("a <image src=\"x.png\"></image> b"), "<p>a <img src=\"x.png\" alt=\"\"> b</p>");
+        let p = parse_full("x\n\n<transclude note=\"Other\"/>\n\ny");
+        assert_eq!(p.links.len(), 1);
+        assert_eq!(p.links[0].target, "Other");
+        assert!(errors("<image/>").len() == 1);
+    }
+
+    #[test]
+    fn unsafe_things_never_reach_the_page() {
+        let h = html("<script>alert(1)</script> <img src=x onerror=y> <image src=\"javascript:x\"/> <a href=\"javascript:x\">k</a>");
+        assert!(!h.contains("<script"));
+        assert!(!h.contains("onerror"));
+        assert!(!h.contains("javascript:"));
+    }
+
+    #[test]
+    fn the_comprehensive_example_parses_without_errors() {
+        let src = "# The March on Harrington Hill\n\nThe **warriors** _entered_ __battle__ expecting a `clean` fight, however -- much to their chagrin -- the battlefield's ~original-plan~ was **invalidated** by an alert from our scout with level < 5 clearance.\n\n<letter from=\"Commander Willis James Filtrent\">\nTo the combatants of Harrington Hill,\n\nYou _will_ obey the __crown__ which obliges all of us to heel.\n-- Commander Willis James Filtrent\n</letter>\n\nThe general issued a warning: <spoiler inline>the rear vanguard has already turned back</spoiler>.\n\n| Unit | Commander | Status |\n|---|---|---|\n| 1st Vanguard | Miller | Standby |\n| Iron Guard | Willis | Advancing |\n\n> Victory belongs to the disciplined.\n> -- Old Adage\n";
+        assert!(errors(src).is_empty(), "{:?}", errors(src));
+        let h = html(src);
+        assert!(h.starts_with("<h1>The March on Harrington Hill</h1>"));
+        assert!(h.contains("level &lt; 5 clearance"));
+        assert!(h.contains("<p>You <em>will</em>"));
+        assert!(h.contains("warning: the rear vanguard has already turned back.</p>"));
+        let flat = h.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("<blockquote><p>Victory belongs to the disciplined. — Old Adage</p></blockquote>"), "{flat}");
+    }
+
+    #[test]
+    fn mark_links_marks_found_and_missing_notes() {
+        let mut t = parse("<link to=\"Here\"/> <link to=\"Gone\"/>");
+        mark_links(&mut t, &|n| n == "Here");
+        let h = to_html(&t);
+        assert!(h.contains("<a data-target=\"Here\" href=\"#\">Here</a>"));
+        assert!(h.contains("class=\"missing\""));
+        assert!(h.contains("no note titled &quot;Gone&quot; yet"));
+    }
+
+    #[test]
+    fn transclusion_expands_and_stops_loops() {
+        let load = |t: &str| match t {
+            "A" => Some("a says <transclude note=\"B\"/>".to_string()),
+            "B" => Some("b says <transclude note=\"A\"/>".to_string()),
+            "C" => Some("**c**".to_string()),
+            _ => None,
+        };
+        let mut t = parse("<transclude note=\"C\"/>\n\n<transclude note=\"Nope\"/>");
+        expand_transclusions(&mut t, &load, &mut Vec::new());
+        let h = to_html(&t);
+        assert!(h.contains("<strong>c</strong>"));
+        assert!(h.contains("no note titled &quot;Nope&quot; yet"));
+        let mut t = parse("<transclude note=\"A\"/>");
+        expand_transclusions(&mut t, &load, &mut Vec::new());
+        let h = to_html(&t);
+        assert!(h.contains("loops or nests too deeply"));
+        assert!(h.contains("a says"));
+    }
+
+    #[test]
+    fn lists_nest_by_chain_and_alternate_types() {
+        let src = "+ one\n+ two\n+* can be bi\n+* or can be dual\n+ three\n+* thrice\n+*+ 1\n+*+ 2\n+*+ 3\n";
+        assert!(errors(src).is_empty(), "{:?}", errors(src));
+        assert_eq!(
+            html(src),
+            "<ol><li>one</li><li>two<ul><li>can be bi</li><li>or can be dual</li></ul></li><li>three<ul><li>thrice<ol><li>1</li><li>2</li><li>3</li></ol></li></ul></li></ol>"
+        );
+    }
+
+    #[test]
+    fn a_change_of_type_at_one_level_starts_a_new_list() {
+        assert_eq!(html("* a\n+ b\n* c"), "<ul><li>a</li></ul><ol><li>b</li></ol><ul><li>c</li></ul>");
+    }
+
+    #[test]
+    fn tasks_show_their_state() {
+        assert_eq!(
+            html("* [ ] open\n* [x] done\n*+ [X] nested"),
+            "<ul><li data-task=\"open\">☐ open</li><li data-task=\"done\">☑ done<ol><li data-task=\"done\">☑ nested</li></ol></li></ul>"
+        );
+        assert_eq!(html("* [] not a task\n* [ ]x not a task"), "<ul><li>[] not a task</li><li>[ ]x not a task</li></ul>");
+    }
+
+    #[test]
+    fn marks_continuations_and_blank_lines_in_lists() {
+        assert_eq!(
+            html("* a **bold** item\nthat goes on\n* b\n\nafter"),
+            "<ul><li>a <strong>bold</strong> item\nthat goes on</li><li>b</li></ul><p>after</p>"
+        );
+        assert_eq!(html("text\n* a\n* b"), "<p>text</p><ul><li>a</li><li>b</li></ul>");
+        assert_eq!(html("* a\n# Head"), "<ul><li>a</li></ul><h1>Head</h1>");
+        assert_eq!(html("* a\n> q"), "<ul><li>a</li></ul><blockquote><p>q</p></blockquote>");
+    }
+
+    #[test]
+    fn things_that_look_like_lists_but_are_not() {
+        assert_eq!(html("**bold** at the start"), "<p><strong>bold</strong> at the start</p>");
+        assert_eq!(html("*bold* at the start"), "<p>*bold* at the start</p>");
+                assert_eq!(html("+1 and more"), "<p>+1 and more</p>");
+        assert_eq!(html("-- a dash"), "<p>— a dash</p>");
+        assert_eq!(html("\\* escaped"), "<p>* escaped</p>");
+        assert_eq!(html("\\+ escaped"), "<p>+ escaped</p>");
+        assert_eq!(html("a * b\n2 + 3"), "<p>a * b\n2 + 3</p>");
+    }
+
+    #[test]
+    fn a_jump_in_depth_or_a_broken_chain_is_an_error_and_still_renders() {
+        let e = errors("* a\n*** c");
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].line, 2);
+        assert!(html("* a\n*** c").contains("<li>c</li>"));
+        let e = errors("+ a\n*+ b");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].msg.contains("does not continue"));
+        assert_eq!(errors("** first").len(), 1);
+    }
+
+    #[test]
+    fn links_in_lists_are_found_where_they_are_written() {
+        let src = "* [ ] see <link to=\"A\"/>\n*+ and <link to=\"B\">b</link>\nsecond line <link to=\"C\"/>";
+        let p = parse_full(src);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let t: Vec<&str> = p.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(t, ["A", "B", "C"]);
+        for l in &p.links {
+            assert_eq!(&src[l.start..l.end], l.target);
+        }
+    }
+
+    #[test]
+    fn lists_inside_quotes_and_tags() {
+        assert_eq!(html("> * a\n> * b"), "<blockquote><ul><li>a</li><li>b</li></ul></blockquote>");
+        assert_eq!(html("<note>\n* a\n</note>"), "<ul><li>a</li></ul>");
+    }
+
+    // a deterministic generator of hostile text, built from the parser's own markers
+    fn rng(seed: &mut u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    }
+
+    const PIECES: &[&str] = &[
+        "*", "_", "__", "~", "`", "--", "...", "<", ">", "</", "/>", "<a", "<link to=\"x\">", "</link>", "<code>", "</code>",
+        "<script>", "</script>", "<letter>", "</letter>", "<x inline>", "</x>", "<image src=\"a\"/>", "<transclude note=\"n\"/>",
+        "\\", "**", "* ", "+ ", "*+ ", "* [ ] ", "|", "|---|", ":", "#", "# ", "> ", "\n", "\n\n", " ", "a", "word", "\"", "'", "=", "é", "\r\n", "<inline>",
+    ];
+
+    #[test]
+    fn hostile_text_never_panics_and_never_leaks_markup() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..4000 {
+            let n = (rng(&mut seed) % 40) as usize;
+            let src: String = (0..n).map(|_| PIECES[(rng(&mut seed) % PIECES.len() as u64) as usize]).collect();
+            let p = parse_full(&src);
+            let h = to_html(&parse(&src));
+            assert!(!h.contains("<script"), "{src:?}");
+            for l in &p.links {
+                assert_eq!(src[l.start..l.end].trim(), l.target, "{src:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_cut_of_a_real_note_parses() {
+        let src = "# T\n\nThe *warriors* _entered_ <link to=\"A\">a</link> -- ok\n\n<letter x=\"1\">\n> q\n| a | b |\n|---|---|\n| <link to=\"B\"/> | `c` |\n</letter>\n\n<code>\n*x*\n</code>\n";
+        for end in 0..=src.len() {
+            if src.is_char_boundary(end) {
+                let _ = to_html(&parse(&src[..end]));
+            }
+        }
+        for start in 0..src.len() {
+            if src.is_char_boundary(start) {
+                let _ = to_html(&parse(&src[start..]));
+            }
+        }
+    }
+}

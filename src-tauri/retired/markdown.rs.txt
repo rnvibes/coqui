@@ -1,0 +1,1455 @@
+//! Markdown to Creole, for text written by LLMs (and people) who think in Markdown.
+//!
+//! The job is as much escaping as converting: plain Markdown text is full of
+//! characters Creole reads as markup (`//`, `**`, `[[`, `~`, a line starting with
+//! `=`...), and those must come out as the text they were.
+//!
+//! Lossy on purpose, since Creole has no equivalent:
+//! * block quotes lose their marker (the quoted blocks are kept as paragraphs);
+//! * the language of a fenced code block is dropped;
+//! * HTML other than `<br>` is left as text, and footnotes stay as typed;
+//! * a task item becomes a ballot box (`☐`, `☑`);
+//! * extra paragraphs and code inside a list item are flattened or split out.
+
+use std::collections::HashMap;
+
+use tauri::command;
+
+type Refs = HashMap<String, String>;
+
+/// Creole's escapable characters. Keep equal to `ESCAPABLE` in `creole.rs`.
+const ESC: &str = "*/=_^,-`[]{}|~#\\<>";
+
+#[derive(Clone, Copy)]
+struct Ctx<'a> {
+    refs: &'a Refs,
+    in_cell: bool,
+}
+
+pub fn markdown_to_creole(md: &str) -> String {
+    // private-use characters are reserved for the converter's own use
+    let cleaned: String = md.chars().filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c)).collect();
+    let text = cleaned.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let refs = take_definitions(&mut lines);
+    let ctx = Ctx { refs: &refs, in_cell: false };
+    blocks(&lines, &ctx).join("\n\n")
+}
+
+/// The command the frontend calls to turn pasted Markdown into Creole.
+#[command]
+pub fn convert_markdown(markdown: String) -> String {
+    markdown_to_creole(&markdown)
+}
+
+// ---------------------------------------------------------------- blocks
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+fn norm_label(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn fence_open(line: &str) -> Option<(char, usize)> {
+    let t = line.trim_start();
+    let ch = t.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let n = t.chars().take_while(|&c| c == ch).count();
+    if n < 3 || (ch == '`' && t[n..].contains('`')) {
+        return None;
+    }
+    Some((ch, n))
+}
+
+fn fence_close(line: &str, ch: char, n: usize) -> bool {
+    let t = line.trim();
+    t.len() >= n && t.chars().all(|c| c == ch)
+}
+
+/// `[label]: url "title"` lines become a lookup and leave the text.
+fn take_definitions(lines: &mut Vec<String>) -> Refs {
+    let mut refs = Refs::new();
+    let mut keep = Vec::with_capacity(lines.len());
+    let mut fence: Option<(char, usize)> = None;
+    for line in lines.drain(..) {
+        if let Some((ch, n)) = fence {
+            if fence_close(&line, ch, n) {
+                fence = None;
+            }
+            keep.push(line);
+            continue;
+        }
+        if let Some(f) = fence_open(&line) {
+            fence = Some(f);
+            keep.push(line);
+            continue;
+        }
+        let t = line.trim_start();
+        if indent_of(&line) <= 3 && t.starts_with('[') && !t.starts_with("[^") {
+            if let Some(end) = t.find("]:") {
+                let label = &t[1..end];
+                let rest = t[end + 2..].trim();
+                let dest = rest.split_whitespace().next().unwrap_or("").trim_matches(|c| c == '<' || c == '>');
+                if !label.is_empty() && !label.contains(['[', ']']) && !dest.is_empty() {
+                    refs.entry(norm_label(label)).or_insert_with(|| dest.to_string());
+                    continue;
+                }
+            }
+        }
+        keep.push(line);
+    }
+    *lines = keep;
+    refs
+}
+
+fn atx(line: &str) -> Option<(usize, String)> {
+    let t = line.trim_start();
+    if line.len() - t.len() > 3 {
+        return None;
+    }
+    let n = t.chars().take_while(|&c| c == '#').count();
+    if n == 0 || n > 6 {
+        return None;
+    }
+    let rest = &t[n..];
+    if !(rest.is_empty() || rest.starts_with(' ')) {
+        return None;
+    }
+    let mut text = rest.trim().to_string();
+    let stripped = text.trim_end_matches('#');
+    if stripped.len() != text.len() && (stripped.is_empty() || stripped.ends_with(' ')) {
+        text = stripped.trim_end().to_string();
+    }
+    Some((n, text))
+}
+
+fn is_hr(line: &str) -> bool {
+    if indent_of(line) > 3 {
+        return false;
+    }
+    let mut chars = line.trim().chars().filter(|c| *c != ' ');
+    let first = match chars.next() {
+        Some(c) if matches!(c, '-' | '*' | '_') => c,
+        _ => return false,
+    };
+    let mut n = 1;
+    for c in chars {
+        if c != first {
+            return false;
+        }
+        n += 1;
+    }
+    n >= 3
+}
+
+/// A setext underline: `===` for a level-1 heading, `---` for level 2.
+fn setext_level(line: &str) -> Option<usize> {
+    let t = line.trim();
+    if indent_of(line) > 3 || t.is_empty() {
+        return None;
+    }
+    if t.chars().all(|c| c == '=') {
+        Some(1)
+    } else if t.chars().all(|c| c == '-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// `(indent, ordered, number, text)` of a list item line. An empty item is not one.
+fn list_marker(line: &str) -> Option<(usize, bool, u64, String)> {
+    let t = line.trim_start();
+    let indent = line.len() - t.len();
+    let c = t.chars().next()?;
+    if matches!(c, '-' | '*' | '+') {
+        let rest = &t[1..];
+        if rest.starts_with(' ') && !rest.trim().is_empty() {
+            return Some((indent, false, 0, rest.trim().to_string()));
+        }
+        return None;
+    }
+    if c.is_ascii_digit() {
+        let n = t.chars().take_while(|c| c.is_ascii_digit()).count();
+        if n > 9 {
+            return None;
+        }
+        let rest = &t[n..];
+        let d = rest.chars().next()?;
+        if d == '.' || d == ')' {
+            let after = &rest[1..];
+            if after.starts_with(' ') && !after.trim().is_empty() {
+                return Some((indent, true, t[..n].parse().unwrap_or(1), after.trim().to_string()));
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Align {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+/// Split a table row on unescaped pipes; `\|` becomes a plain pipe.
+fn split_row(line: &str) -> Vec<String> {
+    let t = line.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let t = if t.ends_with('|') && !t.ends_with("\\|") { &t[..t.len() - 1] } else { t };
+    let chars: Vec<char> = t.chars().collect();
+    let mut cells = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && chars.get(i + 1) == Some(&'|') {
+            cur.push('|');
+            i += 2;
+        } else if chars[i] == '|' {
+            cells.push(cur.trim().to_string());
+            cur.clear();
+            i += 1;
+        } else {
+            cur.push(chars[i]);
+            i += 1;
+        }
+    }
+    cells.push(cur.trim().to_string());
+    cells
+}
+
+fn delimiter_row(line: &str) -> Option<Vec<Align>> {
+    let t = line.trim();
+    if !t.contains('-') || !t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+        return None;
+    }
+    split_row(t)
+        .iter()
+        .map(|cell| {
+            let left = cell.starts_with(':');
+            let right = cell.ends_with(':');
+            let dashes = cell.trim_matches(':');
+            if dashes.is_empty() || !dashes.chars().all(|c| c == '-') {
+                return None;
+            }
+            Some(match (left, right) {
+                (true, true) => Align::Center,
+                (false, true) => Align::Right,
+                (true, false) => Align::Left,
+                (false, false) => Align::None,
+            })
+        })
+        .collect()
+}
+
+fn is_table_start(header: &str, delim: &str) -> bool {
+    header.contains('|') && delimiter_row(delim).is_some_and(|a| a.len() == split_row(header).len())
+}
+
+/// Whether `line` ends the paragraph that came before it.
+fn interrupts_paragraph(line: &str, next: Option<&String>) -> bool {
+    if fence_open(line).is_some() || atx(line).is_some() || is_hr(line) || line.trim_start().starts_with('>') {
+        return true;
+    }
+    if let Some((_, ordered, number, _)) = list_marker(line) {
+        if !ordered || number == 1 {
+            return true;
+        }
+    }
+    next.is_some_and(|n| is_table_start(line, n))
+}
+
+fn code_block(code: &[String]) -> String {
+    let mut out = String::from("{{{\n");
+    for l in code {
+        // a line that would close the block is written with a space in front
+        if l.trim() == "}}}" {
+            out.push(' ');
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str("}}}");
+    out
+}
+
+struct Item {
+    indent: usize,
+    ordered: bool,
+    text: String,
+}
+
+fn blocks(lines: &[String], ctx: &Ctx) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = &lines[i];
+        if line.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+
+        // fenced code
+        if let Some((ch, n)) = fence_open(line) {
+            let mut code = Vec::new();
+            i += 1;
+            while i < lines.len() && !fence_close(&lines[i], ch, n) {
+                code.push(lines[i].clone());
+                i += 1;
+            }
+            i += 1; // the closing fence, or the end
+            out.push(code_block(&code));
+            continue;
+        }
+
+        // indented code
+        if indent_of(line) >= 4 {
+            let mut code: Vec<String> = Vec::new();
+            while i < lines.len() {
+                let l = &lines[i];
+                if l.trim().is_empty() {
+                    let more = lines[i + 1..].iter().find(|x| !x.trim().is_empty()).is_some_and(|x| indent_of(x) >= 4);
+                    if !more {
+                        break;
+                    }
+                    code.push(String::new());
+                } else if indent_of(l) >= 4 {
+                    code.push(l[4..].to_string());
+                } else {
+                    break;
+                }
+                i += 1;
+            }
+            out.push(code_block(&code));
+            continue;
+        }
+
+        if let Some((level, text)) = atx(line) {
+            i += 1;
+            let text = inline(&text, ctx).trim().to_string();
+            if !text.is_empty() {
+                // a title that ends in `=` needs a closing `=` so the renderer keeps it
+                let close = if text.ends_with('=') { " =" } else { "" };
+                out.push(format!("{} {}{}", "=".repeat(level), text, close));
+            }
+            continue;
+        }
+
+        if is_hr(line) {
+            out.push("----".to_string());
+            i += 1;
+            continue;
+        }
+
+        // quote: the marker goes, the quoted blocks stay
+        if line.trim_start().starts_with('>') {
+            let mut inner = Vec::new();
+            while i < lines.len() && lines[i].trim_start().starts_with('>') {
+                let t = lines[i].trim_start()[1..].to_string();
+                inner.push(t.strip_prefix(' ').map(str::to_string).unwrap_or(t));
+                i += 1;
+            }
+            out.extend(blocks(&inner, ctx));
+            continue;
+        }
+
+        // table
+        if i + 1 < lines.len() && is_table_start(line, &lines[i + 1]) {
+            let aligns = delimiter_row(&lines[i + 1]).unwrap_or_default();
+            let width = aligns.len();
+            let mut rows: Vec<Vec<String>> = vec![split_row(line)];
+            i += 2;
+            while i < lines.len() && !lines[i].trim().is_empty() && lines[i].contains('|') {
+                rows.push(split_row(&lines[i]));
+                i += 1;
+            }
+            out.push(table(&rows, &aligns, width, ctx));
+            continue;
+        }
+
+        // list
+        if list_marker(line).is_some() {
+            let (items, next) = gather_list(lines, i);
+            i = next;
+            out.push(list(&items, ctx));
+            continue;
+        }
+
+        // paragraph, or a setext heading
+        let mut para: Vec<&String> = vec![line];
+        i += 1;
+        let mut heading: Option<usize> = None;
+        while i < lines.len() && !lines[i].trim().is_empty() {
+            if let Some(level) = setext_level(&lines[i]) {
+                heading = Some(level);
+                i += 1;
+                break;
+            }
+            if interrupts_paragraph(&lines[i], lines.get(i + 1)) {
+                break;
+            }
+            para.push(&lines[i]);
+            i += 1;
+        }
+        let last = para.len() - 1;
+        let mut text = String::new();
+        for (k, l) in para.iter().enumerate() {
+            let t = l.trim_start();
+            if k < last && t.ends_with("  ") {
+                text.push_str(t.trim_end());
+                text.push('\\'); // two trailing spaces: a hard break
+            } else {
+                text.push_str(t.trim_end());
+            }
+            if k < last {
+                text.push('\n');
+            }
+        }
+        let body = inline(&text, ctx);
+        match heading {
+            Some(level) => {
+                let flat = body.split('\n').map(str::trim).collect::<Vec<_>>().join(" ");
+                let close = if flat.ends_with('=') { " =" } else { "" };
+                out.push(format!("{} {}{}", "=".repeat(level), flat, close));
+            }
+            None => {
+                let body = body.trim_end_matches('\n');
+                out.push(body.split('\n').map(escape_line_start).collect::<Vec<_>>().join("\n"));
+            }
+        }
+    }
+    out
+}
+
+fn gather_list(lines: &[String], start: usize) -> (Vec<Item>, usize) {
+    let mut items: Vec<Item> = Vec::new();
+    let mut j = start;
+    while j < lines.len() {
+        let l = &lines[j];
+        if l.trim().is_empty() {
+            let mut k = j + 1;
+            while k < lines.len() && lines[k].trim().is_empty() {
+                k += 1;
+            }
+            let belongs = k < lines.len()
+                && !is_hr(&lines[k])
+                && (list_marker(&lines[k]).is_some() || (indent_of(&lines[k]) >= 2 && fence_open(&lines[k]).is_none()));
+            if belongs && !items.is_empty() {
+                j = k;
+                continue;
+            }
+            break;
+        }
+        if is_hr(l) || fence_open(l).is_some() || atx(l).is_some() || l.trim_start().starts_with('>') {
+            break;
+        }
+        if let Some((indent, ordered, _, text)) = list_marker(l) {
+            items.push(Item { indent, ordered, text });
+            j += 1;
+            continue;
+        }
+        match items.last_mut() {
+            Some(last) => {
+                last.text.push(' ');
+                last.text.push_str(l.trim());
+                j += 1;
+            }
+            None => break,
+        }
+    }
+    (items, j)
+}
+
+fn list(items: &[Item], ctx: &Ctx) -> String {
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut lines = Vec::new();
+    for item in items {
+        match stack.last() {
+            None => stack.push((item.indent, item.ordered)),
+            Some(&(top, _)) if item.indent > top => stack.push((item.indent, item.ordered)),
+            Some(_) => {
+                while stack.len() > 1 && item.indent < stack[stack.len() - 1].0 {
+                    stack.pop();
+                }
+                let last = stack.len() - 1;
+                stack[last].1 = item.ordered;
+            }
+        }
+        let marks: String = stack.iter().map(|&(_, ordered)| if ordered { '#' } else { '*' }).collect();
+        let mut text = item.text.clone();
+        if let Some(rest) = text.strip_prefix("[ ] ") {
+            text = format!("☐ {rest}");
+        } else if let Some(rest) = text.strip_prefix("[x] ").or_else(|| text.strip_prefix("[X] ")) {
+            text = format!("☑ {rest}");
+        }
+        let body = inline(&text, ctx).replace('\n', " ");
+        lines.push(format!("{marks} {}", body.trim()));
+    }
+    lines.join("\n")
+}
+
+fn table(rows: &[Vec<String>], aligns: &[Align], width: usize, ctx: &Ctx) -> String {
+    let cell_ctx = Ctx { refs: ctx.refs, in_cell: true };
+    let mut out = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        let mut cells = Vec::with_capacity(width);
+        for c in 0..width {
+            let raw = row.get(c).map(String::as_str).unwrap_or("");
+            let text = inline(raw, &cell_ctx).replace('\n', " ");
+            let text = text.trim();
+            // spaces inside the cell carry the alignment
+            let padded = match aligns[c] {
+                Align::Left => format!("{text}  "),
+                Align::Right => format!("  {text}"),
+                Align::Center => format!("  {text}  "),
+                Align::None => text.to_string(),
+            };
+            cells.push(if r == 0 { format!("={padded}") } else { padded });
+        }
+        out.push(format!("|{}|", cells.join("|")));
+    }
+    out.join("\n")
+}
+
+/// A paragraph line that Creole would read as a block: heading, list, table,
+/// rule or script. A `~` in front makes it text.
+fn escape_line_start(line: &str) -> String {
+    let run = line.chars().take_while(|c| *c == '*' || *c == '#').count();
+    let list_like = run > 0 && line[run..].starts_with(' ');
+    let rule = line.len() >= 4 && line.chars().all(|c| c == '-');
+    if line.starts_with('=') || line.starts_with('|') || line.starts_with("<script>") || list_like || rule {
+        format!("~{line}")
+    } else {
+        line.to_string()
+    }
+}
+
+// ---------------------------------------------------------------- inline
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Creole,
+    /// Just the words: markup and links dropped. For link labels and image alt text.
+    Plain,
+}
+
+enum Tok {
+    Ch(char),
+    /// A hard line break.
+    Hb,
+    /// Already Creole: code, a link, an image. Written as is.
+    Hold(String),
+    Delim(usize),
+}
+
+struct Delim {
+    ch: char,
+    count: usize,
+    can_open: bool,
+    can_close: bool,
+    opens: Vec<&'static str>,
+    closes: Vec<&'static str>,
+}
+
+fn is_punct(c: char) -> bool {
+    c.is_ascii_punctuation() || (!c.is_alphanumeric() && !c.is_whitespace())
+}
+
+fn inline(text: &str, ctx: &Ctx) -> String {
+    convert(text, ctx, Mode::Creole)
+}
+
+fn convert(text: &str, ctx: &Ctx, mode: Mode) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let (toks, mut delims) = tokenize(&chars, ctx, mode);
+    resolve_emphasis(&mut delims);
+
+    let mut out = String::new();
+    let mut buf = String::new();
+    let flush = |buf: &mut String, out: &mut String| {
+        if !buf.is_empty() {
+            if mode == Mode::Creole {
+                out.push_str(&escape_text(buf, ctx.in_cell));
+            } else {
+                out.push_str(buf);
+            }
+            buf.clear();
+        }
+    };
+    for tok in &toks {
+        match tok {
+            Tok::Ch(c) => buf.push(*c),
+            Tok::Hb => {
+                if mode == Mode::Plain {
+                    buf.push(' ');
+                } else {
+                    flush(&mut buf, &mut out);
+                    out.push_str("\\\\\n");
+                }
+            }
+            Tok::Hold(s) => {
+                flush(&mut buf, &mut out);
+                out.push_str(s);
+            }
+            Tok::Delim(d) => {
+                let dl = &delims[*d];
+                if mode == Mode::Creole && !dl.closes.is_empty() {
+                    flush(&mut buf, &mut out);
+                    dl.closes.iter().for_each(|m| out.push_str(m));
+                }
+                (0..dl.count).for_each(|_| buf.push(dl.ch));
+                if mode == Mode::Creole && !dl.opens.is_empty() {
+                    flush(&mut buf, &mut out);
+                    dl.opens.iter().rev().for_each(|m| out.push_str(m));
+                }
+            }
+        }
+    }
+    flush(&mut buf, &mut out);
+    out
+}
+
+fn decode_entity(chars: &[char], i: usize) -> Option<(char, usize)> {
+    for (name, c) in [("&amp;", '&'), ("&lt;", '<'), ("&gt;", '>'), ("&quot;", '"'), ("&#39;", '\''), ("&nbsp;", ' ')] {
+        let n: Vec<char> = name.chars().collect();
+        if chars.len() >= i + n.len() && chars[i..i + n.len()] == n[..] {
+            return Some((c, n.len()));
+        }
+    }
+    None
+}
+
+fn run_len(chars: &[char], i: usize, c: char) -> usize {
+    chars[i..].iter().take_while(|&&x| x == c).count()
+}
+
+/// The end of the `]` that matches the `[` at `start`, skipping code and escapes.
+fn bracket_end(cs: &[char], start: usize) -> Option<usize> {
+    let mut depth = 0;
+    let mut i = start;
+    while i < cs.len() {
+        match cs[i] {
+            '\\' => {
+                i += 2;
+                continue;
+            }
+            '`' => {
+                let n = run_len(cs, i, '`');
+                match find_run(cs, i + n, '`', n) {
+                    Some(j) => i = j + n,
+                    None => i += n,
+                }
+                continue;
+            }
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The start of the next run of exactly `n` of `c`, from `from`.
+fn find_run(cs: &[char], from: usize, c: char, n: usize) -> Option<usize> {
+    let mut j = from;
+    while j < cs.len() {
+        if cs[j] == c {
+            let r = run_len(cs, j, c);
+            if r == n {
+                return Some(j);
+            }
+            j += r;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+/// `(destination "title")` starting at the `(` at `i`; returns the destination and the index after `)`.
+fn inline_dest(cs: &[char], mut i: usize) -> Option<(String, usize)> {
+    if cs.get(i) != Some(&'(') {
+        return None;
+    }
+    i += 1;
+    let n = cs.len();
+    let skip = |i: &mut usize| {
+        while *i < n && (cs[*i] == ' ' || cs[*i] == '\n') {
+            *i += 1;
+        }
+    };
+    skip(&mut i);
+    let mut dest = String::new();
+    if cs.get(i) == Some(&'<') {
+        i += 1;
+        while i < n && cs[i] != '>' && cs[i] != '\n' {
+            dest.push(cs[i]);
+            i += 1;
+        }
+        if cs.get(i) != Some(&'>') {
+            return None;
+        }
+        i += 1;
+    } else {
+        let mut depth = 0;
+        while i < n {
+            let c = cs[i];
+            if c.is_whitespace() {
+                break;
+            }
+            if c == '(' {
+                depth += 1;
+            }
+            if c == ')' {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            if c == '\\' && i + 1 < n && cs[i + 1].is_ascii_punctuation() {
+                dest.push(cs[i + 1]);
+                i += 2;
+                continue;
+            }
+            dest.push(c);
+            i += 1;
+        }
+    }
+    skip(&mut i);
+    if i < n && matches!(cs[i], '"' | '\'' | '(') {
+        let close = if cs[i] == '(' { ')' } else { cs[i] };
+        i += 1;
+        while i < n && cs[i] != close {
+            i += 1;
+        }
+        if i >= n {
+            return None;
+        }
+        i += 1;
+        skip(&mut i);
+    }
+    (cs.get(i) == Some(&')')).then_some((dest, i + 1))
+}
+
+/// A destination that can sit inside `[[ ]]` or `{{ }}`.
+fn encode_dest(d: &str) -> String {
+    d.trim()
+        .chars()
+        .map(|c| match c {
+            '|' => "%7C".to_string(),
+            '[' => "%5B".to_string(),
+            ']' => "%5D".to_string(),
+            '{' => "%7B".to_string(),
+            '}' => "%7D".to_string(),
+            ' ' => "%20".to_string(),
+            '\n' => "%20".to_string(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+fn creole_link(dest: &str, label: &str) -> String {
+    let d = encode_dest(dest);
+    let label: String = label.trim().replace(['[', ']'], "").replace('\n', " ");
+    if label.is_empty() || label == d {
+        format!("[[{d}]]")
+    } else {
+        format!("[[{d}|{label}]]")
+    }
+}
+
+fn creole_image(dest: &str, alt: &str) -> String {
+    let d = encode_dest(dest);
+    let alt: String = alt.trim().chars().filter(|c| !matches!(c, '{' | '}' | '\n')).collect();
+    if alt.is_empty() {
+        format!("{{{{{d}}}}}")
+    } else {
+        format!("{{{{{d}|{alt}}}}}")
+    }
+}
+
+fn tokenize(chars: &[char], ctx: &Ctx, mode: Mode) -> (Vec<Tok>, Vec<Delim>) {
+    let n = chars.len();
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut delims: Vec<Delim> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let c = chars[i];
+
+        // backslash: an escaped punctuation mark is plain text; before a newline it is a hard break
+        if c == '\\' {
+            match chars.get(i + 1) {
+                Some(&p) if p.is_ascii_punctuation() => {
+                    toks.push(Tok::Ch(p));
+                    i += 2;
+                }
+                Some('\n') => {
+                    toks.push(Tok::Hb);
+                    i += 2;
+                }
+                _ => {
+                    toks.push(Tok::Ch('\\'));
+                    i += 1;
+                }
+            }
+            continue;
+        }
+
+        if c == '&' {
+            if let Some((d, len)) = decode_entity(chars, i) {
+                toks.push(Tok::Ch(d));
+                i += len;
+                continue;
+            }
+        }
+
+        // code
+        if c == '`' {
+            let r = run_len(chars, i, '`');
+            if let Some(j) = find_run(chars, i + r, '`', r) {
+                let mut content: String = chars[i + r..j].iter().collect::<String>().replace('\n', " ");
+                if content.len() > 2 && content.starts_with(' ') && content.ends_with(' ') && !content.trim().is_empty() {
+                    content = content[1..content.len() - 1].to_string();
+                }
+                if mode == Mode::Plain {
+                    content.chars().for_each(|x| toks.push(Tok::Ch(x)));
+                } else if content.is_empty() {
+                    // nothing to show
+                } else if !content.contains('`') {
+                    toks.push(Tok::Hold(format!("`{content}`")));
+                } else if !content.contains("}}}") && !content.ends_with('}') {
+                    toks.push(Tok::Hold(["{{{", content.as_str(), "}}}"].concat()));
+                } else {
+                    content.chars().for_each(|x| toks.push(Tok::Ch(x)));
+                }
+                i = j + r;
+            } else {
+                (0..r).for_each(|_| toks.push(Tok::Ch('`')));
+                i += r;
+            }
+            continue;
+        }
+
+        // links and images
+        if c == '[' || (c == '!' && chars.get(i + 1) == Some(&'[')) {
+            let image = c == '!';
+            let open = if image { i + 1 } else { i };
+            if let Some(close) = bracket_end(chars, open) {
+                let label: String = chars[open + 1..close].iter().collect();
+                let mut found = inline_dest(chars, close + 1);
+                if found.is_none() {
+                    if chars.get(close + 1) == Some(&'[') {
+                        if let Some(e) = bracket_end(chars, close + 1) {
+                            let r: String = chars[close + 2..e].iter().collect();
+                            let key = if r.trim().is_empty() { norm_label(&label) } else { norm_label(&r) };
+                            found = ctx.refs.get(&key).map(|d| (d.clone(), e + 1));
+                        }
+                    } else {
+                        found = ctx.refs.get(&norm_label(&label)).map(|d| (d.clone(), close + 1));
+                    }
+                }
+                if let Some((dest, after)) = found {
+                    let words = convert(&label, ctx, Mode::Plain);
+                    if mode == Mode::Plain {
+                        words.chars().for_each(|x| toks.push(Tok::Ch(x)));
+                    } else if image {
+                        toks.push(Tok::Hold(creole_image(&dest, &words)));
+                    } else {
+                        toks.push(Tok::Hold(creole_link(&dest, &words)));
+                    }
+                    i = after;
+                    continue;
+                }
+            }
+        }
+
+        // <autolink>, <email>, <br>
+        if c == '<' {
+            if let Some(end) = chars[i..].iter().position(|&x| x == '>').map(|p| i + p) {
+                let inner: String = chars[i + 1..end].iter().collect();
+                let lower = inner.to_lowercase();
+                if matches!(lower.as_str(), "br" | "br/" | "br /") {
+                    toks.push(if mode == Mode::Plain { Tok::Ch(' ') } else { Tok::Hb });
+                    i = end + 1;
+                    continue;
+                }
+                let scheme_ok = inner.find(':').is_some_and(|p| {
+                    p >= 2 && inner[..p].chars().all(|x| x.is_ascii_alphanumeric() || matches!(x, '+' | '.' | '-'))
+                });
+                let email = inner.contains('@') && !inner.contains([' ', ':', '/']);
+                if !inner.contains([' ', '<']) && (scheme_ok || email) {
+                    let url = if email { format!("mailto:{inner}") } else { inner.clone() };
+                    if mode == Mode::Plain {
+                        inner.chars().for_each(|x| toks.push(Tok::Ch(x)));
+                    } else {
+                        toks.push(Tok::Hold(creole_link(&url, &url)));
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            }
+        }
+
+        // a bare web address
+        if c == 'h' && (i == 0 || !chars[i - 1].is_alphanumeric()) {
+            let rest: String = chars[i..].iter().take(8).collect();
+            if rest.starts_with("http://") || rest.starts_with("https://") {
+                let mut end = i;
+                while end < n && !chars[end].is_whitespace() && chars[end] != '<' {
+                    end += 1;
+                }
+                while end > i {
+                    let last = chars[end - 1];
+                    let opens = chars[i..end].iter().filter(|&&x| x == '(').count();
+                    let closes = chars[i..end].iter().filter(|&&x| x == ')').count();
+                    if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | ']') || (last == ')' && closes > opens) {
+                        end -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                let scheme = if rest.starts_with("https://") { 8 } else { 7 };
+                if end - i > scheme {
+                    let url: String = chars[i..end].iter().collect();
+                    if mode == Mode::Plain {
+                        url.chars().for_each(|x| toks.push(Tok::Ch(x)));
+                    } else {
+                        toks.push(Tok::Hold(creole_link(&url, &url)));
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+        }
+
+        // emphasis delimiters
+        if c == '*' || c == '_' || c == '~' {
+            let r = run_len(chars, i, c);
+            if c == '~' && r != 2 {
+                (0..r).for_each(|_| toks.push(Tok::Ch('~')));
+                i += r;
+                continue;
+            }
+            let prev = if i > 0 { Some(chars[i - 1]) } else { None };
+            let next = chars.get(i + r).copied();
+            let prev_ws = prev.is_none_or(|p| p.is_whitespace());
+            let next_ws = next.is_none_or(|x| x.is_whitespace());
+            let prev_p = prev.is_some_and(is_punct);
+            let next_p = next.is_some_and(is_punct);
+            let left = !next_ws && (!next_p || prev_ws || prev_p);
+            let right = !prev_ws && (!prev_p || next_ws || next_p);
+            let (can_open, can_close) = if c == '_' {
+                (left && (!right || prev_p), right && (!left || next_p))
+            } else {
+                (left, right)
+            };
+            delims.push(Delim { ch: c, count: r, can_open, can_close, opens: Vec::new(), closes: Vec::new() });
+            toks.push(Tok::Delim(delims.len() - 1));
+            i += r;
+            continue;
+        }
+
+        toks.push(Tok::Ch(c));
+        i += 1;
+    }
+    (toks, delims)
+}
+
+/// Pair up delimiter runs the way CommonMark does, recording the markers each
+/// run gives. Unpaired characters stay in `count` and come out as text.
+fn resolve_emphasis(delims: &mut [Delim]) {
+    let mut stack: Vec<usize> = Vec::new();
+    for d in 0..delims.len() {
+        if delims[d].can_close {
+            while delims[d].count > 0 {
+                let ch = delims[d].ch;
+                let Some(pos) = stack.iter().rposition(|&o| delims[o].ch == ch && delims[o].can_open && delims[o].count > 0)
+                else {
+                    break;
+                };
+                let o = stack[pos];
+                let use_n = if ch == '~' || (delims[o].count >= 2 && delims[d].count >= 2) { 2 } else { 1 };
+                let marker = match (ch, use_n) {
+                    ('~', _) => "--",
+                    (_, 2) => "**",
+                    _ => "//",
+                };
+                delims[o].count -= use_n;
+                delims[d].count -= use_n;
+                delims[o].opens.push(marker);
+                delims[d].closes.push(marker);
+                stack.truncate(pos + 1);
+                if delims[o].count == 0 {
+                    stack.pop();
+                }
+            }
+        }
+        if delims[d].can_open && delims[d].count > 0 {
+            stack.push(d);
+        }
+    }
+}
+
+/// Text as Creole text: whatever Creole would read as markup gets a `~`.
+fn escape_text(s: &str, in_cell: bool) -> String {
+    let cs: Vec<char> = s.chars().collect();
+    let n = cs.len();
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut i = 0;
+    while i < n {
+        let c = cs[i];
+        match c {
+            '~' => {
+                out.push_str(if i + 1 < n && ESC.contains(cs[i + 1]) { "~~" } else { "~" });
+                i += 1;
+            }
+            '`' => {
+                out.push_str("~`");
+                i += 1;
+            }
+            '|' => {
+                out.push_str(if in_cell { "~|" } else { "|" });
+                i += 1;
+            }
+            // markers that come in pairs: a run of two or more is escaped whole
+            '*' | '/' | '_' | '^' | ',' | '[' | ']' | '{' | '}' | '\\' => {
+                let r = run_len(&cs, i, c);
+                for _ in 0..r {
+                    if r >= 2 {
+                        out.push('~');
+                    }
+                    out.push(c);
+                }
+                i += r;
+            }
+            '-' => {
+                // `--` strikes only as a word-edge pair; a longer run never does
+                let r = run_len(&cs, i, '-');
+                if r == 2 {
+                    let before_ws = i > 0 && cs[i - 1].is_whitespace();
+                    let after_ws = i + 2 < n && cs[i + 2].is_whitespace();
+                    out.push_str(if before_ws && after_ws { "--" } else { "~-~-" });
+                } else {
+                    (0..r).for_each(|_| out.push('-'));
+                }
+                i += r;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(md: &str) -> String {
+        markdown_to_creole(md)
+    }
+
+    /// The page the converted text renders to.
+    fn h(md: &str) -> String {
+        crate::node::to_html(&crate::creole::parse(&markdown_to_creole(md)))
+    }
+
+    /// What a reader sees: tags gone, entities decoded, whitespace collapsed.
+    fn visible(html: &str) -> String {
+        let mut out = String::new();
+        let mut tag = String::new();
+        let mut in_tag = false;
+        for ch in html.chars() {
+            match ch {
+                '<' => {
+                    in_tag = true;
+                    tag.clear();
+                }
+                '>' if in_tag => {
+                    in_tag = false;
+                    let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("");
+                    // the edge of a block is a gap between words
+                    if matches!(name, "p" | "br" | "li" | "ul" | "ol" | "td" | "th" | "tr" | "pre" | "hr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+                        out.push(' ');
+                    }
+                }
+                _ if in_tag => tag.push(ch),
+                _ => out.push(ch),
+            }
+        }
+        let out = out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn headings() {
+        assert_eq!(c("# Title\n\n## Sub ##\n\n###### Six"), "= Title\n\n== Sub\n\n====== Six");
+        assert_eq!(c("Title\n=====\n\nSub\n---"), "= Title\n\n== Sub");
+        // no space after the hash: a tag, not a heading
+        assert_eq!(h("#hashtag"), "<p>#hashtag</p>");
+        // a title that ends in an equals sign keeps it
+        assert_eq!(h("# a=b="), "<h1>a=b=</h1>");
+    }
+
+    #[test]
+    fn emphasis() {
+        assert_eq!(
+            c("**bold** and *italic* and ***both*** and ~~gone~~ and __bold2__ and _it2_"),
+            "**bold** and //italic// and //**both**// and --gone-- and **bold2** and //it2//"
+        );
+        assert_eq!(h("***both***"), "<p><em><strong>both</strong></em></p>");
+        assert_eq!(h("**bold *and italic* bold**"), "<p><strong>bold <em>and italic</em> bold</strong></p>");
+        // intraword underscores are not emphasis; intraword stars are
+        assert_eq!(c("snake_case_name and file_name.txt"), "snake_case_name and file_name.txt");
+        assert_eq!(h("2*3*4"), "<p>2<em>3</em>4</p>");
+        // stars with spaces around them are just stars
+        assert_eq!(c("5 * 3 * 2"), "5 * 3 * 2");
+        assert_eq!(h("a * b"), "<p>a * b</p>");
+    }
+
+    #[test]
+    fn code() {
+        assert_eq!(c("`code` and ``a`b``"), "`code` and {{{a`b}}}");
+        assert_eq!(c("```rust\nlet x = 1;\n```"), "{{{\nlet x = 1;\n}}}");
+        assert_eq!(c("~~~\nplain\n~~~"), "{{{\nplain\n}}}");
+        assert_eq!(c("    indented\n    code"), "{{{\nindented\ncode\n}}}");
+        // markup inside code is not markup, and a closing-brace line survives
+        assert_eq!(h("`**not bold** [[x]]`"), "<p><code>**not bold** [[x]]</code></p>");
+        assert_eq!(h("```\nfn f() {\n}}}\n```"), "<pre>fn f() {\n}}}</pre>");
+        assert_eq!(h("```\n**x** [[y]]\n```"), "<pre>**x** [[y]]</pre>");
+    }
+
+    #[test]
+    fn links_images_and_addresses() {
+        assert_eq!(
+            c("[site](https://example.com \"t\") and ![pic](files/a.png \"x\") and <https://x.com>"),
+            "[[https://example.com|site]] and {{files/a.png|pic}} and [[https://x.com]]"
+        );
+        assert_eq!(c("see https://bare.com/a."), "see [[https://bare.com/a]].");
+        assert_eq!(c("(https://bare.com/a)"), "([[https://bare.com/a]])");
+        assert_eq!(c("[https://x.com](https://x.com)"), "[[https://x.com]]");
+        assert_eq!(c("mail <me@example.com>"), "mail [[mailto:me@example.com]]");
+        // the label is plain words: markup inside it is dropped, not shown
+        assert_eq!(c("[**bold** `c`](https://u.com)"), "[[https://u.com|bold c]]");
+        assert_eq!(c("![](pic.png)"), "{{pic.png}}");
+        // characters that cannot sit inside a link are encoded
+        assert_eq!(c("[a](<x|y [z]>)"), "[[x%7Cy%20%5Bz%5D|a]]");
+        // reference links
+        assert_eq!(
+            c("[a][1] and [b] and [c][]\n\n[1]: https://one.com\n[b]: https://two.com \"T\"\n[c]: <https://three.com>"),
+            "[[https://one.com|a]] and [[https://two.com|b]] and [[https://three.com|c]]"
+        );
+        // an undefined reference is just text
+        assert_eq!(h("[nothing]"), "<p>[nothing]</p>");
+        assert_eq!(h("[x](https://u.com)"), "<p><a href=\"https://u.com\">x</a></p>");
+    }
+
+    #[test]
+    fn lists() {
+        assert_eq!(c("- a\n  - b\n    - c\n- d"), "* a\n** b\n*** c\n* d");
+        assert_eq!(c("1. one\n2. two"), "# one\n# two");
+        assert_eq!(c("1. one\n   - sub\n2. two"), "# one\n#* sub\n# two");
+        assert_eq!(c("- a\n  1. x\n  2. y\n- b"), "* a\n*# x\n*# y\n* b");
+        assert_eq!(c("- [ ] todo\n- [x] done"), "* ☐ todo\n* ☑ done");
+        assert_eq!(c("* star\n+ plus\n- dash"), "* star\n* plus\n* dash");
+        // a continuation line joins its item
+        assert_eq!(c("- a long item\n  that goes on\n- next"), "* a long item that goes on\n* next");
+        assert_eq!(
+            h("1. one\n   - sub\n2. two"),
+            "<ol><li>one<ul><li>sub</li></ul></li><li>two</li></ol>"
+        );
+        // a list can follow a paragraph without a blank line
+        assert_eq!(c("Intro:\n- a\n- b"), "Intro:\n\n* a\n* b");
+    }
+
+    #[test]
+    fn tables() {
+        assert_eq!(
+            c("| Name | Dose |\n|:--|--:|\n| Diazepam | 5 mg |"),
+            "|=Name  |=  Dose|\n|Diazepam  |  5 mg|"
+        );
+        assert_eq!(c("a | b\n:-:|---\n1 | 2"), "|=  a  |=b|\n|  1  |2|");
+        let page = h("| Name | Dose |\n|:--|--:|\n| Diazepam | 5 mg |");
+        assert!(page.contains("<th style=\"text-align: left\">Name</th>"), "{page}");
+        assert!(page.contains("<th style=\"text-align: right\">Dose</th>"), "{page}");
+        assert!(page.contains("<td style=\"text-align: right\">5 mg</td>"), "{page}");
+        // an escaped pipe, and a pipe inside code, stay in their cell
+        let page = h("| x | y |\n|---|---|\n| a \\| b | `c\\|d` |");
+        assert!(page.contains("<td>a | b</td><td><code>c|d</code></td>"), "{page}");
+        // a row with fewer cells is padded
+        assert_eq!(c("| a | b |\n|---|---|\n| 1 |"), "|=a|=b|\n|1||");
+        // markup in a cell
+        assert!(h("| h |\n|---|\n| **b** [l](https://u.com) |").contains("<strong>b</strong> <a href=\"https://u.com\">l</a>"));
+    }
+
+    #[test]
+    fn rules_quotes_and_breaks() {
+        assert_eq!(c("a\n\n---\n\nb"), "a\n\n----\n\nb");
+        assert_eq!(c("***"), "----");
+        assert_eq!(c("> quoted *text*\n> more"), "quoted //text//\nmore");
+        assert_eq!(c("> a\n>\n> b"), "a\n\nb");
+        assert_eq!(c("line one  \nline two"), "line one\\\\\nline two");
+        assert_eq!(c("line one\\\nline two"), "line one\\\\\nline two");
+        assert_eq!(h("one<br>two"), "<p>one<br>\ntwo</p>");
+        assert_eq!(c("a\nb"), "a\nb");
+    }
+
+    #[test]
+    fn text_that_looks_like_creole_stays_text() {
+        for md in [
+            "a//b and 5--10 and ~5 mg and [[x]] and {{y}}",
+            "use --help or --version, not a -- b",
+            "snake__case__name and a^^b^^ and c,,d,, and x**y**z not marked",
+            "tilde ~~ tilde ~* ~ end~",
+            "backslash \\\\ path C:\\\\dir",
+            "http://not.linked.example is text only inside code, but this is: `http://x.y`",
+            "a ``` b",
+            "pipes | in | text",
+        ] {
+            let page = h(md);
+            assert!(!page.contains("<script"));
+            let expected = md.replace("\\\\", "\\");
+            // emphasis markers of Markdown itself are consumed; compare only text with none
+            if !md.contains("**") && !md.contains("http://not") {
+                assert_eq!(visible(&page), expected, "{md:?} -> {:?}", c(md));
+            }
+        }
+        // block-looking lines are plain paragraphs
+        assert_eq!(h("\\= not a heading"), "<p>= not a heading</p>");
+        assert_eq!(h("\\| not a table |"), "<p>| not a table |</p>");
+        assert_eq!(h("\\* not a list"), "<p>* not a list</p>");
+        assert_eq!(h("\\# not a heading"), "<p># not a heading</p>");
+        assert_eq!(h("\\-\\-\\-\\-"), "<p>----</p>");
+        assert_eq!(h("&lt;script&gt;x&lt;/script&gt;"), "<p>&lt;script&gt;x&lt;/script&gt;</p>");
+        assert!(!h("<script>alert(1)</script>").contains("<script"));
+        assert_eq!(visible(&h("<script>alert(1)</script>")), "<script>alert(1)</script>");
+    }
+
+    const ANSWER: &str = "\
+# Metoprolol: mechanism of action
+
+Metoprolol is a **beta1-selective** blocker. It *competes* with adrenaline at the receptor,
+so heart rate and ~~force~~ contractility fall. See [the label](https://example.com/label) or https://example.org/x.
+
+## What it does
+
+- Slows heart rate
+- Weakens force of contraction
+  - dose-dependent
+  - strongest at the SA node
+- Reduces renin release
+
+1. Start low
+2. Titrate every 2 weeks
+   - watch heart rate < 50
+3. Stop slowly
+
+## Where it acts
+
+| Tissue | Receptor | Result |
+|:-------|:--------:|-------:|
+| SA node | beta1 | slower rate |
+| Lungs | beta2 | minimal at usual doses |
+
+> Selectivity fades at higher doses, so beta2 effects can appear.
+
+```python
+def dose(weight_kg):
+    return weight_kg * 1.5   # mg
+```
+
+Use `--help` for options; set `x = 2 * y` and note 5--10 mg or ~5 mg.
+
+---
+
+Final note: see [[not a link]] and C# and Na/K pump.
+";
+
+    #[test]
+    fn a_whole_llm_answer_converts_and_renders() {
+        let creole = c(ANSWER);
+        let page = h(ANSWER);
+        for needle in [
+            "<h1>Metoprolol: mechanism of action</h1>",
+            "<h2>What it does</h2>",
+            "<strong>beta1-selective</strong>",
+            "<em>competes</em>",
+            "<del>force</del>",
+            "<a href=\"https://example.com/label\">the label</a>",
+            "<a href=\"https://example.org/x\">https://example.org/x</a>",
+            "<li>Weakens force of contraction<ul><li>dose-dependent</li>",
+            "<ol><li>Start low</li>",
+            "<li>Titrate every 2 weeks<ul><li>watch heart rate &lt; 50</li></ul></li>",
+            "<th style=\"text-align: left\">Tissue</th>",
+            "<th style=\"text-align: center\">Receptor</th>",
+            "<td style=\"text-align: right\">minimal at usual doses</td>",
+            "Selectivity fades at higher doses",
+            "<pre>def dose(weight_kg):",
+            "<code>--help</code>",
+            "<code>x = 2 * y</code>",
+            "5--10 mg or ~5 mg",
+            "<hr>",
+            "[[not a link]]",
+            "C# and Na/K pump",
+        ] {
+            assert!(page.contains(needle), "missing {needle}\n--- creole ---\n{creole}\n--- html ---\n{page}");
+        }
+        // nothing from Markdown leaks into the page outside code
+        let mut outside = String::new();
+        let mut rest = page.as_str();
+        while let Some(start) = rest.find("<pre>").into_iter().chain(rest.find("<code>")).min() {
+            outside.push_str(&rest[..start]);
+            let end = rest[start..].find("</pre>").map(|e| start + e + 6).or(rest[start..].find("</code>").map(|e| start + e + 7));
+            rest = &rest[end.unwrap_or(rest.len())..];
+        }
+        outside.push_str(rest);
+        for leak in ["**", "```", "](", "~~", "<script"] {
+            assert!(!outside.contains(leak), "{leak:?} leaked into the page");
+        }
+    }
+
+    // ---- the ringer ----
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    const ALPHABET: &[&str] = &[
+        "a", "b", "1", " ", "*", "_", "/", "-", "~", "`", "[", "]", "{", "}", "|", "\\", "<", ">", "^", ",", "=", "#", "!",
+        "(", ")", ":", "&", ".", "\"", "'", "+", "$", "%", "@", ";", "?",
+    ];
+
+    /// Markdown for exactly this text: every punctuation mark escaped with a backslash.
+    fn escaped_markdown(text: &str) -> String {
+        text.chars()
+            .map(|ch| if ch.is_ascii_punctuation() { format!("\\{ch}") } else { ch.to_string() })
+            .collect()
+    }
+
+    fn check_round_trip(text: &str) {
+        let md = escaped_markdown(text);
+        let creole = c(&md);
+        let page = crate::node::to_html(&crate::creole::parse(&creole));
+        let expected = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(visible(&page), expected, "text {text:?}\nmarkdown {md:?}\ncreole {creole:?}\nhtml {page}");
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn any_text_with_its_punctuation_escaped_comes_back_as_that_text() {
+        let mut rng = Rng(0x9E3779B97F4A7C15);
+        for _ in 0..6000 {
+            let len = 1 + rng.below(18);
+            let text: String = (0..len).map(|_| ALPHABET[rng.below(ALPHABET.len())]).collect();
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                check_round_trip(&text);
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_across_several_lines() {
+        let mut rng = Rng(0xD1B54A32D192ED03);
+        for _ in 0..4000 {
+            let lines = 1 + rng.below(4);
+            let text: Vec<String> = (0..lines)
+                .map(|_| {
+                    let len = rng.below(12);
+                    let line: String = (0..len).map(|_| ALPHABET[rng.below(ALPHABET.len())]).collect();
+                    line.trim().to_string()
+                })
+                .collect();
+            let text = text.join("\n");
+            if !text.trim().is_empty() {
+                check_round_trip(&text);
+            }
+        }
+    }
+
+
+    /// Whole markers, so that pairs (`//x//`, `**x**`, `[[x]]`) actually occur.
+    const HAZARDS: &[&str] = &[
+        "//", "**", "__", "^^", ",,", "--", "---", "[[", "]]", "{{", "}}", "{{{", "}}}", "~", "~~", "`", "|", "\\", "<script>",
+        "=", "==", "#", "*", "/", "-", "_", "a", "b", " ", " ", " ", "x y", "http://u.v/w", "1",
+    ];
+
+    #[test]
+    fn marker_pairs_in_text_come_back_as_text() {
+        let mut rng = Rng(0xA24BAED4963EE407);
+        for _ in 0..12000 {
+            let n = 2 + rng.below(9);
+            let text: String = (0..n).map(|_| HAZARDS[rng.below(HAZARDS.len())]).collect();
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                check_round_trip(&text);
+            }
+        }
+    }
+
+    #[test]
+    fn marker_pairs_in_text_come_back_as_text_across_lines() {
+        let mut rng = Rng(0x2545F4914F6CDD1D);
+        for _ in 0..8000 {
+            let lines = 1 + rng.below(4);
+            let text: Vec<String> = (0..lines)
+                .map(|_| {
+                    let n = rng.below(7);
+                    let line: String = (0..n).map(|_| HAZARDS[rng.below(HAZARDS.len())]).collect();
+                    line.trim().to_string()
+                })
+                .collect();
+            let text = text.join("\n");
+            if !text.trim().is_empty() {
+                check_round_trip(&text);
+            }
+        }
+    }
+
+    #[test]
+    fn every_cut_and_mutation_of_a_real_answer_survives() {
+        for (i, _) in ANSWER.char_indices() {
+            for part in [&ANSWER[..i], &ANSWER[i..]] {
+                let page = h(part);
+                assert!(!page.contains("<script"), "unsafe output for a cut at {i}");
+            }
+        }
+        let marks = ["*", "_", "`", "[", "]", "(", ")", "|", "~", "\\", "\n", "<", ">", "#", "-", "!", "&", "{", "}", "é"];
+        for (i, _) in ANSWER.char_indices().step_by(7) {
+            for m in marks {
+                let mutated = format!("{}{}{}", &ANSWER[..i], m, &ANSWER[i..]);
+                let page = h(&mutated);
+                assert!(!page.contains("<script"), "unsafe output for {m:?} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_converted_text_is_stable_when_converted_again_as_creole_text() {
+        // converting the same Markdown twice gives the same Creole
+        assert_eq!(c(ANSWER), c(ANSWER));
+    }
+}

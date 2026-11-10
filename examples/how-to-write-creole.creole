@@ -1,0 +1,170 @@
+= How to write Creole
+
+This note is written in Creole, so every example is shown twice: what you type, and what you get. Creole is plain text first, so a note reads well even before it is rendered.
+
+== Paragraphs and line breaks
+
+A blank line starts a new paragraph. A single line break inside a paragraph is only a space,
+so these two lines run together.
+
+To break a line on purpose, end it with two backslashes:\\this starts a new line.
+
+|=You type|=You get|
+|{{{one\\two}}}|one\\two|
+
+== Headings
+
+Start a line with one to six equals signs and a space, then the heading. Closing equals signs are optional.
+
+|=You type|=What it makes|
+|{{{= Heading}}}|Level 1, the title of the note|
+|{{{== Heading ==}}}|Level 2, a section|
+|{{{=== Heading}}}|Level 3|
+|{{{==== Heading}}}|Level 4|
+|{{{===== Heading}}}|Level 5|
+|{{{====== Heading}}}|Level 6|
+
+Here are levels three to six, live:
+
+=== Level 3 heading
+==== Level 4 heading
+===== Level 5 heading
+====== Level 6 heading
+
+Without the space it is not a heading, only text: ==like this==.
+
+== Text styles
+
+|=You type|=You get|
+|{{{**bold**}}}|**bold**|
+|{{{//italic//}}}|//italic//|
+|{{{**bold //and italic//**}}}|**bold //and italic//**|
+|{{{--strikethrough--}}}|--strikethrough--|
+|{{{__underline__}}}|__underline__|
+|{{{x^^2^^}}}|x^^2^^|
+|{{{H,,2,,O}}}|H,,2,,O|
+|{{{`monospace`}}}|`monospace`|
+
+Markers pair up on one paragraph and can nest. Strikethrough needs a non-space just inside the dashes and no letter, digit or dash outside them, so `a -- b` and 5--10 stay as typed. A URL such as http://example.com is never italic.
+
+== Escaping
+
+Put a tilde in front of a marker to show it as typed. A tilde before an ordinary character is just a tilde, as in about ~5 mg.
+
+|=You type|=You get|
+|{{{~**not bold~**}}}|~**not bold~**|
+|{{{~[[not a link]]}}}|~[[not a link]]|
+|{{{~~}}}|~~|
+
+== Lists
+
+A star starts a bullet and a hash starts a number. Repeat the mark to nest, and put a space after it.
+
+{{{
+* A bullet
+** A nested bullet
+* Another bullet
+
+# First
+# Second
+## A nested number
+#* A bullet inside a number
+}}}
+
+Which gives:
+
+* A bullet
+** A nested bullet
+* Another bullet
+
+# First
+# Second
+## A nested number
+#* A bullet inside a number
+
+== Links
+
+A link names a note by its exact title. Case matters, so `Title` and `title` are different notes. Rename a note and the links to it are rewritten. A link to a note that does not exist yet stays plain text until that note appears.
+
+|=You type|=You get|
+|{{{[[How to write Creole]]}}}|[[How to write Creole]]|
+|{{{[[How to write Creole|this guide]]}}}|[[How to write Creole|this guide]]|
+|{{{[[No such note yet]]}}}|[[No such note yet]]|
+|{{{[[https://example.com|a website]]}}}|[[https://example.com|a website]]|
+|{{{[[mailto:me@example.com|email me]]}}}|[[mailto:me@example.com|email me]]|
+
+A title cannot contain a pipe or square brackets, because a link could not be written to it.
+
+== Images
+
+Two braces make an image, with the text after the pipe as its alternative text:
+
+{{{
+{{files/diagram.png|A diagram of the dose curve}}
+}}}
+
+{{files/diagram.png|A diagram of the dose curve, shown as text because the file does not exist}}
+
+== Tables
+
+A row starts with a pipe. A cell that starts with an equals sign is a header cell. A literal pipe in a cell is written ~| and a pipe inside a link or code stays where it is.
+
+{{{
+|=Tissue  |=  Receptor  |=                  Result|
+|SA node  |   beta1     |              slower rate|
+|AV node  |   beta1     |        slower conduction|
+|Kidney   |   beta1     |               less renin|
+}}}
+
+Alignment comes from the spaces inside each cell:
+
+* Two or more spaces before the text and fewer than two after: right.
+* Two or more spaces after the text and fewer than two before: left.
+* Two or more spaces on both sides: centred.
+* Zero or one space on a side counts as none, so | a | b | stays left.
+
+|=Tissue  |=  Receptor  |=                  Result|
+|SA node  |   beta1     |              slower rate|
+|AV node  |   beta1     |        slower conduction|
+|Kidney   |   beta1     |               less renin|
+
+Cells hold inline markup: **bold**, a [[How to write Creole|link]], `code`, and a pipe written ~| like this.
+
+|=Cell|=Contents|
+|Styles|**bold** //italic// --strike--|
+|A pipe|left ~| right|
+|A link|[[How to write Creole|the guide]]|
+
+== Horizontal rules
+
+Four or more dashes on a line make a rule.
+
+{{{
+----
+}}}
+
+----
+
+== Preformatted text
+
+Three braces on a line of their own open a block that is shown exactly as typed, until three braces close it. Inside it, nothing is markup: not bold, not a link, not even a tilde.
+
+{{{
+Anything here is shown as typed:
+**not bold**, [[not a link]], //not italic//
+    and the indent stays.
+}}}
+
+For a few words inside a line, use three braces around them: {{{**as typed**}}}. Backticks give monospace for code: `(+ 1 2)`.
+
+== Script blocks
+
+A block that opens with the script tag at the start of a line and closes with the closing tag runs code and puts its result in the page. Scripts are not run yet, so for now a block is shown as its source, and nothing inside it is read as markup or links.
+
+<script>
+(callout "Not run yet" "This is shown as source. [[Not a link]] and **not bold**.")
+</script>
+
+== What is never rendered
+
+Raw HTML is never passed through. Whatever you type, <b>bold</b> and <script>alert(1)</script> appear as plain text, not as tags.

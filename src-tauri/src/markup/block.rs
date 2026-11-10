@@ -1,0 +1,174 @@
+//! Blocks: headings, quotes, paragraphs, and where lists, tables and block tags start.
+
+use super::inline::inline;
+use super::list::{list, list_marker};
+use super::table::{looks_like_table, table};
+use super::tag::{is_inline, open_tag, reserved, tag_extent};
+use super::views::build;
+use super::{Ctx, MAX_DEPTH};
+use crate::node::Node;
+
+// ---------------------------------------------------------------------- blocks
+
+pub(super) fn line_end(s: &str, pos: usize) -> usize {
+    s[pos..].find('\n').map_or(s.len(), |p| pos + p)
+}
+
+pub(super) fn heading(t: &str) -> Option<(usize, usize)> {
+    let n = t.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&n) && matches!(t.as_bytes().get(n), Some(b' ' | b'\t')) {
+        Some((n, n + 1))
+    } else {
+        None
+    }
+}
+
+pub(super) fn has_block_tag(t: &str) -> bool {
+    t.starts_with('<') && open_tag(t).is_some_and(|tag| !reserved(&tag) && !is_inline(&tag))
+}
+
+pub(super) fn starts_block(src: &str, pos: usize, line: &str) -> bool {
+    let t = line.trim_start();
+    heading(t).is_some() || t.starts_with('>') || list_marker(t).is_some() || looks_like_table(src, pos) || has_block_tag(t)
+}
+
+pub(super) fn blocks(src: &str, base: usize, ctx: &mut Ctx, depth: usize) -> Vec<Node> {
+    if depth > MAX_DEPTH {
+        ctx.err(base, "tags are nested too deeply");
+        return vec![Node::el("p", vec![Node::text(src)])];
+    }
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < src.len() {
+        let le = line_end(src, pos);
+        let line = &src[pos..le];
+        if line.trim().is_empty() {
+            pos = le + 1;
+            continue;
+        }
+        let ind = line.len() - line.trim_start().len();
+        let t = &line[ind..];
+
+        if let Some((level, skip)) = heading(t) {
+            let content = &t[skip..];
+            let lead = content.len() - content.trim_start().len();
+            let kids = inline(content.trim(), base + pos + ind + skip + lead, ctx, depth, false);
+            out.push(Node::el(&format!("h{level}"), kids));
+            pos = le + 1;
+            continue;
+        }
+
+        if t.starts_with('>') {
+            // Blank out the markers instead of removing them, so offsets stay true.
+            let mut inner = String::new();
+            let mut p = pos;
+            while p < src.len() {
+                let e = line_end(src, p);
+                let l = &src[p..e];
+                let lt = l.trim_start();
+                if !lt.starts_with('>') {
+                    break;
+                }
+                let lead = l.len() - lt.len();
+                let strip = 1 + usize::from(lt[1..].starts_with(' '));
+                inner.push_str(&" ".repeat(lead + strip));
+                inner.push_str(&l[lead + strip..]);
+                inner.push('\n');
+                p = e + 1;
+            }
+            out.push(Node::el("blockquote", blocks(&inner, base + pos, ctx, depth + 1)));
+            pos = p;
+            continue;
+        }
+
+        if list_marker(t).is_some() {
+            let (nodes, next) = list(src, pos, base, ctx, depth);
+            out.extend(nodes);
+            pos = next;
+            continue;
+        }
+
+        if looks_like_table(src, pos) {
+            if let Some((node, next)) = table(src, pos, base, ctx, depth) {
+                out.push(node);
+                pos = next;
+                continue;
+            }
+        }
+
+        if has_block_tag(t) {
+            let at = pos + ind;
+            let tag = open_tag(t).unwrap();
+            let (bs, be, next) = tag_extent(src, at, &tag, ctx, base);
+            let node = build(&tag, base + at, &src[bs..be], base + bs, true, ctx, depth + 1);
+            out.extend(split_blocks(vec![node]));
+            pos = next;
+            continue;
+        }
+
+        // a paragraph runs until a blank line or the start of another block
+        let mut p = le + 1;
+        while p < src.len() {
+            let e = line_end(src, p);
+            let l = &src[p..e];
+            if l.trim().is_empty() || starts_block(src, p, l) {
+                break;
+            }
+            p = e + 1;
+        }
+        let text = &src[pos..p.min(src.len())];
+        let lead = text.len() - text.trim_start().len();
+        let nodes = inline(text.trim(), base + pos + lead, ctx, depth, false);
+        out.extend(split_blocks(nodes));
+        pos = p;
+    }
+    out
+}
+
+pub(super) fn is_block(n: &Node) -> bool {
+    match n {
+        Node::Text(_) => false,
+        Node::Fragment(c) => c.iter().any(is_block),
+        // a view told to be a block will become blocks once it is resolved
+        Node::Element { tag, attrs, .. } if tag == "note-view" => attrs.iter().any(|(k, v)| k == "block" && v == "1"),
+        Node::Element { tag, .. } => matches!(
+            tag.as_str(),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "pre" | "table" | "blockquote" | "ul" | "ol"
+                | "section" | "article" | "figure" | "details" | "transclude" | "hr"
+        ),
+    }
+}
+
+/// Runs of inline nodes become paragraphs; block nodes stand alone, which
+/// gives a block tag its paragraph break before and after.
+pub(super) fn split_blocks(nodes: Vec<Node>) -> Vec<Node> {
+    pub(super) fn flush(run: &mut Vec<Node>, out: &mut Vec<Node>) {
+        let mut kids = std::mem::take(run);
+        if let Some(Node::Text(t)) = kids.first_mut() {
+            *t = t.trim_start().to_string();
+        }
+        if let Some(Node::Text(t)) = kids.last_mut() {
+            *t = t.trim_end().to_string();
+        }
+        if kids.iter().all(|n| matches!(n, Node::Text(t) if t.is_empty())) {
+            return;
+        }
+        out.push(Node::el("p", kids));
+    }
+    let mut out = Vec::new();
+    let mut run = Vec::new();
+    for n in nodes {
+        if is_block(&n) {
+            flush(&mut run, &mut out);
+            match n {
+                Node::Fragment(c) => out.extend(c),
+                other => out.push(other),
+            }
+        } else {
+            run.push(n);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+

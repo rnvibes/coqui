@@ -1,0 +1,59 @@
+//! What a note's text is, and so how it is read and shown. A type is a MIME
+//! type; `text/vnd.coqui` is the vendor form for this app's own markup (the way
+//! TiddlyWiki uses `text/vnd.tiddlywiki`), and is the default.
+
+use crate::node::Node;
+
+pub const NOTE: &str = "text/vnd.coqui";
+pub const PLAIN: &str = "text/plain";
+
+/// The types a note can have, with the name the editor shows for each.
+pub const ALL: &[(&str, &str)] = &[(NOTE, "Note"), (PLAIN, "Plain text")];
+
+pub fn known(t: &str) -> bool {
+    ALL.iter().any(|(v, _)| *v == t)
+}
+
+/// Notes whose text is markup: links in them are edges, and a rename rewrites them.
+pub fn is_markup(t: &str) -> bool {
+    t == NOTE
+}
+
+fn shown_as_typed(content: &str) -> Node {
+    Node::el("pre", vec![Node::text(content)])
+}
+
+/// The page for a note's text, with any markup errors listed above it. A type
+/// this app does not know is shown as typed.
+pub fn page(content: &str, t: &str) -> Node {
+    if is_markup(t) {
+        crate::markup::parse(content)
+    } else {
+        shown_as_typed(content)
+    }
+}
+
+/// The same without the error list, for a note included in another.
+pub fn tree(content: &str, t: &str) -> Node {
+    if is_markup(t) {
+        crate::markup::parse_full(content).tree
+    } else {
+        shown_as_typed(content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node::to_html;
+
+    #[test]
+    fn notes_are_markup_and_everything_else_is_shown_as_typed() {
+        assert_eq!(to_html(&page("**x**", NOTE)), "<p><strong>x</strong></p>");
+        assert_eq!(to_html(&page("**x** <b>", PLAIN)), "<pre>**x** &lt;b&gt;</pre>");
+        assert_eq!(to_html(&page("**x**", "application/x-unknown")), "<pre>**x**</pre>");
+        assert_eq!(to_html(&tree("**x**", PLAIN)), "<pre>**x**</pre>");
+        assert!(known(NOTE) && known(PLAIN) && !known("text/note"));
+        assert!(is_markup(NOTE) && !is_markup(PLAIN));
+    }
+}

@@ -1,0 +1,103 @@
+//! The note markup: text in, a node tree out. Also the one place that knows
+//! what a link is, because links are tags and the parser finds them.
+//!
+//! Prose is small: `# headings`, `> quotes`, pipe tables, `**bold**`, `_italic_`,
+//! `__underline__`, `~strike~`, `` `code` ``, `--` and `...`. Everything else is
+//! a tag, `<name attr="x">body</name>`. A tag that has a built-in view (`link`,
+//! `image`, `code`, `script`, `transclude`) renders as that view. Any other tag
+//! is stripped and its body kept, so a missing view never breaks a note.
+//!
+//! Tags are lexical scopes: a format opened outside a tag cannot close inside
+//! it. Mistakes are collected as errors with a line number and never stop the
+//! parse; the page still renders, with the errors shown above it.
+//!
+//! Every offset is a byte offset into the one source string, so a link's
+//! `to="..."` value can be rewritten in place when a note is renamed.
+
+use crate::node::Node;
+
+const MAX_DEPTH: usize = 40;
+/// Characters a backslash makes literal.
+const ESC: &str = "\\*_~`<>#|-.+";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diag {
+    pub line: usize,
+    pub msg: String,
+}
+
+/// A link or transclusion: the byte span of its `to`/`note` value, and the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRef {
+    pub start: usize,
+    pub end: usize,
+    pub target: String,
+}
+
+pub struct Parsed {
+    pub tree: Node,
+    pub errors: Vec<Diag>,
+    pub links: Vec<LinkRef>,
+}
+
+/// Targets that point outside the vault are not note links.
+pub fn is_external(target: &str) -> bool {
+    target.starts_with("http://") || target.starts_with("https://") || target.starts_with("mailto:")
+}
+
+struct Ctx<'a> {
+    full: &'a str,
+    errors: Vec<Diag>,
+    links: Vec<LinkRef>,
+}
+
+impl Ctx<'_> {
+    fn err(&mut self, at: usize, msg: impl Into<String>) {
+        let at = at.min(self.full.len());
+        let line = self.full.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+        self.errors.push(Diag { line, msg: msg.into() });
+    }
+}
+
+
+mod bind;
+mod block;
+mod format;
+mod inline;
+mod list;
+mod passes;
+mod show;
+mod table;
+mod tag;
+mod views;
+
+use block::blocks;
+#[cfg(test)]
+mod tests;
+
+pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
+
+// ---------------------------------------------------------------- entry points
+
+pub fn parse_full(src: &str) -> Parsed {
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new() };
+    let page = blocks(src, 0, &mut ctx, 0);
+    ctx.links.sort_by_key(|l| l.start);
+    ctx.links.dedup();
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links }
+}
+
+/// The page, with any errors listed above it.
+pub fn parse(src: &str) -> Node {
+    let p = parse_full(src);
+    if p.errors.is_empty() {
+        return p.tree;
+    }
+    let mut out: Vec<Node> = p
+        .errors
+        .iter()
+        .map(|e| Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(format!("line {}: {}", e.line, e.msg))]))
+        .collect();
+    out.push(p.tree);
+    Node::Fragment(out)
+}

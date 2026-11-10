@@ -1,0 +1,238 @@
+//! The built-in tags and what each renders as. A tag is one entry in
+//! `REGISTRY`: how it lays out, how its body is read, and its view. A tag that
+//! is not listed is stripped and its body kept, so a note never breaks because
+//! a view is missing.
+
+use super::bind::{canonical, excluded, TYPES};
+use super::format::FORMATS;
+use super::block::blocks;
+use super::inline::inline;
+use super::tag::{trim_newlines, OpenTag};
+use super::{is_external, Ctx, LinkRef};
+use crate::node::Node;
+
+/// Everything a view is given about one tag in a note.
+pub(super) struct View<'a, 'c> {
+    pub tag: &'a OpenTag,
+    /// Byte offset of the opening tag in the whole source.
+    pub tag_abs: usize,
+    pub body: &'a str,
+    /// Byte offset of the body in the whole source.
+    pub body_abs: usize,
+    /// True for block layout, false when the tag flows in a paragraph.
+    pub block: bool,
+    pub ctx: &'a mut Ctx<'c>,
+    pub depth: usize,
+}
+
+pub(super) type ViewFn = fn(View<'_, '_>) -> Node;
+
+pub(super) struct TagDef {
+    pub name: &'static str,
+    /// Flows in the paragraph unless the note says otherwise.
+    pub inline: bool,
+    /// The body is read verbatim: no prose, no inner tags.
+    pub raw: bool,
+    /// No body: `<name .../>`.
+    pub void: bool,
+    pub view: ViewFn,
+}
+
+pub(super) static REGISTRY: &[TagDef] = &[
+    TagDef { name: "link", inline: true, raw: false, void: false, view: link },
+    TagDef { name: "image", inline: true, raw: false, void: true, view: image },
+    TagDef { name: "code", inline: false, raw: true, void: false, view: code },
+    TagDef { name: "script", inline: false, raw: true, void: false, view: script },
+    TagDef { name: "transclude", inline: false, raw: false, void: true, view: transclude },
+    TagDef { name: "input", inline: true, raw: false, void: true, view: input },
+    TagDef { name: "view", inline: true, raw: false, void: true, view: view },
+];
+
+pub(super) fn def(name: &str) -> Option<&'static TagDef> {
+    REGISTRY.iter().find(|d| d.name == name)
+}
+
+/// The node for a tag. Registered tags render as their view; any other tag is
+/// stripped and its body kept.
+pub(super) fn build(tag: &OpenTag, tag_abs: usize, body: &str, body_abs: usize, block: bool, ctx: &mut Ctx, depth: usize) -> Node {
+    let view = View { tag, tag_abs, body, body_abs, block, ctx, depth };
+    match def(&tag.name) {
+        Some(d) => {
+            let node = (d.view)(view);
+            // a tag that flows by default and was told to be a block stands in its own paragraph
+            if block && d.inline && !super::block::is_block(&node) {
+                return Node::el("p", vec![node]);
+            }
+            node
+        }
+        None => generic(view),
+    }
+}
+
+/// Note a link target written in `attr`, returning it. None when missing or empty.
+fn record(v: &mut View, attr: &str) -> Option<String> {
+    let a = v.tag.attrs.iter().find(|a| a.name == attr)?;
+    let value = a.value.as_deref()?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    v.ctx.links.push(LinkRef { start: v.tag_abs + a.vstart, end: v.tag_abs + a.vend, target: value.to_string() });
+    Some(value.to_string())
+}
+
+fn needs(v: &mut View, what: &str) -> Node {
+    let name = v.tag.name.clone();
+    v.ctx.err(v.tag_abs, format!("<{name}> needs {what}"));
+    Node::Fragment(vec![])
+}
+
+fn link(mut v: View) -> Node {
+    let Some(to) = record(&mut v, "to") else {
+        v.ctx.err(v.tag_abs, "<link> needs a to=\"...\" attribute naming a note or a web address");
+        return Node::Fragment(inline(v.body, v.body_abs, v.ctx, v.depth, true));
+    };
+    let mut label = inline(v.body, v.body_abs, v.ctx, v.depth, true);
+    if label.iter().all(|n| matches!(n, Node::Text(t) if t.trim().is_empty())) {
+        label = vec![Node::text(to.clone())];
+    }
+    if is_external(&to) {
+        Node::el_attrs("a", vec![("href", to)], label)
+    } else {
+        Node::el_attrs("a", vec![("data-target", to)], label)
+    }
+}
+
+fn image(mut v: View) -> Node {
+    match v.tag.get("src") {
+        Some(src) => {
+            let alt = v.tag.get("alt").unwrap_or("").to_string();
+            Node::el_attrs("img", vec![("src", src.to_string()), ("alt", alt)], vec![])
+        }
+        None => needs(&mut v, "a src=\"...\" attribute"),
+    }
+}
+
+fn transclude(mut v: View) -> Node {
+    match record(&mut v, "note") {
+        Some(note) => Node::Element { tag: "transclude".into(), attrs: vec![("note".into(), note)], children: vec![] },
+        None => needs(&mut v, "a note=\"...\" attribute naming a note"),
+    }
+}
+
+/// The verbatim body as a `<code>` element, with the attributes every raw tag shares.
+fn verbatim(v: &View, class: Option<&str>) -> Node {
+    let (text, _) = trim_newlines(v.body);
+    let mut attrs = Vec::new();
+    if let Some(c) = class {
+        attrs.push(("class", c.to_string()));
+    }
+    if let Some(lang) = v.tag.get("lang").filter(|l| !l.is_empty()) {
+        attrs.push(("class", format!("language-{lang}")));
+    }
+    if v.tag.flag("highlight") {
+        attrs.push(("data-highlight", String::new()));
+    }
+    Node::el_attrs("code", attrs, vec![Node::text(text)])
+}
+
+fn code(v: View) -> Node {
+    let node = verbatim(&v, None);
+    if v.block {
+        Node::el("pre", vec![node])
+    } else {
+        node
+    }
+}
+
+/// Shown as source for now; scripts are not run yet.
+fn script(v: View) -> Node {
+    Node::el("pre", vec![verbatim(&v, Some("script"))])
+}
+
+/// A tag with no view: its body, with the `whitespace` flag keeping every space.
+fn generic(v: View) -> Node {
+    if v.tag.flag("whitespace") {
+        let kids = inline(v.body, v.body_abs, v.ctx, v.depth, true);
+        let style = vec![("style", "white-space: pre-wrap".to_string())];
+        return Node::el_attrs(if v.block { "div" } else { "span" }, style, kids);
+    }
+    if v.block {
+        let (text, skipped) = trim_newlines(v.body);
+        Node::Fragment(blocks(text, v.body_abs + skipped, v.ctx, v.depth))
+    } else {
+        Node::Fragment(inline(v.body, v.body_abs, v.ctx, v.depth, true))
+    }
+}
+
+/// A control bound to a property or field of a note: the one in scope, or the
+/// one `note="Title"` names. The checks that need only the tag are made here;
+/// choosing the control needs the vault, so the tag is passed on as a
+/// `note-input` node for the resolve pass.
+fn input(mut v: View) -> Node {
+    let bound = match v.tag.get("bind") {
+        Some(b) => canonical(b),
+        None => Err("bind names what to show: title, content, created, modified, id, or a field's name".into()),
+    };
+    if let Err(why) = bound {
+        return needs(&mut v, &format!("a bind=\"...\" attribute: {why}"));
+    }
+    if v.tag.get("note").is_some() && record(&mut v, "note").is_none() {
+        return needs(&mut v, "a note=\"...\" that names a note, or no note attribute for the current note");
+    }
+    let kind = v.tag.get("type");
+    if let Some(t) = kind.filter(|t| !TYPES.contains(t)) {
+        let msg = match excluded(t) {
+            Some(why) => format!("<input> cannot be type `{t}`: {why}"),
+            None => format!("<input> has no type `{t}`; use one of {}", TYPES.join(", ")),
+        };
+        v.ctx.err(v.tag_abs, msg);
+    }
+    let sliding = matches!(kind, Some("slider" | "range"));
+    // numbers and sliders take numeric limits; dates and the rest take whatever the browser reads
+    if sliding || kind == Some("number") {
+        let number = |name: &str| v.tag.get(name).is_none_or(|x| x.trim().parse::<f64>().is_ok());
+        if let Some(bad) = ["min", "max", "step"].into_iter().find(|n| !number(n)) {
+            let msg = format!("<input> {bad} must be a number");
+            v.ctx.err(v.tag_abs, msg);
+        }
+    }
+    if sliding && (v.tag.get("min").is_none() || v.tag.get("max").is_none()) {
+        v.ctx.err(v.tag_abs, "a slider needs min=\"...\" and max=\"...\"");
+    }
+    if matches!(kind, Some("dropdown" | "radio")) && v.tag.get("options").is_none_or(|o| o.split(',').all(|x| x.trim().is_empty())) {
+        v.ctx.err(v.tag_abs, "a dropdown or radio group needs options=\"a, b, c\"");
+    }
+    let keep = ["bind", "note", "type", "min", "max", "step", "options", "rows", "placeholder", "pattern", "minlength", "maxlength", "required"];
+    let attrs = v.tag.attrs.iter().filter(|a| keep.contains(&a.name.as_str())).map(|a| (a.name.clone(), a.value.clone().unwrap_or_default())).collect();
+    Node::Element { tag: "note-input".into(), attrs, children: vec![] }
+}
+
+/// Show a field or property of a note, read-only. `note` names the note (default:
+/// the current one) and `field` what to show (default: its content); at least
+/// one must be given. The tag is passed on as a `note-view` node for the
+/// resolve pass, with its layout, since only the vault knows the value.
+fn view(mut v: View) -> Node {
+    let (note, field) = (v.tag.get("note"), v.tag.get("field"));
+    if note.is_none() && field.is_none() {
+        return needs(&mut v, "a note=\"...\" (to show its content), a field=\"...\" (of the current note), or both");
+    }
+    if note.is_some() && record(&mut v, "note").is_none() {
+        return needs(&mut v, "a note=\"...\" that names a note, or no note attribute for the current note");
+    }
+    if let Some(Err(why)) = field.map(canonical) {
+        return needs(&mut v, &format!("a field=\"...\" that names a field or property: {why}"));
+    }
+    if let Some(f) = v.tag.get("format").map(str::trim).filter(|f| !FORMATS.contains(f)) {
+        let msg = format!("<view> has no format `{f}`; use one of {}", FORMATS.join(", "));
+        v.ctx.err(v.tag_abs, msg);
+    }
+    if v.tag.get("digits").is_some_and(|d| !d.trim().parse::<u8>().is_ok_and(|n| n <= 20)) {
+        v.ctx.err(v.tag_abs, "<view> digits must be a whole number from 0 to 20");
+    }
+    let mut attrs: Vec<(String, String)> = ["note", "field", "format", "digits"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_string(), v.tag.get(k)?.to_string())))
+        .collect();
+    attrs.push(("block".into(), if v.block { "1" } else { "" }.into()));
+    Node::Element { tag: "note-view".into(), attrs, children: vec![] }
+}

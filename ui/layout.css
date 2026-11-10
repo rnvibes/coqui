@@ -1,0 +1,60 @@
+/* Layout scaffolding only. The note page is a grid: the sidebar down the left,
+   the note (in view or in the editor, filling the room even when empty) beside it
+   with the command line and message under it, and the modeline across the whole
+   bottom edge, always visible. Each part has a 1px black boundary so what is
+   where can be seen. No colours, fonts or spacing. */
+html,
+body {
+  margin: 0;
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+#app > * {
+  border: 1px solid black;
+  box-sizing: border-box;
+}
+
+/* the note page, recognised by its modeline (the login page has none) */
+#app:has(> #modeline) {
+  display: grid;
+  grid-template-columns: fit-content(20em) minmax(0, 1fr);
+  grid-template-rows: 1fr auto auto auto;
+}
+#app:has(> #modeline) > aside {
+  grid-column: 1;
+  grid-row: 1 / 4;
+  /* a long list scrolls inside the sidebar: it takes the height of its row and
+     adds nothing to it, so it never stretches the page */
+  height: 0;
+  min-height: 100%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+#app:has(> #modeline) > #note-view,
+#app:has(> #modeline) > #note-edit {
+  grid-column: 2;
+  grid-row: 1;
+}
+#app:has(> #modeline) > form {
+  grid-column: 2;
+  grid-row: 2;
+}
+#app:has(> #modeline) > p {
+  grid-column: 2;
+  grid-row: 3;
+}
+/* the modeline: the full width, pinned to the bottom of the window while the note scrolls */
+#modeline {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  position: sticky;
+  bottom: 0;
+  background: Canvas;
+}
+/* an empty message line is not a part worth drawing */
+#app > p:empty {
+  display: none;
+}
