@@ -144,9 +144,11 @@ fn code(v: View) -> Node {
     }
 }
 
-/// Shown as source for now; scripts are not run yet.
+/// The source, kept as a `note-script` node for the resolve pass to run. The
+/// source itself is never shown.
 fn script(v: View) -> Node {
-    Node::el("pre", vec![verbatim(&v, Some("script"))])
+    let (text, _) = trim_newlines(v.body);
+    Node::Element { tag: "note-script".into(), attrs: vec![("source".to_string(), text.to_string())], children: vec![] }
 }
 
 /// A tag with no view: its body, with the `whitespace` flag keeping every space.

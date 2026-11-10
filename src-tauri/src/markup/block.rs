@@ -130,6 +130,7 @@ pub(super) fn is_block(n: &Node) -> bool {
         Node::Text(_) => false,
         Node::Fragment(c) => c.iter().any(is_block),
         // a view told to be a block will become blocks once it is resolved
+        Node::Element { tag, .. } if tag == "note-script" => true,
         Node::Element { tag, attrs, .. } if tag == "note-view" => attrs.iter().any(|(k, v)| k == "block" && v == "1"),
         Node::Element { tag, .. } => matches!(
             tag.as_str(),

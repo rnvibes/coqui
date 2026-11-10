@@ -5,6 +5,13 @@ fn html(src: &str) -> String {
     to_html(&parse(src))
 }
 
+/// The page after the resolve pass, as scripts, inputs and views make it.
+fn resolved(src: &str) -> String {
+    let mut tree = parse(src);
+    resolve(&mut tree, &NoVault, None, &mut Vec::new());
+    to_html(&tree)
+}
+
 fn errors(src: &str) -> Vec<Diag> {
     parse_full(src).errors
 }
@@ -134,10 +141,10 @@ fn code_and_script_bodies_are_verbatim() {
         html("<code lang=\"scheme\" highlight>\n(define *x* 5) -- <b>*no*</b> ...\n</code>"),
         "<pre><code class=\"language-scheme\" data-highlight=\"\">(define *x* 5) -- &lt;b&gt;*no*&lt;/b&gt; ...</code></pre>"
     );
-    assert_eq!(
-        html("<script>\n(display \"</b> a -- b\")\n</script>"),
-        "<pre><code class=\"script\">(display &quot;&lt;/b&gt; a -- b&quot;)</code></pre>"
-    );
+    // run, only the result shows: never the source
+    assert_eq!(resolved("<script>\n(+ 1 2)\n</script>"), "<pre class=\"result\">3</pre>");
+    // a script that only defines things shows nothing
+    assert_eq!(resolved("a\n\n<script>\n(define x 1)\n</script>\n\nb"), "<p>a</p><p>b</p>");
     assert_eq!(html("use <code inline>*a*</code> here"), "<p>use <code>*a*</code> here</p>");
 }
 
@@ -442,4 +449,17 @@ fn block_is_a_flag_on_any_tag_and_a_reserved_name() {
     let e = errors("<block>x</block>");
     assert_eq!(e.len(), 1);
     assert!(e[0].msg.contains("reserved"));
+}
+
+#[test]
+fn a_script_that_fails_shows_its_error_and_the_page_goes_on() {
+    let h = resolved("before\n\n<script>\n(+ 1 \"a\")\n</script>\n\nafter");
+    assert!(h.contains("<p>before</p>") && h.contains("<p>after</p>"));
+    assert!(h.contains("class=\"error\""), "{h}");
+}
+
+#[test]
+fn script_output_is_escaped() {
+    let h = resolved("<script>\n\"<b>x</b>\"\n</script>");
+    assert!(h.contains("&lt;b&gt;") && !h.contains("<b>x"), "{h}");
 }

@@ -204,11 +204,11 @@ Most tags stand on their own lines (`block`). `link`, `image`, `input` and `view
 
 <code>
 <script>
-(table (query "drug"))
+(* 6 7)
 </script>
 </code>
 
-Scripts are not run yet, so a script block is shown as its source.
+A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(field #:dose)` is this note's dose and `(note-title)` its title. `(note "Title")` reads another note.
 
 ## Note type
 

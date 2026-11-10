@@ -95,7 +95,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `link` | `to` (note title or `http`, `https`, `mailto` address) | A link. The body is the label (default: the target). A note target is a link when the note exists. When it does not, the link is italic with a tooltip, and clicking it starts that note as a draft |
 | `image` | `src`, `alt` | An image. Only `http`, `https`, `mailto` and relative URLs pass |
 | `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
-| `script` | none | The source in `<pre><code class="script">`. Not run yet |
+| `script` | none | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value shows as text in `<pre class="result">`; a script that gives nothing shows nothing. An error shows in place and the page goes on |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
 | `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
@@ -187,12 +187,40 @@ Each is a line number and a message, shown above the note:
 
 ## Not yet
 
-- Running scripts, and putting a result into the page
+- Scripts returning nodes (links, tables, views) instead of text
+- Reads made by scripts counting as edges, and pages refreshing when what a script read changes
+- Scripts writing to notes
 - Attribute values other than strings
 - Blocks (paragraphs, code) inside a list item; numbered-list start numbers
 - Clickable task boxes
 - Footnotes, horizontal rules, table cell spans, syntax highlighting
 - Markdown to this markup converter (the old one produced Creole and is retired)
+
+### Scripts
+
+Each script runs in a fresh sandbox, with these names:
+
+| Name | Meaning |
+|---|---|
+| `*self*` | The note in scope, as a note. Blank when there is none. In a transcluded note, that note |
+| `(note "Title")` | The note with that exact title, or `#f` |
+| `(note? x)` | Whether `x` is a note |
+| `(note-title)`, `note-content`, `note-content-type`, `note-created`, `note-modified`, `note-id`, `note-fields` | Properties. With no argument, of `*self*`; `(note-title n)` for another note |
+| `(field #:name)` | A property or field of `*self*`. `(field #:name #:note n)` for another note. Properties win over fields of the same name. A missing field is `#f` |
+| `(def x 3)`, `(def (f x) ...)` | Short for `define` |
+
+A script's value shows as text: a string as itself (`Here`, not `"Here"`), anything else as Scheme writes it (`(1 2 3)`, `#true`).
+
+A field keeps its type: a number is a number, a boolean a boolean, a time a `span` with `span-start` and `span-end`, several values a list. Times and properties are text for now.
+
+### Script dialect wishlist
+
+All of these are rewrites of the script source before Steel reads it. They read the script as a list structure, so strings and comments are skipped, and `,@` is left alone.
+
+- `:title` is read as Steel's `#:title`
+- `(macro (name args...) body)` becomes `(define-syntax name (syntax-rules () ((_ args...) body)))`
+- `%(...)` becomes `(lambda (_) (...))`; the parameter is `_`
+- `λ` and `lambda` are the same word to the reader. As nice-to-have, the editor turns a typed `lambda` into `λ` inside script bodies
 
 ## Implementation
 

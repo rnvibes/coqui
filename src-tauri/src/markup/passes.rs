@@ -40,6 +40,20 @@ pub trait Vault {
     fn load(&self, title: &str) -> Option<Loaded>;
     /// A property of a note as text: `title`, `content`, `created`, `modified`, `id`, or `fields.NAME`.
     fn value(&self, note_id: &str, prop: &str) -> Option<String>;
+    /// The whole note, for scripts. The default knows the properties but no fields.
+    fn note_data(&self, note_id: &str) -> Option<crate::script::NoteData> {
+        let get = |p: &str| self.value(note_id, p).unwrap_or_default();
+        self.value(note_id, "id")?;
+        Some(crate::script::NoteData {
+            id: get("id"),
+            title: get("title"),
+            content: get("content"),
+            content_type: get("content_type"),
+            created: get("created"),
+            modified: get("modified"),
+            fields: vec![],
+        })
+    }
 }
 
 /// No vault open: nothing to include, and every value is empty.
@@ -67,6 +81,16 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
         Node::Element { tag, attrs, children } => {
             if tag == "note-view" {
                 *node = super::show::show(attrs, vault, scope, stack);
+                return;
+            }
+            if tag == "note-script" {
+                // the source is never shown: only what the script gives, or why it failed
+                let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_str()).unwrap_or_default();
+                *node = match crate::script::eval(source, vault, scope) {
+                    Ok(value) if value.is_empty() => Node::Fragment(vec![]),
+                    Ok(value) => Node::el_attrs("pre", vec![("class", "result".into())], vec![Node::text(value)]),
+                    Err(why) => Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(why)]),
+                };
                 return;
             }
             if tag == "note-input" {

@@ -6,12 +6,46 @@ mod db;
 mod links;
 mod markup;
 mod node;
+mod script;
 mod note;
 mod temporal;
 mod vault;
 
+/// The standard menu plus File ▸ New Note (Cmd+N), which tells the page to start a note.
+fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    let menu = Menu::default(app)?;
+    let new_note = MenuItem::with_id(app, "new-note", "New Note", true, Some("CmdOrCtrl+N"))?;
+    let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
+    // Put them at the top of the default File menu, or make a File menu if there is none.
+    let mut placed = false;
+    for item in menu.items()? {
+        if let tauri::menu::MenuItemKind::Submenu(sub) = item {
+            if sub.text()? == "File" {
+                sub.insert(&new_note, 0)?;
+                sub.insert(&save, 1)?;
+                placed = true;
+            }
+        }
+    }
+    if !placed {
+        let file = Submenu::with_items(app, "File", true, &[&new_note, &save])?;
+        menu.insert(&file, 1)?;
+    }
+    Ok(menu)
+}
+
 fn main() {
+    use tauri::Emitter;
+    script::warm(); // build the script engine while the app starts
     tauri::Builder::default()
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if id == "new-note" || id == "save" {
+                let _ = app.emit(id, ());
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(vault::AppState::default())
         .invoke_handler(tauri::generate_handler![

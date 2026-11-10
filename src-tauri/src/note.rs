@@ -495,6 +495,20 @@ impl crate::markup::Vault for ConnVault<'_> {
             .ok()
     }
 
+    fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {
+        let get = |p: &str| crate::markup::Vault::value(self, id, p).unwrap_or_default();
+        crate::markup::Vault::value(self, id, "id")?;
+        Some(crate::script::NoteData {
+            id: get("id"),
+            title: get("title"),
+            content: get("content"),
+            content_type: get("content_type"),
+            created: get("created"),
+            modified: get("modified"),
+            fields: self.field_values(id),
+        })
+    }
+
     fn value(&self, note_id: &str, prop: &str) -> Option<String> {
         match prop {
             "title" | "content" | "created" | "modified" | "id" | "content_type" => self
@@ -511,6 +525,36 @@ impl crate::markup::Vault for ConnVault<'_> {
                     .flatten()
             }
         }
+    }
+}
+
+impl ConnVault<'_> {
+    fn field_values(&self, id: &str) -> Vec<(String, Vec<crate::script::Val>)> {
+        use crate::script::Val;
+        let Ok(mut stmt) = self.0.prepare(
+            "SELECT name, value_type, value_text, value_num, value_bool, value_time_start, value_time_end \
+             FROM note_field WHERE note_id = ?1 ORDER BY name, ord",
+        ) else {
+            return vec![];
+        };
+        let rows = stmt.query_map([id], |r| {
+            let kind: String = r.get(1)?;
+            let val = match kind.as_str() {
+                "number" => Val::Number(r.get::<_, Option<f64>>(3)?.unwrap_or(0.0)),
+                "boolean" => Val::Bool(r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0),
+                "time" => Val::Time { start: r.get::<_, Option<String>>(5)?.unwrap_or_default(), end: r.get::<_, Option<String>>(6)?.unwrap_or_default() },
+                _ => Val::Text(r.get::<_, Option<String>>(2)?.unwrap_or_default()),
+            };
+            Ok((r.get::<_, String>(0)?, val))
+        });
+        let mut out: Vec<(String, Vec<Val>)> = Vec::new();
+        for (name, val) in rows.into_iter().flatten().flatten() {
+            match out.last_mut() {
+                Some((n, vals)) if *n == name => vals.push(val),
+                _ => out.push((name, vec![val])),
+            }
+        }
+        out
     }
 }
 
@@ -1435,6 +1479,18 @@ mod tests {
         let mut stmt = conn.prepare("SELECT n.title FROM note_edge e JOIN notes n ON n.id = e.src_id WHERE e.dst_id = 't' ORDER BY n.title").unwrap();
         let who: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
         assert_eq!(who, ["InContent", "InField"]);
+    }
+
+    #[test]
+    fn a_script_reads_its_own_note_and_others_from_the_vault() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("o", "Other", &[("dose", "5")])).unwrap();
+        write_note(&conn, &with_fields("h", "Here", &[("dose", "9")])).unwrap();
+        let script = |body: &str| shown(&conn, "h", &format!("<script>\n{body}\n</script>"));
+        assert!(script("(note-title)").contains("<pre class=\"result\">Here</pre>"));
+        assert!(script("(field #:dose)").contains("<pre class=\"result\">9</pre>"));
+        assert!(script("(note-title (note \"Other\"))").contains("<pre class=\"result\">Other</pre>"));
+        assert!(script("(note \"Nope\")").contains("#false"));
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { boundValue, bindingOf } from './bound-value.js';
 import { noteLabel } from './sidebar.js';
 import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
@@ -161,8 +162,7 @@ export function showNote(root, status, onLock) {
         words: countWords(view.state.doc.toString()),
       };
     } else {
-      const d = document.documentElement;
-      info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(d.scrollTop, d.scrollHeight, d.clientHeight) };
+      info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(viewEl.scrollTop, viewEl.scrollHeight, viewEl.clientHeight) };
     }
     const t = modelineText({ ...info, title: note.title, tags: note.tags, scratch });
     modeline.textContent = `${t.left}  ‖  ${t.right}`;
@@ -357,7 +357,7 @@ export function showNote(root, status, onLock) {
     );
   }
 
-  function enterEdit() {
+  function enterEdit(focusTitle = false) {
     if (mode === 'edit') return;
     mode = 'edit';
     setMessage('');
@@ -370,8 +370,12 @@ export function showNote(root, status, onLock) {
     paintFields();
     if (!view) makeEditor();
     doubleEsc.reset();
-    view.focus();
-    Vim.handleKey(getCM(view), 'i', 'user'); // straight into INSERT
+    if (focusTitle) {
+      titleInput.focus();
+    } else {
+      view.focus();
+      Vim.handleKey(getCM(view), 'i', 'user'); // straight into INSERT
+    }
     paintModeline();
   }
 
@@ -552,6 +556,25 @@ export function showNote(root, status, onLock) {
     enterEdit();
   }
 
+  /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
+  async function newNote() {
+    syncFromEditor();
+    if (!(await save())) return;
+    note.id = crypto.randomUUID();
+    note.title = '';
+    note.content_type = NOTE_TYPE;
+    note.content = '';
+    note.tags = [];
+    note.fields = [];
+    everSaved = false;
+    promise = null;
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
+    mode = 'view';
+    viewEl.hidden = true;
+    enterEdit(true);
+    await refreshSidebar();
+  }
+
   async function runCommand(text) {
     const trimmed = text.trim();
     const name = trimmed.split(/\s+/)[0];
@@ -605,10 +628,19 @@ export function showNote(root, status, onLock) {
     if (mode === 'view') paintModeline();
   };
   document.addEventListener('keydown', onKey);
-  window.addEventListener('scroll', onScroll);
+  viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
+  const unlistenNew = listen('new-note', () => void newNote());
+  // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
+  const unlistenSave = listen('save', async () => {
+    syncFromEditor();
+    if (scratch) openSaveAs();
+    else await save();
+  });
   teardown = () => {
+    unlistenNew.then((off) => off());
+    unlistenSave.then((off) => off());
     document.removeEventListener('keydown', onKey);
-    window.removeEventListener('scroll', onScroll);
+    viewEl.removeEventListener('scroll', onScroll);
     if (view) view.destroy();
     teardown = null;
   };

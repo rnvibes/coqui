@@ -1,7 +1,9 @@
-/* Layout scaffolding only. The note page is a grid: the sidebar down the left,
-   the note (in view or in the editor, filling the room even when empty) beside it
-   with the command line and message under it, and the modeline across the whole
-   bottom edge, always visible. Each part has a 1px black boundary so what is
+/* Layout scaffolding only. The note page is a grid exactly the height of the
+   window: the sidebar down the left, the note (in view or in the editor, filling
+   the room even when empty) beside it with the command line and message under
+   it, and the modeline across the whole bottom edge. The page itself never
+   scrolls; the note scrolls inside its own area and the sidebar inside its own,
+   so neither moves the other. Each part has a 1px black boundary so what is
    where can be seen. No colours, fonts or spacing. */
 html,
 body {
@@ -21,7 +23,9 @@ body {
 #app:has(> #modeline) {
   display: grid;
   grid-template-columns: fit-content(20em) minmax(0, 1fr);
-  grid-template-rows: 1fr auto auto auto;
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  height: 100vh;
+  min-height: 0;
 }
 #app:has(> #modeline) > aside {
   grid-column: 1;
@@ -37,6 +41,8 @@ body {
 #app:has(> #modeline) > #note-edit {
   grid-column: 2;
   grid-row: 1;
+  min-height: 0;
+  overflow-y: auto; /* the note scrolls here, not the page */
 }
 #app:has(> #modeline) > form {
   grid-column: 2;
@@ -46,13 +52,10 @@ body {
   grid-column: 2;
   grid-row: 3;
 }
-/* the modeline: the full width, pinned to the bottom of the window while the note scrolls */
+/* the modeline: the full width of the bottom edge */
 #modeline {
   grid-column: 1 / -1;
   grid-row: 4;
-  position: sticky;
-  bottom: 0;
-  background: Canvas;
 }
 /* an empty message line is not a part worth drawing */
 #app > p:empty {
