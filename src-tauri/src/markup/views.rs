@@ -147,6 +147,7 @@ fn code(v: View) -> Node {
 /// The source, kept as a `note-script` node for the resolve pass to run. The
 /// source itself is never shown.
 fn script(v: View) -> Node {
+    v.ctx.scripts.push(v.body_abs..v.body_abs + v.body.len());
     let (text, _) = trim_newlines(v.body);
     Node::Element { tag: "note-script".into(), attrs: vec![("source".to_string(), text.to_string())], children: vec![] }
 }

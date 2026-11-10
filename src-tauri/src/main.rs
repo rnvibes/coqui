@@ -67,6 +67,7 @@ fn main() {
             note::set_bound,
             note::list_notes,
             note::open_note,
+            note::prettify,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Coqui");

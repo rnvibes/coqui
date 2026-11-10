@@ -365,6 +365,30 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     Ok(Saved { revision, modified: now, content, fields: saved_fields })
 }
 
+/// Toggle the symbols (`lambda` and `λ`, `<=` and `≤`, ...) in the code of every
+/// `<script>` of a note: any plain word left makes them all symbols, and with none
+/// left they all go back to words. Prose, strings and comments are never touched, so
+/// the text a script shows, and what it means, stay as they were.
+pub fn prettify_scripts(content: &str, content_type: &str) -> String {
+    if !crate::content_type::is_markup(content_type) {
+        return content.to_string();
+    }
+    let bodies = crate::markup::parse_full(content).scripts;
+    let plain = bodies.iter().any(|r| crate::dialect::has_plain(&content[r.clone()]));
+    let mut out = content.to_string();
+    for r in bodies.into_iter().rev() {
+        let body = &content[r.clone()];
+        let new = if plain { crate::dialect::prettify(body) } else { crate::dialect::unprettify(body) };
+        out.replace_range(r, &new);
+    }
+    out
+}
+
+#[tauri::command]
+pub fn prettify(content: String, content_type: String) -> String {
+    prettify_scripts(&content, &content_type)
+}
+
 /// `write_note`, then bring up to date what is derived from scripts: this note's own,
 /// and those of every note whose scripts depend on what changed. The save is already
 /// made, so a failure here is reported and never undoes or fails it.
@@ -1832,6 +1856,28 @@ mod tests {
         let t = Instant::now();
         let _ = shown(&conn, "p0", "<script>(map (lambda (n) (link :to (note-title n))) (select :tag \"x\"))</script>");
         println!("showing one page with a script: {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn prettify_toggles_only_the_code_of_scripts() {
+        let src = "lambda in prose <= here\n\n<script>\n(map (lambda (x) (sqrt x)) '(1 4)) ; lambda\n</script>\n\n`<script>(lambda)</script>`\n\n<code>\n<script>(lambda)</script>\n</code>\n\n<script>(display \"lambda\") (if (<= 1 2) 1 2)</script>";
+        let pretty = prettify_scripts(src, crate::content_type::NOTE);
+        assert!(pretty.starts_with("lambda in prose <= here"), "prose is not code: {pretty}");
+        assert!(pretty.contains("(map (λ (x) (√ x)) '(1 4)) ; lambda"), "{pretty}");
+        assert!(pretty.contains("(display \"lambda\") (if (≤ 1 2) 1 2)"), "{pretty}");
+        assert!(pretty.contains("`<script>(lambda)</script>`") && pretty.contains("<code>\n<script>(lambda)</script>\n</code>"), "not a script: {pretty}");
+        // the same chord again goes back, to exactly what was written
+        assert_eq!(prettify_scripts(&pretty, crate::content_type::NOTE), src);
+        // plain text has no scripts
+        assert_eq!(prettify_scripts("<script>(lambda)</script>", "text/plain"), "<script>(lambda)</script>");
+    }
+
+    #[test]
+    fn a_script_with_symbols_runs_like_one_with_words() {
+        let conn = select_library();
+        assert_eq!(run_script(&conn, "(map (λ (n) (note-title n)) (select :tag \"film\"))"), "(\"Heat\")");
+        assert_eq!(run_script(&conn, "(if (≤ 1 2) \"yes\" \"no\")"), "yes");
+        assert_eq!(run_script(&conn, "(√ 16)"), "4");
     }
 
     #[test]

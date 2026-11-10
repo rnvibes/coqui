@@ -271,10 +271,22 @@ A script builds a page with one function per allowed tag, and `link`:
 
 Keywords are written `:title`; Steel's own `#:title` also works. `%(body)` is a function of one argument, `_`: `(map %(+ _ 1) xs)` is `(map (lambda (_) (+ _ 1)) xs)`. They nest, and each `_` belongs to the nearest `%(`. `%` only starts one at the front of a word and before a round bracket, so `50%(x)`, a lone `%` and `%[` are unchanged. `src-tauri/src/dialect.rs` rewrites the source before Steel reads it, touching only code: strings, comments (`;`, `#| |#`) and character literals such as `#\:` are copied as they are, and a `:` inside a word (`a:b`) is left alone. Lines never move, so an error's line number still points at the script as written.
 
+**Symbols.** The reader takes each symbol as the word it stands for, whole words only:
+
+| Word | Symbol |
+|---|---|
+| `lambda` | `λ` |
+| `->` | `→` |
+| `<=` | `≤` |
+| `>=` | `≥` |
+| `!=` | `≠` |
+| `sqrt` | `√` |
+
+In the editor, **Alt, Alt** (two quick presses, like Esc Esc) changes the text: if any code in the note's scripts still has a plain word from the table, every one becomes its symbol, and when none is left every symbol goes back to its word. So the same chord toggles, and toggling twice gives back exactly what was written. Only the code of `<script>` bodies changes: prose, strings, comments, characters, and scripts shown inside `<code>` or backticks are left alone. `string->symbol` and `lambda-list` are not touched. The table is `SYMBOLS` in `dialect.rs`, used by both the reader and the chord.
+
 Wishlist, not built: more rewrites of the same kind. They read the script as a list structure, so strings and comments are skipped, and `,@` is left alone.
 
 - `(macro (name args...) body)` becomes `(define-syntax name (syntax-rules () ((_ args...) body)))`
-- `λ` and `lambda` are the same word to the reader. As nice-to-have, the editor turns a typed `lambda` into `λ` inside script bodies
 
 ## Implementation
 

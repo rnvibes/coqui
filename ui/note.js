@@ -12,6 +12,7 @@ import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el } from './dom.js';
 import { DoubleEsc } from './double-esc.js';
+import { minimalChange } from './prettify.js';
 import { INLINE_FORMATS, toggleInline } from './inline-format.js';
 import { countWords, modelineText, scrollLabel } from './modeline.js';
 
@@ -34,6 +35,7 @@ export function showNote(root, status, onLock) {
   let promise = null; // the title of a note started from a missing link, until it is saved
   let view = null;
   const doubleEsc = new DoubleEsc();
+  const doubleAlt = new DoubleEsc(); // the same quick double press, for Alt
 
   // ---- elements -----------------------------------------------------------
   const viewEl = el('div', '', { id: 'note-view' });
@@ -344,6 +346,7 @@ export function showNote(root, status, onLock) {
       paintModeline();
     });
     // Esc, Esc as a double click. The first Esc is Vim's; a quick second one leaves the editor.
+    // Alt, Alt toggles the symbols (lambda and λ) in the scripts of the note.
     editorHost.addEventListener(
       'keydown',
       (e) => {
@@ -352,9 +355,33 @@ export function showNote(root, status, onLock) {
           e.stopPropagation();
           exitEdit();
         }
+        if (e.key === 'Alt') {
+          if (!e.repeat && doubleAlt.press()) {
+            e.preventDefault();
+            e.stopPropagation();
+            void prettify();
+          }
+        } else {
+          doubleAlt.reset(); // some other key in between: not a double
+        }
       },
       true,
     );
+  }
+
+  /** Alt, Alt: ask the backend to toggle the symbols in the scripts, and apply what comes back. */
+  async function prettify() {
+    syncFromEditor();
+    const before = view.state.doc.toString();
+    let after;
+    try {
+      after = await invoke('prettify', { content: before, contentType: note.content_type });
+    } catch (e) {
+      setMessage(String(e));
+      return;
+    }
+    const change = minimalChange(before, after);
+    if (change) view.dispatch({ changes: change });
   }
 
   function enterEdit(focusTitle = false) {

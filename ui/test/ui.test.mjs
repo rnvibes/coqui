@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { INLINE_FORMATS, isActive, toggleInline } from '../inline-format.js';
 import { modelineText, countWords, scrollPercent, scrollLabel } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
+import { minimalChange } from '../prettify.js';
 import { isBlankDraft } from '../draft.js';
 import { readFileSync } from 'node:fs';
 import { noteLabel } from '../sidebar.js';
@@ -127,4 +128,20 @@ test('a sidebar entry is the title, or something to click when there is none', (
   assert.equal(noteLabel({ id: 'abcdef123456', title: '  Dune  ' }), 'Dune');
   assert.equal(noteLabel({ id: 'abcdef123456', title: '' }), 'Untitled (abcdef12)');
   assert.equal(noteLabel({ id: 'abcdef123456', title: '   ' }), 'Untitled (abcdef12)');
+});
+
+test('prettify applies as the smallest single change', () => {
+  assert.equal(minimalChange('same', 'same'), null);
+  const apply = (a, c) => a.slice(0, c.from) + c.insert + a.slice(c.to);
+  const cases = [
+    ['(map (lambda (x) x) xs)', '(map (λ (x) x) xs)'],
+    ['(map (λ (x) x) xs)', '(map (lambda (x) x) xs)'],
+    ['a lambda b lambda c', 'a λ b λ c'],
+    ['', 'x'],
+    ['x', ''],
+    ['aaa', 'aa'],
+  ];
+  for (const [a, b] of cases) assert.equal(apply(a, minimalChange(a, b)), b, `${a} -> ${b}`);
+  // one change: from the first difference to the last
+  assert.deepEqual(minimalChange('(lambda (x) x)', '(λ (x) x)'), { from: 1, to: 7, insert: 'λ' });
 });

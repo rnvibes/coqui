@@ -38,6 +38,8 @@ pub struct Parsed {
     pub tree: Node,
     pub errors: Vec<Diag>,
     pub links: Vec<LinkRef>,
+    /// Where the body of each `<script>` is in the source, as byte ranges.
+    pub scripts: Vec<std::ops::Range<usize>>,
 }
 
 /// Targets that point outside the vault are not note links.
@@ -49,6 +51,7 @@ struct Ctx<'a> {
     full: &'a str,
     errors: Vec<Diag>,
     links: Vec<LinkRef>,
+    scripts: Vec<std::ops::Range<usize>>,
 }
 
 impl Ctx<'_> {
@@ -80,11 +83,11 @@ pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 // ---------------------------------------------------------------- entry points
 
 pub fn parse_full(src: &str) -> Parsed {
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new() };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);
     ctx.links.dedup();
-    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links }
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts }
 }
 
 /// The page, with any errors listed above it.

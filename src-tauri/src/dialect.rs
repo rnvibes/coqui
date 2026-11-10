@@ -7,9 +7,63 @@
 //! literals (`#\:`) are copied as they are, and line breaks are never added or
 //! removed, so an error's line number still points at the script the author wrote.
 
+/// If a string, a comment or a character literal starts at `i`, the index just past it.
+fn verbatim_end(chars: &[char], i: usize) -> Option<usize> {
+    let mut j = i;
+    match chars.get(i)? {
+        '"' => {
+            j += 1;
+            while j < chars.len() {
+                match chars[j] {
+                    '\\' => j += 2,
+                    '"' => return Some(j + 1),
+                    _ => j += 1,
+                }
+            }
+            Some(chars.len())
+        }
+        ';' => {
+            while j < chars.len() && chars[j] != '\n' {
+                j += 1;
+            }
+            Some(j)
+        }
+        '#' if chars.get(i + 1) == Some(&'|') => {
+            // a block comment, which may nest
+            let mut depth = 0;
+            while j < chars.len() {
+                if chars[j] == '#' && chars.get(j + 1) == Some(&'|') {
+                    depth += 1;
+                    j += 2;
+                } else if chars[j] == '|' && chars.get(j + 1) == Some(&'#') {
+                    depth -= 1;
+                    j += 2;
+                    if depth == 0 {
+                        return Some(j);
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            Some(chars.len())
+        }
+        '#' if chars.get(i + 1) == Some(&'\\') => {
+            // a character such as #\: or #\space
+            j += 3;
+            while j < chars.len() && !is_delimiter(chars[j]) {
+                j += 1;
+            }
+            Some(j.min(chars.len()))
+        }
+        _ => None,
+    }
+}
+
 /// Steel reads a keyword as `#:name`; Coqui scripts write `:name`. `%(...)` is a
-/// one-argument function whose argument is `_`: `(map %(+ _ 1) xs)`.
+/// one-argument function whose argument is `_`: `(map %(+ _ 1) xs)`. The symbols
+/// of the table below are read as the words they stand for.
 pub fn rewrite(src: &str) -> String {
+    let src = unprettify(src);
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len() + 8);
     let mut i = 0;
@@ -18,67 +72,14 @@ pub fn rewrite(src: &str) -> String {
     // one entry per open bracket: whether a `%(` opened it, so a `)` is owed when it closes
     let mut open: Vec<bool> = Vec::new();
     while i < chars.len() {
+        if let Some(end) = verbatim_end(&chars, i) {
+            out.extend(&chars[i..end]);
+            boundary = !(chars[i] == '#' && chars.get(i + 1) == Some(&'\\'));
+            i = end;
+            continue;
+        }
         let c = chars[i];
         match c {
-            '"' => {
-                out.push(c);
-                i += 1;
-                while i < chars.len() {
-                    out.push(chars[i]);
-                    if chars[i] == '\\' && i + 1 < chars.len() {
-                        i += 1;
-                        out.push(chars[i]);
-                    } else if chars[i] == '"' {
-                        break;
-                    }
-                    i += 1;
-                }
-                i += 1;
-                boundary = true;
-            }
-            ';' => {
-                while i < chars.len() && chars[i] != '\n' {
-                    out.push(chars[i]);
-                    i += 1;
-                }
-                boundary = true;
-            }
-            '#' if chars.get(i + 1) == Some(&'|') => {
-                // a block comment, which may nest
-                let mut depth = 0;
-                while i < chars.len() {
-                    if chars[i] == '#' && chars.get(i + 1) == Some(&'|') {
-                        depth += 1;
-                        out.push_str("#|");
-                        i += 2;
-                    } else if chars[i] == '|' && chars.get(i + 1) == Some(&'#') {
-                        depth -= 1;
-                        out.push_str("|#");
-                        i += 2;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else {
-                        out.push(chars[i]);
-                        i += 1;
-                    }
-                }
-                boundary = true;
-            }
-            '#' if chars.get(i + 1) == Some(&'\\') => {
-                // a character literal such as #\: or #\space
-                out.push_str("#\\");
-                i += 2;
-                if let Some(&ch) = chars.get(i) {
-                    out.push(ch);
-                    i += 1;
-                }
-                while i < chars.len() && !is_delimiter(chars[i]) {
-                    out.push(chars[i]);
-                    i += 1;
-                }
-                boundary = false;
-            }
             '%' if boundary && chars.get(i + 1) == Some(&'(') => {
                 out.push_str("(lambda (_) (");
                 open.push(true);
@@ -114,13 +115,61 @@ pub fn rewrite(src: &str) -> String {
     out
 }
 
+/// Words and the symbols that can stand for them, for `prettify`. Each is a whole
+/// word: `string->symbol` is not touched by `->`.
+pub const SYMBOLS: &[(&str, &str)] =
+    &[("lambda", "λ"), ("->", "→"), ("<=", "≤"), (">=", "≥"), ("!=", "≠"), ("sqrt", "√")];
+
+/// Replace each whole word of the code that `f` maps; strings, comments and
+/// characters are copied as they are.
+fn map_words(src: &str, f: impl Fn(&str) -> Option<&'static str>) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some(end) = verbatim_end(&chars, i) {
+            out.extend(&chars[i..end]);
+            i = end;
+        } else if is_delimiter(chars[i]) {
+            out.push(chars[i]);
+            i += 1;
+        } else {
+            let start = i;
+            while i < chars.len() && !is_delimiter(chars[i]) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            match f(&word) {
+                Some(replacement) => out.push_str(replacement),
+                None => out.push_str(&word),
+            }
+        }
+    }
+    out
+}
+
+/// `lambda` as `λ`, and the rest of the table.
+pub fn prettify(src: &str) -> String {
+    map_words(src, |w| SYMBOLS.iter().find(|(plain, _)| *plain == w).map(|(_, sym)| *sym))
+}
+
+/// The symbols of the table back as words.
+pub fn unprettify(src: &str) -> String {
+    map_words(src, |w| SYMBOLS.iter().find(|(_, sym)| *sym == w).map(|(plain, _)| *plain))
+}
+
+/// Whether any code in `src` is still a word the table has a symbol for.
+pub fn has_plain(src: &str) -> bool {
+    prettify(src) != src
+}
+
 fn is_delimiter(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '\'' | '`' | ',' | '"' | ';')
 }
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite;
+    use super::{has_plain, prettify, rewrite, unprettify};
 
     #[test]
     fn a_colon_that_starts_a_word_becomes_a_keyword() {
@@ -166,6 +215,32 @@ mod tests {
     #[test]
     fn a_short_function_and_a_keyword_work_together() {
         assert_eq!(rewrite("(map %(field :title :note _) ns)"), "(map (lambda (_) (field #:title #:note _)) ns)");
+    }
+
+    #[test]
+    fn symbols_stand_for_words_and_the_reader_takes_either() {
+        assert_eq!(prettify("(lambda (x) (sqrt x))"), "(λ (x) (√ x))");
+        assert_eq!(prettify("(if (<= a b) (f a) (g a))"), "(if (≤ a b) (f a) (g a))");
+        assert_eq!(prettify("(if (>= a 1) (!= a b) (-> x))"), "(if (≥ a 1) (≠ a b) (→ x))");
+        assert_eq!(unprettify("(λ (x) (√ x))"), "(lambda (x) (sqrt x))");
+        assert_eq!(rewrite("(map (λ (x) (√ x)) xs)"), "(map (lambda (x) (sqrt x)) xs)");
+        assert_eq!(rewrite("(λ (x) (≤ x 1))"), "(lambda (x) (<= x 1))");
+        assert_eq!(rewrite("(map %(√ _) xs)"), "(map (lambda (_) (sqrt _)) xs)");
+    }
+
+    #[test]
+    fn only_whole_words_of_code_change() {
+        assert_eq!(prettify("(string->symbol x) lambda-list sqrtx a<=b"), "(string->symbol x) lambda-list sqrtx a<=b");
+        assert_eq!(prettify("\"lambda\" ; lambda\n#| lambda |# #\\lambda lambda"), "\"lambda\" ; lambda\n#| lambda |# #\\lambda λ");
+        assert_eq!(unprettify("\"λ\" ; λ\nλ"), "\"λ\" ; λ\nlambda");
+        assert_eq!(prettify(":lambda #:lambda"), ":lambda #:lambda");
+    }
+
+    #[test]
+    fn prettify_and_back_is_the_same_text() {
+        let src = "(define (f xs)\n  (map (lambda (x) (if (<= x 1) 1 (sqrt x))) xs)) ; lambda \"->\"";
+        assert_eq!(unprettify(&prettify(src)), src);
+        assert!(has_plain(src) && !has_plain(&prettify(src)));
     }
 
     #[test]
