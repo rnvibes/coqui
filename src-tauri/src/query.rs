@@ -82,9 +82,8 @@ fn contains(text: &str) -> String {
     out
 }
 
-/// The ids of the matching notes, in order: SQL and its parameters.
-pub fn compile(q: &Query) -> (String, Vec<Value>) {
-    let mut params: Vec<Value> = Vec::new();
+/// The conditions of a query as SQL tests on `n`, each parameter added to `params`.
+fn conditions(q: &Query, params: &mut Vec<Value>) -> Vec<String> {
     let mut add = |v: Value| {
         params.push(v);
         params.len()
@@ -125,14 +124,25 @@ pub fn compile(q: &Query) -> (String, Vec<Value>) {
             }
             Cond::LinkedTo(title) => {
                 let p = add(Value::Text(title.clone()));
-                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes d ON d.id = e.dst_id WHERE e.src_id = n.id AND e.kind = 'link' AND d.title = ?{p})")
+                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes d ON d.id = e.dst_id WHERE e.src_id = n.id AND e.kind IN ('link', 'script') AND d.title = ?{p})")
             }
             Cond::LinkedFrom(title) => {
                 let p = add(Value::Text(title.clone()));
-                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes s ON s.id = e.src_id WHERE e.dst_id = n.id AND e.kind = 'link' AND s.title = ?{p})")
+                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes s ON s.id = e.src_id WHERE e.dst_id = n.id AND e.kind IN ('link', 'script') AND s.title = ?{p})")
             }
         });
     }
+    wheres
+}
+
+/// The ids of the matching notes, in order: SQL and its parameters.
+pub fn compile(q: &Query) -> (String, Vec<Value>) {
+    let mut params: Vec<Value> = Vec::new();
+    let wheres = conditions(q, &mut params);
+    let mut add = |v: Value| {
+        params.push(v);
+        params.len()
+    };
     let mut sql = match &q.from {
         None => String::from("SELECT n.id FROM notes n"),
         Some(ids) => {
@@ -155,6 +165,27 @@ pub fn compile(q: &Query) -> (String, Vec<Value>) {
     let limit = q.limit.unwrap_or(if q.from.is_some() { MAX_LIMIT } else { DEFAULT_LIMIT });
     let limit = add(Value::Integer(limit.min(MAX_LIMIT) as i64));
     sql.push_str(&format!(" ORDER BY {order} LIMIT ?{limit}"));
+    (sql, params)
+}
+
+impl Query {
+    /// What a page that ran this query depends on: the conditions alone. The source,
+    /// the order and the limit decide what the query returns, not which notes could be
+    /// in it, and a change to any note that meets the conditions may matter.
+    pub fn dependency(&self) -> Query {
+        Query { conds: self.conds.clone(), ..Query::default() }
+    }
+}
+
+/// SQL that returns a row when the note `id` meets the conditions of `q`, whatever its
+/// source, order or limit.
+pub fn compile_member(q: &Query, id: &str) -> (String, Vec<Value>) {
+    let mut params = vec![Value::Text(id.to_string())];
+    let mut sql = String::from("SELECT 1 FROM notes n WHERE n.id = ?1");
+    for w in conditions(q, &mut params) {
+        sql.push_str(" AND ");
+        sql.push_str(&w);
+    }
     (sql, params)
 }
 

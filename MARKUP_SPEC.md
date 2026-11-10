@@ -188,7 +188,6 @@ Each is a line number and a message, shown above the note:
 ## Not yet
 
 - Scripts building views and input controls (only tags and `link` so far)
-- Recording script reads and queries as dependencies
 - Reads made by scripts counting as edges, and pages refreshing when what a script read changes
 - Scripts writing to notes
 - Attribute values other than strings
@@ -234,7 +233,22 @@ A field keeps its type: a number is a number, a boolean a boolean, a time a `spa
 
 A field name is a keyword (`:year`) or a string. Values are always parameters, never SQL text, and `%` and `_` in `:title` and `:search` are plain characters. Results carry their content, tags and fields, loaded together.
 
-Not yet: recording each query a page runs (each select in a chain on its own, since a note that no longer matches an earlier one must still refresh the page), so the page refreshes when a note it would now find changes; a time condition using Allen relations; `or` and `not`.
+Not yet: a time condition using Allen relations; `or` and `not`.
+
+### Dependencies
+
+A page is built each time it is shown, so what it shows is always current. What needs keeping current is what other things read: the links a page's scripts make, which count as edges (kind `script`, kept apart from written links and never rewritten by a rename) and are seen by backlinks and by `:linked-to` / `:linked-from`.
+
+While a page is built, what its scripts read is recorded in `note_dep`:
+- `title`: a note looked up by title with `(note "Title")`, found or not. Transcluded and viewed notes are looked up the same way
+- `query`: a query run by `select`, as its conditions alone. Each select in a chain is recorded on its own, since a note that stops matching an earlier select must still refresh the page
+
+Only pages that ran a script have rows. Saving a note (the editor, and a bound input) then:
+1. rebuilds that note's own page, replacing its rows and its script edges
+2. finds every page that depends on what changed: a title the note had or has now, or a recorded query the note met or meets now (before and after the save, so entering and leaving both count)
+3. rebuilds each of those pages, once. When a page's script edges changed, that counts as a change to it, so pages that query links are rebuilt too
+
+At most 100 pages are rebuilt for one save. This runs in the save, after it is committed: a failure is logged and never undoes the save. A vault that predates this has no rows until each page is next saved.
 
 ### Building pages
 
@@ -251,7 +265,7 @@ A script builds a page with one function per allowed tag, and `link`:
 - Each constructor checks its tag and attributes when called: an unknown attribute, an `on...` handler, a `javascript:` address or content in a void tag is an error at that call
 - `(link "label" :to "Title")` is a note link, marked found or missing like a written one; an `http`, `https` or `mailto` address makes a web link. The label defaults to the target
 - Text is always escaped. A script can make at most 50,000 nodes
-- A link a script makes is not yet a backlink: edges from scripts need the dependency table
+- A link a script makes is an edge of its page, kept in step by the dependency table (see Dependencies)
 
 ### Script dialect
 
@@ -287,5 +301,5 @@ To add a built-in tag: add one entry to `REGISTRY` in `views.rs` (layout, raw or
 - **Evaluation and transclusion are one recursive walk that carries scope.** Evaluating note A runs its scripts with `self = A`. On a `transclude`, the walk loads B, parses it, evaluates it with `self = B`, and splices the result in. Today's expansion pass becomes this walk.
 - **Computed links count as edges.** A link a script produces (such as `(link "x")`) is a backlink target like a written one. So edges come from the evaluated page, not only from the source text.
 - **Written and computed edges are kept apart** (`kind` on the edge row). A rename rewrites written links in the source. A computed link has no source text to rewrite, so it is rebuilt the next time the note is evaluated.
-- **Computed edges refresh when a change is saved, never while typing.** Once the save commits, the change is propagated: every note that depends on the changed note is re-evaluated and its computed edges rebuilt. While a note is evaluated, the walk records every read it makes at any depth (notes transcluded or loaded, queries run), so a note that reads B, which reads C, also has C in its own record. Saving C therefore finds both notes directly, with no graph to walk. A re-evaluation can change edges but not saved text, so it does not trigger further saves. This needs a dependency table beside the edge table.
+- **Computed edges refresh when a change is saved, never while typing.** Once the save commits, the change is propagated: every note that depends on the changed note is re-evaluated and its computed edges rebuilt. While a note is evaluated, the walk records every read it makes at any depth (notes transcluded or loaded, queries run), so a note that reads B, which reads C, also has C in its own record. Saving C therefore finds both notes directly, with no graph to walk. A re-evaluation can change edges but not saved text, so it does not trigger further saves. Built as `note_dep` beside the edge table (see Dependencies).
 - **Open:** how a query dependency is recorded, since "everything tagged x" depends on notes that don't exist yet. The simple answer is to re-evaluate every note that ran any query whenever any note is saved, which is correct but costs more as a vault grows.

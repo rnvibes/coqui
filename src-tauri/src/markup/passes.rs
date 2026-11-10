@@ -40,6 +40,8 @@ pub trait Vault {
     fn load(&self, title: &str) -> Option<Loaded>;
     /// A property of a note as text: `title`, `content`, `created`, `modified`, `id`, or `fields.NAME`.
     fn value(&self, note_id: &str, prop: &str) -> Option<String>;
+    /// A script has run: the note links its page holds, which are edges of the page.
+    fn script_ran(&self, _links: &[String]) {}
     /// The notes a query finds, in order. A vault with no notes finds none.
     fn select(&self, _query: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
         Ok(vec![])
@@ -73,6 +75,22 @@ impl Vault for NoVault {
     }
 }
 
+/// The notes a built page links to: its note links, as written.
+fn note_links(node: &Node, out: &mut Vec<String>) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter().for_each(|c| note_links(c, out)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "a" {
+                if let Some((_, target)) = attrs.iter().find(|(k, _)| k == "data-target") {
+                    out.push(target.clone());
+                }
+            }
+            children.iter().for_each(|c| note_links(c, out));
+        }
+    }
+}
+
 /// Resolve the parts of a page that depend on the vault, in one walk that
 /// carries the scope. `scope` is the note being resolved, which is what `note`
 /// means to the inputs in it. A `transclude` is replaced by the page of the note
@@ -91,7 +109,13 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
             if tag == "note-script" {
                 // the source is never shown: only what the script gives, or why it failed
                 let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_str()).unwrap_or_default();
-                *node = match crate::script::eval(source, vault, scope) {
+                let result = crate::script::eval(source, vault, scope);
+                let mut links = Vec::new();
+                if let Ok(crate::script::Shown::Page(page)) = &result {
+                    note_links(page, &mut links);
+                }
+                vault.script_ran(&links);
+                *node = match result {
                     Ok(crate::script::Shown::Page(page)) => page,
                     Ok(crate::script::Shown::Text(value)) if value.is_empty() => Node::Fragment(vec![]),
                     Ok(crate::script::Shown::Text(value)) => Node::el_attrs("pre", vec![("class", "result".into())], vec![Node::text(value)]),

@@ -18,3 +18,7 @@ serde_json = "1"
 thiserror = "2"
 steel-core = "0.8.3"
 steel-derive = "0.8.3"
+
+# Dependencies (Steel, SQLite) run ten times faster optimized; our own code stays quick to build and debug.
+[profile.dev.package."*"]
+opt-level = 3

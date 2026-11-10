@@ -45,6 +45,18 @@ CREATE TABLE IF NOT EXISTS note_edge (
 CREATE INDEX IF NOT EXISTS idx_note_edge_dst ON note_edge(dst_id);
 CREATE INDEX IF NOT EXISTS idx_note_edge_dangling ON note_edge(kind, written) WHERE dst_id IS NULL;
 
+-- What a note's scripts read, so that what is derived from them can be kept current
+-- when those things change. `title`: the script looked a note up by this title (found or
+-- not). `query`: it ran a query, `key` being the query's conditions as JSON. Only notes
+-- whose pages ran a script have rows.
+CREATE TABLE IF NOT EXISTS note_dep (
+    src_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    kind   TEXT NOT NULL CHECK (kind IN ('title', 'query')),
+    key    TEXT NOT NULL,
+    PRIMARY KEY (src_id, kind, key)
+);
+CREATE INDEX IF NOT EXISTS idx_note_dep_key ON note_dep(kind, key);
+
 -- One row per value. Types: text, number, boolean, time. A time is a span
 -- [start, end): a bare date is the whole day it names.
 CREATE TABLE IF NOT EXISTS note_field (

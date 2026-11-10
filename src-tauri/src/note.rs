@@ -352,7 +352,7 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     if !title.is_empty() {
         // links that were waiting for a note with this title
         tx.execute(
-            "UPDATE note_edge SET dst_id = ?1 WHERE kind = 'link' AND dst_id IS NULL AND written = ?2",
+            "UPDATE note_edge SET dst_id = ?1 WHERE kind IN ('link', 'script') AND dst_id IS NULL AND written = ?2",
             [&note.id, title],
         )
         .map_err(|e| e.to_string())?;
@@ -365,11 +365,25 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     Ok(Saved { revision, modified: now, content, fields: saved_fields })
 }
 
+/// `write_note`, then bring up to date what is derived from scripts: this note's own,
+/// and those of every note whose scripts depend on what changed. The save is already
+/// made, so a failure here is reported and never undoes or fails it.
+pub fn write_note_refreshing(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
+    let before = crate::deps::touch(conn, &note.id).ok();
+    let saved = write_note(conn, note)?;
+    if let Some(before) = before {
+        if let Err(e) = crate::deps::refresh_after_write(conn, &note.id, before) {
+            eprintln!("could not refresh what depends on a note: {e}");
+        }
+    }
+    Ok(saved)
+}
+
 #[tauri::command]
 pub fn save_note(state: State<AppState>, note: NoteIn) -> Result<Saved, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
-    write_note(&session.conn, &note)
+    write_note_refreshing(&session.conn, &note)
 }
 
 pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String> {
@@ -484,11 +498,22 @@ pub fn open_note(state: State<AppState>, title: String) -> Result<NoteOut, Strin
 }
 
 /// The vault, as a page sees it while it is resolved.
-pub struct ConnVault<'a>(pub &'a Connection);
+pub struct ConnVault<'a> {
+    pub conn: &'a Connection,
+    /// What the page being resolved has read, for the dependency table.
+    pub deps: std::cell::RefCell<crate::deps::Deps>,
+}
+
+impl<'a> ConnVault<'a> {
+    pub fn new(conn: &'a Connection) -> Self {
+        ConnVault { conn, deps: Default::default() }
+    }
+}
 
 impl crate::markup::Vault for ConnVault<'_> {
     fn load(&self, title: &str) -> Option<crate::markup::Loaded> {
-        self.0
+        self.deps.borrow_mut().titles.insert(title.to_string());
+        self.conn
             .query_row("SELECT id, content, content_type FROM notes WHERE title = ?1", [title], |r| {
                 Ok(crate::markup::Loaded { id: r.get(0)?, content: r.get(1)?, content_type: r.get(2)? })
             })
@@ -499,9 +524,16 @@ impl crate::markup::Vault for ConnVault<'_> {
         self.notes_by_id(&[id.to_string()]).ok()?.pop()
     }
 
+    fn script_ran(&self, links: &[String]) {
+        let mut deps = self.deps.borrow_mut();
+        deps.scripts = true;
+        deps.links.extend(links.iter().cloned());
+    }
+
     fn select(&self, q: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
+        self.deps.borrow_mut().query(q);
         let (sql, params) = crate::query::compile(q);
-        let mut stmt = self.0.prepare(&sql).map_err(|e| e.to_string())?;
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let ids = stmt
             .query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0))
             .map_err(|e| e.to_string())?
@@ -513,12 +545,12 @@ impl crate::markup::Vault for ConnVault<'_> {
     fn value(&self, note_id: &str, prop: &str) -> Option<String> {
         match prop {
             "title" | "content" | "created" | "modified" | "id" | "content_type" => self
-                .0
+                .conn
                 .query_row(&format!("SELECT {prop} FROM notes WHERE id = ?1"), [note_id], |r| r.get::<_, String>(0))
                 .ok(),
             _ => {
                 let name = prop.strip_prefix("fields.")?;
-                self.0
+                self.conn
                     .query_row("SELECT value_text FROM note_field WHERE note_id = ?1 AND name = ?2", [note_id, name], |r| {
                         r.get::<_, Option<String>>(0)
                     })
@@ -542,7 +574,7 @@ impl ConnVault<'_> {
 
         let mut notes: HashMap<String, NoteData> = HashMap::new();
         let mut stmt = self
-            .0
+            .conn
             .prepare("SELECT id, title, content, content_type, created, modified FROM notes WHERE id IN (SELECT value FROM json_each(?1))")
             .map_err(err)?;
         let rows = stmt
@@ -565,7 +597,7 @@ impl ConnVault<'_> {
         }
 
         let mut stmt = self
-            .0
+            .conn
             .prepare("SELECT note_id, tag FROM note_tag WHERE note_id IN (SELECT value FROM json_each(?1)) ORDER BY note_id, tag")
             .map_err(err)?;
         for row in stmt.query_map([&json], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)? {
@@ -576,7 +608,7 @@ impl ConnVault<'_> {
         }
 
         let mut stmt = self
-            .0
+            .conn
             .prepare(
                 "SELECT note_id, name, value_type, value_text, value_num, value_bool, value_time_start, value_time_end \
                  FROM note_field WHERE note_id IN (SELECT value FROM json_each(?1)) ORDER BY note_id, name, ord",
@@ -629,7 +661,7 @@ pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str,
     let mut tree = crate::content_type::page(content, content_type);
     match conn {
         Some(conn) => {
-            let vault = ConnVault(conn);
+            let vault = ConnVault::new(conn);
             // the note being shown counts as already included, so it cannot include itself
             let mut stack: Vec<String> = note_id.and_then(|id| vault.value(id, "title")).filter(|t| !t.is_empty()).into_iter().collect();
             resolve(&mut tree, &vault, note_id, &mut stack);
@@ -687,7 +719,7 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
             }
         }
     }
-    write_note(
+    write_note_refreshing(
         conn,
         &NoteIn {
             id: note.id.clone(),
@@ -1651,6 +1683,155 @@ mod tests {
         assert_eq!(titles("(select :tag \"anime\")"), "(\"Akira\" \"Ghost\")");
         assert_eq!(titles("(select)"), "(\"Akira\" \"Ghost\" \"Heat\" \"Here\")");
         assert_eq!(titles("(select (select :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
+    }
+
+    /// Save a note the way the app does: and bring up to date what depends on it.
+    fn save(conn: &Connection, id: &str, title: &str, content: &str, tags: &[&str], fields: &[(&str, &str)]) {
+        write_note_refreshing(
+            conn,
+            &NoteIn { content: content.into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..with_fields_titled(id, title, fields) },
+        )
+        .unwrap();
+    }
+
+    fn with_fields_titled(id: &str, title: &str, fields: &[(&str, &str)]) -> NoteIn {
+        NoteIn { id: id.into(), title: title.into(), ..with_fields(id, title, fields) }
+    }
+
+    /// The links a note's scripts made: what was written, and which note it meant.
+    fn script_edges(conn: &Connection, src: &str) -> Vec<(String, Option<String>)> {
+        conn.prepare("SELECT written, dst_id FROM note_edge WHERE src_id = ?1 AND kind = 'script' ORDER BY ord")
+            .unwrap()
+            .query_map([src], |r| Ok((r.get(0).unwrap(), r.get(1).unwrap())))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    fn dep_rows(conn: &Connection, src: &str) -> Vec<(String, String)> {
+        conn.prepare("SELECT kind, key FROM note_dep WHERE src_id = ?1 ORDER BY kind, key")
+            .unwrap()
+            .query_map([src], |r| Ok((r.get(0).unwrap(), r.get(1).unwrap())))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_link_a_script_makes_is_an_edge_of_its_page() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "t", "Target", "x", &[], &[]);
+        save(&conn, "p", "Page", "<script>\n(link :to \"Target\")\n</script> and <script>(link :to \"Later\")</script>", &[], &[]);
+        assert_eq!(script_edges(&conn, "p"), [("Later".to_string(), None), ("Target".to_string(), Some("t".to_string()))]);
+        // written links are not mixed in, and a query about links sees both kinds
+        assert_eq!(run_script_in(&conn, "p", "(map note-title (select :linked-to \"Target\"))"), "(\"Page\")");
+        // a note taking the title a script link waits for settles it
+        save(&conn, "l", "Later", "x", &[], &[]);
+        assert_eq!(script_edges(&conn, "p")[0], ("Later".to_string(), Some("l".to_string())));
+        // take the scripts away: the edges and the rows go
+        save(&conn, "p", "Page", "no scripts now", &[], &[]);
+        assert!(script_edges(&conn, "p").is_empty() && dep_rows(&conn, "p").is_empty());
+    }
+
+    fn run_script_in(conn: &Connection, id: &str, body: &str) -> String {
+        let page = shown(conn, id, &format!("<script>\n{body}\n</script>"));
+        page.strip_prefix("<pre class=\"result\">").and_then(|p| p.strip_suffix("</pre>")).map(|p| p.replace("&quot;", "\"")).unwrap_or(page)
+    }
+
+    #[test]
+    fn a_page_with_no_script_has_no_dependency_rows() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "p", "Page", "just **text** and <link to=\"X\"/>", &[], &[]);
+        assert!(dep_rows(&conn, "p").is_empty());
+        save(&conn, "q", "Q", "<script>(+ 1 2)</script>", &[], &[]);
+        assert!(script_edges(&conn, "q").is_empty());
+    }
+
+    #[test]
+    fn a_page_is_redone_when_a_note_it_queried_enters_or_leaves_the_query() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "p", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (select :tag \"x\"))</script>", &[], &[]);
+        assert_eq!(dep_rows(&conn, "p").len(), 1, "it ran one query");
+        assert!(script_edges(&conn, "p").is_empty());
+        save(&conn, "a", "Alpha", "x", &["x"], &[]);
+        assert_eq!(script_edges(&conn, "p"), [("Alpha".to_string(), Some("a".to_string()))], "a note entered");
+        save(&conn, "b", "Beta", "x", &["x"], &[]);
+        assert_eq!(script_edges(&conn, "p").len(), 2);
+        save(&conn, "a", "Alpha", "x", &[], &[]);
+        assert_eq!(script_edges(&conn, "p"), [("Beta".to_string(), Some("b".to_string()))], "a note left");
+        save(&conn, "c", "Gamma", "x", &["y"], &[]);
+        assert_eq!(script_edges(&conn, "p").len(), 1, "a note outside the query changes nothing");
+    }
+
+    #[test]
+    fn a_page_is_redone_when_a_note_it_looked_up_by_title_changes() {
+        let conn = crate::db::open_scratch().unwrap();
+        let follow = "<script>(if (note \"Pointer\") (link :to (field :target :note (note \"Pointer\"))) \"\")</script>";
+        save(&conn, "p", "Page", follow, &[], &[]);
+        assert!(script_edges(&conn, "p").is_empty(), "no such note yet");
+        assert_eq!(dep_rows(&conn, "p"), [("title".to_string(), "Pointer".to_string())], "a miss is a dependency too");
+        save(&conn, "w", "Pointer", "x", &[], &[("target", "Dest")]);
+        assert_eq!(script_edges(&conn, "p"), [("Dest".to_string(), None)], "the note appeared");
+        save(&conn, "w", "Pointer", "x", &[], &[("target", "Other")]);
+        assert_eq!(script_edges(&conn, "p"), [("Other".to_string(), None)], "a field it read changed");
+        save(&conn, "w", "Renamed", "x", &[], &[("target", "Other")]);
+        assert!(script_edges(&conn, "p").is_empty(), "the note was renamed away");
+    }
+
+    #[test]
+    fn a_change_carries_on_to_pages_that_ask_about_links() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "d", "Dest", "x", &[], &[]);
+        // Q lists whatever links to Dest; P will come to link to it by a script
+        save(&conn, "q", "Q", "<script>(map (lambda (n) (link :to (note-title n))) (select :linked-to \"Dest\"))</script>", &[], &[]);
+        assert!(script_edges(&conn, "q").is_empty());
+        save(&conn, "p", "P", "<script>(link :to \"Dest\")</script>", &[], &[]);
+        assert_eq!(script_edges(&conn, "q"), [("P".to_string(), Some("p".to_string()))], "P's new computed link reached Q");
+    }
+
+    #[test]
+    fn pages_that_ask_about_each_other_settle() {
+        let conn = crate::db::open_scratch().unwrap();
+        let about = |t: &str| format!("<script>(map (lambda (n) (link :to (note-title n))) (select :linked-to \"{t}\"))</script>");
+        save(&conn, "a", "A", &about("B"), &[], &[]);
+        save(&conn, "b", "B", &about("A"), &[], &[]);
+        save(&conn, "c", "C", "<script>(link :to \"A\")</script><script>(link :to \"B\")</script>", &[], &[]);
+        // it ended, and the answers are right: B and A are linked to by C, and each lists the one that links to it
+        assert_eq!(script_edges(&conn, "a"), [("C".to_string(), Some("c".to_string()))]);
+        assert_eq!(script_edges(&conn, "b").len(), 1);
+    }
+
+    /// Not a test: `cargo test --release timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn timing() {
+        use std::time::Instant;
+        let conn = crate::db::open_scratch().unwrap();
+        let t = Instant::now();
+        crate::script::warm();
+        let _ = run_script_in(&conn, "none", "(+ 1 2)");
+        println!("first script (engine template + prelude): {:?}", t.elapsed());
+        let t = Instant::now();
+        for _ in 0..20 {
+            run_script_in(&conn, "none", "(+ 1 2)");
+        }
+        println!("a trivial script: {:?} each", t.elapsed() / 20);
+        let t = Instant::now();
+        for i in 0..50 {
+            save(&conn, &format!("p{i}"), &format!("Page{i}"), "<script>(map (lambda (n) (link :to (note-title n))) (select :tag \"x\"))</script>", &[], &[]);
+        }
+        println!("50 saves of a page with a script: {:?} each", t.elapsed() / 50);
+        let t = Instant::now();
+        save(&conn, "a", "Alpha", "x", &["x"], &[]);
+        println!("one save that refreshes 50 dependent pages: {:?}", t.elapsed());
+        let t = Instant::now();
+        for i in 0..50 {
+            save(&conn, &format!("n{i}"), &format!("Note{i}"), "plain text", &[], &[]);
+        }
+        println!("50 saves of a plain note (no dependents match): {:?} each", t.elapsed() / 50);
+        let t = Instant::now();
+        let _ = shown(&conn, "p0", "<script>(map (lambda (n) (link :to (note-title n))) (select :tag \"x\"))</script>");
+        println!("showing one page with a script: {:?}", t.elapsed());
     }
 
     #[test]
