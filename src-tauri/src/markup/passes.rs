@@ -40,6 +40,10 @@ pub trait Vault {
     fn load(&self, title: &str) -> Option<Loaded>;
     /// A property of a note as text: `title`, `content`, `created`, `modified`, `id`, or `fields.NAME`.
     fn value(&self, note_id: &str, prop: &str) -> Option<String>;
+    /// The notes a query finds, in order. A vault with no notes finds none.
+    fn select(&self, _query: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
+        Ok(vec![])
+    }
     /// The whole note, for scripts. The default knows the properties but no fields.
     fn note_data(&self, note_id: &str) -> Option<crate::script::NoteData> {
         let get = |p: &str| self.value(note_id, p).unwrap_or_default();
@@ -51,6 +55,7 @@ pub trait Vault {
             content_type: get("content_type"),
             created: get("created"),
             modified: get("modified"),
+            tags: vec![],
             fields: vec![],
         })
     }

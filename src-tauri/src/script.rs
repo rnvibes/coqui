@@ -11,6 +11,7 @@ use steel::SteelVal;
 
 use crate::markup::Vault;
 use crate::node::Node;
+use crate::query::{Cond, Operand, Query, Sort, DEFAULT_LIMIT, MAX_LIMIT};
 
 /// A field value as scripts see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +32,7 @@ pub struct NoteData {
     pub content_type: String,
     pub created: String,
     pub modified: String,
+    pub tags: Vec<String>,
     /// Field name and its values, in order. One value is shown as itself, several as a list.
     pub fields: Vec<(String, Vec<Val>)>,
 }
@@ -49,6 +51,8 @@ enum Msg {
     Done(Result<Shown, String>),
     /// `None` is the note in scope; `Some(title)` is another note.
     Load(Option<String>, Sender<Option<NoteData>>),
+    /// The notes a query finds.
+    Select(Query, Sender<Result<Vec<NoteData>, String>>),
 }
 
 /// The names every script starts with. `__note` is the struct; scripts see it
@@ -56,7 +60,7 @@ enum Msg {
 /// through `field`, whose key is a keyword: `(field #:dose)` or `(field #:dose #:note n)`.
 const PRELUDE: &str = r#"
 (struct span (start end))
-(struct __note (id title content content-type created modified fields))
+(struct __note (id title content content-type created modified tags fields))
 (define (__value v)
   (if (and (pair? v) (symbol? (car v)) (equal? (car v) 'span)) (span (cadr v) (caddr v)) v))
 (define (__fields entries)
@@ -71,10 +75,10 @@ const PRELUDE: &str = r#"
   (if (null? d)
       #f
       (__note (list-ref d 0) (list-ref d 1) (list-ref d 2) (list-ref d 3)
-              (list-ref d 4) (list-ref d 5) (__fields (list-ref d 6)))))
+              (list-ref d 4) (list-ref d 5) (list-ref d 6) (__fields (list-ref d 7)))))
 (define *self*
   (let ([d (__self)])
-    (if (null? d) (__note "" "" "" "text/vnd.coqui" "" "" (hash)) (__build d))))
+    (if (null? d) (__note "" "" "" "text/vnd.coqui" "" "" '() (hash)) (__build d))))
 (define (note title) (__build (__load title)))
 (define (note? x) (__note? x))
 (define (note-id [n *self*]) (__note-id n))
@@ -83,6 +87,7 @@ const PRELUDE: &str = r#"
 (define (note-content-type [n *self*]) (__note-content-type n))
 (define (note-created [n *self*]) (__note-created n))
 (define (note-modified [n *self*]) (__note-modified n))
+(define (note-tags [n *self*]) (__note-tags n))
 (define (note-fields [n *self*]) (__note-fields n))
 (define (field k #:note [n *self*])
   (let ([name (substring (symbol->string k) 2)])
@@ -92,7 +97,14 @@ const PRELUDE: &str = r#"
           [(equal? name "content-type") (__note-content-type n)]
           [(equal? name "created") (__note-created n)]
           [(equal? name "modified") (__note-modified n)]
+          [(equal? name "tags") (__note-tags n)]
           [else (hash-try-get (__note-fields n) name)])))
+(define (__note-id-of n)
+  (if (__note? n) (__note-id n) (error! "select: the source must be a list of notes")))
+(define (select . args)
+  (if (and (pair? args) (list? (car args)))
+      (map __build (__select (map __note-id-of (car args)) (cdr args)))
+      (map __build (__select #f args))))
 (define-syntax def
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))
@@ -128,6 +140,7 @@ fn to_steel(d: Option<NoteData>) -> Vec<SteelVal> {
         s(d.content_type),
         s(d.created),
         s(d.modified),
+        d.tags.into_steelval().expect("a list is a value"),
         fields.into_steelval().expect("a list is a value"),
     ]
 }
@@ -140,6 +153,119 @@ fn ask(title: Option<String>) -> Vec<SteelVal> {
         return vec![];
     }
     to_steel(answer.recv().ok().flatten())
+}
+
+/// Read a `select` call's keywords into a query.
+fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
+    const KEYWORDS: &str = ":tag :title :search :field :above :below :has :linked-to :linked-from :sort :desc :limit";
+    let keyword = |v: &SteelVal| match v {
+        SteelVal::SymbolV(s) => s.strip_prefix("#:").map(str::to_string),
+        _ => None,
+    };
+    // a name is a keyword (:dose) or a string
+    let name = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
+        match v {
+            Some(SteelVal::StringV(s)) => Ok(s.to_string()),
+            Some(v) => keyword(v).ok_or_else(|| format!("select: {who} needs a field name, like :dose or \"dose\"")),
+            None => Err(format!("select: {who} needs a field name")),
+        }
+    };
+    let text = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
+        match v {
+            Some(SteelVal::StringV(s)) => Ok(s.to_string()),
+            Some(other) => Err(format!("select: {who} needs text, not {other}")),
+            None => Err(format!("select: {who} needs a value")),
+        }
+    };
+    let number = |v: Option<&SteelVal>, who: &str| -> Result<f64, String> {
+        match v {
+            Some(SteelVal::IntV(i)) => Ok(*i as f64),
+            Some(SteelVal::NumV(n)) => Ok(*n),
+            _ => Err(format!("select: {who} needs a number")),
+        }
+    };
+    let mut q = Query::default();
+    let mut i = 0;
+    while i < args.len() {
+        let Some(key) = keyword(&args[i]) else {
+            return Err(format!("select: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
+        };
+        let (a, b) = (args.get(i + 1), args.get(i + 2));
+        i += 2;
+        match key.as_str() {
+            "tag" => q.conds.push(Cond::Tag(text(a, ":tag")?)),
+            "title" => q.conds.push(Cond::Title(text(a, ":title")?)),
+            "search" => q.conds.push(Cond::Search(text(a, ":search")?)),
+            "linked-to" => q.conds.push(Cond::LinkedTo(text(a, ":linked-to")?)),
+            "linked-from" => q.conds.push(Cond::LinkedFrom(text(a, ":linked-from")?)),
+            "has" => q.conds.push(Cond::Has(name(a, ":has")?)),
+            "above" => {
+                q.conds.push(Cond::Above(name(a, ":above")?, number(b, ":above")?));
+                i += 1;
+            }
+            "below" => {
+                q.conds.push(Cond::Below(name(a, ":below")?, number(b, ":below")?));
+                i += 1;
+            }
+            "field" => {
+                let value = match b {
+                    Some(SteelVal::StringV(s)) => Operand::Text(s.to_string()),
+                    Some(SteelVal::IntV(n)) => Operand::Number(*n as f64),
+                    Some(SteelVal::NumV(n)) => Operand::Number(*n),
+                    Some(SteelVal::BoolV(v)) => Operand::Bool(*v),
+                    _ => return Err("select: :field needs a name and a value: text, a number or true/false".into()),
+                };
+                q.conds.push(Cond::Field(name(a, ":field")?, value));
+                i += 1;
+            }
+            "sort" => {
+                let by = match a {
+                    Some(SteelVal::StringV(s)) => Some(s.to_string()),
+                    Some(v) => keyword(v),
+                    None => None,
+                };
+                q.sort = Some(match by.as_deref() {
+                    Some("title") => Sort::Title,
+                    Some("modified") => Sort::Modified,
+                    Some("created") => Sort::Created,
+                    _ => return Err("select: :sort must be :title, :modified or :created".into()),
+                });
+            }
+            "desc" => match a {
+                Some(SteelVal::BoolV(v)) => q.desc = *v,
+                _ => return Err("select: :desc needs #t or #f".into()),
+            },
+            "limit" => match a {
+                Some(SteelVal::IntV(n)) if *n >= 0 => q.limit = Some((*n as usize).min(MAX_LIMIT)),
+                _ => return Err(format!("select: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
+            },
+            other => return Err(format!("select: no keyword :{other}; use {KEYWORDS}")),
+        }
+    }
+    Ok(q)
+}
+
+/// `(__select source args)`: the notes a query finds, each as the list `__build` reads.
+/// `source` is `#f`, or the ids of the notes to select from.
+fn select_notes(source: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<Vec<SteelVal>> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
+    let mut q = parse_query(&args).map_err(fail)?;
+    if let SteelVal::ListV(ids) = &source {
+        let mut from = Vec::new();
+        for id in ids.iter() {
+            match id {
+                SteelVal::StringV(s) => from.push(s.to_string()),
+                other => return Err(fail(format!("select: the source must be a list of notes, not {other}"))),
+            }
+        }
+        q.from = Some(from);
+    }
+    let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return Ok(vec![]) };
+    let (reply, answer) = channel();
+    tx.send(Msg::Select(q, reply)).map_err(|_| fail("select: the vault is not available".into()))?;
+    let notes = answer.recv().map_err(|_| fail("select: the vault did not answer".into()))?.map_err(|e| fail(format!("select: {e}")))?;
+    Ok(notes.into_iter().map(|n| to_steel(Some(n)).into_steelval().expect("a list is a value")).collect())
 }
 
 thread_local! {
@@ -161,6 +287,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
     crate::html::register(&mut template);
     template.register_fn("__self", || ask(None));
     template.register_fn("__load", |title: String| ask(Some(title)));
+    template.register_fn("__select", select_notes);
     for job in jobs {
         let _ = job.reply.send(Msg::Started);
         CURRENT.with(|c| *c.borrow_mut() = Some(job.reply.clone()));
@@ -215,6 +342,9 @@ fn eval_on(worker: &Sender<Job>, source: &str, vault: &dyn Vault, scope: Option<
         match rx.recv_timeout(wait) {
             Ok(Msg::Started) => deadline = Some(Instant::now() + limit),
             Ok(Msg::Done(r)) => return (r, false),
+            Ok(Msg::Select(q, reply)) => {
+                let _ = reply.send(vault.select(&q));
+            }
             Ok(Msg::Load(title, reply)) => {
                 let id = match title {
                     None => scope.map(str::to_string),
@@ -296,6 +426,7 @@ mod tests {
             content_type: "text/vnd.coqui".into(),
             created: "2026-01-01T00:00:00Z".into(),
             modified: "2026-02-01T00:00:00Z".into(),
+            tags: vec![],
             fields: fields.into_iter().map(|(n, v)| (n.to_string(), v)).collect(),
         }
     }
@@ -303,7 +434,7 @@ mod tests {
     fn vault() -> Notes {
         Notes(vec![
             note("a", "Aspirin", vec![("dose", vec![Val::Number(75.0)]), ("brand", vec![Val::Text("Bayer".into())]), ("on", vec![Val::Bool(true)])]),
-            note("b", "Bromide", vec![("tags", vec![Val::Text("x".into()), Val::Text("y".into())]), ("when", vec![Val::Time { start: "2026-03-01T00:00:00Z".into(), end: "2026-03-02T00:00:00Z".into() }])]),
+            note("b", "Bromide", vec![("labels", vec![Val::Text("x".into()), Val::Text("y".into())]), ("when", vec![Val::Time { start: "2026-03-01T00:00:00Z".into(), end: "2026-03-02T00:00:00Z".into() }])]),
         ])
     }
 
@@ -349,7 +480,7 @@ mod tests {
     #[test]
     fn keywords_are_written_with_a_bare_colon() {
         assert_eq!(with_vault("(field :title)").unwrap(), "Aspirin");
-        assert_eq!(with_vault("(field :tags :note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
+        assert_eq!(with_vault("(field :labels :note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
         assert_eq!(with_vault("(field #:title)").unwrap(), "Aspirin", "Steel's own spelling still works");
         assert_eq!(with_vault("\":title\"").unwrap(), ":title", "a string is not rewritten");
     }
@@ -427,7 +558,7 @@ mod tests {
     #[test]
     fn another_note_is_read_by_title_and_may_be_missing() {
         assert_eq!(with_vault("(note-title (note \"Bromide\"))").unwrap(), "Bromide");
-        assert_eq!(with_vault("(field #:tags #:note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
+        assert_eq!(with_vault("(field #:labels #:note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
         assert_eq!(with_vault("(note \"Nope\")").unwrap(), "#false");
         assert_eq!(with_vault("(span? (field #:when #:note (note \"Bromide\")))").unwrap(), "#true");
     }

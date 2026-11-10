@@ -10,6 +10,7 @@ mod markup;
 mod node;
 mod script;
 mod note;
+mod query;
 mod temporal;
 mod vault;
 

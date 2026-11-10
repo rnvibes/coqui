@@ -496,17 +496,18 @@ impl crate::markup::Vault for ConnVault<'_> {
     }
 
     fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {
-        let get = |p: &str| crate::markup::Vault::value(self, id, p).unwrap_or_default();
-        crate::markup::Vault::value(self, id, "id")?;
-        Some(crate::script::NoteData {
-            id: get("id"),
-            title: get("title"),
-            content: get("content"),
-            content_type: get("content_type"),
-            created: get("created"),
-            modified: get("modified"),
-            fields: self.field_values(id),
-        })
+        self.notes_by_id(&[id.to_string()]).ok()?.pop()
+    }
+
+    fn select(&self, q: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
+        let (sql, params) = crate::query::compile(q);
+        let mut stmt = self.0.prepare(&sql).map_err(|e| e.to_string())?;
+        let ids = stmt
+            .query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        self.notes_by_id(&ids)
     }
 
     fn value(&self, note_id: &str, prop: &str) -> Option<String> {
@@ -529,32 +530,82 @@ impl crate::markup::Vault for ConnVault<'_> {
 }
 
 impl ConnVault<'_> {
-    fn field_values(&self, id: &str) -> Vec<(String, Vec<crate::script::Val>)> {
-        use crate::script::Val;
-        let Ok(mut stmt) = self.0.prepare(
-            "SELECT name, value_type, value_text, value_num, value_bool, value_time_start, value_time_end \
-             FROM note_field WHERE note_id = ?1 ORDER BY name, ord",
-        ) else {
-            return vec![];
-        };
-        let rows = stmt.query_map([id], |r| {
-            let kind: String = r.get(1)?;
-            let val = match kind.as_str() {
-                "number" => Val::Number(r.get::<_, Option<f64>>(3)?.unwrap_or(0.0)),
-                "boolean" => Val::Bool(r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0),
-                "time" => Val::Time { start: r.get::<_, Option<String>>(5)?.unwrap_or_default(), end: r.get::<_, Option<String>>(6)?.unwrap_or_default() },
-                _ => Val::Text(r.get::<_, Option<String>>(2)?.unwrap_or_default()),
-            };
-            Ok((r.get::<_, String>(0)?, val))
-        });
-        let mut out: Vec<(String, Vec<Val>)> = Vec::new();
-        for (name, val) in rows.into_iter().flatten().flatten() {
-            match out.last_mut() {
-                Some((n, vals)) if *n == name => vals.push(val),
-                _ => out.push((name, vec![val])),
+    /// These notes, whole, in the order of `ids`: three queries however many there are.
+    fn notes_by_id(&self, ids: &[String]) -> Result<Vec<crate::script::NoteData>, String> {
+        use crate::script::{NoteData, Val};
+        use std::collections::HashMap;
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let err = |e: rusqlite::Error| e.to_string();
+        let json = serde_json::to_string(ids).map_err(|e| e.to_string())?;
+
+        let mut notes: HashMap<String, NoteData> = HashMap::new();
+        let mut stmt = self
+            .0
+            .prepare("SELECT id, title, content, content_type, created, modified FROM notes WHERE id IN (SELECT value FROM json_each(?1))")
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([&json], |r| {
+                Ok(NoteData {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    content: r.get(2)?,
+                    content_type: r.get(3)?,
+                    created: r.get(4)?,
+                    modified: r.get(5)?,
+                    tags: vec![],
+                    fields: vec![],
+                })
+            })
+            .map_err(err)?;
+        for n in rows {
+            let n = n.map_err(err)?;
+            notes.insert(n.id.clone(), n);
+        }
+
+        let mut stmt = self
+            .0
+            .prepare("SELECT note_id, tag FROM note_tag WHERE note_id IN (SELECT value FROM json_each(?1)) ORDER BY note_id, tag")
+            .map_err(err)?;
+        for row in stmt.query_map([&json], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)? {
+            let (id, tag) = row.map_err(err)?;
+            if let Some(n) = notes.get_mut(&id) {
+                n.tags.push(tag);
             }
         }
-        out
+
+        let mut stmt = self
+            .0
+            .prepare(
+                "SELECT note_id, name, value_type, value_text, value_num, value_bool, value_time_start, value_time_end \
+                 FROM note_field WHERE note_id IN (SELECT value FROM json_each(?1)) ORDER BY note_id, name, ord",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([&json], |r| {
+                let kind: String = r.get(2)?;
+                let val = match kind.as_str() {
+                    "number" => Val::Number(r.get::<_, Option<f64>>(4)?.unwrap_or(0.0)),
+                    "boolean" => Val::Bool(r.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0),
+                    "time" => Val::Time {
+                        start: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                        end: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                    },
+                    _ => Val::Text(r.get::<_, Option<String>>(3)?.unwrap_or_default()),
+                };
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, val))
+            })
+            .map_err(err)?;
+        for row in rows {
+            let (id, name, val) = row.map_err(err)?;
+            let Some(n) = notes.get_mut(&id) else { continue };
+            match n.fields.last_mut() {
+                Some((last, vals)) if *last == name => vals.push(val),
+                _ => n.fields.push((name, vec![val])),
+            }
+        }
+        Ok(ids.iter().filter_map(|id| notes.remove(id)).collect())
     }
 }
 
@@ -1501,6 +1552,117 @@ mod tests {
         let page = shown(&conn, "h", "<script>\n(ul (li (link :to \"Other\")) (li (link :to \"Gone\")) (li (field :title)))\n</script>");
         assert!(page.starts_with("<ul>") && page.contains("<a data-target=\"Other\" href=\"#\">Other</a>"), "{page}");
         assert!(page.contains("class=\"missing\"") && page.contains("<li>Here</li>"), "{page}");
+    }
+
+    /// Run a script in the note `h` and give what it shows, text as written.
+    fn run_script(conn: &Connection, body: &str) -> String {
+        let page = shown(conn, "h", &format!("<script>\n{body}\n</script>"));
+        page.strip_prefix("<pre class=\"result\">").and_then(|p| p.strip_suffix("</pre>")).map(|p| p.replace("&quot;", "\"")).unwrap_or(page)
+    }
+
+    fn select_library() -> Connection {
+        let conn = crate::db::open_scratch().unwrap();
+        let note = |id: &str, title: &str, content: &str, tags: &[&str], fields: &[(&str, &str)]| {
+            write_note(
+                &conn,
+                &NoteIn { content: content.into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..with_fields(id, title, fields) },
+            )
+            .unwrap();
+        };
+        note("h", "Here", "home", &[], &[]);
+        note("1", "Akira", "see <link to=\"Ghost\"/> and <link to=\"Here\"/>", &["anime", "classic"], &[("year", "1988"), ("watched", "true"), ("studio", "Tokyo Movie")]);
+        note("2", "Ghost", "about Akira", &["anime"], &[("year", "1995"), ("watched", "false")]);
+        note("3", "Heat", "no links 100% sure", &["film"], &[("year", "1995")]);
+        conn
+    }
+
+    #[test]
+    fn select_filters_sorts_and_limits_in_the_database() {
+        let conn = select_library();
+        let titles = |q: &str| run_script(&conn, &format!("(map note-title (select {q}))"));
+        assert_eq!(titles(""), "(Akira Ghost Heat Here)".replace("(", "(\"").replace(" ", "\" \"").replace(")", "\")"));
+        assert_eq!(titles(":tag \"anime\""), "(\"Akira\" \"Ghost\")");
+        assert_eq!(titles(":tag \"anime\" :tag \"classic\""), "(\"Akira\")");
+        assert_eq!(titles(":title \"EA\""), "(\"Heat\")", "title contains, any case");
+        assert_eq!(titles(":search \"akira\""), "(\"Akira\" \"Ghost\")", "title or content");
+        assert_eq!(titles(":search \"100%\""), "(\"Heat\")", "a % in the text is text");
+        assert_eq!(titles(":tag \"anime\" :sort :title :desc #t"), "(\"Ghost\" \"Akira\")");
+        assert_eq!(titles(":tag \"anime\" :limit 1"), "(\"Akira\")");
+        assert_eq!(titles(":tag \"none\""), "()");
+    }
+
+    #[test]
+    fn select_compares_fields_by_type() {
+        let conn = select_library();
+        let titles = |q: &str| run_script(&conn, &format!("(map note-title (select {q}))"));
+        assert_eq!(titles(":field :year 1995"), "(\"Ghost\" \"Heat\")");
+        assert_eq!(titles(":field :watched #t"), "(\"Akira\")");
+        assert_eq!(titles(":field :studio \"Tokyo Movie\""), "(\"Akira\")");
+        assert_eq!(titles(":above :year 1990"), "(\"Ghost\" \"Heat\")");
+        assert_eq!(titles(":below :year 1990"), "(\"Akira\")");
+        assert_eq!(titles(":has :studio"), "(\"Akira\")");
+        assert_eq!(titles(":field :year \"1995\""), "()", "a number is not the text 1995");
+    }
+
+    #[test]
+    fn select_follows_links_both_ways() {
+        let conn = select_library();
+        let titles = |q: &str| run_script(&conn, &format!("(map note-title (select {q}))"));
+        assert_eq!(titles(":linked-to \"Ghost\""), "(\"Akira\")");
+        assert_eq!(titles(":linked-from \"Akira\""), "(\"Ghost\" \"Here\")");
+    }
+
+    #[test]
+    fn selected_notes_are_whole_notes() {
+        let conn = select_library();
+        assert_eq!(run_script(&conn, "(note-tags (car (select :title \"akira\")))"), "(\"anime\" \"classic\")");
+        assert_eq!(run_script(&conn, "(+ 1 (field :year :note (car (select :title \"akira\"))))"), "1989");
+        assert_eq!(run_script(&conn, "(note-content (car (select :title \"heat\")))"), "no links 100% sure");
+        // the page from the idea: a list of notes
+        let page = shown(&conn, "h", "<script>\n(ul (map (lambda (n) (li (link :to (note-title n)))) (select :tag \"anime\")))\n</script>");
+        assert!(page.starts_with("<ul><li><a data-target=\"Akira\" href=\"#\">Akira</a></li><li><a data-target=\"Ghost\""), "{page}");
+    }
+
+    #[test]
+    fn one_select_can_follow_another() {
+        let conn = select_library();
+        let titles = |q: &str| run_script(&conn, &format!("(map note-title {q})"));
+        // anime, then those from 1995, then by title descending
+        assert_eq!(titles("(select (select :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
+        assert_eq!(titles("(select (select (select :tag \"anime\") :above :year 1980) :has :studio)"), "(\"Akira\")");
+        // the first select's own order carries through, and a later :sort replaces it
+        assert_eq!(titles("(select (select :sort :title :desc #t) :tag \"anime\")"), "(\"Ghost\" \"Akira\")");
+        assert_eq!(titles("(select (select :sort :title :desc #t) :tag \"anime\" :sort :title)"), "(\"Akira\" \"Ghost\")");
+        // the limit of the first applies before the second filters: sequential, not merged
+        assert_eq!(titles("(select (select :limit 1) :tag \"anime\")"), "(\"Akira\")");
+        assert_eq!(titles("(select (select :limit 1 :sort :title :desc #t) :tag \"anime\")"), "()");
+        // any list of notes is a source, and nothing selected from nothing is nothing
+        assert_eq!(titles("(select (list (note \"Heat\") (note \"Ghost\")) :field :year 1995)"), "(\"Heat\" \"Ghost\")");
+        assert_eq!(titles("(select '() :tag \"anime\")"), "()");
+        // a source that is not notes says so
+        assert!(run_script(&conn, "(select '(1 2) :tag \"x\")").contains("list of notes"));
+    }
+
+    #[test]
+    fn select_says_what_is_wrong() {
+        let conn = select_library();
+        for (bad, says) in [
+            ("(select :tags \"x\")", "no keyword :tags"),
+            ("(select \"x\")", "expected a keyword"),
+            ("(select :tag)", ":tag needs a value"),
+            ("(select :sort :colour)", ":sort must be"),
+            ("(select :limit -1)", ":limit needs a count"),
+        ] {
+            let out = run_script(&conn, bad);
+            assert!(out.contains(says), "{bad}: {out}");
+        }
+    }
+
+    #[test]
+    fn select_never_runs_text_as_sql() {
+        let conn = select_library();
+        assert_eq!(run_script(&conn, "(select :tag \"x'); DROP TABLE notes; --\")"), "()");
+        assert_eq!(run_script(&conn, "(length (select))"), "4", "the notes are all still there");
     }
 
     #[test]

@@ -188,6 +188,7 @@ Each is a line number and a message, shown above the note:
 ## Not yet
 
 - Scripts building views and input controls (only tags and `link` so far)
+- Recording script reads and queries as dependencies
 - Reads made by scripts counting as edges, and pages refreshing when what a script read changes
 - Scripts writing to notes
 - Attribute values other than strings
@@ -205,13 +206,35 @@ Each script runs in a fresh sandbox, with these names:
 | `*self*` | The note in scope, as a note. Blank when there is none. In a transcluded note, that note |
 | `(note "Title")` | The note with that exact title, or `#f` |
 | `(note? x)` | Whether `x` is a note |
-| `(note-title)`, `note-content`, `note-content-type`, `note-created`, `note-modified`, `note-id`, `note-fields` | Properties. With no argument, of `*self*`; `(note-title n)` for another note |
+| `(note-title)`, `note-content`, `note-content-type`, `note-created`, `note-modified`, `note-tags`, `note-id`, `note-fields` | Properties. With no argument, of `*self*`; `(note-title n)` for another note |
 | `(field :name)` | A property or field of `*self*`. `(field :name :note n)` for another note. Properties win over fields of the same name. A missing field is `#f` |
 | `(def x 3)`, `(def (f x) ...)` | Short for `define` |
 
 A script's value is a page when it is a node, or a list holding nodes, and text otherwise. As text: a string as itself (`Here`, not `"Here"`), anything else as Scheme writes it (`(1 2 3)`, `#true`).
 
 A field keeps its type: a number is a number, a boolean a boolean, a time a `span` with `span-start` and `span-end`, several values a list. Times and properties are text for now.
+
+### Queries
+
+`(select :tag "anime" :sort :title)` is the list of notes that match, each a note like `*self*`. All conditions must hold. One select can follow another: `(select (select :tag "anime") :field :year 1995)`. The first argument may be a list of notes, and the query then looks only at those, in their order (a `:sort` replaces that order). It is sequential, not merged: `(select (select :limit 5) :tag "x")` filters the five notes the first found. Any list of notes will do as a source, and a query from a list returns up to 1000. One description of the query, `query.rs`, is compiled to one SQL statement; nothing narrows a list in memory by other rules.
+
+| Keyword | Matches |
+|---|---|
+| `:tag "x"` | has the tag (repeat it to need several) |
+| `:title "x"` | the title contains the text, any case |
+| `:search "x"` | the title or content contains the text, any case |
+| `:field :name value` | the field holds exactly this text, number or true/false, of that type: `:field :year 1995` does not match the text `1995` |
+| `:above :name 3`, `:below :name 3` | a number field above or below |
+| `:has :name` | has the field |
+| `:linked-to "Title"` | links to that note |
+| `:linked-from "Title"` | is linked from that note |
+| `:sort :title`, `:modified`, `:created` | the order; `:title` by default |
+| `:desc #t` | reverse the order |
+| `:limit n` | at most n notes: 100 by default (as many as the source has, when there is one), never more than 1000 |
+
+A field name is a keyword (`:year`) or a string. Values are always parameters, never SQL text, and `%` and `_` in `:title` and `:search` are plain characters. Results carry their content, tags and fields, loaded together.
+
+Not yet: recording each query a page runs (each select in a chain on its own, since a note that no longer matches an earlier one must still refresh the page), so the page refreshes when a note it would now find changes; a time condition using Allen relations; `or` and `not`.
 
 ### Building pages
 

@@ -1,0 +1,211 @@
+//! Queries over the notes: one plain-data description, compiled to one SQL
+//! statement. `select` in scripts builds these; saved views and the dependency
+//! table can use the same type, since it is data and compares by value.
+//!
+//! All conditions must hold. There is one engine: nothing narrows a list in
+//! memory with different rules.
+
+use rusqlite::types::Value;
+use serde::{Deserialize, Serialize};
+
+/// Most notes one query may return.
+pub const MAX_LIMIT: usize = 1000;
+/// How many it returns when no limit is given.
+pub const DEFAULT_LIMIT: usize = 100;
+
+/// What a field is compared with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Operand {
+    Text(String),
+    Number(f64),
+    Bool(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Cond {
+    /// Has this tag.
+    Tag(String),
+    /// The title contains this text (any case).
+    Title(String),
+    /// The title or content contains this text (any case).
+    Search(String),
+    /// A field holds exactly this value, of this type.
+    Field(String, Operand),
+    /// A number field above / below this.
+    Above(String, f64),
+    Below(String, f64),
+    /// Has a field of this name.
+    Has(String),
+    /// Links to the note with this title.
+    LinkedTo(String),
+    /// Is linked from the note with this title.
+    LinkedFrom(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sort {
+    Title,
+    Modified,
+    Created,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Query {
+    /// Select from these notes only, in this order, instead of from every note.
+    /// This is how one select follows another: the notes the first found are the
+    /// source of the second.
+    pub from: Option<Vec<String>>,
+    pub conds: Vec<Cond>,
+    /// With no sort, a query from a list keeps the list's order; any other sorts by title.
+    pub sort: Option<Sort>,
+    pub desc: bool,
+    /// With no limit: 100, or as many as the source has (at most 1000) when there is a source.
+    pub limit: Option<usize>,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Query { from: None, conds: Vec::new(), sort: None, desc: false, limit: None }
+    }
+}
+
+/// `%text%` for LIKE, with `%`, `_` and the escape character made literal.
+fn contains(text: &str) -> String {
+    let mut out = String::from("%");
+    for c in text.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// The ids of the matching notes, in order: SQL and its parameters.
+pub fn compile(q: &Query) -> (String, Vec<Value>) {
+    let mut params: Vec<Value> = Vec::new();
+    let mut add = |v: Value| {
+        params.push(v);
+        params.len()
+    };
+    let mut wheres: Vec<String> = Vec::new();
+    for c in &q.conds {
+        wheres.push(match c {
+            Cond::Tag(t) => {
+                let p = add(Value::Text(t.clone()));
+                format!("EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?{p})")
+            }
+            Cond::Title(t) => {
+                let p = add(Value::Text(contains(t)));
+                format!("n.title LIKE ?{p} ESCAPE '\\'")
+            }
+            Cond::Search(t) => {
+                let p = add(Value::Text(contains(t)));
+                format!("(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\')")
+            }
+            Cond::Field(name, value) => {
+                let n = add(Value::Text(name.clone()));
+                let test = match value {
+                    Operand::Text(s) => format!("f.value_type = 'text' AND f.value_text = ?{}", add(Value::Text(s.clone()))),
+                    Operand::Number(x) => format!("f.value_type = 'number' AND f.value_num = ?{}", add(Value::Real(*x))),
+                    Operand::Bool(b) => format!("f.value_type = 'boolean' AND f.value_bool = ?{}", add(Value::Integer(*b as i64))),
+                };
+                format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND {test})")
+            }
+            Cond::Above(name, x) | Cond::Below(name, x) => {
+                let n = add(Value::Text(name.clone()));
+                let op = if matches!(c, Cond::Above(..)) { ">" } else { "<" };
+                let v = add(Value::Real(*x));
+                format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'number' AND f.value_num {op} ?{v})")
+            }
+            Cond::Has(name) => {
+                let n = add(Value::Text(name.clone()));
+                format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n})")
+            }
+            Cond::LinkedTo(title) => {
+                let p = add(Value::Text(title.clone()));
+                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes d ON d.id = e.dst_id WHERE e.src_id = n.id AND e.kind = 'link' AND d.title = ?{p})")
+            }
+            Cond::LinkedFrom(title) => {
+                let p = add(Value::Text(title.clone()));
+                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes s ON s.id = e.src_id WHERE e.dst_id = n.id AND e.kind = 'link' AND s.title = ?{p})")
+            }
+        });
+    }
+    let mut sql = match &q.from {
+        None => String::from("SELECT n.id FROM notes n"),
+        Some(ids) => {
+            let list = serde_json::to_string(ids).expect("a list of text is JSON");
+            let p = add(Value::Text(list));
+            format!("SELECT n.id FROM json_each(?{p}) j JOIN notes n ON n.id = j.value")
+        }
+    };
+    if !wheres.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&wheres.join(" AND "));
+    }
+    let dir = if q.desc { "DESC" } else { "ASC" };
+    let order = match (q.sort, &q.from) {
+        (Some(Sort::Title), _) | (None, None) => format!("n.title {dir}, n.id"),
+        (Some(Sort::Modified), _) => format!("n.modified {dir}, n.id"),
+        (Some(Sort::Created), _) => format!("n.created {dir}, n.id"),
+        (None, Some(_)) => format!("j.key {dir}"),
+    };
+    let limit = q.limit.unwrap_or(if q.from.is_some() { MAX_LIMIT } else { DEFAULT_LIMIT });
+    let limit = add(Value::Integer(limit.min(MAX_LIMIT) as i64));
+    sql.push_str(&format!(" ORDER BY {order} LIMIT ?{limit}"));
+    (sql, params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_text_has_its_wildcards_made_literal() {
+        assert_eq!(contains("50%_off\\"), "%50\\%\\_off\\\\%");
+    }
+
+    #[test]
+    fn no_conditions_is_every_note_in_order_with_a_limit() {
+        let (sql, params) = compile(&Query::default());
+        assert_eq!(sql, "SELECT n.id FROM notes n ORDER BY n.title ASC, n.id LIMIT ?1");
+        assert_eq!(params, vec![Value::Integer(100)]);
+    }
+
+    #[test]
+    fn the_limit_is_capped() {
+        let (_, params) = compile(&Query { limit: Some(1_000_000), ..Query::default() });
+        assert_eq!(params, vec![Value::Integer(MAX_LIMIT as i64)]);
+    }
+
+    #[test]
+    fn values_are_parameters_never_text_in_the_statement() {
+        let q = Query { conds: vec![Cond::Tag("x'; DROP TABLE notes; --".into())], ..Query::default() };
+        let (sql, params) = compile(&q);
+        assert!(!sql.contains("DROP"));
+        assert_eq!(params[0], Value::Text("x'; DROP TABLE notes; --".into()));
+    }
+
+    #[test]
+    fn a_query_from_a_list_keeps_the_lists_order_unless_sorted() {
+        let from = Some(vec!["b".to_string(), "a".to_string()]);
+        let (sql, params) = compile(&Query { from: from.clone(), ..Query::default() });
+        assert!(sql.starts_with("SELECT n.id FROM json_each(?1) j JOIN notes n ON n.id = j.value"));
+        assert!(sql.ends_with("ORDER BY j.key ASC LIMIT ?2"), "{sql}");
+        assert_eq!(params[0], Value::Text("[\"b\",\"a\"]".into()));
+        assert_eq!(params[1], Value::Integer(MAX_LIMIT as i64), "a source is not cut at the default");
+        let (sql, _) = compile(&Query { from, sort: Some(Sort::Title), ..Query::default() });
+        assert!(sql.contains("ORDER BY n.title ASC"), "{sql}");
+    }
+
+    #[test]
+    fn a_query_compares_by_value() {
+        let a = Query { conds: vec![Cond::Tag("a".into())], ..Query::default() };
+        assert_eq!(a, a.clone());
+        assert_ne!(a, Query::default());
+        let json = serde_json::to_string(&a).unwrap();
+        assert_eq!(serde_json::from_str::<Query>(&json).unwrap(), a);
+    }
+}
