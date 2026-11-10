@@ -103,13 +103,14 @@ const PRELUDE: &str = r#"
   (if (__note? n) (__note-id n) (error! "select: the source must be a list of notes")))
 (struct __all-notes ())
 (define *all-notes* (__all-notes))
+(define (__select-from source args)
+  (map __build (__select (if (__all-notes? source) #f (map __note-id-of source)) args)))
 (define (select . all)
-  (if (null? all)
-      (error! "select: the first argument is the notes to select from: *all-notes* or a list of notes")
-      (let ([source (car all)] [args (cdr all)])
-        (cond [(__all-notes? source) (map __build (__select #f args))]
-              [(list? source) (map __build (__select (map __note-id-of source) args))]
-              [else (error! "select: the first argument is the notes to select from: *all-notes* or a list of notes")]))))
+  (cond [(null? all) (__select-from *all-notes* '())]
+        [(__all-notes? (car all)) (__select-from (car all) (cdr all))]
+        [(list? (car all)) (__select-from (car all) (cdr all))]
+        [(symbol? (car all)) (__select-from *all-notes* all)]
+        [else (error! "select: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
 (define-syntax def
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))

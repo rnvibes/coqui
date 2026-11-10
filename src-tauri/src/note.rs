@@ -1644,13 +1644,22 @@ mod tests {
     }
 
     #[test]
+    fn with_no_source_select_looks_at_every_note() {
+        let conn = select_library();
+        let titles = |q: &str| run_script(&conn, &format!("(map note-title {q})"));
+        assert_eq!(titles("(select :tag \"anime\")"), titles("(select *all-notes* :tag \"anime\")"));
+        assert_eq!(titles("(select :tag \"anime\")"), "(\"Akira\" \"Ghost\")");
+        assert_eq!(titles("(select)"), "(\"Akira\" \"Ghost\" \"Heat\" \"Here\")");
+        assert_eq!(titles("(select (select :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
+    }
+
+    #[test]
     fn select_says_what_is_wrong() {
         let conn = select_library();
         for (bad, says) in [
             ("(select *all-notes* :tags \"x\")", "no keyword :tags"),
             ("(select *all-notes* \"x\")", "expected a keyword"),
-            ("(select :tag \"x\")", "notes to select from"),
-            ("(select)", "notes to select from"),
+            ("(select 5)", "notes to select from"),
             ("(select *all-notes* :tag)", ":tag needs a value"),
             ("(select *all-notes* :sort :colour)", ":sort must be"),
             ("(select *all-notes* :limit -1)", ":limit needs a count"),
