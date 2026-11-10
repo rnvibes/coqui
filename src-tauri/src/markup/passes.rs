@@ -87,8 +87,9 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
                 // the source is never shown: only what the script gives, or why it failed
                 let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_str()).unwrap_or_default();
                 *node = match crate::script::eval(source, vault, scope) {
-                    Ok(value) if value.is_empty() => Node::Fragment(vec![]),
-                    Ok(value) => Node::el_attrs("pre", vec![("class", "result".into())], vec![Node::text(value)]),
+                    Ok(crate::script::Shown::Page(page)) => page,
+                    Ok(crate::script::Shown::Text(value)) if value.is_empty() => Node::Fragment(vec![]),
+                    Ok(crate::script::Shown::Text(value)) => Node::el_attrs("pre", vec![("class", "result".into())], vec![Node::text(value)]),
                     Err(why) => Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(why)]),
                 };
                 return;

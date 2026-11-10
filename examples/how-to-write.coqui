@@ -208,7 +208,9 @@ Most tags stand on their own lines (`block`). `link`, `image`, `input` and `view
 </script>
 </code>
 
-A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(field #:dose)` is this note's dose and `(note-title)` its title. `(note "Title")` reads another note.
+A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(field :dose)` is this note's dose and `(note-title)` its title. `(note "Title")` reads another note.
+
+A script builds a page with a function for each tag: `(ul (li "one") (li "two"))`, and `(link "label" :to "Title")` for a link. Text goes in as it is; attributes are a keyword and a value, like `:class "x"`.
 
 ## Note type
 

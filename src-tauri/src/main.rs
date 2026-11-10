@@ -3,6 +3,8 @@
 mod builtin;
 mod content_type;
 mod db;
+mod dialect;
+mod html;
 mod links;
 mod markup;
 mod node;

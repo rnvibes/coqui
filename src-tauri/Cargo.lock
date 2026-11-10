@@ -473,6 +473,7 @@ dependencies = [
  "serde",
  "serde_json",
  "steel-core",
+ "steel-derive",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

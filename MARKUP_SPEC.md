@@ -187,7 +187,7 @@ Each is a line number and a message, shown above the note:
 
 ## Not yet
 
-- Scripts returning nodes (links, tables, views) instead of text
+- Scripts building views and input controls (only tags and `link` so far)
 - Reads made by scripts counting as edges, and pages refreshing when what a script read changes
 - Scripts writing to notes
 - Attribute values other than strings
@@ -206,18 +206,36 @@ Each script runs in a fresh sandbox, with these names:
 | `(note "Title")` | The note with that exact title, or `#f` |
 | `(note? x)` | Whether `x` is a note |
 | `(note-title)`, `note-content`, `note-content-type`, `note-created`, `note-modified`, `note-id`, `note-fields` | Properties. With no argument, of `*self*`; `(note-title n)` for another note |
-| `(field #:name)` | A property or field of `*self*`. `(field #:name #:note n)` for another note. Properties win over fields of the same name. A missing field is `#f` |
+| `(field :name)` | A property or field of `*self*`. `(field :name :note n)` for another note. Properties win over fields of the same name. A missing field is `#f` |
 | `(def x 3)`, `(def (f x) ...)` | Short for `define` |
 
-A script's value shows as text: a string as itself (`Here`, not `"Here"`), anything else as Scheme writes it (`(1 2 3)`, `#true`).
+A script's value is a page when it is a node, or a list holding nodes, and text otherwise. As text: a string as itself (`Here`, not `"Here"`), anything else as Scheme writes it (`(1 2 3)`, `#true`).
 
 A field keeps its type: a number is a number, a boolean a boolean, a time a `span` with `span-start` and `span-end`, several values a list. Times and properties are text for now.
 
-### Script dialect wishlist
+### Building pages
 
-All of these are rewrites of the script source before Steel reads it. They read the script as a list structure, so strings and comments are skipped, and `,@` is left alone.
+A script builds a page with one function per allowed tag, and `link`:
 
-- `:title` is read as Steel's `#:title`
+```
+(ul (map (lambda (n) (li (link (note-title n) :to (note-title n)))) notes))
+(table (tr (th "Drug") (th "Dose")) (tr (td (field :title)) (td (field :dose))))
+(a :href "https://example.org" :class "ext" "a web link")
+```
+
+- `h1`-`h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`, `table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`, `blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`, `figure`, `figcaption`. Not `input`, `select`, `option`, `textarea`, `label`: controls come from `<input>`, and `select` is for queries
+- A keyword and its value is an attribute (`:class "x"`; `#t` makes a bare one such as `:open #t`, `#f` leaves it out). Everything else is content: text, numbers, nodes, or lists of these, so `(ul (map ...))` works
+- Each constructor checks its tag and attributes when called: an unknown attribute, an `on...` handler, a `javascript:` address or content in a void tag is an error at that call
+- `(link "label" :to "Title")` is a note link, marked found or missing like a written one; an `http`, `https` or `mailto` address makes a web link. The label defaults to the target
+- Text is always escaped. A script can make at most 50,000 nodes
+- A link a script makes is not yet a backlink: edges from scripts need the dependency table
+
+### Script dialect
+
+Keywords are written `:title`; Steel's own `#:title` also works. `src-tauri/src/dialect.rs` rewrites the source before Steel reads it, touching only code: strings, comments (`;`, `#| |#`) and character literals such as `#\:` are copied as they are, and a `:` inside a word (`a:b`) is left alone. Lines never move, so an error's line number still points at the script as written.
+
+Wishlist, not built: more rewrites of the same kind. They read the script as a list structure, so strings and comments are skipped, and `,@` is left alone.
+
 - `(macro (name args...) body)` becomes `(define-syntax name (syntax-rules () ((_ args...) body)))`
 - `%(...)` becomes `(lambda (_) (...))`; the parameter is `_`
 - `λ` and `lambda` are the same word to the reader. As nice-to-have, the editor turns a typed `lambda` into `λ` inside script bodies

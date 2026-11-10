@@ -1494,6 +1494,16 @@ mod tests {
     }
 
     #[test]
+    fn a_script_builds_a_page_whose_links_are_marked_like_written_ones() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(&conn, &with_fields("o", "Other", &[])).unwrap();
+        write_note(&conn, &with_fields("h", "Here", &[])).unwrap();
+        let page = shown(&conn, "h", "<script>\n(ul (li (link :to \"Other\")) (li (link :to \"Gone\")) (li (field :title)))\n</script>");
+        assert!(page.starts_with("<ul>") && page.contains("<a data-target=\"Other\" href=\"#\">Other</a>"), "{page}");
+        assert!(page.contains("class=\"missing\"") && page.contains("<li>Here</li>"), "{page}");
+    }
+
+    #[test]
     fn view_defaults_the_field_to_content_and_the_note_to_the_current_one() {
         let conn = crate::db::open_scratch().unwrap();
         write_note(&conn, &NoteIn { content: "# Big\n\nbody **b**".into(), ..with_fields("o", "Other", &[("dose", "5 mg"), ("rich", "see <link to=\"Here\">here</link> and **bold**")]) }).unwrap();

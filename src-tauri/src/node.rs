@@ -28,13 +28,13 @@ impl Node {
     }
 }
 
-const TAGS: &[&str] = &[
+pub const TAGS: &[&str] = &[
     "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "ul", "ol", "li", "table", "thead",
     "tbody", "tr", "th", "td", "a", "img", "strong", "em", "code", "pre", "blockquote", "sub", "sup", "small", "mark",
     "del", "ins", "br", "hr", "details", "summary", "figure", "figcaption", "input", "select", "option", "textarea", "label",
 ];
 
-const VOID: &[&str] = &["br", "hr", "img", "input"];
+pub const VOID: &[&str] = &["br", "hr", "img", "input"];
 
 const ATTRS: &[&str] = &[
     "class", "id", "href", "src", "alt", "title", "lang", "colspan", "rowspan", "open", "type", "value", "min", "max", "step",
@@ -65,7 +65,7 @@ pub fn escape(s: &str, out: &mut String) {
 }
 
 /// `http`, `https`, `mailto` and relative paths. Nothing else (`javascript:`, `data:`).
-fn url_ok(url: &str) -> bool {
+pub fn url_ok(url: &str) -> bool {
     let u = url.trim().to_ascii_lowercase();
     if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:") {
         return true;
@@ -95,7 +95,7 @@ fn clean_style(style: &str) -> String {
         .join("; ")
 }
 
-fn attr_ok(name: &str) -> bool {
+pub fn attr_ok(name: &str) -> bool {
     if name.starts_with("on") {
         return false;
     }

@@ -10,6 +10,7 @@ use steel::steel_vm::register_fn::RegisterFn;
 use steel::SteelVal;
 
 use crate::markup::Vault;
+use crate::node::Node;
 
 /// A field value as scripts see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,11 +35,18 @@ pub struct NoteData {
     pub fields: Vec<(String, Vec<Val>)>,
 }
 
+/// What a script gave: text, or a page built from nodes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    Text(String),
+    Page(Node),
+}
+
 /// What the script's thread asks of the thread that owns the vault.
 enum Msg {
     /// The worker has taken the script up.
     Started,
-    Done(Result<String, String>),
+    Done(Result<Shown, String>),
     /// `None` is the note in scope; `Some(title)` is another note.
     Load(Option<String>, Sender<Option<NoteData>>),
 }
@@ -150,13 +158,15 @@ struct Job {
 /// global they first saw, so `*self*` has to be defined fresh for each script. Steel engines cannot cross threads, so the template lives here.
 fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
     let mut template = Engine::new_sandboxed();
+    crate::html::register(&mut template);
     template.register_fn("__self", || ask(None));
     template.register_fn("__load", |title: String| ask(Some(title)));
     for job in jobs {
         let _ = job.reply.send(Msg::Started);
         CURRENT.with(|c| *c.borrow_mut() = Some(job.reply.clone()));
+        crate::html::reset_count();
         let mut engine = template.clone();
-        let out = run(&mut engine, PRELUDE).and_then(|_| run(&mut engine, &job.source)).map(shown);
+        let out = run(&mut engine, PRELUDE).and_then(|_| run(&mut engine, &crate::dialect::rewrite(&job.source))).map(shown);
         CURRENT.with(|c| *c.borrow_mut() = None);
         let _ = job.reply.send(Msg::Done(out));
     }
@@ -184,7 +194,7 @@ pub fn warm() {
 /// cannot be stopped. After `limit` we stop waiting and drop the worker; it keeps
 /// spinning until the app exits, and the next script gets a new one. Meanwhile
 /// this thread answers the script's requests for notes from the vault.
-pub fn eval_within(source: &str, vault: &dyn Vault, scope: Option<&str>, limit: Duration) -> Result<String, String> {
+pub fn eval_within(source: &str, vault: &dyn Vault, scope: Option<&str>, limit: Duration) -> Result<Shown, String> {
     let (out, gave_up) = eval_on(&jobs(), source, vault, scope, limit);
     if gave_up {
         *WORKER.lock().unwrap() = None;
@@ -193,7 +203,7 @@ pub fn eval_within(source: &str, vault: &dyn Vault, scope: Option<&str>, limit: 
 }
 
 /// Run on this worker; the flag says the script outran `limit`, so the worker is lost.
-fn eval_on(worker: &Sender<Job>, source: &str, vault: &dyn Vault, scope: Option<&str>, limit: Duration) -> (Result<String, String>, bool) {
+fn eval_on(worker: &Sender<Job>, source: &str, vault: &dyn Vault, scope: Option<&str>, limit: Duration) -> (Result<Shown, String>, bool) {
     let (tx, rx) = channel::<Msg>();
     if worker.send(Job { source: source.to_string(), reply: tx }).is_err() {
         return (Err("the script engine stopped; try again".into()), true);
@@ -218,17 +228,20 @@ fn eval_on(worker: &Sender<Job>, source: &str, vault: &dyn Vault, scope: Option<
 }
 
 /// Run a script for the note in scope.
-pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<String, String> {
+pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
     eval_within(source, vault, scope, Duration::from_secs(2))
 }
 
-/// How a result reads on the page: a string as itself, anything else as Scheme writes it.
-fn shown(v: SteelVal) -> String {
-    match v {
+/// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
+fn shown(v: SteelVal) -> Shown {
+    if let Some(node) = crate::html::as_node(&v) {
+        return Shown::Page(node);
+    }
+    Shown::Text(match v {
         SteelVal::StringV(s) => s.to_string(),
         SteelVal::Void => String::new(),
         other => other.to_string(),
-    }
+    })
 }
 
 fn run(engine: &mut Engine, source: &str) -> Result<SteelVal, String> {
@@ -244,8 +257,20 @@ mod tests {
     use super::*;
     use crate::markup::NoVault;
 
+    fn text(r: Result<Shown, String>) -> Result<String, String> {
+        r.map(|s| match s {
+            Shown::Text(t) => t,
+            Shown::Page(n) => format!("PAGE {}", crate::node::to_html(&n)),
+        })
+    }
+
     fn run_plain(src: &str) -> Result<String, String> {
-        eval(src, &NoVault, None)
+        text(eval(src, &NoVault, None))
+    }
+
+    /// The page a script builds, as HTML.
+    fn html(src: &str) -> Result<String, String> {
+        text(eval(src, &vault(), Some("a"))).map(|t| t.strip_prefix("PAGE ").unwrap_or(&t).to_string())
     }
 
     struct Notes(Vec<NoteData>);
@@ -283,7 +308,7 @@ mod tests {
     }
 
     fn with_vault(src: &str) -> Result<String, String> {
-        eval(src, &vault(), Some("a"))
+        text(eval(src, &vault(), Some("a")))
     }
 
     #[test]
@@ -319,6 +344,62 @@ mod tests {
         let (r, gave_up) = eval_on(&jobs, "(define (f) (f)) (f)", &NoVault, None, Duration::from_millis(300));
         assert!(r.is_err() && gave_up, "{r:?}");
         assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn keywords_are_written_with_a_bare_colon() {
+        assert_eq!(with_vault("(field :title)").unwrap(), "Aspirin");
+        assert_eq!(with_vault("(field :tags :note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
+        assert_eq!(with_vault("(field #:title)").unwrap(), "Aspirin", "Steel's own spelling still works");
+        assert_eq!(with_vault("\":title\"").unwrap(), ":title", "a string is not rewritten");
+    }
+
+    #[test]
+    fn constructors_build_nodes() {
+        assert_eq!(html("(p \"a\" (strong \"b\"))").unwrap(), "<p>a<strong>b</strong></p>");
+        assert_eq!(html("(a :href \"https://x.org\" :class \"c\" \"go\")").unwrap(), "<a href=\"https://x.org\" class=\"c\">go</a>");
+        assert_eq!(html("(ul (map (lambda (x) (li x)) '(\"a\" 2)))").unwrap(), "<ul><li>a</li><li>2</li></ul>");
+        assert_eq!(html("(br)").unwrap(), "<br>");
+        assert_eq!(html("(p (field :title))").unwrap(), "<p>Aspirin</p>");
+    }
+
+    #[test]
+    fn a_list_of_nodes_is_a_page_and_text_is_escaped() {
+        assert_eq!(html("(list (p \"a\") (p \"b\"))").unwrap(), "<p>a</p><p>b</p>");
+        assert_eq!(html("(p \"<b>x</b> & y\")").unwrap(), "<p>&lt;b&gt;x&lt;/b&gt; &amp; y</p>");
+        assert_eq!(with_vault("(list 1 2)").unwrap(), "(1 2)", "no node in it: still Scheme text");
+    }
+
+    #[test]
+    fn attributes_checked_when_the_node_is_made() {
+        for bad in [
+            "(p :onclick \"x\" \"a\")",
+            "(a :href \"javascript:alert(1)\" \"a\")",
+            "(br \"content\")",
+            "(p :class)",
+            "(p #t)",
+        ] {
+            assert!(html(bad).is_err(), "{bad}");
+        }
+        assert!(html("(script \"x\")").is_err(), "no script constructor");
+        assert!(html("(input)").is_err(), "controls are not built by scripts");
+        assert_eq!(html("(td :colspan 2 \"x\")").unwrap(), "<td colspan=\"2\">x</td>");
+        assert_eq!(html("(details :open #t (summary \"s\"))").unwrap(), "<details open=\"\"><summary>s</summary></details>");
+        assert_eq!(html("(details :open #f \"x\")").unwrap(), "<details>x</details>");
+    }
+
+    #[test]
+    fn link_builds_a_note_link_or_a_web_link() {
+        assert_eq!(html("(link \"see\" :to \"Bromide\")").unwrap(), "<a data-target=\"Bromide\">see</a>");
+        assert_eq!(html("(link :to \"Bromide\")").unwrap(), "<a data-target=\"Bromide\">Bromide</a>");
+        assert_eq!(html("(link \"x\" :to \"https://x.org\")").unwrap(), "<a href=\"https://x.org\">x</a>");
+        assert!(html("(link \"x\")").is_err());
+    }
+
+    #[test]
+    fn a_script_cannot_make_unbounded_nodes() {
+        let e = html("(define (go n) (if (> n 0) (cons (p \"x\") (go (- n 1))) '())) (go 100000)").unwrap_err();
+        assert!(e.contains("more than"), "{e}");
     }
 
     #[test]
