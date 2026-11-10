@@ -540,6 +540,17 @@ mod tests {
     }
 
     #[test]
+    fn percent_paren_makes_a_short_function() {
+        assert_eq!(with_vault("(map %(+ _ 1) '(1 2 3))").unwrap(), "(2 3 4)");
+        assert_eq!(with_vault("(map %(map %(* _ 10) _) '((1 2) (3)))").unwrap(), "((10 20) (30))");
+        assert_eq!(
+            html("(ul (map %(li (note-title _)) (list (note \"Aspirin\") (note \"Bromide\"))))").unwrap(),
+            "<ul><li>Aspirin</li><li>Bromide</li></ul>"
+        );
+        assert_eq!(with_vault("(map %(field :dose :note _) (list (note \"Aspirin\")))").unwrap(), "(75)");
+    }
+
+    #[test]
     fn def_defines_values_and_functions() {
         assert_eq!(run_plain("(def x 3) (def (sq y) (* y y)) (sq x)").unwrap(), "9");
     }

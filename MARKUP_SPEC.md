@@ -269,12 +269,11 @@ A script builds a page with one function per allowed tag, and `link`:
 
 ### Script dialect
 
-Keywords are written `:title`; Steel's own `#:title` also works. `src-tauri/src/dialect.rs` rewrites the source before Steel reads it, touching only code: strings, comments (`;`, `#| |#`) and character literals such as `#\:` are copied as they are, and a `:` inside a word (`a:b`) is left alone. Lines never move, so an error's line number still points at the script as written.
+Keywords are written `:title`; Steel's own `#:title` also works. `%(body)` is a function of one argument, `_`: `(map %(+ _ 1) xs)` is `(map (lambda (_) (+ _ 1)) xs)`. They nest, and each `_` belongs to the nearest `%(`. `%` only starts one at the front of a word and before a round bracket, so `50%(x)`, a lone `%` and `%[` are unchanged. `src-tauri/src/dialect.rs` rewrites the source before Steel reads it, touching only code: strings, comments (`;`, `#| |#`) and character literals such as `#\:` are copied as they are, and a `:` inside a word (`a:b`) is left alone. Lines never move, so an error's line number still points at the script as written.
 
 Wishlist, not built: more rewrites of the same kind. They read the script as a list structure, so strings and comments are skipped, and `,@` is left alone.
 
 - `(macro (name args...) body)` becomes `(define-syntax name (syntax-rules () ((_ args...) body)))`
-- `%(...)` becomes `(lambda (_) (...))`; the parameter is `_`
 - `λ` and `lambda` are the same word to the reader. As nice-to-have, the editor turns a typed `lambda` into `λ` inside script bodies
 
 ## Implementation
