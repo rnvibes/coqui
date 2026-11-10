@@ -212,7 +212,7 @@ A script runs as Scheme. The page shows only its result, as text; the script its
 
 A script builds a page with a function for each tag: `(ul (li "one") (li "two"))`, and `(link "label" :to "Title")` for a link. Text goes in as it is; attributes are a keyword and a value, like `:class "x"`.
 
-`(select :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(field :year :note n)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map (lambda (n) (li (link :to (note-title n)))) (select :tag "anime")))` lists them as links. A select can follow another: `(select (select :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
+`(select *all-notes* :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(field :year :note n)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map (lambda (n) (li (link :to (note-title n)))) (select *all-notes* :tag "anime")))` lists them as links. The first argument is always the notes to look at: `*all-notes*`, or a list, so a select can follow another: `(select (select *all-notes* :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
 
 ## Note type
 
