@@ -98,7 +98,78 @@ pub(super) fn reserved(t: &OpenTag) -> bool {
 
 
 pub(super) fn is_inline(t: &OpenTag) -> bool {
-    !t.flag("block") && (t.flag("inline") || def(&t.name).is_some_and(|d| d.inline))
+    if t.flag("block") {
+        return false;
+    }
+    if t.flag("inline") {
+        return true;
+    }
+    match def(&t.name) {
+        Some(d) => d.inline,
+        // a tag the note's scripts define with `def-xml` flows in the paragraph, unless defined `:block #t`
+        None => CUSTOM.with(|c| c.borrow().get(&t.name).is_some_and(|block| !block)),
+    }
+}
+
+thread_local! {
+    /// The tags the note being parsed defines with `def-xml`, and whether each is a block.
+    static CUSTOM: std::cell::RefCell<std::collections::HashMap<String, bool>> = Default::default();
+}
+
+/// While parsing a note: the tags its scripts define. Put back as it was when dropped.
+pub(super) struct CustomTags(std::collections::HashMap<String, bool>);
+
+impl CustomTags {
+    pub(super) fn of(src: &str) -> CustomTags {
+        CustomTags(CUSTOM.with(|c| std::mem::replace(&mut *c.borrow_mut(), prescan(src))))
+    }
+}
+
+impl Drop for CustomTags {
+    fn drop(&mut self) {
+        CUSTOM.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
+    }
+}
+
+/// Which tags a note defines, found in its text without running anything: the
+/// layout of the page is decided before its scripts run. This reads the `:tag "name"`
+/// and `:block #t` that follow each `(def-xml`. A tag it finds in a script that is
+/// not really one (shown in a code block) only makes that tag flow in the paragraph.
+fn prescan(src: &str) -> std::collections::HashMap<String, bool> {
+    let mut out = std::collections::HashMap::new();
+    if !src.contains("def-xml") {
+        return out;
+    }
+    for form in src.split("(def-xml").skip(1) {
+        let form = form.split("</script>").next().unwrap_or(form);
+        let Some(at) = form.find(":tag") else { continue };
+        let rest = form[at + 4..].trim_start();
+        let Some(rest) = rest.strip_prefix('"') else { continue };
+        let Some(end) = rest.find('"') else { continue };
+        let name = &rest[..end];
+        let squeezed: String = form.split_whitespace().collect::<Vec<_>>().join(" ");
+        let block = squeezed.contains(":block #t");
+        if tag_name_problem(name).is_none() {
+            out.insert(name.to_string(), block);
+        }
+    }
+    out
+}
+
+/// Why `name` cannot be the name of a tag a note defines, if it cannot.
+pub fn tag_name_problem(name: &str) -> Option<String> {
+    let mut chars = name.chars();
+    let ok_start = chars.next().is_some_and(|c| c.is_ascii_lowercase());
+    if !ok_start || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Some(format!("`{name}` is not a tag name: use lowercase letters, digits and hyphens, starting with a letter"));
+    }
+    if def(name).is_some() {
+        return Some(format!("`{name}` is a built-in tag"));
+    }
+    if matches!(name, "inline" | "block" | "whitespace") {
+        return Some(format!("`{name}` is a reserved word, not a tag name"));
+    }
+    None
 }
 
 pub(super) fn is_raw(name: &str) -> bool {

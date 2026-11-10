@@ -211,7 +211,7 @@ Each script runs in a fresh sandbox, with these names:
 
 A script's value is a page when it is a node, or a list holding nodes, and text otherwise. As text: a string as itself (`Here`, not `"Here"`), anything else as Scheme writes it (`(1 2 3)`, `#true`).
 
-A field keeps its type: a number is a number, a boolean a boolean, a time a `span` with `span-start` and `span-end`, several values a list. Times and properties are text for now.
+A field keeps its type: a number is a number, a boolean a boolean, a time a `time-span` with `time-span-start` and `time-span-end`, several values a list. Times and properties are text for now.
 
 ### Queries
 
@@ -249,6 +249,40 @@ Only pages that ran a script have rows. Saving a note (the editor, and a bound i
 3. rebuilds each of those pages, once. When a page's script edges changed, that counts as a change to it, so pages that query links are rebuilt too
 
 At most 100 pages are rebuilt for one save. This runs in the save, after it is committed: a failure is logged and never undoes the save. A vault that predates this has no rows until each page is next saved.
+
+### Defining tags
+
+A note can make its own tags with `def-xml`, and use them in its prose and in its scripts:
+
+```
+<script>
+(def-xml red-text
+  :tag "red"
+  :renders %(span :style "color: red" _))
+</script>
+
+Red is <red>the text</red> now.
+```
+
+- `red-text` is the function: `(red-text "some text")` in a script gives the same nodes. The tag is `:tag "red"`, which is what `<red>` in prose looks for. They are separate names
+- `:renders` is a function of the body: a list of the nodes between the tags, already read as markup (`**bold**` and nested tags included). Constructors take that list as content, so `%(span ... _)` is enough. What it gives must be built with the constructors, so the node writer's allowlist still applies
+- Attributes written on the tag come after the body, as keywords: `<sized size="3">` calls the function with the body and `:size "3"`, so it needs `(lambda (kids . attrs) ...)`. A function of the body alone, given attributes, shows an error in place
+- A tag name is lowercase letters, digits and hyphens, starting with a letter, and not a built-in tag or `inline`, `block`, `whitespace`
+- A defined tag flows in the paragraph. `:block #t` makes it stand on its own, like `<transclude>`. The layout of a page is decided before its scripts run, so this is read from the `:tag` and `:block` written after each `(def-xml` in the note's text, not from running it
+- Each script runs in an environment of its own: a `def` in one script is not there in the next, and neither is the function `def-xml` made (`red-text` above). What reaches further is the tag, and only into the prose of the note the script is in. The engine of a script that defines a tag is kept until the page is done, so the tag can be expanded wherever the prose uses it
+- Definitions belong to the note they are written in, including a note shown through `<transclude>`: its tags are its own, and the note that includes it cannot use them. A tag with no definition in the note is stripped and its body kept, as any unknown tag is
+- Tags are expanded after all the note's scripts have run, so a tag may be used above its definition. Inside, innermost first
+- A tag shown in a field (`<view field=...>`) is laid out as a block, since fields are read without the note's text; it is still expanded
+- The definition itself shows nothing
+- `def-xml` needs `:tag` and `:renders`; a mistake is an error where the script stands, and the page goes on
+
+### Scripts and JavaScript
+
+Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select`, the constructors, `def-xml`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
+
+### Global definitions (idea, not built)
+
+A note with the field `coqui:global-script-decl` set to `true` would share its definitions: its `def-xml` tags and its `def`s become available to other notes' prose and scripts. Until then every definition stays in its own note.
 
 ### Building pages
 

@@ -80,7 +80,7 @@ fn tables_have_headers_alignment_and_optional_edge_pipes() {
 #[test]
 fn an_unregistered_block_tag_is_stripped_and_keeps_its_paragraphs() {
     assert_eq!(
-        html("before\n<letter from=\"W\">\nTo all,\n\nBe ready.\n</letter>\nafter"),
+        resolved("before\n<letter from=\"W\">\nTo all,\n\nBe ready.\n</letter>\nafter"),
         "<p>before</p><p>To all,</p><p>Be ready.</p><p>after</p>"
     );
 }
@@ -88,16 +88,16 @@ fn an_unregistered_block_tag_is_stripped_and_keeps_its_paragraphs() {
 #[test]
 fn an_unregistered_inline_tag_flows_in_the_paragraph() {
     assert_eq!(
-        html("The officer wore a <badge inline tier=\"gold\">Vanguard</badge> on his collar."),
+        resolved("The officer wore a <badge inline tier=\"gold\">Vanguard</badge> on his collar."),
         "<p>The officer wore a Vanguard on his collar.</p>"
     );
-    assert_eq!(html("a <b>x</b> c"), "<p>a</p><p>x</p><p>c</p>");
+    assert_eq!(resolved("a <b>x</b> c"), "<p>a</p><p>x</p><p>c</p>");
 }
 
 #[test]
 fn the_whitespace_flag_keeps_every_space_and_newline() {
     assert_eq!(
-        html("<poetry whitespace>\n    Two roads\n    diverged\n</poetry>"),
+        resolved("<poetry whitespace>\n    Two roads\n    diverged\n</poetry>"),
         "<div style=\"white-space: pre-wrap\">\n    Two roads\n    diverged\n</div>"
     );
 }
@@ -105,14 +105,14 @@ fn the_whitespace_flag_keeps_every_space_and_newline() {
 #[test]
 fn formats_cannot_cross_a_tag_boundary() {
     assert_eq!(
-        html("**bold <badge inline>inside</badge> continues bold**"),
+        resolved("**bold <badge inline>inside</badge> continues bold**"),
         "<p><strong>bold inside continues bold</strong></p>"
     );
     let bad = "**start <badge inline> text ** end</badge>";
     assert_eq!(errors(bad).len(), 1);
     assert_eq!(errors(bad)[0].line, 1);
-    assert!(html(bad).contains("class=\"error\""));
-    assert!(html(bad).contains("end"), "the page still renders");
+    assert!(resolved(bad).contains("class=\"error\""));
+    assert!(resolved(bad).contains("end"), "the page still renders");
     assert_eq!(errors("<badge inline>**open</badge> x**").len(), 1);
     assert!(errors("**plain open **x** and so on").is_empty(), "no tags involved, so literal text");
 }
@@ -211,7 +211,7 @@ fn unsafe_things_never_reach_the_page() {
 fn the_comprehensive_example_parses_without_errors() {
     let src = "# The March on Harrington Hill\n\nThe **warriors** _entered_ __battle__ expecting a `clean` fight, however -- much to their chagrin -- the battlefield's ~original-plan~ was **invalidated** by an alert from our scout with level < 5 clearance.\n\n<letter from=\"Commander Willis James Filtrent\">\nTo the combatants of Harrington Hill,\n\nYou _will_ obey the __crown__ which obliges all of us to heel.\n-- Commander Willis James Filtrent\n</letter>\n\nThe general issued a warning: <spoiler inline>the rear vanguard has already turned back</spoiler>.\n\n| Unit | Commander | Status |\n|---|---|---|\n| 1st Vanguard | Miller | Standby |\n| Iron Guard | Willis | Advancing |\n\n> Victory belongs to the disciplined.\n> -- Old Adage\n";
     assert!(errors(src).is_empty(), "{:?}", errors(src));
-    let h = html(src);
+    let h = resolved(src);
     assert!(h.starts_with("<h1>The March on Harrington Hill</h1>"));
     assert!(h.contains("level &lt; 5 clearance"));
     assert!(h.contains("<p>You <em>will</em>"));
@@ -462,4 +462,78 @@ fn a_script_that_fails_shows_its_error_and_the_page_goes_on() {
 fn script_output_is_escaped() {
     let h = resolved("<script>\n\"<b>x</b>\"\n</script>");
     assert!(h.contains("&lt;b&gt;") && !h.contains("<b>x"), "{h}");
+}
+
+const RED: &str = "<script>\n(def-xml red-text :tag \"red\" :renders %(span :style \"color: red\" _))\n</script>";
+
+#[test]
+fn a_note_defines_a_tag_and_uses_it_in_prose_and_in_scripts() {
+    let h = resolved(&format!("{RED}\n\nRed is <red>the text</red> now."));
+    assert_eq!(h, "<p>Red is <span style=\"color: red\">the text</span> now.</p>");
+    // the function has its own name, and gives the same thing
+    let h = resolved("<script>\n(def-xml red-text :tag \"red\" :renders %(span :style \"color: red\" _))\n(red-text \"some text\")\n</script>");
+    assert_eq!(h, "<span style=\"color: red\">some text</span>");
+}
+
+#[test]
+fn a_tag_may_be_used_before_its_definition_and_nest_and_hold_markup() {
+    let h = resolved(&format!("<red>first</red>\n\n{RED}\n\n<red>**bold** and <red>nested</red></red>"));
+    assert!(h.starts_with("<p><span style=\"color: red\">first</span></p>"), "{h}");
+    assert!(
+        h.ends_with("<p><span style=\"color: red\"><strong>bold</strong> and <span style=\"color: red\">nested</span></span></p>"),
+        "{h}"
+    );
+}
+
+#[test]
+fn attributes_reach_the_function_after_the_body() {
+    let def = "<script>\n(def-xml sized :tag \"sized\" :renders (lambda (kids . attrs) (span :class (if (pair? attrs) (cadr attrs) \"none\") kids)))\n</script>";
+    assert_eq!(resolved(&format!("{def}\n\na <sized size=\"3\">x</sized> b <sized>y</sized>")), "<p>a <span class=\"3\">x</span> b <span class=\"none\">y</span></p>");
+    // a function that takes only the body says so when given attributes
+    let h = resolved(&format!("{RED}\n\n<red size=\"3\">x</red> then ok"));
+    assert!(h.contains("class=\"error\"") && h.contains("&lt;red&gt;"), "{h}");
+}
+
+#[test]
+fn a_block_tag_stands_on_its_own_and_a_tag_without_a_definition_is_stripped() {
+    let def = "<script>\n(def-xml box :tag \"box\" :block #t :renders %(div _))\n</script>";
+    assert_eq!(resolved(&format!("{def}\n\n<box>\nhi\n</box>")), "<div><p>hi</p></div>");
+    assert_eq!(resolved("<red>no definition here</red>"), "<p>no definition here</p>");
+}
+
+#[test]
+fn a_definition_belongs_to_its_note_and_each_script_has_an_environment_of_its_own() {
+    let vault = TestVault(vec![("Other", "<red>from other</red>\n\n<script>\n(def-xml red-text :tag \"red\" :renders %(em _))\n</script>")]);
+    let mut t = parse(&format!("{RED}\n\n<transclude note=\"Other\"/>\n\n<red>mine</red>"));
+    resolve(&mut t, &vault, None, &mut Vec::new());
+    let h = to_html(&t);
+    // the included note's red is its own (em), mine is mine (span): neither leaks into the other
+    assert!(h.contains("<em>from other</em>") && h.contains("<span style=\"color: red\">mine</span>"), "{h}");
+    // scripts do not see each other: not a `def`, and not a function def-xml made either
+    let h = resolved("<script>(def x 41)</script><script>(+ x 1)</script>");
+    assert!(h.contains("class=\"error\"") && !h.contains("42"), "{h}");
+    let h = resolved(&format!("{RED}\n\n<script>(red-text \"x\")</script>"));
+    assert!(h.contains("class=\"error\""), "{h}");
+}
+
+#[test]
+fn a_bad_definition_is_an_error_in_place_and_the_page_goes_on() {
+    for (def, says) in [
+        ("(def-xml a :tag \"link\" :renders %(span _))", "built-in"),
+        ("(def-xml a :tag \"Red\" :renders %(span _))", "not a tag name"),
+        ("(def-xml a :tag \"block\" :renders %(span _))", "reserved"),
+        ("(def-xml a :renders %(span _))", "needs :tag"),
+        ("(def-xml a :tag \"x\")", "needs :renders"),
+        ("(def-xml a :tag \"x\" :renders %(span _) :colour 1)", "no keyword"),
+    ] {
+        let h = resolved(&format!("before\n\n<script>\n{def}\n</script>\n\nafter"));
+        assert!(h.contains("<p>before</p>") && h.contains("<p>after</p>") && h.contains("class=\"error\"") && h.contains(says), "{def}: {h}");
+    }
+}
+
+#[test]
+fn what_a_definition_gives_is_still_only_allowed_nodes() {
+    let def = "<script>\n(def-xml evil :tag \"evil\" :renders %(a :href \"javascript:alert(1)\" _))\n</script>";
+    let h = resolved(&format!("{def}\n\n<evil>x</evil>"));
+    assert!(!h.contains("href") && h.contains("class=\"error\""), "{h}");
 }

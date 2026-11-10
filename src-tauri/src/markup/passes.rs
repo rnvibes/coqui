@@ -97,10 +97,52 @@ fn note_links(node: &Node, out: &mut Vec<String>) {
 /// it names, resolved with that note as the scope. A note that includes itself,
 /// in any loop, or nests too deep, shows an error in that place instead; `stack`
 /// holds the titles being resolved, starting with the note itself.
+///
+/// The scripts of one note share an engine for the walk, so a definition is there for
+/// the scripts after it. When the walk is done, the tags those scripts defined with
+/// `def-xml` are expanded, wherever they are used in the note, and any other tag the
+/// note uses is stripped and its body kept.
 pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) {
+    let mut session = crate::script::Session::new(vault, scope);
+    walk(node, vault, scope, stack, &mut session);
+    expand_custom(node, &mut session);
+}
+
+fn error_node(msg: String) -> Node {
+    Node::el_attrs("span", vec![("class", "error".into())], vec![Node::text(msg)])
+}
+
+/// Expand the tags a note's scripts defined, innermost first, and strip the rest.
+fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
     match node {
         Node::Text(_) => {}
-        Node::Fragment(children) => children.iter_mut().for_each(|c| resolve(c, vault, scope, stack)),
+        Node::Fragment(children) => children.iter_mut().for_each(|c| expand_custom(c, session)),
+        Node::Element { tag, attrs, children } => {
+            children.iter_mut().for_each(|c| expand_custom(c, session));
+            if tag != "note-custom" {
+                return;
+            }
+            let name = attrs.iter().find(|(k, _)| k == "tag").map(|(_, v)| v.clone()).unwrap_or_default();
+            let body = std::mem::take(children);
+            *node = if session.defines(&name) {
+                let given: Vec<(String, String)> =
+                    attrs.iter().filter_map(|(k, v)| k.strip_prefix("x:").map(|n| (n.to_string(), v.clone()))).collect();
+                match session.expand(&name, given, body) {
+                    Ok(crate::script::Shown::Page(page)) => page,
+                    Ok(crate::script::Shown::Text(t)) => Node::text(t),
+                    Err(why) => error_node(format!("<{name}>: {why}")),
+                }
+            } else {
+                Node::Fragment(body)
+            };
+        }
+    }
+}
+
+fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, session: &mut crate::script::Session) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| walk(c, vault, scope, stack, session)),
         Node::Element { tag, attrs, children } => {
             if tag == "note-view" {
                 *node = super::show::show(attrs, vault, scope, stack);
@@ -109,7 +151,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
             if tag == "note-script" {
                 // the source is never shown: only what the script gives, or why it failed
                 let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_str()).unwrap_or_default();
-                let result = crate::script::eval(source, vault, scope);
+                let result = session.eval(source);
                 let mut links = Vec::new();
                 if let Ok(crate::script::Shown::Page(page)) = &result {
                     note_links(page, &mut links);
@@ -128,7 +170,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
                 return;
             }
             if tag != "transclude" {
-                children.iter_mut().for_each(|c| resolve(c, vault, scope, stack));
+                children.iter_mut().for_each(|c| walk(c, vault, scope, stack, session));
                 return;
             }
             let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.clone()).unwrap_or_default();
@@ -143,6 +185,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
                         vec![Node::text(format!("no note titled \"{title}\" yet"))],
                     ),
                     Some(loaded) => {
+                        // the included note is its own note: its own scope, its own scripts and tags
                         let mut tree = crate::content_type::tree(&loaded.content, &loaded.content_type);
                         stack.push(title);
                         resolve(&mut tree, vault, Some(&loaded.id), stack);

@@ -78,11 +78,13 @@ use block::blocks;
 #[cfg(test)]
 mod tests;
 
+pub use tag::tag_name_problem;
 pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 
 // ---------------------------------------------------------------- entry points
 
 pub fn parse_full(src: &str) -> Parsed {
+    let _custom = tag::CustomTags::of(src);
     let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new() };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);

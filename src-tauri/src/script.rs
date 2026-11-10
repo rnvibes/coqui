@@ -53,16 +53,18 @@ enum Msg {
     Load(Option<String>, Sender<Option<NoteData>>),
     /// The notes a query finds.
     Select(Query, Sender<Result<Vec<NoteData>, String>>),
+    /// A script defined a tag: the tag, and the name of the function that renders it.
+    Defined(String, String),
 }
 
 /// The names every script starts with. `__note` is the struct; scripts see it
 /// through `note?` and the `note-...` readers, which default to `*self*`, and
 /// through `field`, whose key is a keyword: `(field #:dose)` or `(field #:dose #:note n)`.
 const PRELUDE: &str = r#"
-(struct span (start end))
+(struct time-span (start end))
 (struct __note (id title content content-type created modified tags fields))
 (define (__value v)
-  (if (and (pair? v) (symbol? (car v)) (equal? (car v) 'span)) (span (cadr v) (caddr v)) v))
+  (if (and (pair? v) (symbol? (car v)) (equal? (car v) 'span)) (time-span (cadr v) (caddr v)) v))
 (define (__fields entries)
   (let loop ([es entries] [h (hash)])
     (if (null? es)
@@ -111,6 +113,9 @@ const PRELUDE: &str = r#"
         [(list? (car all)) (__select-from (car all) (cdr all))]
         [(symbol? (car all)) (__select-from *all-notes* all)]
         [else (error! "select: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
+(define-syntax def-xml
+  (syntax-rules ()
+    ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
 (define-syntax def
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))
@@ -279,93 +284,266 @@ thread_local! {
     static CURRENT: std::cell::RefCell<Option<Sender<Msg>>> = const { std::cell::RefCell::new(None) };
 }
 
-struct Job {
-    source: String,
-    reply: Sender<Msg>,
+/// What a worker is asked to do. A worker holds one script's engine at a time, so its
+/// jobs arrive in order.
+enum Job {
+    Begin { reply: Sender<Msg> },
+    Eval { source: String, reply: Sender<Msg> },
+    /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
+    Expand { func: String, attrs: Vec<(String, String)>, children: Vec<Node>, reply: Sender<Msg> },
+    End,
 }
 
-/// The thread that runs scripts. Building an engine is slow (over a second in a
-/// debug build), cloning one is not, so it builds one template and clones it per
-/// script. The prelude is not part of the template: Steel closures keep the
-/// global they first saw, so `*self*` has to be defined fresh for each script. Steel engines cannot cross threads, so the template lives here.
+/// `(__def-xml 'name (list :tag "red" :renders f))`: say that the tag is defined, and give back `f`.
+fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
+    let name = match &name {
+        SteelVal::SymbolV(s) => s.to_string(),
+        other => return Err(fail(format!("def-xml: expected a name, not {other}"))),
+    };
+    let (mut tag, mut renders) = (None, None);
+    let mut i = 0;
+    while i < opts.len() {
+        let key = match &opts[i] {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").map(str::to_string),
+            _ => None,
+        };
+        let value = opts.get(i + 1).ok_or_else(|| fail("def-xml: every keyword needs a value".into()))?;
+        match key.as_deref() {
+            Some("tag") => match value {
+                SteelVal::StringV(t) => tag = Some(t.to_string()),
+                other => return Err(fail(format!("def-xml: :tag needs a name in quotes, not {other}"))),
+            },
+            Some("renders") => renders = Some(value.clone()),
+            // read from the text before the page is laid out; nothing to do here
+            Some("block") => {}
+            Some(other) => return Err(fail(format!("def-xml: no keyword :{other}; use :tag, :renders and :block"))),
+            None => return Err(fail(format!("def-xml: expected a keyword like :tag, not {}", opts[i]))),
+        }
+        i += 2;
+    }
+    let Some(tag) = tag else { return Err(fail("def-xml needs :tag \"name\"".into())) };
+    let Some(renders) = renders else { return Err(fail("def-xml needs :renders with a function".into())) };
+    if let Some(problem) = crate::markup::tag_name_problem(&tag) {
+        return Err(fail(format!("def-xml: {problem}")));
+    }
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Defined(tag, name));
+    }
+    Ok(renders)
+}
+
+/// A thread that runs one script at a time. Building an engine is slow (about 70 ms),
+/// so each worker builds one template and clones it for each script; the engine is
+/// kept after the script only when the script defined a tag. Steel engines cannot cross threads, and clones of one engine share its
+/// compiler, so two live at once corrupt each other: a worker never has more than one.
 fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
     let mut template = Engine::new_sandboxed();
     crate::html::register(&mut template);
     template.register_fn("__self", || ask(None));
     template.register_fn("__load", |title: String| ask(Some(title)));
     template.register_fn("__select", select_notes);
+    template.register_fn("__def-xml", define_tag);
+    let mut engine: Option<Engine> = None;
     for job in jobs {
-        let _ = job.reply.send(Msg::Started);
-        CURRENT.with(|c| *c.borrow_mut() = Some(job.reply.clone()));
+        let reply = match &job {
+            Job::End => {
+                engine = None;
+                continue;
+            }
+            Job::Begin { reply } | Job::Eval { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
+        };
+        let _ = reply.send(Msg::Started);
+        CURRENT.with(|c| *c.borrow_mut() = Some(reply.clone()));
         crate::html::reset_count();
-        let mut engine = template.clone();
-        let out = run(&mut engine, PRELUDE).and_then(|_| run(&mut engine, &crate::dialect::rewrite(&job.source))).map(shown);
+        let out: Result<Shown, String> = match job {
+            Job::Begin { .. } => {
+                let mut fresh = template.clone();
+                let r = run(&mut fresh, PRELUDE).map(shown);
+                engine = r.is_ok().then_some(fresh);
+                r
+            }
+            Job::Eval { source, .. } => match engine.as_mut() {
+                Some(e) => run(e, &crate::dialect::rewrite(&source)).map(shown),
+                None => Err("the scripts of this page were stopped".into()),
+            },
+            Job::Expand { func, attrs, children, .. } => match engine.as_mut() {
+                Some(e) => expand(e, &func, attrs, children),
+                None => Err("the scripts of this page were stopped".into()),
+            },
+            Job::End => unreachable!("handled above"),
+        };
         CURRENT.with(|c| *c.borrow_mut() = None);
-        let _ = job.reply.send(Msg::Done(out));
+        let _ = reply.send(Msg::Done(out));
     }
 }
 
-static WORKER: std::sync::Mutex<Option<Sender<Job>>> = std::sync::Mutex::new(None);
-
-/// The running worker, started if there is none.
-fn jobs() -> Sender<Job> {
-    let mut slot = WORKER.lock().unwrap();
-    slot.get_or_insert_with(|| {
-        let (tx, rx) = channel();
-        std::thread::spawn(move || worker(rx));
-        tx
-    })
-    .clone()
+/// Call a defined tag's function with the body, and with the attributes as keywords after it.
+fn expand(engine: &mut Engine, func: &str, attrs: Vec<(String, String)>, children: Vec<Node>) -> Result<Shown, String> {
+    let kids: Vec<SteelVal> = children.into_iter().map(|n| crate::html::NodeVal(n).into_steelval().expect("a node is a value")).collect();
+    let mut args = vec![kids.into_steelval().expect("a list is a value")];
+    for (name, value) in attrs {
+        args.push(SteelVal::SymbolV(format!("#:{name}").into()));
+        args.push(value.into_steelval().expect("a string is a value"));
+    }
+    engine.call_function_by_name_with_args(func, args).map(shown).map_err(|e| e.to_string())
 }
 
-/// Start the worker ahead of the first script, so building the template is not paid for then.
+/// Workers with no engine, ready to take a script. A script that defines a tag keeps its
+/// worker until the page is done, and so does a note that includes another, while it runs.
+static FREE: std::sync::Mutex<Vec<Sender<Job>>> = std::sync::Mutex::new(Vec::new());
+
+/// The most idle workers kept; any more are let go when their session ends.
+const KEEP_FREE: usize = 4;
+
+fn spawn_worker() -> Sender<Job> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || worker(rx));
+    tx
+}
+
+fn acquire() -> Sender<Job> {
+    FREE.lock().unwrap().pop().unwrap_or_else(spawn_worker)
+}
+
+fn release(worker: Sender<Job>) {
+    let mut free = FREE.lock().unwrap();
+    if free.len() < KEEP_FREE {
+        free.push(worker);
+    }
+}
+
+/// Start a worker ahead of the first script, so building its template is not paid for then.
 pub fn warm() {
-    let _ = jobs();
+    let worker = spawn_worker();
+    release(worker);
 }
 
-/// Steel 0.8.3 stores an interrupt flag but never reads it, so a runaway script
-/// cannot be stopped. After `limit` we stop waiting and drop the worker; it keeps
-/// spinning until the app exits, and the next script gets a new one. Meanwhile
-/// this thread answers the script's requests for notes from the vault.
-pub fn eval_within(source: &str, vault: &dyn Vault, scope: Option<&str>, limit: Duration) -> Result<Shown, String> {
-    let (out, gave_up) = eval_on(&jobs(), source, vault, scope, limit);
-    if gave_up {
-        *WORKER.lock().unwrap() = None;
-    }
-    out
+/// The scripts of one note on one page. Each runs in an engine of its own, so one
+/// script cannot see another's definitions. The exception is a script that defines a
+/// tag with `def-xml`: its engine is kept until the page is done, so the tag can be
+/// expanded wherever the note's prose uses it. The note in scope is `*self*`.
+pub struct Session<'v> {
+    vault: &'v dyn Vault,
+    scope: Option<String>,
+    /// Engines kept for the tags their scripts defined.
+    kept: Vec<Option<Sender<Job>>>,
+    /// Tags defined: where its engine is in `kept`, and the function that renders it.
+    tags: std::collections::HashMap<String, (usize, String)>,
+    /// Tags the script now running is defining.
+    defining: Vec<(String, String)>,
+    limit: Duration,
 }
 
-/// Run on this worker; the flag says the script outran `limit`, so the worker is lost.
-fn eval_on(worker: &Sender<Job>, source: &str, vault: &dyn Vault, scope: Option<&str>, limit: Duration) -> (Result<Shown, String>, bool) {
-    let (tx, rx) = channel::<Msg>();
-    if worker.send(Job { source: source.to_string(), reply: tx }).is_err() {
-        return (Err("the script engine stopped; try again".into()), true);
+impl<'v> Session<'v> {
+    pub fn new(vault: &'v dyn Vault, scope: Option<&str>) -> Self {
+        Session {
+            vault,
+            scope: scope.map(str::to_string),
+            kept: Vec::new(),
+            tags: Default::default(),
+            defining: Vec::new(),
+            limit: Duration::from_secs(2),
+        }
     }
-    // the clock starts when the worker takes the script up, not while it is still starting
-    let mut deadline = None;
-    loop {
-        let wait = deadline.map_or(Duration::from_secs(60), |d: Instant| d.saturating_duration_since(Instant::now()));
-        match rx.recv_timeout(wait) {
-            Ok(Msg::Started) => deadline = Some(Instant::now() + limit),
-            Ok(Msg::Done(r)) => return (r, false),
-            Ok(Msg::Select(q, reply)) => {
-                let _ = reply.send(vault.select(&q));
+
+    /// Run a script in an engine of its own. If it defines tags, the engine is kept for them.
+    pub fn eval(&mut self, source: &str) -> Result<Shown, String> {
+        let worker = acquire();
+        let (out, gave_up) = self.exchange(&worker, |reply| Job::Begin { reply });
+        if gave_up {
+            return out; // the worker is stuck: let it go
+        }
+        if let Err(why) = out {
+            release(worker);
+            return Err(why);
+        }
+        self.defining.clear();
+        let source = source.to_string();
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Eval { source, reply });
+        if gave_up {
+            self.defining.clear();
+            return out;
+        }
+        if self.defining.is_empty() {
+            if worker.send(Job::End).is_ok() {
+                release(worker);
             }
-            Ok(Msg::Load(title, reply)) => {
-                let id = match title {
-                    None => scope.map(str::to_string),
-                    Some(t) => vault.load(&t).map(|l| l.id),
-                };
-                let _ = reply.send(id.and_then(|id| vault.note_data(&id)));
+        } else {
+            let at = self.kept.len();
+            self.kept.push(Some(worker));
+            for (tag, func) in self.defining.drain(..) {
+                self.tags.insert(tag, (at, func));
             }
-            Err(_) => return (Err("the script took too long".into()), true),
+        }
+        out
+    }
+
+    /// Whether a script of this page has defined this tag.
+    pub fn defines(&self, tag: &str) -> bool {
+        self.tags.contains_key(tag)
+    }
+
+    /// The nodes a defined tag gives for this body and these attributes.
+    pub fn expand(&mut self, tag: &str, attrs: Vec<(String, String)>, children: Vec<Node>) -> Result<Shown, String> {
+        let Some((at, func)) = self.tags.get(tag).cloned() else { return Err(format!("no tag `{tag}` is defined")) };
+        let Some(worker) = self.kept.get(at).cloned().flatten() else {
+            return Err("the script that defines this tag took too long".into());
+        };
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Expand { func, attrs, children, reply });
+        if gave_up {
+            self.kept[at] = None; // stuck: let it go
+        }
+        out
+    }
+
+    /// Send a job and answer what it asks of the vault until it is done. The flag says
+    /// it outran the limit, so the worker is lost. (Steel 0.8.3 stores an interrupt flag
+    /// but never reads it, so a runaway script cannot be stopped: we stop waiting, and
+    /// the worker keeps spinning until the app exits.)
+    fn exchange(&mut self, worker: &Sender<Job>, make: impl FnOnce(Sender<Msg>) -> Job) -> (Result<Shown, String>, bool) {
+        let (tx, rx) = channel::<Msg>();
+        if worker.send(make(tx)).is_err() {
+            return (Err("the script engine stopped; try again".into()), true);
+        }
+        // the clock starts when the worker takes the job up, not while it is still starting
+        let mut deadline = None;
+        loop {
+            let wait = deadline.map_or(Duration::from_secs(60), |d: Instant| d.saturating_duration_since(Instant::now()));
+            match rx.recv_timeout(wait) {
+                Ok(Msg::Started) => deadline = Some(Instant::now() + self.limit),
+                Ok(Msg::Done(r)) => return (r, false),
+                Ok(Msg::Defined(tag, func)) => self.defining.push((tag, func)),
+                Ok(Msg::Select(q, reply)) => {
+                    let _ = reply.send(self.vault.select(&q));
+                }
+                Ok(Msg::Load(title, reply)) => {
+                    let id = match title {
+                        None => self.scope.clone(),
+                        Some(t) => self.vault.load(&t).map(|l| l.id),
+                    };
+                    let _ = reply.send(id.and_then(|id| self.vault.note_data(&id)));
+                }
+                Err(_) => return (Err("the script took too long".into()), true),
+            }
         }
     }
 }
 
-/// Run a script for the note in scope.
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        for worker in self.kept.drain(..).flatten() {
+            if worker.send(Job::End).is_ok() {
+                release(worker);
+            }
+        }
+    }
+}
+
+/// Run one script on its own, for the note in scope.
 pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
-    eval_within(source, vault, scope, Duration::from_secs(2))
+    Session::new(vault, scope).eval(source)
 }
 
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
@@ -475,12 +653,14 @@ mod tests {
     #[test]
     fn runaway_loop_is_given_up_on() {
         let t = Instant::now();
-        // on a worker of its own, so the others tests share is not the one lost
-        let (jobs, rx) = channel();
-        std::thread::spawn(move || worker(rx));
-        let (r, gave_up) = eval_on(&jobs, "(define (f) (f)) (f)", &NoVault, None, Duration::from_millis(300));
-        assert!(r.is_err() && gave_up, "{r:?}");
-        assert!(t.elapsed() < Duration::from_secs(2));
+        let mut session = Session::new(&NoVault, None);
+        session.limit = Duration::from_millis(300);
+        let r = session.eval("(define (f) (f)) (f)");
+        assert!(r.is_err(), "{r:?}");
+        assert!(t.elapsed() < Duration::from_secs(5));
+        // the stuck worker was let go: the page's next script, and the next page, get working ones
+        assert_eq!(text(session.eval("(+ 1 2)")).unwrap(), "3");
+        assert_eq!(run_plain("(+ 1 2)").unwrap(), "3");
     }
 
     #[test]
@@ -577,7 +757,7 @@ mod tests {
         assert_eq!(with_vault("(note-title (note \"Bromide\"))").unwrap(), "Bromide");
         assert_eq!(with_vault("(field #:labels #:note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
         assert_eq!(with_vault("(note \"Nope\")").unwrap(), "#false");
-        assert_eq!(with_vault("(span? (field #:when #:note (note \"Bromide\")))").unwrap(), "#true");
+        assert_eq!(with_vault("(time-span? (field #:when #:note (note \"Bromide\")))").unwrap(), "#true");
     }
 
     #[test]

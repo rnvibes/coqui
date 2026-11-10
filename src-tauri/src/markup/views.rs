@@ -52,8 +52,9 @@ pub(super) fn def(name: &str) -> Option<&'static TagDef> {
     REGISTRY.iter().find(|d| d.name == name)
 }
 
-/// The node for a tag. Registered tags render as their view; any other tag is
-/// stripped and its body kept.
+/// The node for a tag. Registered tags render as their view. Any other tag is kept as a
+/// `note-custom` node: the resolve pass expands it if a script of the note defines the tag
+/// with `def-xml`, and otherwise strips it and keeps its body.
 pub(super) fn build(tag: &OpenTag, tag_abs: usize, body: &str, body_abs: usize, block: bool, ctx: &mut Ctx, depth: usize) -> Node {
     let view = View { tag, tag_abs, body, body_abs, block, ctx, depth };
     match def(&tag.name) {
@@ -65,7 +66,7 @@ pub(super) fn build(tag: &OpenTag, tag_abs: usize, body: &str, body_abs: usize, 
             }
             node
         }
-        None => generic(view),
+        None => custom(view),
     }
 }
 
@@ -150,6 +151,21 @@ fn script(v: View) -> Node {
     v.ctx.scripts.push(v.body_abs..v.body_abs + v.body.len());
     let (text, _) = trim_newlines(v.body);
     Node::Element { tag: "note-script".into(), attrs: vec![("source".to_string(), text.to_string())], children: vec![] }
+}
+
+/// A tag with no built-in view. Its body is read as `generic` reads it, and the tag
+/// and its attributes are kept for the resolve pass.
+fn custom(v: View) -> Node {
+    let mut attrs = vec![("tag".to_string(), v.tag.name.clone())];
+    if v.block {
+        attrs.push(("block".to_string(), "1".to_string()));
+    }
+    for a in &v.tag.attrs {
+        if let Some(value) = &a.value {
+            attrs.push((format!("x:{}", a.name), value.clone()));
+        }
+    }
+    Node::Element { tag: "note-custom".into(), attrs, children: vec![generic(v)] }
 }
 
 /// A tag with no view: its body, with the `whitespace` flag keeping every space.
