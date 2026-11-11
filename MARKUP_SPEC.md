@@ -82,7 +82,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 
 **Whitespace.** By default one newline after the opening tag and one before the closing tag are dropped. With the `whitespace` flag the body is kept verbatim, including every space and newline, and is not split into blocks (marks still apply).
 
-**Raw bodies.** The bodies of `code` and `script` are verbatim: no prose, no inner tags. They end at the first `</code>` or `</script>`.
+**Raw bodies.** The bodies of `code`, `script` and `math` are verbatim: no prose, no inner tags. They end at the first closing tag of their own name.
 
 **Void tags.** `image` and `transclude` have no body. Write `<tag .../>`; an immediately following `</tag>` is accepted.
 
@@ -95,6 +95,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `link` | `to` (note title or `http`, `https`, `mailto` address) | A link. The body is the label (default: the target). A note target is a link when the note exists. When it does not, the link is italic with a tooltip, and clicking it starts that note as a draft |
 | `image` | `src`, `alt` | An image. Only `http`, `https`, `mailto` and relative URLs pass |
 | `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
+| `math` | `block` (flag) | TeX, set by KaTeX when the page is drawn. The body is verbatim, like `code`. Inline in the paragraph, or a display equation with `block`. Until KaTeX has run, or if it cannot, the TeX shows as text |
 | `script` | none | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value shows as text in `<pre class="result">`; a script that gives nothing shows nothing. An error shows in place and the page goes on |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
@@ -214,7 +215,7 @@ A field keeps its type: a number is a number, a boolean a boolean, a time a `tim
 
 ### Queries
 
-`(select *all-notes* :tag "anime" :sort :title)` is the list of notes that match, each a note like `*self*`. The first argument is the collection of notes to look at: `*all-notes*` for every note, or any list of notes, and the query looks only at those, in their order (a `:sort` replaces that order). With no collection it is `*all-notes*`, so `(select :tag "anime")` and `(select *all-notes* :tag "anime")` are the same. So one select can follow another: `(select (select *all-notes* :tag "anime") :field :year 1995)`. `*all-notes*` is only a source for `select`; it is not a list, and nothing is loaded until a select asks. It is sequential, not merged: `(select (select *all-notes* :limit 5) :tag "x")` filters the five notes the first found. Any list of notes will do as a source, and a query from a list returns up to 1000. One description of the query, `query.rs`, is compiled to one SQL statement; nothing narrows a list in memory by other rules.
+`(select-notes *all-notes* :tag "anime" :sort :title)` is the list of notes that match, each a note like `*self*`. The first argument is the collection of notes to look at: `*all-notes*` for every note, or any list of notes, and the query looks only at those, in their order (a `:sort` replaces that order). With no collection it is `*all-notes*`, so `(select-notes :tag "anime")` and `(select-notes *all-notes* :tag "anime")` are the same. So one `select-notes` can follow another: `(select-notes (select-notes *all-notes* :tag "anime") :field :year 1995)`. `*all-notes*` is only a source for `select-notes`; it is not a list, and nothing is loaded until a `select-notes` asks. It is sequential, not merged: `(select-notes (select-notes *all-notes* :limit 5) :tag "x")` filters the five notes the first found. Any list of notes will do as a source, and a query from a list returns up to 1000. One description of the query, `query.rs`, is compiled to one SQL statement; nothing narrows a list in memory by other rules.
 
 | Keyword | Matches |
 |---|---|
@@ -240,7 +241,7 @@ A page is built each time it is shown, so what it shows is always current. What 
 
 While a page is built, what its scripts read is recorded in `note_dep`:
 - `title`: a note looked up by title with `(note "Title")`, found or not. Transcluded and viewed notes are looked up the same way
-- `query`: a query run by `select`, as its conditions alone. Each select in a chain is recorded on its own, since a note that stops matching an earlier select must still refresh the page
+- `query`: a query run by `select-notes`, as its conditions alone. Each `select-notes` in a chain is recorded on its own, since a note that stops matching an earlier select must still refresh the page
 
 Only pages that ran a script have rows. Saving a note (the editor, and a bound input) then:
 1. rebuilds that note's own page, replacing its rows and its script edges
@@ -277,11 +278,32 @@ Red is <red>the text</red> now.
 
 ### Scripts and JavaScript
 
-Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select`, the constructors, `def-xml`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
+Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, the constructors, `def-xml`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
 
 ### Global definitions (idea, not built)
 
 A note with the field `coqui:global-script-decl` set to `true` would share its definitions: its `def-xml` tags and its `def`s become available to other notes' prose and scripts. Until then every definition stays in its own note.
+
+### Tables from notes
+
+```
+(notes->table (select-notes :tag "anime")
+              :fields '(:title "Title" :created "Created" :studio))
+```
+
+The first argument is a list of notes. The result is a `table` with a header row and one row per note.
+
+| Option | |
+|---|---|
+| `:fields` | Required. A quoted list of keys. A key is a keyword: a property (`:title`, `:content`, `:created`, `:modified`, `:id`, `:tags`, `:content-type`) or the name of a field. A key may be followed by a label in quotes; with none, the label is the key Title-cased (`:doesnt-exist` is `Doesnt Exist`) |
+| `:header #f` | Leave the header row out |
+| `:empty-message "text"` | Shown, as a paragraph, instead of the table when there are no rows. With none, an empty table is shown |
+| `:on-cell f` | `f` is called for each cell with the row number (from 1, in the order shown), the column (a keyword) and the raw value, which is `#f` for a field the note lacks. What it returns is the cell: text, a number, or nodes. The data is not changed |
+| `:sort key` | The order the rows start in: `:year`, or `'(:year :desc)`. Numbers compare as numbers, text without regard to case, times by their start. A note without the field comes last, whichever way the rest run. Without it, the rows keep the order they were given |
+
+- A cell shows the value as `<view field="...">` does by default: text as markup, a number and a time as typed, so a time is its ISO text. A note that lacks the field has a blank cell, but one whose field is `false` shows `false`. `:tags` shows the tags joined with commas
+- A list of keywords is written with a quote: `'(:title :created)`. Without it Steel reads `(:title :created)` as a call, and says that a keyword is not a function
+- The rows are notes, so the query that makes them is what the page depends on. A table of anything else is built with the constructors and `map`
 
 ### Building pages
 
@@ -293,7 +315,7 @@ A script builds a page with one function per allowed tag, and `link`:
 (a :href "https://example.org" :class "ext" "a web link")
 ```
 
-- `h1`-`h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`, `table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`, `blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`, `figure`, `figcaption`. Not `input`, `select`, `option`, `textarea`, `label`: controls come from `<input>`, and `select` is for queries
+- `h1`-`h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`, `table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`, `blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`, `figure`, `figcaption`. Not `input`, `select`, `option`, `textarea`, `label`: controls come from `<input>`
 - A keyword and its value is an attribute (`:class "x"`; `#t` makes a bare one such as `:open #t`, `#f` leaves it out). Everything else is content: text, numbers, nodes, or lists of these, so `(ul (map ...))` works
 - Each constructor checks its tag and attributes when called: an unknown attribute, an `on...` handler, a `javascript:` address or content in a void tag is an error at that call
 - `(link "label" :to "Title")` is a note link, marked found or missing like a written one; an `http`, `https` or `mailto` address makes a web link. The label defaults to the target

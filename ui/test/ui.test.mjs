@@ -5,6 +5,7 @@ import { modelineText, countWords, scrollPercent, scrollLabel } from '../modelin
 import { DoubleEsc } from '../double-esc.js';
 import { minimalChange } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
+import { renderMath, MATH_OPTIONS } from '../math.js';
 import { isBlankDraft } from '../draft.js';
 import { readFileSync } from 'node:fs';
 import { noteLabel } from '../sidebar.js';
@@ -155,4 +156,29 @@ test('a task box says which note and where; a box with no note cannot be ticked'
   assert.equal(taskOf({ taskAt: '-1', taskNote: 'n1' }), null);
   assert.equal(taskOf({ bind: 'dose', note: 'n1' }), null, 'a bound input is not a task box');
   assert.equal(taskOf(undefined), null);
+});
+
+test('math elements are set by KaTeX: a div as a display equation, a span inline', () => {
+  const el = (tagName, math) => ({ tagName, dataset: { math }, classList: { add() {} } });
+  const [inline, display] = [el('SPAN', 'x^2'), el('DIV', 'y')];
+  const root = { querySelectorAll: (sel) => (sel === '.math[data-math]' ? [inline, display] : []) };
+  const calls = [];
+  renderMath(root, (tex, element, options) => calls.push([tex, element, options]));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].slice(0, 2), ['x^2', inline]);
+  assert.equal(calls[0][2].displayMode, false);
+  assert.equal(calls[1][2].displayMode, true);
+  assert.equal(calls[0][2].trust, false, 'nothing that follows links or loads files');
+  assert.equal(MATH_OPTIONS.throwOnError, true);
+});
+
+test('bad TeX leaves the TeX showing, marked, with the reason', () => {
+  const classes = [];
+  const bad = { tagName: 'SPAN', dataset: { math: '\\frac{' }, classList: { add: (c) => classes.push(c) }, title: '' };
+  const root = { querySelectorAll: () => [bad] };
+  renderMath(root, () => {
+    throw new Error('KaTeX parse error: unexpected end');
+  });
+  assert.deepEqual(classes, ['math-error']);
+  assert.match(bad.title, /parse error/);
 });

@@ -537,3 +537,36 @@ fn what_a_definition_gives_is_still_only_allowed_nodes() {
     let h = resolved(&format!("{def}\n\n<evil>x</evil>"));
     assert!(!h.contains("href") && h.contains("class=\"error\""), "{h}");
 }
+
+#[test]
+fn math_is_an_element_holding_its_tex_twice() {
+    assert_eq!(
+        html("The area is <math>A = \\pi r^2</math> here."),
+        "<p>The area is <span class=\"math\" data-math=\"A = \\pi r^2\">A = \\pi r^2</span> here.</p>"
+    );
+    // a display equation: the block flag, on its own line, TeX as typed
+    assert_eq!(
+        html("<math block>\n\\sum_{i=1}^{n} i\n</math>"),
+        "<div class=\"math\" data-math=\"\\sum_{i=1}^{n} i\">\\sum_{i=1}^{n} i</div>"
+    );
+}
+
+#[test]
+fn math_bodies_are_verbatim_and_escaped() {
+    let h = html("<math>a_b * c -- d ... **e** <b> \\< 3 \"q\" & 'x'</math> after");
+    assert!(h.contains("data-math=\"a_b * c -- d ... **e** &lt;b&gt; \\&lt; 3 &quot;q&quot; &amp; 'x'\""), "{h}");
+    assert!(!h.contains('—') && !h.contains('…') && !h.contains("<strong>") && !h.contains("<b>"), "{h}");
+    assert!(h.ends_with("</span> after</p>"), "{h}");
+    // it ends at its own closing tag, and a code tag around it shows it as typed
+    assert_eq!(html("<code>\n<math>x</math>\n</code>"), "<pre><code>&lt;math&gt;x&lt;/math&gt;</code></pre>");
+}
+
+#[test]
+fn math_needs_tex_and_is_never_a_link_or_a_script() {
+    for src in ["<math></math>", "<math>  </math>", "<math>\n</math>"] {
+        let p = parse_full(src);
+        assert_eq!(p.errors.len(), 1, "{src}: {:?}", p.errors);
+    }
+    let p = parse_full("<math><link to=\"x\"/></math>");
+    assert!(p.links.is_empty() && p.errors.is_empty());
+}

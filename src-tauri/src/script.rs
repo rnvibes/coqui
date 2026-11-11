@@ -55,12 +55,14 @@ enum Msg {
     Select(Query, Sender<Result<Vec<NoteData>, String>>),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String),
+    /// A table cell: a field of a note, as `<view>` shows it.
+    Cell(String, String, Sender<Node>),
 }
 
 /// The names every script starts with. `__note` is the struct; scripts see it
 /// through `note?` and the `note-...` readers, which default to `*self*`, and
 /// through `field`, whose key is a keyword: `(field #:dose)` or `(field #:dose #:note n)`.
-const PRELUDE: &str = r#"
+const PRELUDE: &str = r##"
 (struct time-span (start end))
 (struct __note (id title content content-type created modified tags fields))
 (define (__value v)
@@ -102,17 +104,101 @@ const PRELUDE: &str = r#"
           [(equal? name "tags") (__note-tags n)]
           [else (hash-try-get (__note-fields n) name)])))
 (define (__note-id-of n)
-  (if (__note? n) (__note-id n) (error! "select: the source must be a list of notes")))
+  (if (__note? n) (__note-id n) (error! "select-notes: the source must be a list of notes")))
 (struct __all-notes ())
 (define *all-notes* (__all-notes))
 (define (__select-from source args)
   (map __build (__select (if (__all-notes? source) #f (map __note-id-of source)) args)))
-(define (select . all)
+(define (select-notes . all)
   (cond [(null? all) (__select-from *all-notes* '())]
         [(__all-notes? (car all)) (__select-from (car all) (cdr all))]
         [(list? (car all)) (__select-from (car all) (cdr all))]
         [(symbol? (car all)) (__select-from *all-notes* all)]
-        [else (error! "select: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
+        [else (error! "select-notes: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
+(define (__keyword? x)
+  (and (symbol? x)
+       (let ([s (symbol->string x)])
+         (and (> (string-length s) 2) (equal? (substring s 0 2) "#:")))))
+(define (__key-name k) (substring (symbol->string k) 2))
+(define (__has? n key)
+  (let ([name (__key-name key)])
+    (or (member name '("id" "title" "content" "content-type" "created" "modified" "tags"))
+        (hash-contains? (__note-fields n) name))))
+(define (__show v)
+  (cond [(string? v) v]
+        [(number? v) (number->string v)]
+        [(boolean? v) (if v "true" "false")]
+        [(time-span? v) (time-span-start v)]
+        [else ""]))
+(define (__sortable v)
+  (cond [(number? v) v]
+        [(boolean? v) (if v 1 0)]
+        [(list? v) (string-downcase (string-join (map __show v) ", "))]
+        [else (string-downcase (__show v))]))
+(define (__before? a b)
+  (if (and (number? a) (number? b)) (< a b) (string<? (__show a) (__show b))))
+(define (__sort-rows rows key desc)
+  (let* ([present (filter (lambda (n) (__has? n key)) rows)]
+         [missing (filter (lambda (n) (not (__has? n key))) rows)]
+         [sorted (sort present
+                       (lambda (a b)
+                         (__before? (__sortable (field key #:note a)) (__sortable (field key #:note b)))))])
+    (append (if desc (reverse sorted) sorted) missing)))
+(define (__fields-spec specs)
+  (let loop ([l specs] [out '()])
+    (cond [(null? l) (reverse out)]
+          [(not (__keyword? (car l)))
+           (error! "notes->table: :fields lists keywords, each with an optional label in quotes: '(:title \"Title\" :created)")]
+          [(and (pair? (cdr l)) (string? (cadr l))) (loop (cddr l) (cons (cons (car l) (cadr l)) out))]
+          [else (loop (cdr l) (cons (cons (car l) (__label (symbol->string (car l)))) out))])))
+(define (__opt-check opts allowed)
+  (let loop ([l opts])
+    (cond [(null? l) #t]
+          [(not (__keyword? (car l)))
+           (error! "notes->table: expected an option like :fields, after the notes")]
+          [(not (member (car l) allowed))
+           (error! (string-append "notes->table: no option :" (__key-name (car l)) "; use :fields, :header, :empty-message, :on-cell or :sort"))]
+          [(null? (cdr l)) (error! (string-append "notes->table: :" (__key-name (car l)) " needs a value"))]
+          [else (loop (cddr l))])))
+(define (__opt opts key default)
+  (cond [(null? opts) default]
+        [(equal? (car opts) key) (cadr opts)]
+        [else (__opt (cddr opts) key default)]))
+(define (__default-cell n key)
+  (let ([name (__key-name key)])
+    (cond [(equal? name "tags") (string-join (note-tags n) ", ")]
+          [(equal? name "content-type") (note-content-type n)]
+          [else (__cell (note-id n) name)])))
+(define (__cell-of n key on-cell i)
+  (td (if on-cell
+          (on-cell i key (if (__has? n key) (field key #:note n) #f))
+          (__default-cell n key))))
+(define (__body rows spec on-cell)
+  (let loop ([rs rows] [i 1] [out '()])
+    (if (null? rs)
+        (reverse out)
+        (loop (cdr rs) (+ i 1)
+              (cons (tr (map (lambda (f) (__cell-of (car rs) (car f) on-cell i)) spec)) out)))))
+(define (notes->table rows . opts)
+  (if (not (list? rows)) (error! "notes->table: the first argument is a list of notes, like (select-notes :tag \"x\")") #t)
+  (for-each (lambda (n) (if (not (__note? n)) (error! "notes->table: every row must be a note") #t)) rows)
+  (__opt-check opts '(#:fields #:header #:empty-message #:on-cell #:sort))
+  (let ([fields (__opt opts #:fields #f)])
+    (if (not (list? fields))
+        (error! "notes->table needs :fields, like :fields '(:title \"Title\" :created)")
+        #t)
+    (let* ([spec (__fields-spec fields)]
+           [header (__opt opts #:header #t)]
+           [empty (__opt opts #:empty-message #f)]
+           [on-cell (__opt opts #:on-cell #f)]
+           [sort-by (__opt opts #:sort #f)]
+           [ordered (cond [(not sort-by) rows]
+                          [(list? sort-by) (__sort-rows rows (car sort-by) (and (pair? (cdr sort-by)) (equal? (cadr sort-by) #:desc)))]
+                          [else (__sort-rows rows sort-by #f)])])
+      (if (and (null? ordered) empty)
+          (p empty)
+          (table (if header (thead (tr (map (lambda (f) (th (cdr f))) spec))) '())
+                 (tbody (__body ordered spec on-cell)))))))
 (define-syntax def-xml
   (syntax-rules ()
     ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
@@ -120,7 +206,7 @@ const PRELUDE: &str = r#"
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))
     ((_ n v) (define n v))))
-"#;
+"##;
 
 fn to_steel(d: Option<NoteData>) -> Vec<SteelVal> {
     let Some(d) = d else { return vec![] };
@@ -177,29 +263,29 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
     let name = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
-            Some(v) => keyword(v).ok_or_else(|| format!("select: {who} needs a field name, like :dose or \"dose\"")),
-            None => Err(format!("select: {who} needs a field name")),
+            Some(v) => keyword(v).ok_or_else(|| format!("select-notes: {who} needs a field name, like :dose or \"dose\"")),
+            None => Err(format!("select-notes: {who} needs a field name")),
         }
     };
     let text = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
-            Some(other) => Err(format!("select: {who} needs text, not {other}")),
-            None => Err(format!("select: {who} needs a value")),
+            Some(other) => Err(format!("select-notes: {who} needs text, not {other}")),
+            None => Err(format!("select-notes: {who} needs a value")),
         }
     };
     let number = |v: Option<&SteelVal>, who: &str| -> Result<f64, String> {
         match v {
             Some(SteelVal::IntV(i)) => Ok(*i as f64),
             Some(SteelVal::NumV(n)) => Ok(*n),
-            _ => Err(format!("select: {who} needs a number")),
+            _ => Err(format!("select-notes: {who} needs a number")),
         }
     };
     let mut q = Query::default();
     let mut i = 0;
     while i < args.len() {
         let Some(key) = keyword(&args[i]) else {
-            return Err(format!("select: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
+            return Err(format!("select-notes: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
         };
         let (a, b) = (args.get(i + 1), args.get(i + 2));
         i += 2;
@@ -224,7 +310,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                     Some(SteelVal::IntV(n)) => Operand::Number(*n as f64),
                     Some(SteelVal::NumV(n)) => Operand::Number(*n),
                     Some(SteelVal::BoolV(v)) => Operand::Bool(*v),
-                    _ => return Err("select: :field needs a name and a value: text, a number or true/false".into()),
+                    _ => return Err("select-notes: :field needs a name and a value: text, a number or true/false".into()),
                 };
                 q.conds.push(Cond::Field(name(a, ":field")?, value));
                 i += 1;
@@ -239,18 +325,18 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                     Some("title") => Sort::Title,
                     Some("modified") => Sort::Modified,
                     Some("created") => Sort::Created,
-                    _ => return Err("select: :sort must be :title, :modified or :created".into()),
+                    _ => return Err("select-notes: :sort must be :title, :modified or :created".into()),
                 });
             }
             "desc" => match a {
                 Some(SteelVal::BoolV(v)) => q.desc = *v,
-                _ => return Err("select: :desc needs #t or #f".into()),
+                _ => return Err("select-notes: :desc needs #t or #f".into()),
             },
             "limit" => match a {
                 Some(SteelVal::IntV(n)) if *n >= 0 => q.limit = Some((*n as usize).min(MAX_LIMIT)),
-                _ => return Err(format!("select: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
+                _ => return Err(format!("select-notes: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
             },
-            other => return Err(format!("select: no keyword :{other}; use {KEYWORDS}")),
+            other => return Err(format!("select-notes: no keyword :{other}; use {KEYWORDS}")),
         }
     }
     Ok(q)
@@ -267,15 +353,15 @@ fn select_notes(source: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<V
         for id in ids.iter() {
             match id {
                 SteelVal::StringV(s) => from.push(s.to_string()),
-                other => return Err(fail(format!("select: the source must be a list of notes, not {other}"))),
+                other => return Err(fail(format!("select-notes: the source must be a list of notes, not {other}"))),
             }
         }
         q.from = Some(from);
     }
     let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return Ok(vec![]) };
     let (reply, answer) = channel();
-    tx.send(Msg::Select(q, reply)).map_err(|_| fail("select: the vault is not available".into()))?;
-    let notes = answer.recv().map_err(|_| fail("select: the vault did not answer".into()))?.map_err(|e| fail(format!("select: {e}")))?;
+    tx.send(Msg::Select(q, reply)).map_err(|_| fail("select-notes: the vault is not available".into()))?;
+    let notes = answer.recv().map_err(|_| fail("select-notes: the vault did not answer".into()))?.map_err(|e| fail(format!("select-notes: {e}")))?;
     Ok(notes.into_iter().map(|n| to_steel(Some(n)).into_steelval().expect("a list is a value")).collect())
 }
 
@@ -292,6 +378,29 @@ enum Job {
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
     Expand { func: String, attrs: Vec<(String, String)>, children: Vec<Node>, reply: Sender<Msg> },
     End,
+}
+
+/// A column's default label from its key: `#:doesnt-exist` is `Doesnt Exist`.
+fn label(key: String) -> String {
+    key.trim_start_matches("#:")
+        .split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut cs = w.chars();
+            cs.next().map(|c| c.to_uppercase().chain(cs).collect::<String>()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `(__cell note-id "field")`: the field of that note as `<view field="...">` shows it by default.
+fn cell(id: String, key: String) -> crate::html::NodeVal {
+    let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return crate::html::NodeVal(Node::Fragment(vec![])) };
+    let (reply, answer) = channel();
+    if tx.send(Msg::Cell(id, key, reply)).is_err() {
+        return crate::html::NodeVal(Node::Fragment(vec![]));
+    }
+    crate::html::NodeVal(answer.recv().unwrap_or(Node::Fragment(vec![])))
 }
 
 /// `(__def-xml 'name (list :tag "red" :renders f))`: say that the tag is defined, and give back `f`.
@@ -345,6 +454,8 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
     template.register_fn("__load", |title: String| ask(Some(title)));
     template.register_fn("__select", select_notes);
     template.register_fn("__def-xml", define_tag);
+    template.register_fn("__cell", |id: String, key: String| cell(id, key));
+    template.register_fn("__label", label);
     let mut engine: Option<Engine> = None;
     for job in jobs {
         let reply = match &job {
@@ -518,6 +629,9 @@ impl<'v> Session<'v> {
                 Ok(Msg::Select(q, reply)) => {
                     let _ = reply.send(self.vault.select(&q));
                 }
+                Ok(Msg::Cell(id, key, reply)) => {
+                    let _ = reply.send(crate::markup::cell(self.vault, &id, &key));
+                }
                 Ok(Msg::Load(title, reply)) => {
                     let id = match title {
                         None => self.scope.clone(),
@@ -558,9 +672,18 @@ fn shown(v: SteelVal) -> Shown {
     })
 }
 
+/// Steel's message for a keyword used as a function says nothing about what to do; this does.
+fn friendly(e: String) -> String {
+    if let Some(at) = e.find("function type not supported: #:") {
+        let name = e[at..].trim_start_matches("function type not supported: #:").split_whitespace().next().unwrap_or("");
+        return format!("`:{name}` is a keyword, not a function. A list of keywords is written with a quote: '(:{name} ...)");
+    }
+    e
+}
+
 fn run(engine: &mut Engine, source: &str) -> Result<SteelVal, String> {
     let mut last = SteelVal::Void;
-    for v in engine.run(source.to_string()).map_err(|e| e.to_string())? {
+    for v in engine.run(source.to_string()).map_err(|e| friendly(e.to_string()))? {
         last = v;
     }
     Ok(last)

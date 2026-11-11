@@ -135,6 +135,18 @@ A title cannot contain a pipe, square brackets or a double quote, because a link
 
 The body of a code tag is shown exactly as typed, and nothing in it is a mark or a tag. Add `inline` to put it in a paragraph: <code inline>*as typed*</code>.
 
+### Math
+
+<code>
+The area is <math>A = \pi r^2</math>, and the sum:
+
+<math block>
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+</math>
+</code>
+
+TeX, set by KaTeX. Like code, the body is exactly as typed, so `_`, `*` and `\` mean what TeX means by them. It flows in the paragraph, as here: <math>E = mc^2</math>. Add `block` for an equation on its own line.
+
 ### Images
 
 <code>
@@ -216,7 +228,9 @@ A script builds a page with a function for each tag: `(ul (li "one") (li "two"))
 
 You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` in a script, then write `<red>some text</red>` in the note. The tag belongs to that note.
 
-`(select *all-notes* :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(field :year :note n)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map %(li (link :to (note-title _))) (select :tag "anime")))` lists them as links. `%(...)` is a short function of one argument, `_`. Press Alt twice in the editor to turn `lambda` into `λ` (and `<=` into `≤`, `sqrt` into `√`) in your scripts, and again to turn them back; the script means the same either way. The notes to look at come first, as `*all-notes*` or a list, and default to all of them. So a select can follow another: `(select (select *all-notes* :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
+`(select-notes *all-notes* :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(field :year :note n)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map %(li (link :to (note-title _))) (select-notes :tag "anime")))` lists them as links. `%(...)` is a short function of one argument, `_`. Press Alt twice in the editor to turn `lambda` into `λ` (and `<=` into `≤`, `sqrt` into `√`) in your scripts, and again to turn them back; the script means the same either way. The notes to look at come first, as `*all-notes*` or a list, and default to all of them. So one `select-notes` can follow another: `(select-notes (select-notes *all-notes* :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
+
+`(notes->table (select-notes :tag "anime") :fields '(:title "Title" :created))` makes a table of notes: each key is a property or a field, with an optional label in quotes. Add `:sort :title`, `:header #f` or `:empty-message "None yet."`.
 
 ## Note type
 

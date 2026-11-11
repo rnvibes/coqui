@@ -3,6 +3,9 @@ import { boundValue, bindingOf, taskOf } from './bound-value.js';
 import { noteLabel } from './sidebar.js';
 import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
+import { renderMath } from './math.js';
 import { listen } from '@tauri-apps/api/event';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
@@ -319,6 +322,7 @@ export function showNote(root, status, onLock) {
   async function paintView() {
     try {
       viewEl.innerHTML = await invoke('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+      renderMath(viewEl, katex.render);
     } catch (e) {
       viewEl.textContent = '';
       setMessage(String(e));

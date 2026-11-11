@@ -61,3 +61,5 @@ body {
 #app > p:empty {
   display: none;
 }
+
+.math-error { color: #b00; }

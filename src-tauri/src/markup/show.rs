@@ -124,3 +124,10 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
     stack.pop();
     tree
 }
+
+/// A field of a note as `<view field="...">` shows it by default, for a table cell. A
+/// missing field gives nothing.
+pub fn cell(vault: &dyn Vault, note_id: &str, key: &str) -> Node {
+    let attrs = vec![("field".to_string(), key.to_string())];
+    show(&attrs, vault, Some(note_id), &mut Vec::new())
+}

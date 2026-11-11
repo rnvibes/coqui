@@ -88,6 +88,7 @@ use block::blocks;
 #[cfg(test)]
 mod tests;
 
+pub use show::cell;
 pub use tag::tag_name_problem;
 pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 

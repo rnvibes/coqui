@@ -1,0 +1,73 @@
+# Coqui
+
+A desktop notes app. Notes live in an encrypted SQLite file, are written in a small
+markup language, and can compute: a note can run Scheme to read other notes, query
+the vault and build parts of its own page.
+
+Tauri 2, Rust, a plain-JS frontend (Vite, CodeMirror 6 with Vim keys).
+
+## Run
+
+```
+pnpm install
+pnpm tauri dev          # the app; dev server on port 1420
+cd src-tauri && cargo test
+node --test ui/test/
+```
+
+The first build is slow: dependencies compile optimized (see `Cargo.toml`).
+
+## What it does
+
+- **Vaults.** A scratch vault is in memory. Save it as a SQLCipher file with a
+  passphrase (Cmd+S, or `:saveas`). New note: Cmd+N.
+- **Notes.** A title, tags, typed fields, and content. Content types are Note
+  (the markup) and plain text. Titles are unique and exact; links name a title,
+  and a rename rewrites every link, including in other notes' fields.
+- **Markup.** `@`-markup: headings, quotes, tables, lists with tasks, bold, italic,
+  underline, strike, code, and `<tag attr>` tags. The HTML is all written in Rust, through
+  one allowlisted HTML writer; only formulas are typeset in the page, by KaTeX. Errors are listed above the page with line numbers
+  and never block saving. Built-in tags: `link`, `image`, `code`, `math` (KaTeX), `script`,
+  `transclude`, `input`, `view`.
+- **Inputs and views.** `<input bind="dose">` is a control for a field of a note;
+  changing it saves that field. `<view field="dose">` shows one, with formats.
+- **Task boxes.** Clicking one in a page changes `[ ]` to `[x]` in the note.
+- **Time.** Time fields are UTC spans; Allen's 13 interval relations are an SQL
+  function, `allen()`.
+- **Sidebar.** Lists notes; click to open.
+
+## Scripts
+
+`<script>` runs Scheme ([Steel](https://github.com/mattwparas/steel)) when the page is built.
+Each script is sandboxed (no files, no processes, no JavaScript) and limited to 2 seconds.
+Its last value is shown: text as text, nodes as a page.
+
+```
+<script>
+(ul (map %(li (link :to (note-title _))) (select-notes :tag "Saiyan")))
+</script>
+```
+
+- `*self*`, `(note "Title")`, `(field :name)`, `note-title`, `note-tags`, ... read notes.
+- `(select-notes ...)` queries the vault in SQL, and chains: `(select-notes (select-notes :tag "a") :field :year 1995)`.
+- `(notes->table notes :fields '(:title "Title" :created))` makes a table of notes.
+- One function per allowed HTML tag, and `link`. Output is checked when it is built.
+- `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` defines
+  `<red>` for that note's prose.
+- Dialect on top of Steel: `:name` for keywords, `%(...)` for short functions,
+  `def`, and symbols (`lambda` and `λ`, `<=` and `≤`, ...) toggled with Alt, Alt.
+- Saving a note rebuilds what depends on it: links a script makes are edges, and a
+  dependency table records the notes and queries each page's scripts read.
+
+## Layout
+
+| Path | |
+|---|---|
+| `src-tauri/src/markup/` | parser, one job per file |
+| `src-tauri/src/note.rs` | notes, saving, renames, rendering |
+| `src-tauri/src/script.rs`, `html.rs`, `dialect.rs` | Scheme: workers, constructors, reader rewrites |
+| `src-tauri/src/query.rs`, `deps.rs` | queries, dependencies |
+| `ui/` | the page: editor, view, sidebar |
+| `MARKUP_SPEC.md` | the language, in full |
+| `examples/how-to-write.coqui` | the guide note every new vault gets |
+| `DIALECT_WISHLIST.md` | the script dialect, agreed and proposed |

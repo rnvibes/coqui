@@ -43,6 +43,7 @@ pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "image", inline: true, raw: false, void: true, view: image },
     TagDef { name: "code", inline: false, raw: true, void: false, view: code },
     TagDef { name: "script", inline: false, raw: true, void: false, view: script },
+    TagDef { name: "math", inline: true, raw: true, void: false, view: math },
     TagDef { name: "transclude", inline: false, raw: false, void: true, view: transclude },
     TagDef { name: "input", inline: true, raw: false, void: true, view: input },
     TagDef { name: "view", inline: true, raw: false, void: true, view: view },
@@ -143,6 +144,18 @@ fn code(v: View) -> Node {
     } else {
         node
     }
+}
+
+/// TeX for KaTeX, which the page runs once it is drawn. The element holds the source
+/// twice: as its text, which is what shows until KaTeX has run (or if it cannot), and as
+/// `data-math`. Inline in the paragraph, or a display equation with the `block` flag.
+fn math(mut v: View) -> Node {
+    let (tex, _) = trim_newlines(v.body);
+    if tex.trim().is_empty() {
+        return needs(&mut v, "TeX between the tags, like <math>x^2</math>");
+    }
+    let attrs = vec![("class", "math".to_string()), ("data-math", tex.to_string())];
+    Node::el_attrs(if v.block { "div" } else { "span" }, attrs, vec![Node::text(tex)])
 }
 
 /// The source, kept as a `note-script` node for the resolve pass to run. The
