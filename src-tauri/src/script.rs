@@ -170,9 +170,17 @@ const PRELUDE: &str = r##"
     (cond [(equal? name "tags") (string-join (note-tags n) ", ")]
           [(equal? name "content-type") (note-content-type n)]
           [else (__cell (note-id n) name)])))
+(define (__plain? v) (or (string? v) (number? v) (boolean? v) (time-span? v)))
+(define (__all-plain? l) (or (null? l) (and (__plain? (car l)) (__all-plain? (cdr l)))))
+(define (__cell-content v)
+  (cond [(eq? v #f) ""]
+        [(eq? v #t) "true"]
+        [(time-span? v) (time-span-start v)]
+        [(and (pair? v) (__all-plain? v)) (string-join (map __show v) ", ")]
+        [else v]))
 (define (__cell-of n key on-cell i)
   (td (if on-cell
-          (on-cell i key (if (__has? n key) (field key #:note n) #f))
+          (__cell-content (on-cell i key (if (__has? n key) (field key #:note n) #f)))
           (__default-cell n key))))
 (define (__body rows spec on-cell)
   (let loop ([rs rows] [i 1] [out '()])
@@ -478,27 +486,34 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
     Ok(renders)
 }
 
-/// A thread that runs one script at a time. Building an engine is slow (about 70 ms),
-/// so each worker builds one template and clones it for each script; the engine is
-/// kept after the script only when the script defined a tag. Steel engines cannot cross threads, and clones of one engine share its
-/// compiler, so two live at once corrupt each other: a worker never has more than one.
-fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
-    let mut template = Engine::new_sandboxed();
-    crate::html::register(&mut template);
-    template.register_fn("__self", || ask(None));
-    template.register_fn("__load", |title: String| ask(Some(title)));
-    template.register_fn("__select", select_notes);
-    template.register_fn("__def-xml", define_tag);
-    template.register_fn("__cell", |id: String, key: String| cell(id, key));
-    template.register_fn("__label", label);
-    template.register_fn("__time-format", format_time);
+/// A thread that runs scripts on an engine it builds (about 70 ms, so not while a page waits).
+/// Steel engines cannot cross threads, and engines cloned from one share more than they
+/// should: a script that defines a name the engine already has, such as `a`, `map` or `+`,
+/// changes it for every engine cloned from that one afterwards.
+///
+/// So there are two kinds of worker. A *reusable* one clones its engine for each page's
+/// script, and is only given a script that cannot define a name (`is_pure`). A *single-use*
+/// one runs its engine directly and ends with its session, so whatever a script defines
+/// dies with it.
+fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
+    let mut built = Engine::new_sandboxed();
+    crate::html::register(&mut built);
+    built.register_fn("__self", || ask(None));
+    built.register_fn("__load", |title: String| ask(Some(title)));
+    built.register_fn("__select", select_notes);
+    built.register_fn("__def-xml", define_tag);
+    built.register_fn("__cell", |id: String, key: String| cell(id, key));
+    built.register_fn("__label", label);
+    built.register_fn("__time-format", format_time);
+    let mut template = Some(built);
     let mut engine: Option<Engine> = None;
     for job in jobs {
         let reply = match &job {
-            Job::End => {
+            Job::End if reusable => {
                 engine = None;
                 continue;
             }
+            Job::End => return,
             Job::Begin { reply } | Job::Eval { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
         };
         let _ = reply.send(Msg::Started);
@@ -506,10 +521,16 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
         crate::html::reset_count();
         let out: Result<Shown, String> = match job {
             Job::Begin { .. } => {
-                let mut fresh = template.clone();
-                let r = run(&mut fresh, PRELUDE).map(shown);
-                engine = r.is_ok().then_some(fresh);
-                r
+                // a reusable worker clones its engine; a single-use one hands it over, once
+                let fresh = if reusable { template.clone() } else { template.take() };
+                match fresh {
+                    Some(mut fresh) => {
+                        let r = run(&mut fresh, PRELUDE).map(shown);
+                        engine = r.is_ok().then_some(fresh);
+                        r
+                    }
+                    None => Err("this script engine was already used".into()),
+                }
             }
             Job::Eval { source, .. } => match engine.as_mut() {
                 Some(e) => run(e, &crate::dialect::rewrite(&source)).map(shown),
@@ -537,39 +558,66 @@ fn expand(engine: &mut Engine, func: &str, attrs: Vec<(String, String)>, childre
     engine.call_function_by_name_with_args(func, args).map(shown).map_err(|e| e.to_string())
 }
 
-/// Workers with no engine, ready to take a script. A script that defines a tag keeps its
-/// worker until the page is done, and so does a note that includes another, while it runs.
-static FREE: std::sync::Mutex<Vec<Sender<Job>>> = std::sync::Mutex::new(Vec::new());
+/// Idle reusable workers. A session takes one for a pure script and gives it back.
+static REUSABLE: std::sync::Mutex<Vec<Sender<Job>>> = std::sync::Mutex::new(Vec::new());
 
-/// The most idle workers kept; any more are let go when their session ends.
-const KEEP_FREE: usize = 4;
+/// Single-use workers that have built their engine and are waiting. Each one taken is
+/// replaced at once, and the replacement builds on its own thread.
+static SINGLE: std::sync::Mutex<Vec<Sender<Job>>> = std::sync::Mutex::new(Vec::new());
 
-fn spawn_worker() -> Sender<Job> {
+/// How many single-use workers are kept ready. An idle engine is about 28 MB.
+const KEEP_READY: usize = 1;
+
+fn spawn_worker(reusable: bool) -> Sender<Job> {
     let (tx, rx) = channel();
-    std::thread::spawn(move || worker(rx));
+    std::thread::spawn(move || worker(rx, reusable));
     tx
 }
 
-fn acquire() -> Sender<Job> {
-    FREE.lock().unwrap().pop().unwrap_or_else(spawn_worker)
+fn acquire_reusable() -> Sender<Job> {
+    REUSABLE.lock().unwrap().pop().unwrap_or_else(|| spawn_worker(true))
 }
 
-fn release(worker: Sender<Job>) {
-    let mut free = FREE.lock().unwrap();
-    if free.len() < KEEP_FREE {
-        free.push(worker);
+fn release_reusable(worker: Sender<Job>) {
+    if worker.send(Job::End).is_ok() {
+        REUSABLE.lock().unwrap().push(worker);
     }
 }
 
-/// Start a worker ahead of the first script, so building its template is not paid for then.
-pub fn warm() {
-    let worker = spawn_worker();
-    release(worker);
+fn acquire_single() -> Sender<Job> {
+    let mut free = SINGLE.lock().unwrap();
+    let taken = if free.is_empty() { None } else { Some(free.remove(0)) };
+    while free.len() < KEEP_READY {
+        free.push(spawn_worker(false));
+    }
+    drop(free);
+    taken.unwrap_or_else(|| spawn_worker(false))
 }
 
-/// The scripts of one note on one page. Each runs in an engine of its own, so one
-/// script cannot see another's definitions. The exception is a script that defines a
-/// tag with `def-xml`: its engine is kept until the page is done, so the tag can be
+/// Start the workers ahead of the first script, so building their engines is not paid for then.
+pub fn warm() {
+    let mut reusable = REUSABLE.lock().unwrap();
+    if reusable.is_empty() {
+        reusable.push(spawn_worker(true));
+    }
+    drop(reusable);
+    let mut single = SINGLE.lock().unwrap();
+    while single.len() < KEEP_READY {
+        single.push(spawn_worker(false));
+    }
+}
+
+/// Whether a script cannot define or change a name, so it is safe on a reusable engine. This
+/// reads the text, and is cautious: any `define`, `def` (which `def-xml` and `default` both
+/// contain), `set!`, `struct`, `eval` or `syntax` sends it to a single-use engine. The only
+/// cost of a script wrongly judged not pure is the time to build an engine for it.
+pub fn is_pure(source: &str) -> bool {
+    !["def", "set!", "struct", "eval", "syntax", "macro", "import", "require", "load"].iter().any(|w| source.contains(w))
+}
+
+/// The scripts of one note on one page. Each runs in an engine of its own, which is not used
+/// again, so one script cannot see another's definitions. The exception is a script that
+/// defines a tag with `def-xml`: its engine is kept until the page is done, so the tag can be
 /// expanded wherever the note's prose uses it. The note in scope is `*self*`.
 pub struct Session<'v> {
     vault: &'v dyn Vault,
@@ -595,15 +643,24 @@ impl<'v> Session<'v> {
         }
     }
 
-    /// Run a script in an engine of its own. If it defines tags, the engine is kept for them.
+    /// Run a script in an engine of its own: a reusable one if the script cannot define a name,
+    /// else a single-use one, which is kept if the script defines tags.
     pub fn eval(&mut self, source: &str) -> Result<Shown, String> {
-        let worker = acquire();
+        let pure = is_pure(source);
+        let worker = if pure { acquire_reusable() } else { acquire_single() };
+        let done = |worker: Sender<Job>| {
+            if pure {
+                release_reusable(worker);
+            } else {
+                let _ = worker.send(Job::End);
+            }
+        };
         let (out, gave_up) = self.exchange(&worker, |reply| Job::Begin { reply });
         if gave_up {
             return out; // the worker is stuck: let it go
         }
         if let Err(why) = out {
-            release(worker);
+            done(worker);
             return Err(why);
         }
         self.defining.clear();
@@ -614,9 +671,7 @@ impl<'v> Session<'v> {
             return out;
         }
         if self.defining.is_empty() {
-            if worker.send(Job::End).is_ok() {
-                release(worker);
-            }
+            done(worker);
         } else {
             let at = self.kept.len();
             self.kept.push(Some(worker));
@@ -684,9 +739,7 @@ impl<'v> Session<'v> {
 impl Drop for Session<'_> {
     fn drop(&mut self) {
         for worker in self.kept.drain(..).flatten() {
-            if worker.send(Job::End).is_ok() {
-                release(worker);
-            }
+            let _ = worker.send(Job::End);
         }
     }
 }
@@ -921,6 +974,29 @@ mod tests {
         ] {
             let e = run_plain(bad).unwrap_err();
             assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn only_a_script_that_cannot_define_a_name_is_judged_pure() {
+        for pure in ["(ul (map %(li (note-title _)) (select-notes :tag \"x\")))", "(+ 1 2)", "(let loop ([i 0]) (if (< i 3) (loop (+ i 1)) i))", "(notes->table (select-notes) :fields '(:title))"] {
+            assert!(is_pure(pure), "{pure}");
+        }
+        for impure in ["(define x 1)", "(def x 1)", "(def-xml r :tag \"r\" :renders %(em _))", "(set! x 1)", "(struct p (x))", "(define-syntax m (syntax-rules () ((_) 1)))", "(eval '(+ 1 2))", "(define-values (a b) (values 1 2))"] {
+            assert!(!is_pure(impure), "{impure}");
+        }
+    }
+
+    #[test]
+    fn one_script_cannot_break_the_next_whatever_it_defines() {
+        for _ in 0..4 {
+            // names the engine already has: a constructor, a builtin, an operator, a prelude function
+            run_plain("(define (a x) x) (define (map f l) 5) (define (+ x y) 0) (define (note t) 1) (define *self* 2) 1").unwrap();
+            assert_eq!(html("(a :href \"https://x.org\" :class \"c\" \"go\")").unwrap(), "<a href=\"https://x.org\" class=\"c\">go</a>");
+            assert_eq!(run_plain("(map (lambda (x) x) '(1 2))").unwrap(), "(1 2)");
+            assert_eq!(run_plain("(+ 1 2)").unwrap(), "3");
+            assert_eq!(with_vault("(note-title (note \"Bromide\"))").unwrap(), "Bromide");
+            assert_eq!(with_vault("(note-title)").unwrap(), "Aspirin");
         }
     }
 

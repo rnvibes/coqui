@@ -1930,6 +1930,30 @@ mod tests {
     }
 
     #[test]
+    fn an_on_cell_that_hands_back_the_value_works_for_every_kind_of_value() {
+        let conn = select_library();
+        write_note(&conn, &NoteIn { content: "x".into(), ..with_fields_titled("w", "Waits", &[("when", "2026-03-01"), ("n", "4")]) }).unwrap();
+        // the plainest on-cell there is: show what you were given
+        let h = table_of(
+            &conn,
+            "(notes->table (list (note \"Akira\") (note \"Ghost\") (note \"Heat\") (note \"Waits\"))
+               :fields '(:title :year :watched :tags :when :nothing)
+               :on-cell (lambda (row col data) data))",
+        );
+        assert!(!h.contains("class=\"error\""), "{h}");
+        // numbers and text as they are; a missing field, and a false one, blank; true as true
+        assert!(h.contains("<td>Akira</td><td>1988</td><td>true</td><td>anime, classic</td><td></td><td></td>"), "{h}");
+        assert!(h.contains("<td>Ghost</td><td>1995</td><td></td><td>anime</td>"), "false is blank here: {h}");
+        assert!(h.contains("<td>Heat</td><td>1995</td><td></td><td>film</td>"), "{h}");
+        // a time field is its start, as text
+        let waits = h.split("<td>Waits</td>").nth(1).unwrap();
+        assert!(waits.contains("Z</td>"), "{waits}");
+        // a returned node or a list of nodes is still a node
+        let h = table_of(&conn, "(notes->table (list (note \"Akira\")) :fields '(:title) :on-cell (lambda (r c d) (list (strong d) \"!\")))");
+        assert!(h.contains("<td><strong>Akira</strong>!</td>"), "{h}");
+    }
+
+    #[test]
     fn a_table_starts_in_the_order_asked_with_missing_values_last() {
         let conn = select_library();
         let titles = |opts: &str| {
