@@ -107,6 +107,21 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session);
     stamp_tasks(node, scope);
+    scope_styles(node, scope, &session);
+}
+
+/// A note that wrote style rules gets a marker around its page, and the rules inside it: the rules
+/// reach only what is inside the marker, and not another note's marker nested in it.
+fn scope_styles(node: &mut Node, scope: Option<&str>, session: &crate::script::Session) {
+    if session.styles().is_empty() {
+        return;
+    }
+    let id = crate::node::scope_id(scope.unwrap_or("page"));
+    let mut attrs = vec![("scope".to_string(), id.clone())];
+    attrs.extend(session.styles().iter().cloned());
+    let rules = Node::Element { tag: crate::node::RULES.into(), attrs, children: vec![] };
+    let page = std::mem::replace(node, Node::Fragment(vec![]));
+    *node = Node::el_attrs("div", vec![("data-css", id)], vec![rules, page]);
 }
 
 /// The task boxes of this note's own text say which note they belong to, so a click knows
@@ -156,6 +171,15 @@ fn error_node(msg: String) -> Node {
     Node::el_attrs("span", vec![("class", "error".into())], vec![Node::text(msg)])
 }
 
+/// A tag a note defines leaves its name as a class on the element it makes, for `def-css` to select.
+fn add_class(node: &mut Node, class: &str) {
+    let Node::Element { attrs, .. } = node else { return };
+    match attrs.iter_mut().find(|(k, _)| k == "class") {
+        Some((_, v)) => *v = format!("{class} {v}"),
+        None => attrs.push(("class".into(), class.into())),
+    }
+}
+
 /// Expand the tags a note's scripts defined, innermost first, and strip the rest.
 fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
     match node {
@@ -172,7 +196,10 @@ fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
                 let given: Vec<(String, String)> =
                     attrs.iter().filter_map(|(k, v)| k.strip_prefix("x:").map(|n| (n.to_string(), v.clone()))).collect();
                 match session.expand(&name, given, body) {
-                    Ok(crate::script::Shown::Page(page)) => page,
+                    Ok(crate::script::Shown::Page(mut page)) => {
+                        add_class(&mut page, &name);
+                        page
+                    }
                     Ok(crate::script::Shown::Text(t)) => Node::text(t),
                     Err(why) => error_node(format!("<{name}>: {why}")),
                 }

@@ -11,13 +11,14 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { listen } from '@tauri-apps/api/event';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Compartment } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el } from './dom.js';
 import { DoubleEsc } from './double-esc.js';
 import { minimalChange } from './prettify.js';
+import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, toggleInline } from './inline-format.js';
 import { countWords, modelineText, scrollLabel } from './modeline.js';
 
@@ -216,6 +217,7 @@ export function showNote(root, status, onLock, notice = '') {
   typeSelect.addEventListener('change', () => {
     note.content_type = typeSelect.value;
     toolbar.hidden = !isMarkupType(note.content_type);
+    setLanguage();
   });
 
   titleInput.addEventListener('input', () => {
@@ -367,11 +369,18 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
+  // the highlighting follows the note's content type
+  const language = new Compartment();
+  function setLanguage() {
+    if (view) view.dispatch({ effects: language.reconfigure(languageFor(note.content_type)) });
+  }
+
   function makeEditor() {
     const state = EditorState.create({
       doc: note.content,
       extensions: [
         vim(),
+        language.of(languageFor(note.content_type)),
         keymap.of(
           INLINE_FORMATS.filter((f) => f.key).map((f) => ({
             key: f.key,
@@ -444,6 +453,7 @@ export function showNote(root, status, onLock, notice = '') {
     paintTags();
     paintFields();
     if (!view) makeEditor();
+    else setLanguage();
     doubleEsc.reset();
     if (focusTitle) {
       titleInput.focus();

@@ -1,0 +1,45 @@
+// Coqui's Scheme (Steel, with the dialect rewrites of dialect.rs): lists, quotes, strings, comments,
+// `:keyword`s (written `#:keyword` once rewritten), `%(...)` short functions, and the forms scripts use.
+
+@top Program { expr* }
+
+expr[@isGroup=Expr] {
+  List | Brackets | Vector | ShortFn | Quoted | String | Number | Boolean | Character | Keyword | Dot | Identifier | Special
+}
+
+List { "(" expr* ")" }
+Brackets { "[" expr* "]" }
+Vector { "#(" expr* ")" }
+ShortFn { "%(" expr* ")" }
+Quoted { ("'" | "`" | "," | ",@" | "#;") expr }
+
+Special { @specialize<Symbol,
+  "define" | "def" | "def-xml" | "def-css" | "lambda" | "λ" | "let" | "let*" | "letrec" | "if" | "cond" | "else" | "case" |
+  "when" | "unless" | "and" | "or" | "do" | "begin" | "set!" | "quote" | "quasiquote" | "unquote" | "struct" |
+  "define-syntax" | "syntax-rules" | "require" | "provide" | "import" > }
+
+Identifier { Symbol }
+
+@skip { space | LineComment | BlockComment }
+
+@tokens {
+  space { $[ \t\n\r]+ }
+  LineComment { ";" ![\n]* }
+  BlockComment { "#|" (![|] | "|" ![#])* "|#" }
+
+  String { '"' (![\\"] | "\\" _)* '"' }
+  Boolean { "#" ("true" | "false" | "t" | "f") }
+  Character { "#\\" _ symbolChar* }
+  Number { $[+\-]? (@digit+ ("." @digit*)? | "." @digit+) ($[eE] $[+\-]? @digit+)? }
+
+  symbolChar { ![ \t\n\r()\[\]";'`,] }
+  Keyword { "#"? ":" symbolChar+ }
+  Dot { "." }
+  Symbol { ![ \t\n\r()\[\]";'`,#:%.] symbolChar* | "%" symbolChar+ | "." symbolChar+ | "#" ![ \t\n\r()\[\]";'`,|:\\tf] symbolChar* }
+
+  "(" ")" "[" "]" "#(" "%(" "'" "`" "," ",@" "#;"
+
+  @precedence { Number, Boolean, Keyword, Character, Symbol, Dot }
+}
+
+@detectDelim

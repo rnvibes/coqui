@@ -55,6 +55,8 @@ enum Msg {
     Select(Query, Sender<Result<Vec<NoteData>, String>>),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String),
+    /// A script wrote a style rule: the class it selects, and its declarations.
+    Styled(String, String),
     /// A table cell: a field of a note, as `<view>` shows it.
     Cell(String, String, Sender<Node>),
 }
@@ -220,6 +222,9 @@ const PRELUDE: &str = r##"
 (define-syntax def-xml
   (syntax-rules ()
     ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
+(define-syntax def-css
+  (syntax-rules ()
+    ((_ name . opts) (define name (__def-css 'name (list . opts))))))
 (define-syntax def
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))
@@ -469,8 +474,8 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
             },
             Some("renders") => renders = Some(value.clone()),
             // read from the text before the page is laid out; nothing to do here
-            Some("block") => {}
-            Some(other) => return Err(fail(format!("def-xml: no keyword :{other}; use :tag, :renders and :block"))),
+            Some("inline" | "block") => {}
+            Some(other) => return Err(fail(format!("def-xml: no keyword :{other}; use :tag, :renders and :inline"))),
             None => return Err(fail(format!("def-xml: expected a keyword like :tag, not {}", opts[i]))),
         }
         i += 2;
@@ -484,6 +489,65 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         let _ = tx.send(Msg::Defined(tag, name));
     }
     Ok(renders)
+}
+
+/// `(__def-css 'name (list :selector "callout" :style '(:padding "1rem" ...)))`: a style rule for the
+/// class `callout` in this note. The properties are in `:style`, a quoted list of keywords and values,
+/// or are written as keywords beside `:selector`. Each is checked against the same list as `:style`.
+/// Gives back the selector.
+fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
+    if !matches!(name, SteelVal::SymbolV(_)) {
+        return Err(fail(format!("def-css: expected a name, not {name}")));
+    }
+    let mut selector = None;
+    let mut decls = Vec::new();
+    // `:selector` and `:style` are the options; any other keyword is a property written directly
+    let mut options = opts;
+    let mut i = 0;
+    while i < options.len() {
+        let key = match &options[i] {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").map(str::to_string),
+            _ => None,
+        }
+        .ok_or_else(|| fail(format!("def-css: expected a keyword like :selector or :style, not {}", options[i])))?;
+        let value = options.get(i + 1).cloned().ok_or_else(|| fail(format!("def-css: :{key} needs a value")))?;
+        i += 2;
+        match key.as_str() {
+            "selector" => match value {
+                SteelVal::StringV(t) => selector = Some(t.to_string()),
+                other => return Err(fail(format!("def-css: :selector needs a class name in quotes, not {other}"))),
+            },
+            "style" => match value {
+                SteelVal::ListV(items) => options.extend(items.iter().cloned()),
+                other => return Err(fail(format!("def-css: :style needs a quoted list like '(:padding \"1rem\"), not {other}"))),
+            },
+            _ => {
+                let text = match &value {
+                    SteelVal::StringV(t) => t.to_string(),
+                    SteelVal::IntV(n) => n.to_string(),
+                    SteelVal::NumV(n) => n.to_string(),
+                    other => return Err(fail(format!("def-css: :{key} needs a value in quotes, not {other}"))),
+                };
+                if let Some(why) = crate::node::style_problem(&key, &text) {
+                    return Err(fail(format!("def-css: {why}")));
+                }
+                decls.push(format!("{key}: {text}"));
+            }
+        }
+    }
+    let Some(selector) = selector else { return Err(fail("def-css needs :selector \"name\"".into())) };
+    if !crate::node::css_name_ok(&selector) {
+        return Err(fail(format!("def-css: `{selector}` is not a class name: use lowercase letters, digits and hyphens, starting with a letter")));
+    }
+    if decls.is_empty() {
+        return Err(fail("def-css needs at least one property, in :style '(:padding \"1rem\") or as :padding \"1rem\"".into()));
+    }
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Styled(selector.clone(), decls.join("; ")));
+    }
+    Ok(SteelVal::StringV(selector.into()))
 }
 
 /// A thread that runs scripts on an engine it builds (about 70 ms, so not while a page waits).
@@ -502,6 +566,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__load", |title: String| ask(Some(title)));
     built.register_fn("__select", select_notes);
     built.register_fn("__def-xml", define_tag);
+    built.register_fn("__def-css", define_css);
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
     built.register_fn("__label", label);
     built.register_fn("__time-format", format_time);
@@ -628,6 +693,8 @@ pub struct Session<'v> {
     tags: std::collections::HashMap<String, (usize, String)>,
     /// Tags the script now running is defining.
     defining: Vec<(String, String)>,
+    /// The style rules the note's scripts wrote: the class, and its declarations.
+    styles: Vec<(String, String)>,
     limit: Duration,
 }
 
@@ -639,6 +706,7 @@ impl<'v> Session<'v> {
             kept: Vec::new(),
             tags: Default::default(),
             defining: Vec::new(),
+            styles: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -682,6 +750,11 @@ impl<'v> Session<'v> {
         out
     }
 
+    /// The style rules the scripts so far have written.
+    pub fn styles(&self) -> &[(String, String)] {
+        &self.styles
+    }
+
     /// Whether a script of this page has defined this tag.
     pub fn defines(&self, tag: &str) -> bool {
         self.tags.contains_key(tag)
@@ -717,6 +790,7 @@ impl<'v> Session<'v> {
                 Ok(Msg::Started) => deadline = Some(Instant::now() + self.limit),
                 Ok(Msg::Done(r)) => return (r, false),
                 Ok(Msg::Defined(tag, func)) => self.defining.push((tag, func)),
+                Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Select(q, reply)) => {
                     let _ = reply.send(self.vault.select(&q));
                 }

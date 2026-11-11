@@ -31,6 +31,7 @@ TiddlyWiki syntax, if it comes, will be the same: a type that is shown and nothi
 - **Prose never contains code.** Computation lives in script blocks and built-in tags, never in prose syntax.
 - **Nothing stops the page.** Mistakes are listed with line numbers above the note, the rest still renders, and saving is never blocked.
 - **No raw HTML.** The parser makes nodes; one writer turns nodes into HTML with tag, attribute, style and URL allowlists.
+- **Inline styles are allowed, within a list.** `:style` accepts standard CSS properties for text, boxes, flex, grid and tables. Refused: vendor prefixes, custom properties, `!important`, comments, `@`, anything that positions an element outside the flow or over the app (`position`, `z-index`, `float`, `transform`), anything that loads or injects (`url()`, `content`, `cursor`, `filter`, `mask`), and any function other than colours, `calc`-style arithmetic and gradients. A refused declaration is dropped; the rest stay.
 - **No whitespace significance** for structure (lists nest by marks, not indentation).
 
 ## Blocks
@@ -207,7 +208,7 @@ Each is a line number and a message, shown above the note:
 - Scripts writing to notes
 - Attribute values other than strings
 - Blocks (paragraphs, code) inside a list item; numbered-list start numbers
-- Footnotes, horizontal rules, table cell spans, syntax highlighting
+- Footnotes, horizontal rules, table cell spans
 
 ### Scripts
 
@@ -271,6 +272,7 @@ A note can make its own tags with `def-xml`, and use them in its prose and in it
 <script>
 (def-xml red-text
   :tag "red"
+  :inline #t
   :renders %(span :style "color: red" _))
 </script>
 
@@ -281,17 +283,39 @@ Red is <red>the text</red> now.
 - `:renders` is a function of the body: a list of the nodes between the tags, already read as markup (`**bold**` and nested tags included). Constructors take that list as content, so `%(span ... _)` is enough. What it gives must be built with the constructors, so the node writer's allowlist still applies
 - Attributes written on the tag come after the body, as keywords: `<sized size="3">` calls the function with the body and `:size "3"`, so it needs `(lambda (kids . attrs) ...)`. A function of the body alone, given attributes, shows an error in place
 - A tag name is lowercase letters, digits and hyphens, starting with a letter, and not a built-in tag or `inline`, `block`, `whitespace`
-- A defined tag flows in the paragraph. `:block #t` makes it stand on its own, like `<transclude>`. The layout of a page is decided before its scripts run, so this is read from the `:tag` and `:block` written after each `(def-xml` in the note's text, not from running it
+- A defined tag is a block by default, like the built-in ones: its body may hold blank lines and blocks. `:inline #t` makes it flow in the paragraph, for a tag used inside a sentence. The layout of a page is decided before its scripts run, so this is read from the `:tag` and `:inline` written after each `(def-xml` in the note's text, not from running it
 - Each script runs in an environment of its own: a `def` in one script is not there in the next, and neither is the function `def-xml` made (`red-text` above). What reaches further is the tag, and only into the prose of the note the script is in. The engine of a script that defines a tag is kept until the page is done, so the tag can be expanded wherever the prose uses it
 - Definitions belong to the note they are written in, including a note shown through `<transclude>`: its tags are its own, and the note that includes it cannot use them. A tag with no definition in the note is stripped and its body kept, as any unknown tag is
 - Tags are expanded after all the note's scripts have run, so a tag may be used above its definition. Inside, innermost first
 - A tag shown in a field (`<view field=...>`) is laid out as a block, since fields are read without the note's text; it is still expanded
+- The element a defined tag makes gets the tag's name as a class (`<callout>` gives `<div class="callout">`), added to any class the function sets. A function that returns several nodes, or text, has nowhere to put it
 - The definition itself shows nothing
 - `def-xml` needs `:tag` and `:renders`; a mistake is an error where the script stands, and the page goes on
 
+### Styling a note's tags
+
+```
+<script>
+(def-css callout-css
+  :selector "callout"
+  :style '(:padding "1rem"
+           :border "1px solid blue"
+           :font-weight 300))
+</script>
+```
+
+- `:selector` is a class name, so `"callout"` styles `.callout`: the elements a `callout` tag leaves, or any element given `:class "callout"`. `:style` is a quoted list of CSS properties, each with a value in quotes (or a number). A property may also be written beside `:selector` as `:padding "1rem"`. They are checked against the same list as `:style`; a property or value that list refuses is an error where the script stands, and the rule is not made
+- The rules belong to the note they are written in. The page of a note that has rules is wrapped in a marker, and the rules reach only inside it, and stop at the marker of another note nested in it (a `<transclude>` of a note with rules of its own keeps its own). A note included without rules of its own is inside the host's marker, so the host's rules reach it
+- Rules are written as a `<style>` the node writer makes itself from the checked rules; a note cannot write CSS text. Rules need a web view with CSS `@scope`
+- Rules shared by every note (a note marked `coqui:global-style-decl`) are an idea, not built, like global definitions below
+
+### Highlighting in the editor
+
+The editor colours a note of type Note with Lezer grammars in `ui/lang/`: `markup.grammar` for the markup and `scheme.grammar` for the dialect. The Scheme grammar is used inside `<script>` bodies, and the inside of a bold, italic, underline or struck span is read again so formats nest. `markup-tokens.js` holds what patterns cannot say: marks that depend on the start of the line, formats that need a closer, raw bodies that end at their closing tag. It is a second, simpler reading of the markup, only for colour: the Rust parser decides what a note means. After a change to a `.grammar` file, run `pnpm grammar`; the generated `*-parser.js` files are committed.
+
 ### Scripts and JavaScript
 
-Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, `time-format`, the constructors, `def-xml`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
+Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, `time-format`, the constructors, `def-xml`, `def-css`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
 
 ### Global definitions (idea, not built)
 

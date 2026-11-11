@@ -106,7 +106,7 @@ pub(super) fn is_inline(t: &OpenTag) -> bool {
     }
     match def(&t.name) {
         Some(d) => d.inline,
-        // a tag the note's scripts define with `def-xml` flows in the paragraph, unless defined `:block #t`
+        // a tag the note's scripts define with `def-xml` is a block, unless defined `:inline #t`
         None => CUSTOM.with(|c| c.borrow().get(&t.name).is_some_and(|block| !block)),
     }
 }
@@ -133,8 +133,8 @@ impl Drop for CustomTags {
 
 /// Which tags a note defines, found in its text without running anything: the
 /// layout of the page is decided before its scripts run. This reads the `:tag "name"`
-/// and `:block #t` that follow each `(def-xml`. A tag it finds in a script that is
-/// not really one (shown in a code block) only makes that tag flow in the paragraph.
+/// and `:inline #t` that follow each `(def-xml`. A tag it finds in a script that is
+/// not really one (shown in a code block) only makes that tag a block.
 fn prescan(src: &str) -> std::collections::HashMap<String, bool> {
     let mut out = std::collections::HashMap::new();
     if !src.contains("def-xml") {
@@ -148,7 +148,7 @@ fn prescan(src: &str) -> std::collections::HashMap<String, bool> {
         let Some(end) = rest.find('"') else { continue };
         let name = &rest[..end];
         let squeezed: String = form.split_whitespace().collect::<Vec<_>>().join(" ");
-        let block = squeezed.contains(":block #t");
+        let block = !squeezed.contains(":inline #t");
         if tag_name_problem(name).is_none() {
             out.insert(name.to_string(), block);
         }

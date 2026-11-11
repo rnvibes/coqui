@@ -464,31 +464,31 @@ fn script_output_is_escaped() {
     assert!(h.contains("&lt;b&gt;") && !h.contains("<b>x"), "{h}");
 }
 
-const RED: &str = "<script>\n(def-xml red-text :tag \"red\" :renders %(span :style \"color: red\" _))\n</script>";
+const RED: &str = "<script>\n(def-xml red-text :tag \"red\" :inline #t :renders %(span :style \"color: red\" _))\n</script>";
 
 #[test]
 fn a_note_defines_a_tag_and_uses_it_in_prose_and_in_scripts() {
     let h = resolved(&format!("{RED}\n\nRed is <red>the text</red> now."));
-    assert_eq!(h, "<p>Red is <span style=\"color: red\">the text</span> now.</p>");
+    assert_eq!(h, "<p>Red is <span style=\"color: red\" class=\"red\">the text</span> now.</p>");
     // the function has its own name, and gives the same thing
-    let h = resolved("<script>\n(def-xml red-text :tag \"red\" :renders %(span :style \"color: red\" _))\n(red-text \"some text\")\n</script>");
+    let h = resolved("<script>\n(def-xml red-text :tag \"red\" :inline #t :renders %(span :style \"color: red\" _))\n(red-text \"some text\")\n</script>");
     assert_eq!(h, "<span style=\"color: red\">some text</span>");
 }
 
 #[test]
 fn a_tag_may_be_used_before_its_definition_and_nest_and_hold_markup() {
     let h = resolved(&format!("<red>first</red>\n\n{RED}\n\n<red>**bold** and <red>nested</red></red>"));
-    assert!(h.starts_with("<p><span style=\"color: red\">first</span></p>"), "{h}");
+    assert!(h.starts_with("<p><span style=\"color: red\" class=\"red\">first</span></p>"), "{h}");
     assert!(
-        h.ends_with("<p><span style=\"color: red\"><strong>bold</strong> and <span style=\"color: red\">nested</span></span></p>"),
+        h.ends_with("<p><span style=\"color: red\" class=\"red\"><strong>bold</strong> and <span style=\"color: red\" class=\"red\">nested</span></span></p>"),
         "{h}"
     );
 }
 
 #[test]
 fn attributes_reach_the_function_after_the_body() {
-    let def = "<script>\n(def-xml sized :tag \"sized\" :renders (lambda (kids . attrs) (span :class (if (pair? attrs) (cadr attrs) \"none\") kids)))\n</script>";
-    assert_eq!(resolved(&format!("{def}\n\na <sized size=\"3\">x</sized> b <sized>y</sized>")), "<p>a <span class=\"3\">x</span> b <span class=\"none\">y</span></p>");
+    let def = "<script>\n(def-xml sized :tag \"sized\" :inline #t :renders (lambda (kids . attrs) (span :class (if (pair? attrs) (cadr attrs) \"none\") kids)))\n</script>";
+    assert_eq!(resolved(&format!("{def}\n\na <sized size=\"3\">x</sized> b <sized>y</sized>")), "<p>a <span class=\"sized 3\">x</span> b <span class=\"sized none\">y</span></p>");
     // a function that takes only the body says so when given attributes
     let h = resolved(&format!("{RED}\n\n<red size=\"3\">x</red> then ok"));
     assert!(h.contains("class=\"error\"") && h.contains("&lt;red&gt;"), "{h}");
@@ -496,19 +496,21 @@ fn attributes_reach_the_function_after_the_body() {
 
 #[test]
 fn a_block_tag_stands_on_its_own_and_a_tag_without_a_definition_is_stripped() {
-    let def = "<script>\n(def-xml box :tag \"box\" :block #t :renders %(div _))\n</script>";
-    assert_eq!(resolved(&format!("{def}\n\n<box>\nhi\n</box>")), "<div><p>hi</p></div>");
+    let def = "<script>\n(def-xml box :tag \"box\" :renders %(div _))\n</script>";
+    assert_eq!(resolved(&format!("{def}\n\n<box>\nhi\n</box>")), "<div class=\"box\"><p>hi</p></div>");
+    // a body with blank lines stays inside, and the tag is closed where it is written
+    assert_eq!(resolved(&format!("{def}\n\n<box>\na\n\nb\n</box>\n\nafter")), "<div class=\"box\"><p>a</p><p>b</p></div><p>after</p>");
     assert_eq!(resolved("<red>no definition here</red>"), "<p>no definition here</p>");
 }
 
 #[test]
 fn a_definition_belongs_to_its_note_and_each_script_has_an_environment_of_its_own() {
-    let vault = TestVault(vec![("Other", "<red>from other</red>\n\n<script>\n(def-xml red-text :tag \"red\" :renders %(em _))\n</script>")]);
+    let vault = TestVault(vec![("Other", "<red>from other</red>\n\n<script>\n(def-xml red-text :tag \"red\" :inline #t :renders %(em _))\n</script>")]);
     let mut t = parse(&format!("{RED}\n\n<transclude note=\"Other\"/>\n\n<red>mine</red>"));
     resolve(&mut t, &vault, None, &mut Vec::new());
     let h = to_html(&t);
     // the included note's red is its own (em), mine is mine (span): neither leaks into the other
-    assert!(h.contains("<em>from other</em>") && h.contains("<span style=\"color: red\">mine</span>"), "{h}");
+    assert!(h.contains("<em class=\"red\">from other</em>") && h.contains("<span style=\"color: red\" class=\"red\">mine</span>"), "{h}");
     // scripts do not see each other: not a `def`, and not a function def-xml made either
     let h = resolved("<script>(def x 41)</script><script>(+ x 1)</script>");
     assert!(h.contains("class=\"error\"") && !h.contains("42"), "{h}");
@@ -569,4 +571,54 @@ fn math_needs_tex_and_is_never_a_link_or_a_script() {
     }
     let p = parse_full("<math><link to=\"x\"/></math>");
     assert!(p.links.is_empty() && p.errors.is_empty());
+}
+
+const CALLOUT_CSS: &str = "<script>\n(def-css callout-css :selector \"callout\" :padding \"1rem\" :border \"1px solid blue\" :font-weight 300)\n</script>";
+const CALLOUT: &str = "<script>\n(def-xml callout :tag \"callout\" :renders %(div _))\n</script>";
+
+#[test]
+fn def_css_styles_the_class_a_defined_tag_leaves_and_only_in_its_own_note() {
+    let h = resolved(&format!("{CALLOUT}\n\n{CALLOUT_CSS}\n\n<callout>\nhi\n</callout>"));
+    assert_eq!(
+        h,
+        "<div data-css=\"page\"><style>@scope ([data-css=\"page\"]) to ([data-css]) { .callout { padding: 1rem; border: 1px solid blue; font-weight: 300 } }</style>\
+         <div class=\"callout\"><p>hi</p></div></div>"
+    );
+    // a note with no rules is not wrapped
+    assert_eq!(resolved(&format!("{CALLOUT}\n\n<callout>\nhi\n</callout>")), "<div class=\"callout\"><p>hi</p></div>");
+}
+
+#[test]
+fn an_included_note_keeps_its_own_rules_inside_its_own_marker() {
+    let vault = TestVault(vec![("Other", "<script>(def-css c :selector \"callout\" :color \"red\")</script>\n\ntext")]);
+    let mut t = parse(&format!("{CALLOUT_CSS}\n\n<transclude note=\"Other\"/>"));
+    resolve(&mut t, &vault, Some("A1"), &mut Vec::new());
+    let h = to_html(&t);
+    assert!(h.starts_with("<div data-css=\"A1\"><style>@scope ([data-css=\"A1\"]) to ([data-css]) {"), "{h}");
+    assert!(h.contains("<div data-css=\"id-Other\"><style>@scope ([data-css=\"id-Other\"]) to ([data-css]) { .callout { color: red } }</style>"), "{h}");
+}
+
+#[test]
+fn def_css_refuses_what_style_refuses_and_says_so_in_place() {
+    for (script, says) in [
+        ("(def-css a :selector \"x\" :position \"fixed\")", "not an allowed style property"),
+        ("(def-css a :selector \"x\" :background \"url(http://x/y)\")", "value of `background`"),
+        ("(def-css a :selector \"x\" :color \"red !important\")", "value of `color`"),
+        ("(def-css a :padding \"1px\")", "needs :selector"),
+        ("(def-css a :selector \"X y\" :padding \"1px\")", "not a class name"),
+        ("(def-css a :selector \"x\")", "at least one property"),
+    ] {
+        let h = resolved(&format!("<script>{script}</script>\n\ntext"));
+        assert!(h.contains("class=\"error\"") && h.contains(says) && !h.contains("<style"), "{script}: {h}");
+    }
+}
+
+#[test]
+fn def_css_takes_its_properties_in_a_quoted_style_list() {
+    let h = resolved("<script>\n(def-css c :selector \"callout\" :style '(:padding \"1rem\" :border  \"1px solid blue\" :font-family \"monospace\" :font-weight \"300\"))\n</script>\n\ntext");
+    assert!(h.contains(".callout { padding: 1rem; border: 1px solid blue; font-family: monospace; font-weight: 300 }"), "{h}");
+    let h = resolved("<script>\n(def-css c :selector \"callout\" :style '(:position \"fixed\"))\n</script>");
+    assert!(h.contains("not an allowed style property"), "{h}");
+    let h = resolved("<script>\n(def-css c :selector \"callout\" :style \"padding: 1rem\")\n</script>");
+    assert!(h.contains("needs a quoted list"), "{h}");
 }

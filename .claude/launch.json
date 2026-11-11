@@ -1,6 +1,21 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "coqui-ui", "runtimeExecutable": "pnpm", "runtimeArgs": ["dev"], "port": 1420 }
+    {
+      "name": "coqui-ui",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev"
+      ],
+      "port": 1420
+    },
+    {
+      "name": "coqui-harness",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "harness"
+      ],
+      "port": 1430
+    }
   ]
 }

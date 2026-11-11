@@ -14,6 +14,7 @@ pnpm tauri dev          # the app; dev server on port 1420
 cd src-tauri && cargo test
 node --test ui/test/
 pnpm harness            # the page checks: open localhost:1430/harness/run.html (see ui/harness/README.md)
+pnpm grammar            # after editing ui/lang/*.grammar: remake the editor's parsers
 ```
 
 The first build is slow: dependencies compile optimized (see `Cargo.toml`).
@@ -53,8 +54,10 @@ Its last value is shown: text as text, nodes as a page.
 - `(select-notes ...)` queries the vault in SQL, and chains: `(select-notes (select-notes :tag "a") :field :year 1995)`.
 - `(notes->table notes :fields '(:title "Title" :created))` makes a table of notes, and `(time-format v "%A %-d %B")` writes a time as `strftime` does.
 - One function per allowed HTML tag, and `link`. Output is checked when it is built.
-- `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` defines
-  `<red>` for that note's prose.
+- `(def-xml red-text :tag "red" :inline #t :renders %(span :style "color: red" _))` defines
+  `<red>` for that note's prose. A defined tag is a block unless `:inline #t`.
+- `(def-css callout-css :selector "callout" :style '(:padding "1rem" :border "1px solid blue"))` styles
+  the class `callout`, which is what a `<callout>` tag leaves. The rule is for that note only.
 - Dialect on top of Steel: `:name` for keywords, `%(...)` for short functions,
   `def`, and symbols (`lambda` and `λ`, `<=` and `≤`, ...) toggled with Alt, Alt.
 - Saving a note rebuilds what depends on it: links a script makes are edges, and a

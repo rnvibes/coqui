@@ -1,0 +1,50 @@
+// Coqui markup (see MARKUP_SPEC.md), for highlighting. It is read to colour the text, so it is
+// forgiving: a tag is not matched with its closer, and a mistake never stops what follows.
+//
+// Two tops: `Note` is a whole note; `Inline` is the inside of a bold, italic, underline or struck span,
+// parsed again so that formats nest. The bodies of `script`, `code` and `math` are verbatim; a script's
+// is handed to the Scheme grammar (see language.js).
+
+@top Note { line? (Newline line?)* }
+@top Inline { (inl | Newline)* }
+
+line { Heading | Quote | ListItem | inl+ }
+
+Heading { HeadingMark inl* }
+Quote { QuoteMark+ inl* }
+ListItem { ListMark TaskMark? inl* }
+
+inl { Strong | Emphasis | Underline | Strike | InlineCode | Escape | Dash | Ellipsis | TableBar
+    | Tag | CloseTag | Script | Code | Math | text | other }
+
+@skip { space }
+
+@skip { space | Newline } {
+  Tag { TagOpen Attribute* (TagEnd | TagSelfEnd) }
+  Script { ScriptOpen Attribute* (TagEnd ScriptBody? CloseScript | TagSelfEnd) }
+  Code { CodeOpen Attribute* (TagEnd CodeBody? CloseCode | TagSelfEnd) }
+  Math { MathOpen Attribute* (TagEnd MathBody? CloseMath | TagSelfEnd) }
+  Attribute { AttributeName ("=" AttributeValue)? }
+}
+
+@external tokens blockMarks from "./markup-tokens.js" { HeadingMark, QuoteMark, ListMark, TaskMark, TableBar }
+@external tokens tags from "./markup-tokens.js" { TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath }
+@external tokens rawBodies from "./markup-tokens.js" { ScriptBody, CodeBody, MathBody }
+@external tokens spans from "./markup-tokens.js" { Strong, Emphasis, Underline, Strike, InlineCode, Escape }
+
+@tokens {
+  space { $[ \t]+ }
+  Newline { "\r"? "\n" }
+  text { ![ \t\r\n<>*_~`\\|#+\-.\[]+ }
+  other { _ }
+  Dash { "--" }
+  Ellipsis { "..." }
+
+  TagEnd { ">" }
+  TagSelfEnd { "/>" }
+  AttributeName { @asciiLetter ($[-A-Za-z0-9_:.])* }
+  AttributeValue { '"' ![\"]* '"' | "'" ![']* "'" | ![ \t\r\n"'=<>/`]+ }
+  "="
+
+  @precedence { space, Newline, text, other }
+}
