@@ -178,6 +178,11 @@ fn link_value(args: &[SteelVal]) -> SteelResult<SteelVal> {
     link(args)?.into_steelval()
 }
 
+/// The function that builds the element `tag`, if scripts can build it.
+pub fn constructor(tag: &str) -> Option<SteelVal> {
+    CONSTRUCTORS.iter().find(|(t, _)| *t == tag).map(|(_, f)| SteelVal::FuncV(*f))
+}
+
 /// Register every constructor, once, in the template engine.
 pub fn register(engine: &mut Engine) {
     for (tag, f) in CONSTRUCTORS {

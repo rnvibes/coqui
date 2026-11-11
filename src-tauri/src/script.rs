@@ -213,12 +213,21 @@ const PRELUDE: &str = r##"
 (define (__time-text v)
   (cond [(string? v) v]
         [(time-span? v) (time-span-start v)]
-        [else (error! "time-format: the first argument is a time: text like \"2026-11-09T14:30:00Z\", or a time field")]))
-(define (time-format v fmt . opts)
-  (__opt-check opts '(#:zone) "time-format")
-  (if (not v)
-      ""
-      (__time-format (__time-text v) fmt (__opt opts #:zone "local"))))
+        [else (error! "format :time: the value is a time: text like \"2026-11-09T14:30:00Z\", or a time field")]))
+(define (__format-time fmt rest)
+  (if (null? rest)
+      (error! "format :time needs a time after the text, like (format :time \"%H:%M\" t)")
+      (begin
+        (__opt-check (cdr rest) '(#:zone) "format :time")
+        (if (not (car rest))
+            ""
+            (__time-format (__time-text (car rest)) fmt (__opt (cdr rest) #:zone "local"))))))
+(define (time-format v fmt . opts) (__format-time fmt (cons v opts)))
+(define (format kind fmt . rest)
+  (cond [(not (string? fmt)) (error! "format: the second argument is the text to fill in, in quotes")]
+        [(equal? kind #:string) (__format-string fmt rest)]
+        [(equal? kind #:time) (__format-time fmt rest)]
+        [else (error! "format: the first argument says what is formatted: :string or :time")]))
 (define-syntax def-xml
   (syntax-rules ()
     ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
@@ -416,7 +425,7 @@ fn label(key: String) -> String {
         .join(" ")
 }
 
-/// `(time-format v "%A %-d %B %Y" :zone "UTC")`: a time, as `strftime` writes it, in the local
+/// `(format :time "%A %-d %B %Y" v :zone "UTC")` (or `(time-format v ...)`): a time, as `strftime` writes it, in the local
 /// zone, UTC or a named one. A bare date is the start of that day in the zone.
 fn format_time(text: String, fmt: String, zone: String) -> steel::rvals::Result<String> {
     use jiff::{civil, tz::TimeZone, Timestamp};
@@ -426,19 +435,124 @@ fn format_time(text: String, fmt: String, zone: String) -> steel::rvals::Result<
         "local" => TimeZone::system(),
         "UTC" | "utc" => TimeZone::UTC,
         name => TimeZone::get(name)
-            .map_err(|_| fail(format!("time-format: no time zone `{name}`; use \"local\", \"UTC\" or a name like \"Europe/Paris\"")))?,
+            .map_err(|_| fail(format!("format :time: no time zone `{name}`; use \"local\", \"UTC\" or a name like \"Europe/Paris\"")))?,
     };
     let t = text.trim();
     let zoned = if let Ok(ts) = t.parse::<Timestamp>() {
         ts.to_zoned(tz)
     } else if let Ok(dt) = t.parse::<civil::DateTime>() {
-        dt.to_zoned(tz).map_err(|e| fail(format!("time-format: {e}")))?
+        dt.to_zoned(tz).map_err(|e| fail(format!("format :time: {e}")))?
     } else if let Ok(d) = t.parse::<civil::Date>() {
-        d.to_zoned(tz).map_err(|e| fail(format!("time-format: {e}")))?
+        d.to_zoned(tz).map_err(|e| fail(format!("format :time: {e}")))?
     } else {
-        return Err(fail(format!("time-format: `{t}` is not a time; use text like \"2026-11-09T14:30:00Z\" or \"2026-11-09\"")));
+        return Err(fail(format!("format :time: `{t}` is not a time; use text like \"2026-11-09T14:30:00Z\" or \"2026-11-09\"")));
     };
-    jiff::fmt::strtime::format(&fmt, &zoned).map_err(|e| fail(format!("time-format: bad format `{fmt}`: {e}")))
+    jiff::fmt::strtime::format(&fmt, &zoned).map_err(|e| fail(format!("format :time: bad format `{fmt}`: {e}")))
+}
+
+/// `(__format-string "%d items, %.2f" args)`: printf's `%d %f %s %%`, with the flags `-` `0` `+` and space,
+/// a width and a precision. A mistake in the text or the values is an error, never a guess.
+fn format_string(fmt: String, args: Vec<SteelVal>) -> steel::rvals::Result<String> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, format!("format: {m}"));
+    const LIMIT: usize = 1000;
+    let mut out = String::new();
+    let mut chars = fmt.chars().peekable();
+    let mut values = args.iter();
+    let mut directives = 0;
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let (mut left, mut zero, mut plus, mut space) = (false, false, false, false);
+        while let Some(flag) = chars.peek().copied() {
+            match flag {
+                '-' => left = true,
+                '0' => zero = true,
+                '+' => plus = true,
+                ' ' => space = true,
+                _ => break,
+            }
+            chars.next();
+        }
+        let number = |chars: &mut std::iter::Peekable<std::str::Chars>| -> steel::rvals::Result<Option<usize>> {
+            let mut n: Option<usize> = None;
+            while let Some(d) = chars.peek().and_then(|c| c.to_digit(10)) {
+                let next = n.unwrap_or(0) * 10 + d as usize;
+                if next > LIMIT {
+                    return Err(fail(format!("a width or precision is at most {LIMIT}")));
+                }
+                n = Some(next);
+                chars.next();
+            }
+            Ok(n)
+        };
+        let width = number(&mut chars)?.unwrap_or(0);
+        let precision = if chars.peek() == Some(&'.') {
+            chars.next();
+            Some(number(&mut chars)?.unwrap_or(0))
+        } else {
+            None
+        };
+        let Some(kind) = chars.next() else { return Err(fail("the text ends after a `%`; write `%%` for a percent sign".into())) };
+        if kind == '%' {
+            out.push('%');
+            continue;
+        }
+        directives += 1;
+        let Some(value) = values.next() else {
+            return Err(fail(format!("`%{kind}` has no value: the text has more directives than there are values")));
+        };
+        // the sign and the digits are padded apart, so that `%05d` gives -0042
+        let (sign, body) = match kind {
+            'd' | 'i' => match value {
+                SteelVal::IntV(n) => (if *n < 0 { "-" } else { "" }, n.unsigned_abs().to_string()),
+                other => return Err(fail(format!("`%{kind}` needs a whole number, not {other}"))),
+            },
+            'f' => {
+                let f = match value {
+                    SteelVal::IntV(n) => *n as f64,
+                    SteelVal::NumV(f) => *f,
+                    other => return Err(fail(format!("`%f` needs a number, not {other}"))),
+                };
+                (if f.is_sign_negative() && f != 0.0 { "-" } else { "" }, format!("{:.*}", precision.unwrap_or(6), f.abs()))
+            }
+            's' => {
+                let text = match value {
+                    SteelVal::StringV(t) => t.to_string(),
+                    SteelVal::Void => String::new(),
+                    other => other.to_string(),
+                };
+                ("", precision.map_or(text.clone(), |p| text.chars().take(p).collect()))
+            }
+            other => return Err(fail(format!("there is no directive `%{other}`; use %d, %f, %s or %%"))),
+        };
+        let sign = match (sign, kind != 's' && plus, kind != 's' && space) {
+            ("", true, _) => "+",
+            ("", false, true) => " ",
+            (s, _, _) => s,
+        };
+        let len = sign.chars().count() + body.chars().count();
+        let fill = width.saturating_sub(len);
+        if left {
+            out.push_str(sign);
+            out.push_str(&body);
+            out.extend(std::iter::repeat(' ').take(fill));
+        } else if zero && kind != 's' {
+            out.push_str(sign);
+            out.extend(std::iter::repeat('0').take(fill));
+            out.push_str(&body);
+        } else {
+            out.extend(std::iter::repeat(' ').take(fill));
+            out.push_str(sign);
+            out.push_str(&body);
+        }
+    }
+    if values.next().is_some() {
+        return Err(fail(format!("the text has {directives} directive{} but there are more values", if directives == 1 { "" } else { "s" })));
+    }
+    Ok(out)
 }
 
 /// `(__cell note-id "field")`: the field of that note as `<view field="...">` shows it by default.
@@ -459,7 +573,7 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         SteelVal::SymbolV(s) => s.to_string(),
         other => return Err(fail(format!("def-xml: expected a name, not {other}"))),
     };
-    let (mut tag, mut renders) = (None, None);
+    let (mut tag, mut renders, mut style, mut inline) = (None, None, Vec::new(), false);
     let mut i = 0;
     while i < opts.len() {
         let key = match &opts[i] {
@@ -473,28 +587,80 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
                 other => return Err(fail(format!("def-xml: :tag needs a name in quotes, not {other}"))),
             },
             Some("renders") => renders = Some(value.clone()),
-            // read from the text before the page is laid out; nothing to do here
-            Some("inline" | "block") => {}
-            Some(other) => return Err(fail(format!("def-xml: no keyword :{other}; use :tag, :renders and :inline"))),
+            // the same as a `def-css` for the class this tag leaves
+            Some("style") => style = style_list(value, "def-xml")?,
+            // the layout is read from the text before the page is laid out; here it only picks the default element
+            Some("inline") => inline = matches!(value, SteelVal::BoolV(true)),
+            Some("block") => {}
+            Some(other) => return Err(fail(format!("def-xml: no keyword :{other}; use :tag, :renders, :style and :inline"))),
             None => return Err(fail(format!("def-xml: expected a keyword like :tag, not {}", opts[i]))),
         }
         i += 2;
     }
     let Some(tag) = tag else { return Err(fail("def-xml needs :tag \"name\"".into())) };
-    let Some(renders) = renders else { return Err(fail("def-xml needs :renders with a function".into())) };
     if let Some(problem) = crate::markup::tag_name_problem(&tag) {
         return Err(fail(format!("def-xml: {problem}")));
     }
+    // without :renders the tag is the element of its own name, if there is one, else a div or a span
+    let renders = match renders {
+        Some(r) => r,
+        None => crate::html::constructor(&tag)
+            .or_else(|| crate::html::constructor(if inline { "span" } else { "div" }))
+            .expect("div and span are constructors"),
+    };
+    let decls = css_decls(&style, "def-xml")?;
     if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        if !decls.is_empty() {
+            let _ = tx.send(Msg::Styled(tag.clone(), decls.join("; ")));
+        }
         let _ = tx.send(Msg::Defined(tag, name));
     }
     Ok(renders)
 }
 
+/// Declarations from a list of keywords and values, like `(:padding "1rem" :color "gray")`: each
+/// property is checked against the same list as `:style`. `who` names the caller in an error.
+fn css_decls(items: &[SteelVal], who: &str) -> steel::rvals::Result<Vec<String>> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, format!("{who}: {m}"));
+    let mut decls = Vec::new();
+    let mut i = 0;
+    while i < items.len() {
+        let key = match &items[i] {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").map(str::to_string),
+            _ => None,
+        }
+        .ok_or_else(|| fail(format!("expected a property like :padding, not {}", items[i])))?;
+        let value = items.get(i + 1).ok_or_else(|| fail(format!(":{key} needs a value")))?;
+        let text = match value {
+            SteelVal::StringV(t) => t.to_string(),
+            SteelVal::IntV(n) => n.to_string(),
+            SteelVal::NumV(n) => n.to_string(),
+            other => return Err(fail(format!(":{key} needs a value in quotes, not {other}"))),
+        };
+        if let Some(why) = crate::node::style_problem(&key, &text) {
+            return Err(fail(why));
+        }
+        decls.push(format!("{key}: {text}"));
+        i += 2;
+    }
+    Ok(decls)
+}
+
+/// The list after `:style`.
+fn style_list(value: &SteelVal, who: &str) -> steel::rvals::Result<Vec<SteelVal>> {
+    match value {
+        SteelVal::ListV(items) => Ok(items.iter().cloned().collect()),
+        other => Err(steel::rerrs::SteelErr::new(
+            steel::rerrs::ErrorKind::Generic,
+            format!("{who}: :style needs a quoted list like '(:padding \"1rem\"), not {other}"),
+        )),
+    }
+}
+
 /// `(__def-css 'name (list :selector "callout" :style '(:padding "1rem" ...)))`: a style rule for the
 /// class `callout` in this note. The properties are in `:style`, a quoted list of keywords and values,
-/// or are written as keywords beside `:selector`. Each is checked against the same list as `:style`.
-/// Gives back the selector.
+/// or are written as keywords beside `:selector`. Gives back the selector.
 fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
     use steel::rerrs::{ErrorKind, SteelErr};
     let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
@@ -502,41 +668,27 @@ fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         return Err(fail(format!("def-css: expected a name, not {name}")));
     }
     let mut selector = None;
-    let mut decls = Vec::new();
-    // `:selector` and `:style` are the options; any other keyword is a property written directly
-    let mut options = opts;
+    let mut props = Vec::new();
     let mut i = 0;
-    while i < options.len() {
-        let key = match &options[i] {
+    while i < opts.len() {
+        let key = match &opts[i] {
             SteelVal::SymbolV(k) => k.strip_prefix("#:").map(str::to_string),
             _ => None,
         }
-        .ok_or_else(|| fail(format!("def-css: expected a keyword like :selector or :style, not {}", options[i])))?;
-        let value = options.get(i + 1).cloned().ok_or_else(|| fail(format!("def-css: :{key} needs a value")))?;
+        .ok_or_else(|| fail(format!("def-css: expected a keyword like :selector or :style, not {}", opts[i])))?;
+        let value = opts.get(i + 1).ok_or_else(|| fail(format!("def-css: :{key} needs a value")))?;
         i += 2;
         match key.as_str() {
             "selector" => match value {
                 SteelVal::StringV(t) => selector = Some(t.to_string()),
                 other => return Err(fail(format!("def-css: :selector needs a class name in quotes, not {other}"))),
             },
-            "style" => match value {
-                SteelVal::ListV(items) => options.extend(items.iter().cloned()),
-                other => return Err(fail(format!("def-css: :style needs a quoted list like '(:padding \"1rem\"), not {other}"))),
-            },
-            _ => {
-                let text = match &value {
-                    SteelVal::StringV(t) => t.to_string(),
-                    SteelVal::IntV(n) => n.to_string(),
-                    SteelVal::NumV(n) => n.to_string(),
-                    other => return Err(fail(format!("def-css: :{key} needs a value in quotes, not {other}"))),
-                };
-                if let Some(why) = crate::node::style_problem(&key, &text) {
-                    return Err(fail(format!("def-css: {why}")));
-                }
-                decls.push(format!("{key}: {text}"));
-            }
+            "style" => props.extend(style_list(value, "def-css")?),
+            // any other keyword is a property written directly
+            _ => props.extend([opts[i - 2].clone(), value.clone()]),
         }
     }
+    let decls = css_decls(&props, "def-css")?;
     let Some(selector) = selector else { return Err(fail("def-css needs :selector \"name\"".into())) };
     if !crate::node::css_name_ok(&selector) {
         return Err(fail(format!("def-css: `{selector}` is not a class name: use lowercase letters, digits and hyphens, starting with a letter")));
@@ -570,6 +722,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
     built.register_fn("__label", label);
     built.register_fn("__time-format", format_time);
+    built.register_fn("__format-string", format_string);
     let mut template = Some(built);
     let mut engine: Option<Engine> = None;
     for job in jobs {
@@ -1033,6 +1186,72 @@ mod tests {
     }
 
     #[test]
+    fn def_xml_without_renders_uses_the_element_of_that_name_or_a_div_or_a_span() {
+        let f = |src: &str| text(eval(src, &NoVault, None));
+        assert!(f("(def-xml a :tag \"small\")").is_ok(), "an element that exists");
+        assert!(f("(def-xml a :tag \"mine\")").is_ok(), "a name that is no element");
+        assert!(f("(def-xml a :tag \"mine\" :inline #t)").is_ok());
+        assert!(f("(def-xml a :tag \"link\")").unwrap_err().contains("built-in"));
+    }
+
+    #[test]
+    fn def_xml_style_is_a_def_css_for_its_class() {
+        let src = "(def-xml note-box :tag \"note-box\" :renders %(div _) :style '(:padding \"1rem\" :color \"gray\"))";
+        assert!(eval(src, &NoVault, None).is_ok());
+        let bad = "(def-xml a :tag \"x\" :renders %(div _) :style '(:position \"fixed\"))";
+        assert!(text(eval(bad, &NoVault, None)).unwrap_err().contains("def-xml: `position` is not an allowed"));
+        let not_list = "(def-xml a :tag \"x\" :renders %(div _) :style \"color: red\")";
+        assert!(text(eval(not_list, &NoVault, None)).unwrap_err().contains("needs a quoted list"));
+    }
+
+    #[test]
+    fn format_string_fills_in_printf_style() {
+        let f = |src: &str| text(eval(src, &NoVault, None));
+        assert_eq!(f("(format :string \"%d items, %.2f total, %s\" 3 4.5 \"ok\")").unwrap(), "3 items, 4.50 total, ok");
+        assert_eq!(f("(format :string \"100%% of %s\" 'x)").unwrap(), "100% of x");
+        assert_eq!(f("(format :string \"[%5d|%-5d|%05d|%+d|% d]\" 42 42 -42 7 7)").unwrap(), "[   42|42   |-0042|+7| 7]");
+        assert_eq!(f("(format :string \"[%8.3f|%-8.1f|%.0f]\" 3.14159 2.0 2.5)").unwrap(), "[   3.142|2.0     |2]");
+        assert_eq!(f("(format :string \"[%6s|%-6s|%.2s]\" \"ab\" \"ab\" \"abcdef\")").unwrap(), "[    ab|ab    |ab]");
+        assert_eq!(f("(format :string \"%s %s\" '(1 2) #t)").unwrap(), "(1 2) #true");
+        assert_eq!(f("(format :string \"no directives\")").unwrap(), "no directives");
+        assert_eq!(f("(format :string \"%f\" 1)").unwrap(), "1.000000");
+    }
+
+    #[test]
+    fn format_says_what_is_wrong_and_never_guesses() {
+        let f = |src: &str| text(eval(src, &NoVault, None));
+        for (src, says) in [
+            ("(format :string \"%d\")", "no value"),
+            ("(format :string \"%d\" 1 2)", "more values"),
+            ("(format :string \"%d\" 2.5)", "whole number"),
+            ("(format :string \"%d\" \"x\")", "whole number"),
+            ("(format :string \"%f\" \"x\")", "needs a number"),
+            ("(format :string \"%q\" 1)", "no directive"),
+            ("(format :string \"50%\")", "ends after"),
+            ("(format :string \"%99999d\" 1)", "at most"),
+            ("(format :lisp \"~a\" 1)", ":string or :time"),
+            ("(format \"x\" \"y\")", ":string or :time"),
+            ("(format :string 5)", "in quotes"),
+            ("(format :time \"%Y\")", "needs a time"),
+        ] {
+            let e = f(src).unwrap_err();
+            assert!(e.contains(says), "{src}: {e}");
+        }
+    }
+
+    #[test]
+    fn format_time_is_time_format_and_time_format_stays() {
+        let f = |src: &str| text(eval(src, &NoVault, None));
+        assert_eq!(f("(format :time \"%A %-d %B %Y\" \"2026-11-09T14:30:00Z\" :zone \"UTC\")").unwrap(), "Monday 9 November 2026");
+        assert_eq!(f("(format :time \"%Y\" #f)").unwrap(), "");
+        assert_eq!(
+            f("(format :time \"%H:%M\" \"2026-11-09T14:30:00Z\" :zone \"UTC\")").unwrap(),
+            f("(time-format \"2026-11-09T14:30:00Z\" \"%H:%M\" :zone \"UTC\")").unwrap()
+        );
+        assert!(f("(format :time \"%Y\" \"2026-11-09\" :tz \"UTC\")").unwrap_err().contains("no option :tz"));
+    }
+
+    #[test]
     fn time_format_takes_a_time_field_and_says_what_is_wrong() {
         assert_eq!(
             with_vault("(time-format (field :when :note (note \"Bromide\")) \"%Y-%m-%d\" :zone \"UTC\")").unwrap(),
@@ -1041,7 +1260,7 @@ mod tests {
         assert_eq!(with_vault("(time-format (field :modified) \"%B\" :zone \"UTC\")").unwrap(), "February");
         for (bad, says) in [
             ("(time-format \"hello\" \"%Y\")", "is not a time"),
-            ("(time-format 5 \"%Y\")", "first argument is a time"),
+            ("(time-format 5 \"%Y\")", "the value is a time"),
             ("(time-format \"2026-11-09\" \"%Y\" :zone \"Nowhere/Land\")", "no time zone"),
             ("(time-format \"2026-11-09\" \"%Y\" :tz \"UTC\")", "no option :tz"),
             ("(time-format \"2026-11-09\" \"%\")", "bad format"),

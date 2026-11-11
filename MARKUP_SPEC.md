@@ -290,7 +290,9 @@ Red is <red>the text</red> now.
 - A tag shown in a field (`<view field=...>`) is laid out as a block, since fields are read without the note's text; it is still expanded
 - The element a defined tag makes gets the tag's name as a class (`<callout>` gives `<div class="callout">`), added to any class the function sets. A function that returns several nodes, or text, has nowhere to put it
 - The definition itself shows nothing
-- `def-xml` needs `:tag` and `:renders`; a mistake is an error where the script stands, and the page goes on
+- `:style '(:padding "1rem" :color "gray")` is optional: it is a `def-css` for the class the tag leaves, with the tag name as the selector, so `(def-xml callout :tag "callout" :renders %(div _) :style '(...))` and a separate `(def-css c :selector "callout" :style '(...))` are the same. It is checked as `def-css` is, and the rule belongs to the note
+- `def-xml` needs `:tag`; a mistake is an error where the script stands, and the page goes on
+- `:renders` is optional. Without it the tag is the HTML element of its own name, if scripts can build one (`small`, `section`, `blockquote`, ...), and otherwise a `div`, or a `span` with `:inline #t`. Attributes on the tag go to that element, and one it does not have is an error in place. `(def-xml small-tag :tag "small" :inline #t)` is the same as `:renders %(small _)`
 
 ### Styling a note's tags
 
@@ -315,7 +317,7 @@ The editor colours a note of type Note with Lezer grammars in `ui/lang/`: `marku
 
 ### Scripts and JavaScript
 
-Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, `time-format`, the constructors, `def-xml`, `def-css`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
+Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, `time-format`, the constructors, `def-xml`, `def-css`, `format`, `time-format`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
 
 ### Global definitions (idea, not built)
 
@@ -342,18 +344,26 @@ The first argument is a list of notes. The result is a `table` with a header row
 - A list of keywords is written with a quote: `'(:title :created)`. Without it Steel reads `(:title :created)` as a call, and says that a keyword is not a function
 - The rows are notes, so the query that makes them is what the page depends on. A table of anything else is built with the constructors and `map`
 
+### Formatting values
+
+`(format kind "text" values...)`: the first argument says what is formatted, then the text with its directives, then the values.
+
+`(format :string "%d items, %.2f total, %s" 3 4.5 "ok")` fills in the text as printf does: `%d` a whole number, `%f` a number (6 decimals unless `%.2f` says), `%s` any value (text as itself, anything else as Scheme writes it), `%%` a percent sign. Flags `-` (left), `0` (zero fill), `+` and space (sign), then a width and a precision, so `%05d` gives `-0042` and `%.2s` keeps two characters. Too few or too many values, a value of the wrong kind (`%d` of `2.5`), an unknown directive, a `%` at the end and a width past 1000 are errors where the call is.
+
+`(format :time "%A %-d %B %Y" v)` writes one time, below. `(time-format v "%A %-d %B %Y")` is the same call with the time first, and stays.
+
 ### Writing times
 
-`(time-format v "%A %-d %B %Y")` writes a time as `strftime` does: `%Y %m %d %H %M %S`, `%A` and `%a` (day), `%B` and `%b` (month), `%-d` (no leading zero), `%Z` (zone name), and the rest of jiff's set. It is for `:on-cell`, or anywhere a script shows a time:
+`(format :time "%A %-d %B %Y" v)` writes a time as `strftime` does: `%Y %m %d %H %M %S`, `%A` and `%a` (day), `%B` and `%b` (month), `%-d` (no leading zero), `%Z` (zone name), and the rest of jiff's set. It is for `:on-cell`, or anywhere a script shows a time:
 
 ```
 (notes->table notes :fields '(:title :created)
   :on-cell (lambda (row col v)
-             (if (equal? col :created) (time-format v "%A %-d %B %Y") v)))
+             (if (equal? col :created) (format :time "%A %-d %B %Y" v) v)))
 ```
 
 - `v` is text such as `2026-11-09T14:30:00Z` (what `:created`, `:modified` and `note-created` give), a bare date or a date and time (`2026-11-09`, `2026-11-09T14:30`), or a time field, which is formatted at its start. `(time-format (time-span-end v) ...)` formats its end
-- `:zone` is `"local"` (the default), `"UTC"`, or a name such as `"Europe/Paris"`. Stored times are UTC, and the zone is only how they are written. A bare date or a date and time with no zone is read in the zone asked for
+- `:zone` goes after the time. It is `"local"` (the default), `"UTC"`, or a name such as `"Europe/Paris"`. Stored times are UTC, and the zone is only how they are written. A bare date or a date and time with no zone is read in the zone asked for
 - `#f`, which is what `:on-cell` is given for a field a note lacks, gives blank text
 - Anything else that is not a time, an unknown zone, a bad format and an unknown option are errors where the call is
 

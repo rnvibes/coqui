@@ -52,10 +52,10 @@ Its last value is shown: text as text, nodes as a page.
 
 - `*self*`, `(note "Title")`, `(field :name)`, `note-title`, `note-tags`, ... read notes.
 - `(select-notes ...)` queries the vault in SQL, and chains: `(select-notes (select-notes :tag "a") :field :year 1995)`.
-- `(notes->table notes :fields '(:title "Title" :created))` makes a table of notes, and `(time-format v "%A %-d %B")` writes a time as `strftime` does.
+- `(notes->table notes :fields '(:title "Title" :created))` makes a table of notes, and `(format :time "%A %-d %B" v)` writes a time as `strftime` does.
 - One function per allowed HTML tag, and `link`. Output is checked when it is built.
 - `(def-xml red-text :tag "red" :inline #t :renders %(span :style "color: red" _))` defines
-  `<red>` for that note's prose. A defined tag is a block unless `:inline #t`.
+  `<red>` for that note's prose. A defined tag is a block unless `:inline #t`, and `:style '(...)` styles it as `def-css` would.
 - `(def-css callout-css :selector "callout" :style '(:padding "1rem" :border "1px solid blue"))` styles
   the class `callout`, which is what a `<callout>` tag leaves. The rule is for that note only.
 - Dialect on top of Steel: `:name` for keywords, `%(...)` for short functions,

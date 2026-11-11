@@ -525,7 +525,6 @@ fn a_bad_definition_is_an_error_in_place_and_the_page_goes_on() {
         ("(def-xml a :tag \"Red\" :renders %(span _))", "not a tag name"),
         ("(def-xml a :tag \"block\" :renders %(span _))", "reserved"),
         ("(def-xml a :renders %(span _))", "needs :tag"),
-        ("(def-xml a :tag \"x\")", "needs :renders"),
         ("(def-xml a :tag \"x\" :renders %(span _) :colour 1)", "no keyword"),
     ] {
         let h = resolved(&format!("before\n\n<script>\n{def}\n</script>\n\nafter"));
@@ -621,4 +620,25 @@ fn def_css_takes_its_properties_in_a_quoted_style_list() {
     assert!(h.contains("not an allowed style property"), "{h}");
     let h = resolved("<script>\n(def-css c :selector \"callout\" :style \"padding: 1rem\")\n</script>");
     assert!(h.contains("needs a quoted list"), "{h}");
+}
+
+#[test]
+fn def_xml_style_writes_the_rule_for_its_own_class() {
+    let h = resolved("<script>\n(def-xml callout :tag \"callout\" :renders %(div _) :style '(:padding \"1rem\" :color \"gray\"))\n</script>\n\n<callout>\nhi\n</callout>");
+    assert!(h.contains(".callout { padding: 1rem; color: gray }"), "{h}");
+    assert!(h.contains("<div class=\"callout\"><p>hi</p></div>"), "{h}");
+    // without :style there is no rule and no wrapper
+    let plain = resolved("<script>\n(def-xml callout :tag \"callout\" :renders %(div _))\n</script>\n\n<callout>\nhi\n</callout>");
+    assert!(!plain.contains("<style") && !plain.contains("data-css"), "{plain}");
+}
+
+#[test]
+fn def_xml_without_renders_makes_the_element_of_its_name_or_a_div_or_a_span() {
+    let defs = "<script>\n(def-xml s :tag \"small\" :inline #t)\n(def-xml c :tag \"callout\")\n(def-xml m :tag \"mark-up\" :inline #t)\n</script>";
+    assert!(resolved(&format!("{defs}\n\na <small>x</small> b")).contains("<p>a <small class=\"small\">x</small> b</p>"));
+    assert!(resolved(&format!("{defs}\n\n<callout>\nhi\n</callout>")).contains("<div class=\"callout\"><p>hi</p></div>"));
+    assert!(resolved(&format!("{defs}\n\na <mark-up>x</mark-up> b")).contains("<p>a <span class=\"mark-up\">x</span> b</p>"));
+    // an attribute the element has passes through, and one it has not is an error in place
+    assert!(resolved(&format!("{defs}\n\na <small title=\"t\">x</small> b")).contains("<small title=\"t\" class=\"small\">x</small>"));
+    assert!(resolved(&format!("{defs}\n\na <small bogus=\"t\">x</small> b")).contains("class=\"error\""));
 }
