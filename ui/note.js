@@ -74,6 +74,30 @@ export function showNote(root, status, onLock, notice = '') {
   aside.append(noteList);
   root.append(aside, viewEl, editEl, cmdForm, message, modeline);
 
+  // The sidebar's right border is its handle: take the edge and drag it, and the
+  // grid follows. The 4px slack makes the thin border easy to catch.
+  const nearEdge = (e) => Math.abs(e.clientX - aside.getBoundingClientRect().right) <= 4;
+  const hintEdge = (e) => {
+    root.style.cursor = nearEdge(e) ? 'col-resize' : '';
+  };
+  const startResize = (e) => {
+    if (e.button !== 0 || !nearEdge(e)) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = aside.getBoundingClientRect().width;
+    const move = (ev) => {
+      root.style.gridTemplateColumns = `${Math.max(0, startWidth + ev.clientX - startX)}px minmax(0, 1fr)`;
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  };
+  root.addEventListener('mousemove', hintEdge);
+  root.addEventListener('mousedown', startResize);
+
   // The sidebar lists every note; the one on show is named, the others are links.
   let listTicket = 0;
   async function refreshSidebar() {
@@ -826,6 +850,9 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenSave.then((off) => off());
     document.removeEventListener('keydown', onKey);
     viewEl.removeEventListener('scroll', onScroll);
+    root.removeEventListener('mousemove', hintEdge);
+    root.removeEventListener('mousedown', startResize);
+    root.style.cursor = '';
     if (view) view.destroy();
     teardown = null;
   };
