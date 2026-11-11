@@ -7,6 +7,7 @@ mod deps;
 mod dialect;
 mod html;
 mod links;
+mod markdown;
 mod markup;
 mod node;
 mod script;
@@ -21,6 +22,9 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     let menu = Menu::default(app)?;
     let new_note = MenuItem::with_id(app, "new-note", "New Note", true, Some("CmdOrCtrl+N"))?;
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
+    let delete_note = MenuItem::with_id(app, "delete-note", "Delete Note…", true, Some("CmdOrCtrl+Backspace"))?;
+    let delete_vault = MenuItem::with_id(app, "delete-vault", "Delete Vault…", true, Some("CmdOrCtrl+Shift+Backspace"))?;
+    let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     // Put them at the top of the default File menu, or make a File menu if there is none.
     let mut placed = false;
     for item in menu.items()? {
@@ -28,12 +32,15 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
             if sub.text()? == "File" {
                 sub.insert(&new_note, 0)?;
                 sub.insert(&save, 1)?;
+                sub.insert(&separator, 2)?;
+                sub.insert(&delete_note, 3)?;
+                sub.insert(&delete_vault, 4)?;
                 placed = true;
             }
         }
     }
     if !placed {
-        let file = Submenu::with_items(app, "File", true, &[&new_note, &save])?;
+        let file = Submenu::with_items(app, "File", true, &[&new_note, &save, &separator, &delete_note, &delete_vault])?;
         menu.insert(&file, 1)?;
     }
     Ok(menu)
@@ -46,11 +53,12 @@ fn main() {
         .menu(build_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if id == "new-note" || id == "save" {
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault") {
                 let _ = app.emit(id, ());
             }
         })
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(vault::AppState::default())
         .invoke_handler(tauri::generate_handler![
             vault::list_vaults,
@@ -66,6 +74,8 @@ fn main() {
             note::render,
             note::set_bound,
             note::set_task,
+            note::delete_note,
+            vault::delete_vault,
             note::list_notes,
             note::open_note,
             note::prettify,

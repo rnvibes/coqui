@@ -5,6 +5,7 @@
 export const NOTE_TYPE = 'text/vnd.coqui';
 export const CONTENT_TYPES = [
   [NOTE_TYPE, 'Note'],
+  ['text/markdown', 'Markdown'],
   ['text/plain', 'Plain text'],
 ];
 

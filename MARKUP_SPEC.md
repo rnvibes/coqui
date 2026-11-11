@@ -9,9 +9,21 @@ Every note has a content type, a MIME type chosen in the editor's **Type** dropd
 | Type | Name | Reads the text as |
 |---|---|---|
 | `text/vnd.coqui` | Note (default) | This markup. Links in it are edges, and renames rewrite them |
+| `text/markdown` | Markdown | CommonMark with tables, strikethrough and task lists, shown and nothing more. See below |
 | `text/plain` | Plain text | Nothing: shown exactly as typed, with no edges and no rewriting |
 
 `text/vnd.coqui` is the vendor form (as TiddlyWiki uses `text/vnd.tiddlywiki`), since a subtype like `text/note` is not registered. A type the app does not know is shown as typed. `type` is a built-in property name, so it can't be a field. Transcluding a plain-text note shows it as typed.
+
+**Markdown** (`markdown.rs`, the `pulldown-cmark` parser) is read into the same node tree and so goes through the same allowlisted writer. It takes part in nothing:
+
+- no edges and no backlinks, no rename rewriting, no dependency rows
+- no scripts, `<input>`, `<view>`, `<transclude>`, tags or `def-xml`: `<script>`, `<link>` and any other HTML are shown as text
+- links pass only as `http`, `https` and `mailto`, images only as `http` and `https`; any other destination (a note title, a relative path, `javascript:`) leaves just its text. `[[Title]]` and `$x$` stay as typed
+- task boxes are drawn disabled: ticking one edits nothing
+- tables, `~~strikethrough~~`, fenced code with a language, nested lists and hard breaks work; ordered lists ignore their start number, and there are no footnotes, no smart punctuation and no math
+- included in a note with `<transclude>`, or shown by `<view>`, a Markdown note is shown as typed. Its fields are markup, as in every note
+
+TiddlyWiki syntax, if it comes, will be the same: a type that is shown and nothing more.
 
 ## Principles
 
@@ -173,6 +185,8 @@ Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rule
 - Links and transclusions are found by the parser, which records the span of each `to` / `note` value. Renaming a note rewrites exactly those values, in other notes and in field text.
 - Links inside `code`, `script`, backticks and escapes are not links.
 - A title cannot contain `|`, `[`, `]`, `"` or a line break.
+- **Deleting a note** removes its tags, fields, edges and dependency rows. Links to it from other notes stay as written and dangle (`dst_id` becomes null) and settle again when a note takes the title. The pages that looked it up by title or queried for it are rebuilt. A deleted built-in note leaves a mark in `meta` so that it is not seeded again. See `docs/HOTKEYS.md`.
+- **Clicks.** A link to a note opens it (a missing one starts it as a draft). A link to the web (`http`, `https` or `mailto`) opens in the default browser, through the opener plugin with only the open-url permission. The window never follows a link itself, so no link can navigate it away from the app. Any other link in a page does nothing. A middle click does nothing either.
 - **Deep rename.** Links in a note's fields are found the same way and are edges like links in its content, so renaming a note rewrites the links in other notes' text and in their fields, and in its own fields. Fields are always read as markup, whatever the note's type.
 
 ## Errors
@@ -194,7 +208,6 @@ Each is a line number and a message, shown above the note:
 - Attribute values other than strings
 - Blocks (paragraphs, code) inside a list item; numbered-list start numbers
 - Footnotes, horizontal rules, table cell spans, syntax highlighting
-- Markdown to this markup converter (the old one produced Creole and is retired)
 
 ### Scripts
 

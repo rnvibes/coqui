@@ -20,9 +20,9 @@ The first build is slow: dependencies compile optimized (see `Cargo.toml`).
 ## What it does
 
 - **Vaults.** A scratch vault is in memory. Save it as a SQLCipher file with a
-  passphrase (Cmd+S, or `:saveas`). New note: Cmd+N.
+  passphrase (Cmd+S, or `:saveas`). New note: Cmd+N. Delete note: Cmd+Backspace; delete vault: Cmd+Shift+Backspace; both ask first.
 - **Notes.** A title, tags, typed fields, and content. Content types are Note
-  (the markup) and plain text. Titles are unique and exact; links name a title,
+  (the markup), Markdown (shown, and nothing more) and plain text. Titles are unique and exact; links name a title,
   and a rename rewrites every link, including in other notes' fields.
 - **Markup.** `@`-markup: headings, quotes, tables, lists with tasks, bold, italic,
   underline, strike, code, and `<tag attr>` tags. The HTML is all written in Rust, through

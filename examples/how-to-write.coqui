@@ -234,7 +234,7 @@ You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style
 
 ## Note type
 
-The Type dropdown in the editor says how a note's text is read. _Note_ is this markup. _Plain text_ is shown exactly as typed: no marks, no tags, and no links.
+The Type dropdown in the editor says how a note's text is read. _Note_ is this markup. _Markdown_ is shown as Markdown and does nothing else: no links to notes, no tags, no scripts. _Plain text_ is shown exactly as typed: no marks, no tags, and no links.
 
 ## Mistakes
 

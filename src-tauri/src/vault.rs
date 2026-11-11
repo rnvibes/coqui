@@ -154,9 +154,62 @@ pub fn save_scratch(app: AppHandle, state: State<AppState>, path: String, passph
     Ok(status_of(&session))
 }
 
+/// Delete a vault's file and the files SQLite keeps beside it. Nothing else is touched.
+fn remove_vault_files(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = path.as_os_str().to_owned();
+        side.push(suffix);
+        match std::fs::remove_file(PathBuf::from(side)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Delete the open vault. A scratch vault is simply dropped. A saved one is closed, its file
+/// deleted, and it is taken off the list. Only the vault that is open can be deleted this way.
+#[tauri::command]
+pub fn delete_vault(app: AppHandle, state: State<AppState>) -> Result<Status, String> {
+    let mut session = state.session.lock().unwrap();
+    let Some(open) = session.take() else { return Err("no vault is open".into()) };
+    let path = open.path.clone();
+    drop(open); // close the connection before the file goes
+    if let Some(p) = path {
+        remove_vault_files(&p).map_err(|e| format!("could not delete {}: {e}", p.display()))?;
+        let mut reg = read_registry(&app)?;
+        reg.vaults.retain(|v| v != &p.to_string_lossy());
+        write_registry(&app, &reg)?;
+    }
+    Ok(status_of(&session))
+}
+
 #[tauri::command]
 pub fn lock(state: State<AppState>) -> Status {
     let mut session = state.session.lock().unwrap();
     *session = None;
     status_of(&session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleting_a_vault_removes_its_file_and_sqlites_side_files_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("coqui-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vault = dir.join("notes.vault.db");
+        let other = dir.join("notes.vault.db.bak");
+        for f in [&vault, &other, &dir.join("notes.vault.db-wal"), &dir.join("notes.vault.db-shm")] {
+            std::fs::write(f, "x").unwrap();
+        }
+        remove_vault_files(&vault).unwrap();
+        assert!(!vault.exists() && !dir.join("notes.vault.db-wal").exists() && !dir.join("notes.vault.db-shm").exists());
+        assert!(other.exists(), "a neighbour with a longer name is not ours to delete");
+        // a file that is not there is an error, not a silent success
+        assert!(remove_vault_files(&vault).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

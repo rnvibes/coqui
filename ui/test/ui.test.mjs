@@ -6,6 +6,7 @@ import { DoubleEsc } from '../double-esc.js';
 import { minimalChange } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
 import { renderMath, MATH_OPTIONS } from '../math.js';
+import { externalUrl } from '../links.js';
 import { isBlankDraft } from '../draft.js';
 import { readFileSync } from 'node:fs';
 import { noteLabel } from '../sidebar.js';
@@ -181,4 +182,13 @@ test('bad TeX leaves the TeX showing, marked, with the reason', () => {
   });
   assert.deepEqual(classes, ['math-error']);
   assert.match(bad.title, /parse error/);
+});
+
+test('only web and mail addresses are opened from a link', () => {
+  for (const ok of ['https://example.org/a?b=c', 'http://x.org', 'HTTPS://X.ORG', 'mailto:a@b.c', '  https://x.org  ']) {
+    assert.equal(externalUrl(ok), ok.trim(), ok);
+  }
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'tel:123', 'other.md', '#frag', '/path', '', 'ftp://x', 'https', null, undefined, 5]) {
+    assert.equal(externalUrl(bad), null, String(bad));
+  }
 });

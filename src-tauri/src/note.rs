@@ -789,6 +789,35 @@ pub fn toggle_task(conn: &Connection, note_id: &str, at: usize, done: bool) -> R
     load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
 }
 
+/// Delete a note. Its tags, fields, links and dependency rows go with it; links to it from
+/// other notes stay as written and dangle, and settle again if a note takes its title. The
+/// pages whose scripts looked it up or queried for it are brought up to date. A built-in
+/// note that is deleted is not brought back.
+pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
+    let before = crate::deps::touch(conn, id).ok();
+    let removed = conn.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
+    if removed == 0 {
+        return Err("that note is gone".into());
+    }
+    if crate::builtin::BUILTINS.iter().any(|b| b.id == id) {
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')", [crate::builtin::deleted_key(id)])
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(before) = before {
+        if let Err(e) = crate::deps::refresh_after_write(conn, id, before) {
+            eprintln!("could not refresh what depends on a note: {e}");
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_note(state: State<AppState>, note_id: String) -> Result<(), String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    remove_note(&session.conn, &note_id)
+}
+
 #[tauri::command]
 pub fn set_task(state: State<AppState>, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
@@ -1823,6 +1852,81 @@ mod tests {
         // created is now, so its year is this year's; a note without the field gets a blank
         let year = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system()).strftime("%Y").to_string();
         assert!(h.contains(&format!("<td>Akira</td><td>{year}</td><td></td>")), "{h}");
+    }
+
+    #[test]
+    fn a_markdown_note_is_shown_and_takes_part_in_nothing() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "t", "Target", "x", &[], &[]);
+        let md = "# Hi\n\n[[Target]] [x](Target) <link to=\"Target\"/>\n\n- [ ] box\n\n<script>(link :to \"Target\")</script>";
+        write_note_refreshing(
+            &conn,
+            &NoteIn {
+                content: md.into(),
+                content_type: crate::content_type::MARKDOWN.into(),
+                fields: vec![FieldIn { name: "f".into(), text: "**b** <link to=\"Target\"/>".into() }],
+                ..with_fields_titled("m", "Mark", &[])
+            },
+        )
+        .unwrap();
+        // shown as Markdown, scripts and tags and wiki links as typed text
+        let h = render_page(Some(&conn), md, crate::content_type::MARKDOWN, Some("m"));
+        assert!(h.starts_with("<h1>Hi</h1>") && h.contains("&lt;script&gt;") && h.contains("[[Target]]"), "{h}");
+        assert!(!h.contains("data-target") && !h.contains("data-task") && h.contains("disabled"), "{h}");
+        // no edges from the text (the field is markup as always, so it has the one), and no dependency rows
+        let edges: Vec<(String, String)> = conn
+            .prepare("SELECT kind, written FROM note_edge WHERE src_id = 'm'")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(edges, [("link".to_string(), "Target".to_string())], "only the field's link: {edges:?}");
+        assert!(dep_rows(&conn, "m").is_empty());
+        // a rename leaves the Markdown text alone
+        save(&conn, "t", "Renamed", "x", &[], &[]);
+        assert_eq!(load_note(&conn, "m").unwrap().unwrap().content, md);
+        // included in a note, it is shown as typed; its tasks cannot be ticked
+        save(&conn, "h2", "Host2", "<transclude note=\"Mark\"/>", &[], &[]);
+        let h = shown(&conn, "h2", "<transclude note=\"Mark\"/>");
+        assert!(h.starts_with("<pre># Hi") && !h.contains("<h1>"), "{h}");
+        assert!(toggle_task(&conn, "m", 0, true).unwrap_err().contains("no task boxes"));
+        // its fields are markup as in every note
+        let h = shown(&conn, "h2", "<view note=\"Mark\" field=\"f\"/>");
+        assert!(h.contains("<strong>b</strong>"), "{h}");
+        // and no script of it runs
+        assert_eq!(run_script_in(&conn, "m", "(+ 1 2)"), "3", "scripts still run where they are Note text");
+        assert!(script_edges(&conn, "m").is_empty());
+    }
+
+    #[test]
+    fn deleting_a_note_removes_it_and_what_hangs_off_it_and_refreshes_its_readers() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "a", "Alpha", "see <link to=\"Beta\"/>", &["x"], &[("n", "1")]);
+        save(&conn, "b", "Beta", "x", &["x"], &[]);
+        // Index lists whoever is tagged x and looks Beta up by title
+        save(&conn, "i", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script><script>(if (note \"Beta\") \"\" \"\")</script>", &[], &[]);
+        assert_eq!(script_edges(&conn, "i").len(), 2);
+        remove_note(&conn, "b").unwrap();
+        assert!(load_note(&conn, "b").unwrap().is_none());
+        // the link to it stays as written and dangles
+        let dangling: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'a' AND written = 'Beta' AND dst_id IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(dangling, 1);
+        // the page that queried for it no longer lists it
+        assert_eq!(script_edges(&conn, "i"), [("Alpha".to_string(), Some("a".to_string()))]);
+        // its own rows are gone, and the others' are not
+        for table in ["note_tag", "note_field", "note_edge", "note_dep"] {
+            let col = if table == "note_tag" || table == "note_field" { "note_id" } else { "src_id" };
+            let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {table} WHERE {col} = 'b'"), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        assert!(load_note(&conn, "a").unwrap().is_some());
+        // a note that takes the title settles the dangling link again
+        save(&conn, "b2", "Beta", "x", &[], &[]);
+        let settled: Option<String> = conn.query_row("SELECT dst_id FROM note_edge WHERE src_id = 'a' AND written = 'Beta'", [], |r| r.get(0)).unwrap();
+        assert_eq!(settled.as_deref(), Some("b2"));
+        // deleting what is not there says so
+        assert!(remove_note(&conn, "b").unwrap_err().contains("gone"));
     }
 
     #[test]

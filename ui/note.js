@@ -6,6 +6,8 @@ import { invoke } from '@tauri-apps/api/core';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderMath } from './math.js';
+import { externalUrl } from './links.js';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { listen } from '@tauri-apps/api/event';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
@@ -34,6 +36,7 @@ export function showNote(root, status, onLock) {
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
+  let vaultPath = status.path || null; // where the open vault is saved, once it is
   let everSaved = false;
   let promise = null; // the title of a note started from a missing link, until it is saved
   let view = null;
@@ -99,15 +102,27 @@ export function showNote(root, status, onLock) {
     openById(a.dataset.id);
   });
 
-  // A link to a note that exists opens it; one that does not says so.
-  viewEl.addEventListener('click', (e) => {
-    const a = e.target.closest && e.target.closest('a[data-target]');
-    if (!a) return;
+  // A link to a note that exists opens it; one that does not says so. A link to the web opens
+  // in the browser; no link is ever followed by the window itself.
+  const onLinkClick = (e) => {
+    const note_link = e.target.closest && e.target.closest('a[data-target]');
+    if (note_link) {
+      e.preventDefault();
+      if (e.type === 'auxclick') return;
+      const target = note_link.dataset.target;
+      if (note_link.classList.contains('missing')) promiseNote(target);
+      else openNote(target);
+      return;
+    }
+    const web = e.target.closest && e.target.closest('a[href]');
+    if (!web) return;
     e.preventDefault();
-    const target = a.dataset.target;
-    if (a.classList.contains('missing')) promiseNote(target);
-    else openNote(target);
-  });
+    if (e.type === 'auxclick') return;
+    const url = externalUrl(web.getAttribute('href'));
+    if (url) openUrl(url).catch((err) => setMessage(`Could not open ${url}: ${err}`));
+  };
+  viewEl.addEventListener('click', onLinkClick);
+  viewEl.addEventListener('auxclick', onLinkClick); // a middle click must not open a window either
 
   /** This note was changed in the vault under us: take the saved version. */
   function applySaved(saved) {
@@ -481,6 +496,7 @@ export function showNote(root, status, onLock) {
       try {
         await invoke('save_scratch', { path: chosen, passphrase: pass.value });
         scratch = false;
+        vaultPath = chosen;
         dialogEl.close();
         paintModeline();
       } catch (ex) {
@@ -515,6 +531,85 @@ export function showNote(root, status, onLock) {
     }
     if (!(await save())) return;
     await invoke('lock');
+    onLock();
+  }
+
+  /** A modal question. Resolves true only for the button that does the thing; Esc and Cancel say no,
+   *  and Cancel is the button that has the focus, so a stray Enter does nothing. */
+  function confirmDialog(heading, text, label) {
+    return new Promise((resolve) => {
+      const form = el('form', '', { method: 'dialog' });
+      const yes = el('button', label, { type: 'submit' });
+      const no = el('button', 'Cancel', { type: 'button' });
+      let answer = false;
+      form.append(el('h2', heading), el('p', text), yes, ' ', no);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        answer = true;
+        dialogEl.close();
+      });
+      no.addEventListener('click', () => dialogEl.close());
+      dialogEl.addEventListener('close', () => resolve(answer), { once: true });
+      dialogEl.replaceChildren(form);
+      dialogEl.showModal();
+      no.focus();
+    });
+  }
+
+  /** Show a blank note, in view mode, with nothing saved behind it. */
+  async function showBlank() {
+    note.id = crypto.randomUUID();
+    note.title = '';
+    note.content_type = NOTE_TYPE;
+    note.content = '';
+    note.tags = [];
+    note.fields = [];
+    everSaved = false;
+    promise = null;
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
+    titleInput.value = '';
+    mode = 'view';
+    editEl.hidden = true;
+    viewEl.hidden = false;
+    if (document.activeElement) document.activeElement.blur();
+    doubleEsc.reset();
+    setMessage('');
+    await paintView();
+    paintModeline();
+    await refreshSidebar();
+  }
+
+  /** File ▸ Delete Note: after asking, delete the note on show, and show a blank one. */
+  async function deleteNote() {
+    if (dialogEl.open) return;
+    syncFromEditor();
+    if (!everSaved) {
+      if (isBlank()) return setMessage('There is nothing to delete.');
+      if (!(await confirmDialog('Discard this note?', 'It has not been saved, so it will be lost.', 'Discard'))) return;
+      return showBlank();
+    }
+    const name = note.title ? `“${note.title}”` : 'this note';
+    if (!(await confirmDialog(`Delete ${name}?`, 'It, its tags and its fields will be gone, and this cannot be undone.', 'Delete note'))) return;
+    try {
+      await invoke('delete_note', { noteId: note.id });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    await showBlank();
+  }
+
+  /** File ▸ Delete Vault: after asking, delete the open vault and return to the start. */
+  async function deleteVault() {
+    if (dialogEl.open) return;
+    const text = scratch
+      ? 'This scratch vault exists only in memory. Everything in it will be lost.'
+      : `This deletes the file ${vaultPath} and every note in it. It cannot be undone, and there is no copy.`;
+    if (!(await confirmDialog('Delete this vault?', text, 'Delete vault'))) return;
+    try {
+      await invoke('delete_vault');
+    } catch (e) {
+      return setMessage(String(e));
+    }
     onLock();
   }
 
@@ -673,8 +768,12 @@ export function showNote(root, status, onLock) {
     if (scratch) openSaveAs();
     else await save();
   });
+  const unlistenDeleteNote = listen('delete-note', () => void deleteNote());
+  const unlistenDeleteVault = listen('delete-vault', () => void deleteVault());
   teardown = () => {
     unlistenNew.then((off) => off());
+    unlistenDeleteNote.then((off) => off());
+    unlistenDeleteVault.then((off) => off());
     unlistenSave.then((off) => off());
     document.removeEventListener('keydown', onKey);
     viewEl.removeEventListener('scroll', onScroll);

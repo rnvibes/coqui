@@ -53,4 +53,13 @@ become their symbols, or the reverse:
 | Esc | command line | close it |
 | Cmd+N | anywhere | new note, in the editor, cursor on the title |
 | Cmd+S | anywhere | scratch vault: save it with a passphrase; saved vault: save the note |
+| Cmd+Backspace | anywhere | delete the note on show, after a confirmation (File ▸ Delete Note…). Cmd+Backspace no longer deletes to the start of a line in the editor or a text field, since the menu takes the key |
+| Cmd+Shift+Backspace | anywhere | delete the open vault, after a confirmation (File ▸ Delete Vault…) |
 | Cmd+B, Cmd+I, Cmd+U | editor | bold, italic, underline the selection (again to take it off) |
+
+## Deleting
+
+Both ask first, in a dialog where Cancel has the focus, so a stray Enter does nothing. Esc and Cancel say no.
+
+- **Delete Note.** The note, its tags, fields and links go. Links to it from other notes stay as written and dangle, and settle again if a note takes its title. Pages whose scripts looked it up or queried for it are brought up to date. Then a blank note is shown. A note that was never saved is only discarded. A built-in note, such as the guide, is not brought back. There is no undo.
+- **Delete Vault.** A scratch vault is dropped. A saved vault is closed, its file and SQLite's `-wal`, `-shm` and `-journal` files beside it are deleted, and it is taken off the list; then you are back at the start. There is no copy and no undo. Only the vault that is open can be deleted this way.

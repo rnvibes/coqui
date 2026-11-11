@@ -6,15 +6,17 @@ use crate::node::Node;
 
 pub const NOTE: &str = "text/vnd.coqui";
 pub const PLAIN: &str = "text/plain";
+pub const MARKDOWN: &str = "text/markdown";
 
 /// The types a note can have, with the name the editor shows for each.
-pub const ALL: &[(&str, &str)] = &[(NOTE, "Note"), (PLAIN, "Plain text")];
+pub const ALL: &[(&str, &str)] = &[(NOTE, "Note"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
 
 pub fn known(t: &str) -> bool {
     ALL.iter().any(|(v, _)| *v == t)
 }
 
-/// Notes whose text is markup: links in them are edges, and a rename rewrites them.
+/// Notes whose text is this app's markup: links in them are edges, a rename rewrites
+/// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {
     t == NOTE
 }
@@ -28,12 +30,15 @@ fn shown_as_typed(content: &str) -> Node {
 pub fn page(content: &str, t: &str) -> Node {
     if is_markup(t) {
         crate::markup::parse(content)
+    } else if t == MARKDOWN {
+        crate::markdown::to_node(content)
     } else {
         shown_as_typed(content)
     }
 }
 
-/// The same without the error list, for a note included in another.
+/// The same without the error list, for a note included in another. Only this app's
+/// own markup is read there: an included Markdown note is shown as typed.
 pub fn tree(content: &str, t: &str) -> Node {
     if is_markup(t) {
         crate::markup::parse_full(content).tree
@@ -53,7 +58,14 @@ mod tests {
         assert_eq!(to_html(&page("**x** <b>", PLAIN)), "<pre>**x** &lt;b&gt;</pre>");
         assert_eq!(to_html(&page("**x**", "application/x-unknown")), "<pre>**x**</pre>");
         assert_eq!(to_html(&tree("**x**", PLAIN)), "<pre>**x**</pre>");
-        assert!(known(NOTE) && known(PLAIN) && !known("text/note"));
+        assert!(known(NOTE) && known(PLAIN) && known(MARKDOWN) && !known("text/note"));
         assert!(is_markup(NOTE) && !is_markup(PLAIN));
+    }
+
+    #[test]
+    fn markdown_is_shown_when_it_is_the_page_and_as_typed_when_included() {
+        assert_eq!(to_html(&page("**x**", MARKDOWN)), "<p><strong>x</strong></p>");
+        assert_eq!(to_html(&tree("**x**", MARKDOWN)), "<pre>**x**</pre>");
+        assert!(!is_markup(MARKDOWN));
     }
 }

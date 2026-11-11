@@ -18,8 +18,14 @@ pub const BUILTINS: &[Builtin] = &[Builtin {
     content: include_str!("../../examples/how-to-write.coqui"),
 }];
 
+/// The `meta` key that records the user deleted this built-in note.
+pub fn deleted_key(id: &str) -> String {
+    format!("builtin_deleted:{id}")
+}
+
 /// Add any built-in note the vault does not have. A note that already has the
-/// id is left alone, and so is a vault where another note holds the title.
+/// id is left alone, and so is a vault where another note holds the title. One the
+/// user deleted is not brought back: deleting it left a mark in `meta`.
 pub fn seed(conn: &Connection) -> Result<(), String> {
     for b in BUILTINS {
         let have_id: Option<String> = conn
@@ -27,6 +33,13 @@ pub fn seed(conn: &Connection) -> Result<(), String> {
             .optional()
             .map_err(|e| e.to_string())?;
         if have_id.is_some() {
+            continue;
+        }
+        let deleted: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [deleted_key(b.id)], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if deleted.is_some() {
             continue;
         }
         let title_taken: Option<String> = conn
@@ -62,6 +75,15 @@ mod tests {
         assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, guide().content);
         // a unique prefix works too
         assert_eq!(find_note_id(&conn, "How to").unwrap(), guide().id);
+    }
+
+    #[test]
+    fn a_deleted_guide_is_not_brought_back() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        crate::note::remove_note(&conn, guide().id).unwrap();
+        seed(&conn).unwrap();
+        assert!(load_note(&conn, guide().id).unwrap().is_none());
     }
 
     #[test]
