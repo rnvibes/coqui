@@ -6,7 +6,7 @@ import { el } from './dom.js';
  * The login page: the list of known vaults, a passphrase, Unlock, New and
  * Open file. Plain elements, no styling.
  */
-export async function showLogin(root, onOpened, selected = null) {
+export async function showLogin(root, onOpened, selected = null, notice = '') {
   const vaults = await invoke('list_vaults');
   root.replaceChildren();
 
@@ -38,7 +38,7 @@ export async function showLogin(root, onOpened, selected = null) {
   const unlock = el('button', 'Unlock', { type: 'submit' });
   form.append(el('p'), passLabel, ' ', unlock);
 
-  const error = el('p', '', { role: 'alert' });
+  const error = el('p', notice, { role: 'alert' });
   form.append(error);
 
   const fresh = el('button', 'New', { type: 'button' });

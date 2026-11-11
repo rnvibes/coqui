@@ -20,7 +20,7 @@ Every note has a content type, a MIME type chosen in the editor's **Type** dropd
 - no scripts, `<input>`, `<view>`, `<transclude>`, tags or `def-xml`: `<script>`, `<link>` and any other HTML are shown as text
 - links pass only as `http`, `https` and `mailto`, images only as `http` and `https`; any other destination (a note title, a relative path, `javascript:`) leaves just its text. `[[Title]]` and `$x$` stay as typed
 - task boxes are drawn disabled: ticking one edits nothing
-- tables, `~~strikethrough~~`, fenced code with a language, nested lists and hard breaks work; ordered lists ignore their start number, and there are no footnotes, no smart punctuation and no math
+- tables, `~~strikethrough~~`, fenced code with a language, nested lists and hard breaks work (an ordered list keeps a start number other than 1), and there are no footnotes, no smart punctuation and no math
 - included in a note with `<transclude>`, or shown by `<view>`, a Markdown note is shown as typed. Its fields are markup, as in every note
 
 TiddlyWiki syntax, if it comes, will be the same: a type that is shown and nothing more.

@@ -39,7 +39,7 @@ pub const VOID: &[&str] = &["br", "hr", "img", "input"];
 const ATTRS: &[&str] = &[
     "class", "id", "href", "src", "alt", "title", "lang", "colspan", "rowspan", "open", "type", "value", "min", "max", "step",
     "checked", "disabled", "selected", "readonly", "role", "rows", "name", "placeholder", "pattern", "minlength", "maxlength",
-    "required",
+    "required", "start",
 ];
 
 /// The kinds of `<input>` a note can make: every one that holds a value a note can

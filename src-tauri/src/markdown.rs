@@ -75,7 +75,9 @@ pub fn to_node(src: &str) -> Node {
                         Kind::El("code", attrs)
                     }
                     Tag::HtmlBlock => el("pre"),
-                    Tag::List(Some(_)) => el("ol"),
+                    Tag::List(Some(1)) => el("ol"),
+                    // a list that starts at another number says so
+                    Tag::List(Some(n)) => Kind::El("ol", vec![("start".to_string(), n.to_string())]),
                     Tag::List(None) => el("ul"),
                     Tag::Item => el("li"),
                     Tag::Table(a) => {
@@ -193,6 +195,8 @@ mod tests {
         assert_eq!(md("> quoted\n\n---"), "<blockquote><p>quoted</p></blockquote><hr>");
         assert_eq!(md("- a\n- b\n  - c"), "<ul><li>a</li><li>b<ul><li>c</li></ul></li></ul>");
         assert_eq!(md("1. one\n2. two"), "<ol><li>one</li><li>two</li></ol>");
+        assert_eq!(md("3. three\n4. four"), "<ol start=\"3\"><li>three</li><li>four</li></ol>");
+        assert_eq!(md("0. zero\n1. one"), "<ol start=\"0\"><li>zero</li><li>one</li></ol>");
         assert_eq!(md("line one  \nline two"), "<p>line one<br>line two</p>");
         assert_eq!(md("###### six"), "<h6>six</h6>");
     }

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Coqui harness</title>
+<link rel="stylesheet" href="../layout.css">
+<style>
+  /* the results sit beside the app, not over it */
+  body { display: grid; grid-template-columns: 1fr 28em; height: 100vh; margin: 0; }
+  #app { min-width: 0; }
+  #results { overflow: auto; margin: 0; padding: 0.5em; font: 12px/1.4 monospace; border-left: 1px solid black; white-space: pre-wrap; }
+  .pass { color: #060; }
+  .fail { color: #b00; font-weight: bold; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<pre id="results">running…</pre>
+<script type="module" src="../main.js"></script>
+<script type="module" src="./run.js"></script>
+</body>
+</html>

@@ -28,7 +28,7 @@ let teardown = null;
  * the editor, Esc Esc (a double click) returns to the view. Notes are saved on
  * leaving edit mode and with `:w`.
  */
-export function showNote(root, status, onLock) {
+export function showNote(root, status, onLock, notice = '') {
   if (teardown) teardown();
   root.replaceChildren();
 
@@ -74,13 +74,18 @@ export function showNote(root, status, onLock) {
   root.append(aside, viewEl, editEl, cmdForm, message, modeline);
 
   // The sidebar lists every note; the one on show is named, the others are links.
+  let listTicket = 0;
   async function refreshSidebar() {
+    const ticket = ++listTicket;
     let notes;
     try {
       notes = await invoke('list_notes');
-    } catch {
-      return; // no vault yet; the list is simply empty
+    } catch (e) {
+      // no vault yet: the list is simply empty. Anything else is worth saying.
+      if (!String(e).includes('no vault is open')) setMessage(String(e));
+      return;
     }
+    if (ticket !== listTicket) return; // a newer refresh has started; this answer is old
     noteList.replaceChildren(
       ...notes.map((n) => {
         const item = el('li');
@@ -99,7 +104,8 @@ export function showNote(root, status, onLock) {
     const a = e.target.closest && e.target.closest('a[data-id]');
     if (!a) return;
     e.preventDefault();
-    openById(a.dataset.id);
+    const id = a.dataset.id;
+    enqueue(() => openById(id));
   });
 
   // A link to a note that exists opens it; one that does not says so. A link to the web opens
@@ -110,8 +116,8 @@ export function showNote(root, status, onLock) {
       e.preventDefault();
       if (e.type === 'auxclick') return;
       const target = note_link.dataset.target;
-      if (note_link.classList.contains('missing')) promiseNote(target);
-      else openNote(target);
+      if (note_link.classList.contains('missing')) enqueue(() => promiseNote(target));
+      else enqueue(() => openNote(target));
       return;
     }
     const web = e.target.closest && e.target.closest('a[href]');
@@ -139,7 +145,7 @@ export function showNote(root, status, onLock) {
 
   // A task box in the page ticks itself in the text of the note it belongs to, which is saved
   // like any edit. A bound control saves the one property it shows. Then the page is redrawn.
-  viewEl.addEventListener('change', async (e) => {
+  viewEl.addEventListener('change', (e) => {
     const task = taskOf(e.target.dataset);
     const bound = !task && e.target.dataset && bindingOf(e.target.dataset);
     if ((!task && !bound) || e.target.readOnly || e.target.disabled) return;
@@ -148,18 +154,21 @@ export function showNote(root, status, onLock) {
       e.target.reportValidity();
       return;
     }
+    // what the reader chose, read now: by the time the queue gets to it the control may have moved on
+    const done = e.target.checked;
+    const value = bound ? boundValue({ type: e.target.type, checked: e.target.checked, value: e.target.value }) : null;
+    enqueue(() => applyChange({ task, bound, done, value }));
+  });
+
+  async function applyChange({ task, bound, done, value }) {
     if ((task || bound).noteId === note.id) {
       syncFromEditor();
       if (!(await save())) return;
     }
     try {
       const saved = task
-        ? await invoke('set_task', { noteId: task.noteId, at: task.at, done: e.target.checked })
-        : await invoke('set_bound', {
-            noteId: bound.noteId,
-            prop: bound.prop,
-            value: boundValue({ type: e.target.type, checked: e.target.checked, value: e.target.value }),
-          });
+        ? await invoke('set_task', { noteId: task.noteId, at: task.at, done })
+        : await invoke('set_bound', { noteId: bound.noteId, prop: bound.prop, value });
       if (saved.id === note.id) applySaved(saved);
       setMessage('');
     } catch (err) {
@@ -168,11 +177,20 @@ export function showNote(root, status, onLock) {
     await paintView();
     paintModeline();
     void refreshSidebar();
-  });
+  }
 
   const setMessage = (text) => {
     message.textContent = text;
   };
+
+  // Every way into the page that does more than one thing (a menu item, a click on a note, a
+  // command, leaving the editor, ticking a box) runs through this queue, one after the other,
+  // so two of them never act on a half-changed page. A failure is shown and the next still runs.
+  let queue = Promise.resolve();
+  function enqueue(action) {
+    queue = queue.then(action).catch((e) => setMessage(String(e)));
+    return queue;
+  }
 
   // ---- modeline -----------------------------------------------------------
   function paintModeline() {
@@ -334,11 +352,16 @@ export function showNote(root, status, onLock) {
   }
 
   // ---- view and edit ------------------------------------------------------
+  let paintTicket = 0;
   async function paintView() {
+    const ticket = ++paintTicket;
     try {
-      viewEl.innerHTML = await invoke('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+      const html = await invoke('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+      if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
+      viewEl.innerHTML = html;
       renderMath(viewEl, katex.render);
     } catch (e) {
+      if (ticket !== paintTicket) return;
       viewEl.textContent = '';
       setMessage(String(e));
     }
@@ -378,13 +401,13 @@ export function showNote(root, status, onLock) {
         if (e.key === 'Escape' && doubleEsc.press()) {
           e.preventDefault();
           e.stopPropagation();
-          exitEdit();
+          enqueue(exitEdit);
         }
         if (e.key === 'Alt') {
           if (!e.repeat && doubleAlt.press()) {
             e.preventDefault();
             e.stopPropagation();
-            void prettify();
+            enqueue(prettify);
           }
         } else {
           doubleAlt.reset(); // some other key in between: not a double
@@ -541,15 +564,21 @@ export function showNote(root, status, onLock) {
       const form = el('form', '', { method: 'dialog' });
       const yes = el('button', label, { type: 'submit' });
       const no = el('button', 'Cancel', { type: 'button' });
-      let answer = false;
+      let settled = false;
+      // answer from the buttons themselves; the dialog's own close event (Esc) is the fallback
+      const finish = (answer) => {
+        if (settled) return;
+        settled = true;
+        resolve(answer);
+        if (dialogEl.open) dialogEl.close();
+      };
       form.append(el('h2', heading), el('p', text), yes, ' ', no);
       form.addEventListener('submit', (e) => {
         e.preventDefault();
-        answer = true;
-        dialogEl.close();
+        finish(true);
       });
-      no.addEventListener('click', () => dialogEl.close());
-      dialogEl.addEventListener('close', () => resolve(answer), { once: true });
+      no.addEventListener('click', () => finish(false));
+      dialogEl.addEventListener('close', () => finish(false), { once: true });
       dialogEl.replaceChildren(form);
       dialogEl.showModal();
       no.focus();
@@ -608,7 +637,10 @@ export function showNote(root, status, onLock) {
     try {
       await invoke('delete_vault');
     } catch (e) {
-      return setMessage(String(e));
+      // the vault is closed before its file is removed, so it may be gone even though this failed
+      const closed = await invoke('status').then((st) => st.mode === 'none', () => false);
+      if (!closed) return setMessage(String(e));
+      return onLock(String(e));
     }
     onLock();
   }
@@ -718,10 +750,10 @@ export function showNote(root, status, onLock) {
     else if (name) setMessage(`Not an editor command: ${name}`);
   }
 
-  Vim.defineEx('write', 'w', () => void runCommand('w'));
-  Vim.defineEx('saveas', 'sav', () => void runCommand('saveas'));
-  Vim.defineEx('lock', 'lock', () => void runCommand('lock'));
-  Vim.defineEx('open', 'o', (cm, params) => void runCommand(`open ${params.argString || ''}`));
+  Vim.defineEx('write', 'w', () => enqueue(() => runCommand('w')));
+  Vim.defineEx('saveas', 'sav', () => enqueue(() => runCommand('saveas')));
+  Vim.defineEx('lock', 'lock', () => enqueue(() => runCommand('lock')));
+  Vim.defineEx('open', 'o', (cm, params) => enqueue(() => runCommand(`open ${params.argString || ''}`)));
 
   // `:` in view mode opens a small command line with the same commands.
   function openCmd() {
@@ -733,11 +765,11 @@ export function showNote(root, status, onLock) {
     cmdForm.hidden = true;
     if (document.activeElement) document.activeElement.blur();
   }
-  cmdForm.addEventListener('submit', async (e) => {
+  cmdForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = cmdInput.value;
     closeCmd();
-    await runCommand(text);
+    enqueue(() => runCommand(text));
   });
   cmdInput.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeCmd();
@@ -761,15 +793,22 @@ export function showNote(root, status, onLock) {
   };
   document.addEventListener('keydown', onKey);
   viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
-  const unlistenNew = listen('new-note', () => void newNote());
+  // A menu item pressed while a dialog is open is ignored; otherwise it takes its place in the queue.
+  const fromMenu = (action) => () => {
+    if (!dialogEl.open) enqueue(action);
+  };
+  const unlistenNew = listen('new-note', fromMenu(newNote));
   // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
-  const unlistenSave = listen('save', async () => {
-    syncFromEditor();
-    if (scratch) openSaveAs();
-    else await save();
-  });
-  const unlistenDeleteNote = listen('delete-note', () => void deleteNote());
-  const unlistenDeleteVault = listen('delete-vault', () => void deleteVault());
+  const unlistenSave = listen(
+    'save',
+    fromMenu(async () => {
+      syncFromEditor();
+      if (scratch) openSaveAs();
+      else await save();
+    }),
+  );
+  const unlistenDeleteNote = listen('delete-note', fromMenu(deleteNote));
+  const unlistenDeleteVault = listen('delete-vault', fromMenu(deleteVault));
   teardown = () => {
     unlistenNew.then((off) => off());
     unlistenDeleteNote.then((off) => off());
@@ -783,4 +822,5 @@ export function showNote(root, status, onLock) {
 
   paintView().then(paintModeline);
   refreshSidebar();
+  if (notice) setMessage(notice);
 }

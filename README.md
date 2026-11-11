@@ -13,6 +13,7 @@ pnpm install
 pnpm tauri dev          # the app; dev server on port 1420
 cd src-tauri && cargo test
 node --test ui/test/
+pnpm harness            # the page checks: open localhost:1430/harness/run.html (see ui/harness/README.md)
 ```
 
 The first build is slow: dependencies compile optimized (see `Cargo.toml`).
