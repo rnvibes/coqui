@@ -5,3 +5,8 @@ export function el(tag, text, props = {}) {
   Object.assign(node, props);
   return node;
 }
+
+/** A Phosphor icon, by name: `icon('note-pencil')` is `<i class="ph ph-note-pencil">`. */
+export function icon(name) {
+  return el('i', '', { className: `ph ph-${name}` });
+}

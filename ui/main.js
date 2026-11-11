@@ -1,3 +1,4 @@
+import '@phosphor-icons/web/regular';
 import { invoke } from '@tauri-apps/api/core';
 import { showLogin } from './login.js';
 import { showNote } from './note.js';
