@@ -22,6 +22,8 @@ pub(super) struct Item {
     chain: Vec<char>,
     depth: usize,
     task: Option<bool>,
+    /// Where the task's `[` is in the source, when it is one.
+    mark: usize,
     /// Byte range of the item's text in the source, from after the marker to the end of its last line.
     start: usize,
     end: usize,
@@ -45,6 +47,7 @@ pub(super) fn list(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: usi
             let trimmed = rest.trim_start();
             let lead = rest.len() - trimmed.len();
             let mut task = None;
+            let mark = start + lead;
             for (pat, done) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
                 if let Some(after) = trimmed.strip_prefix(pat) {
                     if after.is_empty() || after.starts_with([' ', '\t']) {
@@ -54,7 +57,7 @@ pub(super) fn list(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: usi
                     }
                 }
             }
-            items.push(Item { chain, depth: 0, task, start, end: e, at: p + ind });
+            items.push(Item { chain, depth: 0, task, mark, start, end: e, at: p + ind });
         } else if starts_block(src, p, l) {
             break;
         } else if let Some(last) = items.last_mut() {
@@ -97,7 +100,15 @@ pub(super) fn build_list(items: &[Item], at: &mut usize, level: usize, path: &mu
         let lead = raw.len() - raw.trim_start().len();
         let mut kids = Vec::new();
         if let Some(done) = it.task {
-            kids.push(Node::text(if done { "☑ " } else { "☐ " }));
+            // a box that can be ticked: where it is in the source says which `[ ]` to change
+            let at = base + it.mark;
+            ctx.tasks.push(super::TaskMark { at, done });
+            let mut attrs = vec![("type", "checkbox".to_string()), ("data-task-at", at.to_string())];
+            if done {
+                attrs.push(("checked", String::new()));
+            }
+            kids.push(Node::el_attrs("input", attrs, vec![]));
+            kids.push(Node::text(" "));
         }
         kids.extend(inline(raw.trim(), base + it.start + lead, ctx, depth, false));
         path.push(ty);

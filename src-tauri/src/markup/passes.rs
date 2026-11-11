@@ -106,6 +106,50 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     let mut session = crate::script::Session::new(vault, scope);
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session);
+    stamp_tasks(node, scope);
+}
+
+/// The task boxes of this note's own text say which note they belong to, so a click knows
+/// what to change. A box that already says (from an included note) is left alone; without a
+/// note in scope there is nothing to change, and the box is disabled.
+fn stamp_tasks(node: &mut Node, note: Option<&str>) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| stamp_tasks(c, note)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "input" && attrs.iter().any(|(k, _)| k == "data-task-at") && !attrs.iter().any(|(k, _)| k == "data-task-note") {
+                match note {
+                    Some(id) => attrs.push(("data-task-note".into(), id.to_string())),
+                    None => {
+                        attrs.retain(|(k, _)| k != "data-task-at");
+                        attrs.push(("disabled".into(), String::new()));
+                    }
+                }
+            }
+            children.iter_mut().for_each(|c| stamp_tasks(c, note));
+        }
+    }
+}
+
+/// Task boxes in text that is not a note's own content (a field, shown elsewhere) have no
+/// place in a note's text to change: they are shown, and cannot be ticked.
+pub(super) fn disable_tasks(node: &mut Node) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(disable_tasks),
+        Node::Element { tag, attrs, children } => {
+            if tag == "input" && attrs.iter().any(|(k, _)| k == "data-task-at") {
+                attrs.retain(|(k, _)| k != "data-task-at");
+                attrs.push(("disabled".into(), String::new()));
+            }
+            children.iter_mut().for_each(disable_tasks);
+        }
+    }
+}
+
+/// Stamp the tasks of a note's content shown elsewhere with the note they belong to.
+pub(super) fn own_tasks(node: &mut Node, note: &str) {
+    stamp_tasks(node, Some(note));
 }
 
 fn error_node(msg: String) -> Node {

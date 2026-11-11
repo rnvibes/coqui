@@ -71,6 +71,8 @@ Put `[ ]` or `[x]` after the marks for a task:
 * [ ] write the note
 * [x] open the guide
 
+In the page, click a box to tick it: the `[ ]` in the note changes to `[x]`, and back.
+
 An item can go one level deeper than the one above it, at most. Put a backslash before a mark at the start of a line, as in `\* text`, to keep it as text.
 
 ## Quotes

@@ -139,7 +139,7 @@ mod tests {
         assert!(html.contains("<th>You type</th>"));
         assert!(html.contains("<blockquote>"));
         assert!(html.contains("<ol><li>one</li><li>two<ul><li>a bullet inside two</li>"));
-        assert!(html.contains("<li data-task=\"done\">☑ open the guide</li>"));
+        assert!(html.contains("<li data-task=\"done\"><input type=\"checkbox\" data-task-at=\"") && html.contains("checked=\"\"") && html.contains("> open the guide</li>"));
         assert!(html.contains("user_profile_id, 2 * 3 = 6 and x &lt; y stay exactly as typed"));
     }
 }

@@ -65,6 +65,7 @@ fn main() {
             note::get_note,
             note::render,
             note::set_bound,
+            note::set_task,
             note::list_notes,
             note::open_note,
             note::prettify,

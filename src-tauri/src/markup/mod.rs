@@ -40,6 +40,15 @@ pub struct Parsed {
     pub links: Vec<LinkRef>,
     /// Where the body of each `<script>` is in the source, as byte ranges.
     pub scripts: Vec<std::ops::Range<usize>>,
+    /// Each task item's `[ ]` or `[x]`, where it is in the source.
+    pub tasks: Vec<TaskMark>,
+}
+
+/// A task marker in the source: the byte offset of its `[`, and whether it is ticked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskMark {
+    pub at: usize,
+    pub done: bool,
 }
 
 /// Targets that point outside the vault are not note links.
@@ -52,6 +61,7 @@ struct Ctx<'a> {
     errors: Vec<Diag>,
     links: Vec<LinkRef>,
     scripts: Vec<std::ops::Range<usize>>,
+    tasks: Vec<TaskMark>,
 }
 
 impl Ctx<'_> {
@@ -85,11 +95,11 @@ pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 
 pub fn parse_full(src: &str) -> Parsed {
     let _custom = tag::CustomTags::of(src);
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new() };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);
     ctx.links.dedup();
-    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts }
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks }
 }
 
 /// The page, with any errors listed above it.

@@ -757,6 +757,45 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
     load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
 }
 
+/// Tick or untick a task box in a note's text: change its `[ ]` to `[x]` or back, and
+/// save the note like any edit. The position comes from the page the reader was looking
+/// at, so it is checked: it must be where the parser now finds a task marker, or the
+/// note changed since and nothing is written.
+pub fn toggle_task(conn: &Connection, note_id: &str, at: usize, done: bool) -> Result<NoteOut, String> {
+    let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    if !crate::content_type::is_markup(&note.content_type) {
+        return Err("this note has no task boxes".into());
+    }
+    let marks = crate::markup::parse_full(&note.content).tasks;
+    let Some(mark) = marks.iter().find(|m| m.at == at) else {
+        return Err("that box is no longer there: the note has changed since it was shown".into());
+    };
+    if mark.done == done {
+        return Ok(note);
+    }
+    let mut content = note.content.clone();
+    content.replace_range(at..at + 3, if done { "[x]" } else { "[ ]" });
+    write_note_refreshing(
+        conn,
+        &NoteIn {
+            id: note.id.clone(),
+            title: note.title.clone(),
+            content,
+            content_type: note.content_type.clone(),
+            tags: note.tags.clone(),
+            fields: note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
+        },
+    )?;
+    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+#[tauri::command]
+pub fn set_task(state: State<AppState>, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    toggle_task(&session.conn, &note_id, at, done)
+}
+
 #[tauri::command]
 pub fn set_bound(state: State<AppState>, note_id: String, prop: String, value: String) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
@@ -1878,6 +1917,80 @@ mod tests {
         assert_eq!(run_script(&conn, "(map (λ (n) (note-title n)) (select :tag \"film\"))"), "(\"Heat\")");
         assert_eq!(run_script(&conn, "(if (≤ 1 2) \"yes\" \"no\")"), "yes");
         assert_eq!(run_script(&conn, "(√ 16)"), "4");
+    }
+
+    const TASKS: &str = "# Todo\n\n* [ ] milk\n* [x] bread\n** [ ] nested\n* plain item";
+
+    fn task_boxes(conn: &Connection, id: &str) -> String {
+        shown(conn, id, &load_note(conn, id).unwrap().unwrap().content)
+    }
+
+    #[test]
+    fn a_task_box_is_a_checkbox_that_knows_where_it_is_in_the_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "t", "Todo", TASKS, &[], &[]);
+        let h = task_boxes(&conn, "t");
+        let at = |needle: &str| TASKS.find(needle).unwrap();
+        assert!(h.contains(&format!("<input type=\"checkbox\" data-task-at=\"{}\" data-task-note=\"t\"> milk", at("[ ] milk"))), "{h}");
+        assert!(h.contains(&format!("<input type=\"checkbox\" data-task-at=\"{}\" checked=\"\" data-task-note=\"t\"> bread", at("[x] bread"))), "{h}");
+        assert!(h.contains("<li>plain item</li>"), "an item with no box has none: {h}");
+        assert!(h.contains("<li data-task=\"open\">"), "{h}");
+    }
+
+    #[test]
+    fn ticking_a_box_changes_the_marker_in_the_note_and_counts_as_an_edit() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "t", "Todo", TASKS, &[], &[("owner", "me")]);
+        let before: (i64, String) = conn.query_row("SELECT revision, modified FROM notes WHERE id = 't'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let out = toggle_task(&conn, "t", TASKS.find("[ ] milk").unwrap(), true).unwrap();
+        assert_eq!(out.content, TASKS.replace("[ ] milk", "[x] milk"));
+        let after: (i64, String) = conn.query_row("SELECT revision, modified FROM notes WHERE id = 't'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!(after.0 == before.0 + 1 && after.1 > before.1, "a new revision and modified time: {before:?} {after:?}");
+        assert_eq!(out.fields.len(), 1, "the rest of the note is kept");
+        // and back, including a nested one and an upper-case X
+        let out = toggle_task(&conn, "t", TASKS.find("[x] bread").unwrap(), false).unwrap();
+        assert!(out.content.contains("* [ ] bread") && out.content.contains("[x] milk"));
+        let out = toggle_task(&conn, "t", TASKS.find("[ ] nested").unwrap(), true).unwrap();
+        assert!(out.content.contains("** [x] nested"));
+        // asking for the state it already has changes nothing
+        let rev = conn.query_row("SELECT revision FROM notes WHERE id = 't'", [], |r| r.get::<_, i64>(0)).unwrap();
+        toggle_task(&conn, "t", TASKS.find("[ ] milk").unwrap_or(0), true).ok();
+        assert_eq!(conn.query_row("SELECT revision FROM notes WHERE id = 't'", [], |r| r.get::<_, i64>(0)).unwrap(), rev);
+    }
+
+    #[test]
+    fn a_position_that_is_not_a_task_marker_changes_nothing() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "t", "Todo", TASKS, &[], &[]);
+        for at in [0, 3, TASKS.find("milk").unwrap(), TASKS.find("plain").unwrap(), 10_000] {
+            let e = toggle_task(&conn, "t", at, true).unwrap_err();
+            assert!(e.contains("no longer there"), "{at}: {e}");
+        }
+        assert_eq!(load_note(&conn, "t").unwrap().unwrap().content, TASKS);
+        // a note that changed since the page was drawn: the old position now points elsewhere
+        let old = TASKS.find("[ ] milk").unwrap();
+        save(&conn, "t", "Todo", &format!("an added line first\n\n{TASKS}"), &[], &[]);
+        assert!(toggle_task(&conn, "t", old, true).is_err());
+        assert!(toggle_task(&conn, "nope", 0, true).unwrap_err().contains("gone"));
+        save(&conn, "p", "Plain", "* [ ] x", &[], &[]);
+        conn.execute("UPDATE notes SET content_type = 'text/plain' WHERE id = 'p'", []).unwrap();
+        assert!(toggle_task(&conn, "p", 2, true).unwrap_err().contains("no task boxes"));
+    }
+
+    #[test]
+    fn a_box_in_an_included_note_changes_that_note_and_a_box_in_a_field_or_a_script_cannot_be_ticked() {
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "t", "Todo", TASKS, &[], &[("list", "* [ ] in a field")]);
+        save(&conn, "h", "Host", "<transclude note=\"Todo\"/>\n\n<view note=\"Todo\" block/>\n\n<view note=\"Todo\" field=\"list\" block/>", &[], &[]);
+        let h = task_boxes(&conn, "h");
+        // the included and the viewed content belong to Todo
+        assert_eq!(h.matches("data-task-note=\"t\"").count(), 6, "{h}");
+        assert!(!h.contains("data-task-note=\"h\""), "{h}");
+        // the field's box is shown and disabled
+        assert!(h.contains("<input type=\"checkbox\" disabled=\"\"> in a field"), "{h}");
+        // a box nobody can change, as no note is in scope
+        assert!(render_page(Some(&conn), "* [ ] x", crate::content_type::NOTE, None).contains("<input type=\"checkbox\" disabled=\"\"> x"));
     }
 
     #[test]

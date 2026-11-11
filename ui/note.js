@@ -1,5 +1,5 @@
 import { isBlankDraft } from './draft.js';
-import { boundValue, bindingOf } from './bound-value.js';
+import { boundValue, bindingOf, taskOf } from './bound-value.js';
 import { noteLabel } from './sidebar.js';
 import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
@@ -106,37 +106,43 @@ export function showNote(root, status, onLock) {
     else openNote(target);
   });
 
-  // A bound control in the page saves the one property it shows, then the page is redrawn.
+  /** This note was changed in the vault under us: take the saved version. */
+  function applySaved(saved) {
+    note.title = saved.title;
+    note.content = saved.content;
+    note.content_type = saved.content_type;
+    note.tags = saved.tags;
+    note.fields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
+    everSaved = true;
+    promise = null;
+    titleInput.value = note.title;
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+  }
+
+  // A task box in the page ticks itself in the text of the note it belongs to, which is saved
+  // like any edit. A bound control saves the one property it shows. Then the page is redrawn.
   viewEl.addEventListener('change', async (e) => {
-    const bound = e.target.dataset && bindingOf(e.target.dataset);
-    if (!bound || e.target.readOnly || e.target.disabled) return;
+    const task = taskOf(e.target.dataset);
+    const bound = !task && e.target.dataset && bindingOf(e.target.dataset);
+    if ((!task && !bound) || e.target.readOnly || e.target.disabled) return;
     // the browser's own checks (an email's shape, a pattern, a required value) come first
-    if (e.target.checkValidity && !e.target.checkValidity()) {
+    if (bound && e.target.checkValidity && !e.target.checkValidity()) {
       e.target.reportValidity();
       return;
     }
-    if (bound.noteId === note.id) {
+    if ((task || bound).noteId === note.id) {
       syncFromEditor();
       if (!(await save())) return;
     }
     try {
-      const saved = await invoke('set_bound', {
-        noteId: bound.noteId,
-        prop: bound.prop,
-        value: boundValue({ type: e.target.type, checked: e.target.checked, value: e.target.value }),
-      });
-      if (saved.id === note.id) {
-        // this note changed under us: take the saved version
-        note.title = saved.title;
-        note.content = saved.content;
-        note.content_type = saved.content_type;
-        note.tags = saved.tags;
-        note.fields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
-        everSaved = true;
-        promise = null;
-        titleInput.value = note.title;
-        if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
-      }
+      const saved = task
+        ? await invoke('set_task', { noteId: task.noteId, at: task.at, done: e.target.checked })
+        : await invoke('set_bound', {
+            noteId: bound.noteId,
+            prop: bound.prop,
+            value: boundValue({ type: e.target.type, checked: e.target.checked, value: e.target.value }),
+          });
+      if (saved.id === note.id) applySaved(saved);
       setMessage('');
     } catch (err) {
       setMessage(String(err));

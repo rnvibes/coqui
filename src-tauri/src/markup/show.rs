@@ -19,7 +19,7 @@ fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 /// Markup that flows in a paragraph: no blocks, just the formats and inline tags.
 pub(super) fn inline_fragment(src: &str) -> Vec<Node> {
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new() };
     let mut nodes = inline(src.trim(), src.len() - src.trim_start().len(), &mut ctx, 0, false);
     for e in &ctx.errors {
         let msg = format!("line {}: {}", e.line, e.msg);
@@ -80,12 +80,21 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
 
     let mut tree = match fmt {
         "markup" => match (prop.as_str(), block) {
-            ("content", true) => content_type::tree(&text, &vault.value(&id, "content_type").unwrap_or_default()),
+            ("content", true) => {
+                let mut tree = content_type::tree(&text, &vault.value(&id, "content_type").unwrap_or_default());
+                // its boxes are that note's: ticking one changes that note
+                super::passes::own_tasks(&mut tree, &id);
+                tree
+            }
             ("content", false) => match vault.value(&id, "content_type").as_deref() {
                 Some(t) if !content_type::is_markup(t) => Node::text(text),
                 _ => Node::Fragment(inline_fragment(&text)),
             },
-            (_, true) => parse_full(&text).tree,
+            (_, true) => {
+                let mut tree = parse_full(&text).tree;
+                super::passes::disable_tasks(&mut tree);
+                tree
+            }
             (_, false) => Node::Fragment(inline_fragment(&text)),
         },
         "code" => {

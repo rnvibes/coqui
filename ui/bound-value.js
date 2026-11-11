@@ -15,3 +15,10 @@ export function bindingOf(dataset) {
   if (!dataset || !dataset.bind || dataset.note === undefined) return null;
   return { prop: dataset.bind, noteId: dataset.note };
 }
+
+/** The note and position of a task box in the rendered page, or null when it is not one that can be ticked. */
+export function taskOf(dataset) {
+  if (!dataset || dataset.taskAt === undefined || !dataset.taskNote) return null;
+  const at = Number(dataset.taskAt);
+  return Number.isInteger(at) && at >= 0 ? { noteId: dataset.taskNote, at } : null;
+}

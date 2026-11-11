@@ -39,7 +39,7 @@ A block starts at the start of a line. A blank line separates paragraphs. A para
 A list line is a chain of `*` (bullet) and `+` (numbered), then a space: `+* a bullet inside a numbered item`.
 
 - The chain length is the depth; its last character is the item's type.
-- `[ ]`, `[x]` or `[X]` after the marks makes a task. Rendered as `☐` / `☑` with `data-task="open|done"`.
+- `[ ]`, `[x]` or `[X]` after the marks makes a task. Rendered as a checkbox in the item, with `data-task="open|done"` on the item. In the page a box can be clicked: the `[ ]` of that item in the note's text becomes `[x]`, or back, and the note is saved like any edit (a new revision, a new `modified`). The box carries where its `[` is in the note (`data-task-at`) and which note it belongs to (`data-task-note`). The backend checks that the position is where the parser now finds a task marker, so a page that is out of date changes nothing, and says so. A box in an included or viewed note changes that note. A box in a field, in script output, or in a note not yet saved is shown and cannot be ticked. Only task items count: a `[ ]` elsewhere in prose is text.
 - A line without marks continues the item above. A blank line ends the list. A heading, quote, table or block tag line also ends it.
 - A type change at one level starts a new list.
 - An item may be one level deeper than the one before it, at most. A deeper jump is an error and is clamped.
@@ -192,7 +192,6 @@ Each is a line number and a message, shown above the note:
 - Scripts writing to notes
 - Attribute values other than strings
 - Blocks (paragraphs, code) inside a list item; numbered-list start numbers
-- Clickable task boxes
 - Footnotes, horizontal rules, table cell spans, syntax highlighting
 - Markdown to this markup converter (the old one produced Creole and is retired)
 

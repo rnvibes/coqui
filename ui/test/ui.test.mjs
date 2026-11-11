@@ -4,6 +4,7 @@ import { INLINE_FORMATS, isActive, toggleInline } from '../inline-format.js';
 import { modelineText, countWords, scrollPercent, scrollLabel } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
 import { minimalChange } from '../prettify.js';
+import { taskOf } from '../bound-value.js';
 import { isBlankDraft } from '../draft.js';
 import { readFileSync } from 'node:fs';
 import { noteLabel } from '../sidebar.js';
@@ -144,4 +145,14 @@ test('prettify applies as the smallest single change', () => {
   for (const [a, b] of cases) assert.equal(apply(a, minimalChange(a, b)), b, `${a} -> ${b}`);
   // one change: from the first difference to the last
   assert.deepEqual(minimalChange('(lambda (x) x)', '(λ (x) x)'), { from: 1, to: 7, insert: 'λ' });
+});
+
+test('a task box says which note and where; a box with no note cannot be ticked', () => {
+  assert.deepEqual(taskOf({ taskAt: '12', taskNote: 'n1' }), { noteId: 'n1', at: 12 });
+  assert.equal(taskOf({ taskAt: '12' }), null, 'no note to change');
+  assert.equal(taskOf({ taskNote: 'n1' }), null, 'no place in it');
+  assert.equal(taskOf({ taskAt: 'x', taskNote: 'n1' }), null);
+  assert.equal(taskOf({ taskAt: '-1', taskNote: 'n1' }), null);
+  assert.equal(taskOf({ bind: 'dose', note: 'n1' }), null, 'a bound input is not a task box');
+  assert.equal(taskOf(undefined), null);
 });
