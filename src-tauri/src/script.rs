@@ -151,14 +151,15 @@ const PRELUDE: &str = r##"
            (error! "notes->table: :fields lists keywords, each with an optional label in quotes: '(:title \"Title\" :created)")]
           [(and (pair? (cdr l)) (string? (cadr l))) (loop (cddr l) (cons (cons (car l) (cadr l)) out))]
           [else (loop (cdr l) (cons (cons (car l) (__label (symbol->string (car l)))) out))])))
-(define (__opt-check opts allowed)
+(define (__opt-check opts allowed who)
   (let loop ([l opts])
     (cond [(null? l) #t]
           [(not (__keyword? (car l)))
-           (error! "notes->table: expected an option like :fields, after the notes")]
+           (error! (string-append who ": expected an option like " (string-append ":" (__key-name (car allowed))) ", not a bare value"))]
           [(not (member (car l) allowed))
-           (error! (string-append "notes->table: no option :" (__key-name (car l)) "; use :fields, :header, :empty-message, :on-cell or :sort"))]
-          [(null? (cdr l)) (error! (string-append "notes->table: :" (__key-name (car l)) " needs a value"))]
+           (error! (string-append who ": no option :" (__key-name (car l)) "; use "
+                                  (string-join (map (lambda (k) (string-append ":" (__key-name k))) allowed) ", ")))]
+          [(null? (cdr l)) (error! (string-append who ": :" (__key-name (car l)) " needs a value"))]
           [else (loop (cddr l))])))
 (define (__opt opts key default)
   (cond [(null? opts) default]
@@ -182,7 +183,7 @@ const PRELUDE: &str = r##"
 (define (notes->table rows . opts)
   (if (not (list? rows)) (error! "notes->table: the first argument is a list of notes, like (select-notes :tag \"x\")") #t)
   (for-each (lambda (n) (if (not (__note? n)) (error! "notes->table: every row must be a note") #t)) rows)
-  (__opt-check opts '(#:fields #:header #:empty-message #:on-cell #:sort))
+  (__opt-check opts '(#:fields #:header #:empty-message #:on-cell #:sort) "notes->table")
   (let ([fields (__opt opts #:fields #f)])
     (if (not (list? fields))
         (error! "notes->table needs :fields, like :fields '(:title \"Title\" :created)")
@@ -199,6 +200,15 @@ const PRELUDE: &str = r##"
           (p empty)
           (table (if header (thead (tr (map (lambda (f) (th (cdr f))) spec))) '())
                  (tbody (__body ordered spec on-cell)))))))
+(define (__time-text v)
+  (cond [(string? v) v]
+        [(time-span? v) (time-span-start v)]
+        [else (error! "time-format: the first argument is a time: text like \"2026-11-09T14:30:00Z\", or a time field")]))
+(define (time-format v fmt . opts)
+  (__opt-check opts '(#:zone) "time-format")
+  (if (not v)
+      ""
+      (__time-format (__time-text v) fmt (__opt opts #:zone "local"))))
 (define-syntax def-xml
   (syntax-rules ()
     ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
@@ -393,6 +403,31 @@ fn label(key: String) -> String {
         .join(" ")
 }
 
+/// `(time-format v "%A %-d %B %Y" :zone "UTC")`: a time, as `strftime` writes it, in the local
+/// zone, UTC or a named one. A bare date is the start of that day in the zone.
+fn format_time(text: String, fmt: String, zone: String) -> steel::rvals::Result<String> {
+    use jiff::{civil, tz::TimeZone, Timestamp};
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
+    let tz = match zone.as_str() {
+        "local" => TimeZone::system(),
+        "UTC" | "utc" => TimeZone::UTC,
+        name => TimeZone::get(name)
+            .map_err(|_| fail(format!("time-format: no time zone `{name}`; use \"local\", \"UTC\" or a name like \"Europe/Paris\"")))?,
+    };
+    let t = text.trim();
+    let zoned = if let Ok(ts) = t.parse::<Timestamp>() {
+        ts.to_zoned(tz)
+    } else if let Ok(dt) = t.parse::<civil::DateTime>() {
+        dt.to_zoned(tz).map_err(|e| fail(format!("time-format: {e}")))?
+    } else if let Ok(d) = t.parse::<civil::Date>() {
+        d.to_zoned(tz).map_err(|e| fail(format!("time-format: {e}")))?
+    } else {
+        return Err(fail(format!("time-format: `{t}` is not a time; use text like \"2026-11-09T14:30:00Z\" or \"2026-11-09\"")));
+    };
+    jiff::fmt::strtime::format(&fmt, &zoned).map_err(|e| fail(format!("time-format: bad format `{fmt}`: {e}")))
+}
+
 /// `(__cell note-id "field")`: the field of that note as `<view field="...">` shows it by default.
 fn cell(id: String, key: String) -> crate::html::NodeVal {
     let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return crate::html::NodeVal(Node::Fragment(vec![])) };
@@ -456,6 +491,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
     template.register_fn("__def-xml", define_tag);
     template.register_fn("__cell", |id: String, key: String| cell(id, key));
     template.register_fn("__label", label);
+    template.register_fn("__time-format", format_time);
     let mut engine: Option<Engine> = None;
     for job in jobs {
         let reply = match &job {
@@ -851,6 +887,41 @@ mod tests {
             "<ul><li>Aspirin</li><li>Bromide</li></ul>"
         );
         assert_eq!(with_vault("(map %(field :dose :note _) (list (note \"Aspirin\")))").unwrap(), "(75)");
+    }
+
+    #[test]
+    fn time_format_writes_a_time_the_way_strftime_does() {
+        let f = |src: &str| run_plain(src);
+        assert_eq!(f("(time-format \"2026-11-09T14:30:00Z\" \"%Y-%m-%d %H:%M\" :zone \"UTC\")").unwrap(), "2026-11-09 14:30");
+        assert_eq!(f("(time-format \"2026-11-09T14:30:00Z\" \"%A %-d %B %Y\" :zone \"UTC\")").unwrap(), "Monday 9 November 2026");
+        // a named zone moves the clock: New York is five hours behind in November
+        assert_eq!(f("(time-format \"2026-11-09T14:30:00Z\" \"%H:%M %Z\" :zone \"America/New_York\")").unwrap(), "09:30 EST");
+        // local is the default; whatever the machine's zone, the year of midsummer noon is the same
+        assert_eq!(f("(time-format \"2026-06-15T12:00:00Z\" \"%Y\")").unwrap(), "2026");
+        // a bare date, and a date and time with no zone, are read in the zone asked for
+        assert_eq!(f("(time-format \"2026-11-09\" \"%a %d %b\" :zone \"UTC\")").unwrap(), "Mon 09 Nov");
+        assert_eq!(f("(time-format \"2026-11-09T14:30\" \"%H:%M\" :zone \"UTC\")").unwrap(), "14:30");
+        // a missing value, as an :on-cell sees for a field a note lacks, is blank
+        assert_eq!(f("(time-format #f \"%Y\")").unwrap(), "");
+    }
+
+    #[test]
+    fn time_format_takes_a_time_field_and_says_what_is_wrong() {
+        assert_eq!(
+            with_vault("(time-format (field :when :note (note \"Bromide\")) \"%Y-%m-%d\" :zone \"UTC\")").unwrap(),
+            "2026-03-01"
+        );
+        assert_eq!(with_vault("(time-format (field :modified) \"%B\" :zone \"UTC\")").unwrap(), "February");
+        for (bad, says) in [
+            ("(time-format \"hello\" \"%Y\")", "is not a time"),
+            ("(time-format 5 \"%Y\")", "first argument is a time"),
+            ("(time-format \"2026-11-09\" \"%Y\" :zone \"Nowhere/Land\")", "no time zone"),
+            ("(time-format \"2026-11-09\" \"%Y\" :tz \"UTC\")", "no option :tz"),
+            ("(time-format \"2026-11-09\" \"%\")", "bad format"),
+        ] {
+            let e = run_plain(bad).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
     }
 
     #[test]

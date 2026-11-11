@@ -278,7 +278,7 @@ Red is <red>the text</red> now.
 
 ### Scripts and JavaScript
 
-Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, the constructors, `def-xml`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
+Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, `time-format`, the constructors, `def-xml`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
 
 ### Global definitions (idea, not built)
 
@@ -304,6 +304,21 @@ The first argument is a list of notes. The result is a `table` with a header row
 - A cell shows the value as `<view field="...">` does by default: text as markup, a number and a time as typed, so a time is its ISO text. A note that lacks the field has a blank cell, but one whose field is `false` shows `false`. `:tags` shows the tags joined with commas
 - A list of keywords is written with a quote: `'(:title :created)`. Without it Steel reads `(:title :created)` as a call, and says that a keyword is not a function
 - The rows are notes, so the query that makes them is what the page depends on. A table of anything else is built with the constructors and `map`
+
+### Writing times
+
+`(time-format v "%A %-d %B %Y")` writes a time as `strftime` does: `%Y %m %d %H %M %S`, `%A` and `%a` (day), `%B` and `%b` (month), `%-d` (no leading zero), `%Z` (zone name), and the rest of jiff's set. It is for `:on-cell`, or anywhere a script shows a time:
+
+```
+(notes->table notes :fields '(:title :created)
+  :on-cell (lambda (row col v)
+             (if (equal? col :created) (time-format v "%A %-d %B %Y") v)))
+```
+
+- `v` is text such as `2026-11-09T14:30:00Z` (what `:created`, `:modified` and `note-created` give), a bare date or a date and time (`2026-11-09`, `2026-11-09T14:30`), or a time field, which is formatted at its start. `(time-format (time-span-end v) ...)` formats its end
+- `:zone` is `"local"` (the default), `"UTC"`, or a name such as `"Europe/Paris"`. Stored times are UTC, and the zone is only how they are written. A bare date or a date and time with no zone is read in the zone asked for
+- `#f`, which is what `:on-cell` is given for a field a note lacks, gives blank text
+- Anything else that is not a time, an unknown zone, a bad format and an unknown option are errors where the call is
 
 ### Building pages
 

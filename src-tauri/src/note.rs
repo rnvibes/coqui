@@ -1812,6 +1812,20 @@ mod tests {
     }
 
     #[test]
+    fn on_cell_can_write_times_with_time_format() {
+        let conn = select_library();
+        let h = table_of(
+            &conn,
+            "(notes->table (select-notes :tag \"anime\") :fields '(:title :created :missing)
+               :on-cell (lambda (row col v)
+                 (if (or (equal? col :created) (equal? col :missing)) (time-format v \"%Y\") v)))",
+        );
+        // created is now, so its year is this year's; a note without the field gets a blank
+        let year = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system()).strftime("%Y").to_string();
+        assert!(h.contains(&format!("<td>Akira</td><td>{year}</td><td></td>")), "{h}");
+    }
+
+    #[test]
     fn a_table_starts_in_the_order_asked_with_missing_values_last() {
         let conn = select_library();
         let titles = |opts: &str| {
