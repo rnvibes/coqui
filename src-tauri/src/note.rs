@@ -526,11 +526,17 @@ pub struct ConnVault<'a> {
     pub conn: &'a Connection,
     /// What the page being resolved has read, for the dependency table.
     pub deps: std::cell::RefCell<crate::deps::Deps>,
+    /// Pages of included notes kept from earlier builds, when there is a cache to keep them in.
+    pages: Option<&'a crate::pages::PageCache>,
 }
 
 impl<'a> ConnVault<'a> {
     pub fn new(conn: &'a Connection) -> Self {
-        ConnVault { conn, deps: Default::default() }
+        ConnVault { conn, deps: Default::default(), pages: None }
+    }
+
+    pub fn with_pages(conn: &'a Connection, pages: &'a crate::pages::PageCache) -> Self {
+        ConnVault { conn, deps: Default::default(), pages: Some(pages) }
     }
 }
 
@@ -546,6 +552,26 @@ impl crate::markup::Vault for ConnVault<'_> {
 
     fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {
         self.notes_by_id(&[id.to_string()]).ok()?.pop()
+    }
+
+    fn kept_page(&self, id: &str, content: &str) -> Option<crate::node::Node> {
+        let (page, reads) = self.pages?.get(self.conn, id, content)?;
+        self.deps.borrow_mut().merge(&reads);
+        Some(page)
+    }
+
+    fn keep_page(&self, id: &str, content: &str, page: &crate::node::Node, reads: crate::deps::Deps) {
+        if let Some(pages) = self.pages {
+            pages.put(self.conn, id, content, page, reads);
+        }
+    }
+
+    fn reads_of(&self, build: &mut dyn FnMut()) -> crate::deps::Deps {
+        let outer = std::mem::take(&mut *self.deps.borrow_mut());
+        build();
+        let mine = std::mem::replace(&mut *self.deps.borrow_mut(), outer);
+        self.deps.borrow_mut().merge(&mine);
+        mine
     }
 
     fn script_ran(&self, links: &[String]) {
@@ -671,8 +697,8 @@ impl ConnVault<'_> {
 #[tauri::command]
 pub fn render(state: State<AppState>, content: String, content_type: Option<String>, note_id: Option<String>) -> String {
     let guard = state.session.lock().unwrap();
-    render_page(
-        guard.as_ref().map(|s| &s.conn),
+    render_page_with(
+        guard.as_ref().map(|s| (&s.conn, &s.pages)),
         &content,
         content_type.as_deref().unwrap_or(crate::content_type::NOTE),
         note_id.as_deref(),
@@ -681,11 +707,18 @@ pub fn render(state: State<AppState>, content: String, content_type: Option<Stri
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
 pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
+    // a cache of its own, so a page built once is not kept past the call
+    let pages = crate::pages::PageCache::default();
+    render_page_with(conn.map(|c| (c, &pages)), content, content_type, note_id)
+}
+
+/// As `render_page`, keeping the pages of included notes in `pages` while the vault does not change.
+pub fn render_page_with(vault: Option<(&Connection, &crate::pages::PageCache)>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
     use crate::markup::{mark_links, resolve, NoVault, Vault};
     let mut tree = crate::content_type::page(content, content_type);
-    match conn {
-        Some(conn) => {
-            let vault = ConnVault::new(conn);
+    match vault {
+        Some((conn, pages)) => {
+            let vault = ConnVault::with_pages(conn, pages);
             // the note being shown counts as already included, so it cannot include itself
             let mut stack: Vec<String> = note_id.and_then(|id| vault.value(id, "title")).filter(|t| !t.is_empty()).into_iter().collect();
             resolve(&mut tree, &vault, note_id, &mut stack);
@@ -1205,6 +1238,57 @@ mod tests {
         assert!(html.contains("loops or nests too deeply"));
         let own = render_page(Some(&conn), "<transclude note=\"A\"/>\n\n<transclude note=\"A\"/>", crate::content_type::NOTE, None);
         assert_eq!(own.matches("loops or nests too deeply").count(), 2);
+    }
+
+    #[test]
+    fn an_included_page_is_kept_until_the_vault_changes() {
+        let conn = crate::db::open_scratch().unwrap();
+        let pages = crate::pages::PageCache::default();
+        write_note(&conn, &with_content("x", "X", "one")).unwrap();
+        write_note(&conn, &with_content("d", "D", "<script>(note-content (note \"X\"))</script>")).unwrap();
+        let host = "<transclude note=\"D\"/>\n\n<transclude note=\"D\"/>\n\n<transclude note=\"D\"/>";
+        let show = || render_page_with(Some((&conn, &pages)), host, crate::content_type::NOTE, None);
+        let first = show();
+        assert_eq!(first.matches("<pre class=\"result\">one</pre>").count(), 3, "{first}");
+        assert_eq!(pages.len(), 1, "three inclusions of one note make one entry");
+        assert_eq!(show(), first, "shown again from the kept page, the same");
+        // a change to a note the included page read shows at once, though the included note is as it was
+        write_note(&conn, &with_content("x", "X", "two")).unwrap();
+        assert_eq!(show().matches("<pre class=\"result\">two</pre>").count(), 3);
+        // a change to the included note itself shows at once
+        write_note(&conn, &with_content("d", "D", "now plain")).unwrap();
+        let after = show();
+        assert!(after.contains("now plain") && !after.contains("two"), "{after}");
+    }
+
+    #[test]
+    fn a_kept_page_still_counts_what_it_read_for_the_page_that_includes_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        let pages = crate::pages::PageCache::default();
+        write_note(&conn, &with_content("x", "X", "")).unwrap();
+        write_note(&conn, &with_content("d", "D", "<script>(note-title (note \"X\"))</script>")).unwrap();
+        let reads = || {
+            let vault = ConnVault::with_pages(&conn, &pages);
+            let mut tree = crate::content_type::page("<transclude note=\"D\"/>", crate::content_type::NOTE);
+            crate::markup::resolve(&mut tree, &vault, None, &mut Vec::new());
+            let deps = vault.deps.into_inner();
+            (deps.titles.into_iter().collect::<Vec<_>>(), deps.scripts)
+        };
+        let built = reads();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(built, (vec!["D".to_string(), "X".to_string()], true));
+        assert_eq!(reads(), built, "a kept page reports the same reads");
+    }
+
+    #[test]
+    fn a_page_that_hit_the_loop_limit_is_not_kept() {
+        let conn = crate::db::open_scratch().unwrap();
+        let pages = crate::pages::PageCache::default();
+        write_note(&conn, &with_content("a", "A", "a: <transclude note=\"B\"/>")).unwrap();
+        write_note(&conn, &with_content("b", "B", "b: <transclude note=\"A\"/>")).unwrap();
+        let html = render_page_with(Some((&conn, &pages)), "<transclude note=\"A\"/>", crate::content_type::NOTE, None);
+        assert!(html.contains("loops or nests too deeply"));
+        assert_eq!(pages.len(), 0, "a page with a loop error depends on where it was included from");
     }
 
     #[test]

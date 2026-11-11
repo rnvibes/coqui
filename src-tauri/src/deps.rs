@@ -22,7 +22,7 @@ use crate::query::Query;
 const MAX_REFRESHES: usize = 100;
 
 /// What one page's scripts read.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Deps {
     /// Titles looked up, found or not.
     pub titles: BTreeSet<String>,
@@ -35,6 +35,18 @@ pub struct Deps {
 }
 
 impl Deps {
+    /// Everything `other` read counts as read here too.
+    pub fn merge(&mut self, other: &Deps) {
+        self.titles.extend(other.titles.iter().cloned());
+        for q in &other.queries {
+            if !self.queries.contains(q) {
+                self.queries.push(q.clone());
+            }
+        }
+        self.links.extend(other.links.iter().cloned());
+        self.scripts |= other.scripts;
+    }
+
     pub fn query(&mut self, q: &Query) {
         let d = q.dependency();
         if !self.queries.contains(&d) {

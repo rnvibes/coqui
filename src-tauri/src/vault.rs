@@ -17,6 +17,8 @@ pub struct Session {
     pub conn: Connection,
     /// None for the scratch vault.
     pub path: Option<PathBuf>,
+    /// The pages of included notes kept while nothing changes.
+    pub pages: crate::pages::PageCache,
 }
 
 #[derive(Default)]
@@ -122,7 +124,7 @@ pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: None });
+    *session = Some(Session { conn, path: None, pages: Default::default() });
     Ok(status_of(&session))
 }
 
@@ -132,7 +134,7 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String) ->
     let conn = db::open_vault(&p, &passphrase)?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: Some(p) });
+    *session = Some(Session { conn, path: Some(p), pages: Default::default() });
     Ok(status_of(&session))
 }
 
@@ -145,11 +147,11 @@ pub fn save_scratch(app: AppHandle, state: State<AppState>, path: String, passph
     let p = PathBuf::from(&path);
     let mut session = state.session.lock().unwrap();
     match session.as_ref() {
-        Some(Session { path: None, conn }) => db::export_encrypted(conn, &p, &passphrase)?,
+        Some(Session { path: None, conn, .. }) => db::export_encrypted(conn, &p, &passphrase)?,
         _ => return Err("only a scratch vault can be saved this way".into()),
     }
     let conn = db::open_vault(&p, &passphrase)?;
-    *session = Some(Session { conn, path: Some(p.clone()) });
+    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default() });
     remember(&app, &p)?;
     Ok(status_of(&session))
 }

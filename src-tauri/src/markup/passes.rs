@@ -42,6 +42,18 @@ pub trait Vault {
     fn value(&self, note_id: &str, prop: &str) -> Option<String>;
     /// A script has run: the note links its page holds, which are edges of the page.
     fn script_ran(&self, _links: &[String]) {}
+    /// The page kept for an included note, built from exactly this text since nothing in the vault
+    /// changed. What building it read is counted as read by the page being built.
+    fn kept_page(&self, _note_id: &str, _content: &str) -> Option<Node> {
+        None
+    }
+    /// Keep the page built for an included note, with what building it read.
+    fn keep_page(&self, _note_id: &str, _content: &str, _page: &Node, _reads: crate::deps::Deps) {}
+    /// Run `build`, and say what the vault was asked for meanwhile (which still counts for the whole page).
+    fn reads_of(&self, build: &mut dyn FnMut()) -> crate::deps::Deps {
+        build();
+        crate::deps::Deps::default()
+    }
     /// The notes a query finds, in order. A vault with no notes finds none.
     fn select(&self, _query: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
         Ok(vec![])
@@ -89,6 +101,11 @@ fn note_links(node: &Node, out: &mut Vec<String>) {
             children.iter().for_each(|c| note_links(c, out));
         }
     }
+}
+
+thread_local! {
+    /// How many inclusions have been refused for looping or nesting too deeply.
+    static LOOPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Resolve the parts of a page that depend on the vault, in one walk that
@@ -247,6 +264,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
             let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.clone()).unwrap_or_default();
             let problem = |msg: String| Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(msg)]);
             *node = if stack.contains(&title) || stack.len() >= 8 {
+                LOOPS.with(|n| n.set(n.get() + 1));
                 problem(format!("transclusion of \"{title}\" loops or nests too deeply"))
             } else {
                 match vault.load(&title) {
@@ -255,14 +273,22 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                         vec![("class", "missing".into())],
                         vec![Node::text(format!("no note titled \"{title}\" yet"))],
                     ),
-                    Some(loaded) => {
-                        // the included note is its own note: its own scope, its own scripts and tags
-                        let mut tree = crate::content_type::tree(&loaded.content, &loaded.content_type);
-                        stack.push(title);
-                        resolve(&mut tree, vault, Some(&loaded.id), stack);
-                        stack.pop();
-                        tree
-                    }
+                    Some(loaded) => match vault.kept_page(&loaded.id, &loaded.content) {
+                        Some(page) => page,
+                        None => {
+                            // the included note is its own note: its own scope, its own scripts and tags
+                            let mut tree = crate::content_type::tree(&loaded.content, &loaded.content_type);
+                            stack.push(title);
+                            let loops_before = LOOPS.with(|n| n.get());
+                            let reads = vault.reads_of(&mut || resolve(&mut tree, vault, Some(&loaded.id), stack));
+                            stack.pop();
+                            // a page with a loop error in it depends on where it was included from: not kept
+                            if LOOPS.with(|n| n.get()) == loops_before {
+                                vault.keep_page(&loaded.id, &loaded.content, &tree, reads);
+                            }
+                            tree
+                        }
+                    },
                 }
             };
         }

@@ -418,6 +418,7 @@ Wishlist, not built: more rewrites of the same kind. They read the script as a l
 | `list.rs`, `table.rs` | Lists, pipe tables |
 | `inline.rs` | Formats, escapes, code spans, inline tags, delimiter pairing |
 | `passes.rs` | Transclusion expansion and link marking, run on the finished tree |
+| `../pages.rs` | The pages of included notes, kept so that a note included many times (or a page shown again) runs the included note's scripts once. Nothing is kept past any change to the vault, or a minute, or a change to the included note's text; what building the page read still counts for the page that includes it. A page with a loop error in it is not kept |
 | `tests.rs` | Parser tests, including that every built-in tag is in the guide and this spec |
 
 The pipeline: **source text, parse (a node tree plus links and errors), expand transclusions, mark which links resolve, write HTML.** Only the last step produces HTML, and it is the one place with allowlists (`node.rs`). `note.rs::render_page` runs the passes against the vault.
