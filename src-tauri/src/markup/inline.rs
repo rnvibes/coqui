@@ -93,6 +93,10 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
                     toks.push(Tok::Elem(node));
                     i = next;
                 }
+                None if rest.starts_with("<-") => {
+                    buf.push('←');
+                    i += 2;
+                }
                 None => {
                     buf.push('<');
                     i += 1;
@@ -100,6 +104,10 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
             },
             '-' if rest.starts_with("--") => {
                 buf.push('—');
+                i += 2;
+            }
+            '-' if rest.starts_with("->") => {
+                buf.push('→');
                 i += 2;
             }
             '.' if rest.starts_with("...") => {

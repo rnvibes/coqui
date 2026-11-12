@@ -733,3 +733,15 @@ fn media_from_a_path_on_disk() {
     assert_eq!(errors("<audio/>").len(), 1);
     std::fs::remove_file(file).ok();
 }
+
+#[test]
+fn arrows_are_made_from_ascii_in_prose_only() {
+    assert_eq!(html("a -> b <- c"), "<p>a → b ← c</p>");
+    assert_eq!(html("a --> b"), "<p>a —&gt; b</p>", "a long dash comes first");
+    assert_eq!(html("x < y, y <= z, <-x"), "<p>x &lt; y, y &lt;= z, ←x</p>");
+    assert_eq!(html("`a -> b`"), "<p><code>a -&gt; b</code></p>");
+    let code = html("<code>a -> b <- c</code>");
+    assert!(code.contains("a -&gt; b &lt;- c"), "{code}");
+    let script = html("<script>(string->number \"1\")</script>");
+    assert!(!script.contains('→'), "{script}");
+}

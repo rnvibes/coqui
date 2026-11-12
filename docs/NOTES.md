@@ -110,6 +110,7 @@ One to six `#` and a space: `# Title`, `## Section`.
 | `` `code` `` | `code` |
 | `fight -- much` | fight — much |
 | `Wait...` | Wait… |
+| `a -> b`, `a <- b` | a → b, a ← b |
 
 A mark opens after a space or at the start of a line and closes before a space or
 punctuation. So `user_profile_id`, `2 * 3` and `x < y` stay as typed. Marks nest, and a

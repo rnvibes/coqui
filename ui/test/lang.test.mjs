@@ -40,6 +40,7 @@ test('formats need flanking and a closer, and nest', () => {
   assert.deepEqual(chain.filter((n) => n === 'Strong' || n === 'Emphasis'), ['Emphasis', 'Strong']);
   assert.ok(!names('`**not**`').includes('Strong'), 'backticks are verbatim');
   assert.ok(has('\\*', 'Escape') && has('a -- b ...', 'Dash') && has('a -- b ...', 'Ellipsis'));
+  assert.ok(has('a -> b <- c', 'Arrow') && !has('<code>a -> b</code>', 'Arrow'), 'arrows in prose, not in raw bodies');
 });
 
 test('tags: names, attributes, flags, raw bodies', () => {

@@ -70,6 +70,7 @@ A list line is a chain of `*` (bullet) and `+` (numbered), then a space: `+* a b
 | Code | `` `text` `` (verbatim; ends at the next backtick) |
 | Em-dash | `--` becomes `—` |
 | Ellipsis | `...` becomes `…` |
+| Arrows | `->` becomes `→` and `<-` becomes `←` (not in code, math or script bodies; `-->` is a dash and then `>`) |
 
 A single `*` is never a format; it is a list marker at a line start and text elsewhere.
 
