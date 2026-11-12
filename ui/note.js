@@ -441,6 +441,9 @@ export function showNote(root, status, onLock, notice = '') {
     }
     if (viewed === null) return; // not a kind of file the viewer opens
     const page = el('div', '', { className: 'viewed' });
+    // a link in a viewed file opens in the browser like any other: the window never follows one itself
+    page.addEventListener('click', onLinkClick);
+    page.addEventListener('auxclick', onLinkClick);
     page.innerHTML = viewed.html;
     decorate(page);
     const form = el('form', '', { method: 'dialog' });

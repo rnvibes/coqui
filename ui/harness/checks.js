@@ -199,7 +199,25 @@ export async function runChecks() {
   check('files: Close closes it', !$('dialog').open, null);
   // a Markdown file opens as a page of its own; the rest of a long one is read as it is scrolled to, and let go on Close
   const tall = (n) => `<h1>Part ${n}</h1><p style="height:6000px">text ${n}</p>`;
+  // a link in it opens in the browser, and the window itself never follows it (the click is cancelled)
+  window.__mock.markdown = { '/Read.md': { pieces: ['<p><a href="https://example.org/x">web</a></p>', '<p>more</p>'] } };
+  fileRow('Read.md').click();
+  await wait(150);
+  M().calls.length = 0;
+  const webLink = new MouseEvent('click', { bubbles: true, cancelable: true });
+  $('dialog .viewed a').dispatchEvent(webLink);
+  const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+  $('dialog .viewed a').dispatchEvent(middle);
+  await wait(50);
+  check(
+    'markdown: a web link asks the backend to open the browser, and the click and middle click are both cancelled',
+    webLink.defaultPrevented && middle.defaultPrevented && JSON.stringify(M().calls.filter((c) => c[0] === 'open_external')) === '[["open_external",{"url":"https://example.org/x"}]]',
+    M().calls.map((c) => c[0]),
+  );
+  $('dialog button').click();
+  await wait(50);
   window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2), '<p>The end</p>'] } };
+  M().closed = [];
   fileRow('Read.md').click();
   await wait(150);
   const viewing = () => $('dialog .viewed');
