@@ -2,11 +2,12 @@ import { isBlankDraft } from './draft.js';
 import { boundValue, bindingOf, taskOf } from './bound-value.js';
 import { noteLabel } from './sidebar.js';
 import { buildAside } from './aside.js';
-import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from './content-types.js';
-import { invoke } from '@tauri-apps/api/core';
+import { contentTypes, noteType, isMarkupType } from './content-types.js';
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderMath } from './math.js';
+import { loadMedia } from './media.js';
 import { externalUrl } from './links.js';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { listen } from '@tauri-apps/api/event';
@@ -34,7 +35,7 @@ export function showNote(root, status, onLock, notice = '') {
   if (teardown) teardown();
   root.replaceChildren();
 
-  const note = { id: crypto.randomUUID(), title: '', content_type: NOTE_TYPE, tags: [], fields: [], content: '' };
+  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), tags: [], fields: [], content: '' };
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -59,7 +60,7 @@ export function showNote(root, status, onLock, notice = '') {
   titleLabel.append(titleInput);
 
   const typeSelect = el('select', '', { name: 'content_type' });
-  for (const [value, label] of CONTENT_TYPES) typeSelect.append(el('option', label, { value }));
+  for (const [value, label] of contentTypes()) typeSelect.append(el('option', label, { value }));
   const typeLabel = el('label', 'Type: ');
   typeLabel.append(typeSelect);
 
@@ -70,7 +71,7 @@ export function showNote(root, status, onLock, notice = '') {
   const editorHost = el('div');
   const fieldsEl = el('div');
   editEl.append(titleLabel, typeLabel, tagsEl, toolbar, editorHost, fieldsEl);
-  const { aside, pages } = buildAside();
+  const { aside, pages } = buildAside((entry) => enqueue(() => viewFile(entry)));
   // the Notes page holds one box, `.notes-list-aside`, around the whole list
   const noteList = el('ul');
   pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
@@ -384,6 +385,31 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   // ---- view and edit ------------------------------------------------------
+  /** What a drawn page needs once it is in the document. */
+  function decorate(target) {
+    renderMath(target, katex.render);
+    loadMedia(target, convertFileSrc);
+  }
+
+  /** A file from the Files tab shown as a temporary note in the modal; the backend says what it is. */
+  async function viewFile(entry) {
+    if (dialogEl.open) return;
+    let html;
+    try {
+      html = await invoke('view_file', { path: entry.path });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    if (html === null) return; // not a kind of file the viewer opens
+    const page = el('div');
+    page.innerHTML = html;
+    decorate(page);
+    const form = el('form', '', { method: 'dialog' });
+    form.append(el('h2', entry.name), page, el('button', 'Close', { type: 'submit' }));
+    dialogEl.replaceChildren(form);
+    dialogEl.showModal();
+  }
+
   let paintTicket = 0;
   async function paintView() {
     const ticket = ++paintTicket;
@@ -391,7 +417,7 @@ export function showNote(root, status, onLock, notice = '') {
       const html = await invoke('render', { content: note.content, contentType: note.content_type, noteId: note.id });
       if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
       viewEl.innerHTML = html;
-      renderMath(viewEl, katex.render);
+      decorate(viewEl);
     } catch (e) {
       if (ticket !== paintTicket) return;
       viewEl.textContent = '';
@@ -629,7 +655,7 @@ export function showNote(root, status, onLock, notice = '') {
   async function showBlank() {
     note.id = crypto.randomUUID();
     note.title = '';
-    note.content_type = NOTE_TYPE;
+    note.content_type = noteType();
     note.content = '';
     note.tags = [];
     note.fields = [];
@@ -722,7 +748,7 @@ export function showNote(root, status, onLock, notice = '') {
   async function showLoaded(n) {
     note.id = n.id;
     note.title = n.title;
-    note.content_type = n.content_type || NOTE_TYPE;
+    note.content_type = n.content_type || noteType();
     note.content = n.content;
     note.tags = n.tags;
     note.fields = n.fields.map((f) => ({ name: f.name, text: f.text }));
@@ -749,7 +775,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!(await save())) return;
     note.id = crypto.randomUUID();
     note.title = title;
-    note.content_type = NOTE_TYPE;
+    note.content_type = noteType();
     note.content = '';
     note.tags = [];
     note.fields = [];
@@ -766,7 +792,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!(await save())) return;
     note.id = crypto.randomUUID();
     note.title = '';
-    note.content_type = NOTE_TYPE;
+    note.content_type = noteType();
     note.content = '';
     note.tags = [];
     note.fields = [];

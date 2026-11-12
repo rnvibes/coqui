@@ -27,7 +27,7 @@ pub struct NodeVal(pub Node);
 
 /// Form controls are made by `<input>` and its bindings, not by scripts, and
 /// `select` is for queries.
-const NOT_BUILT: &[&str] = &["input", "select", "option", "textarea", "label"];
+const NOT_BUILT: &[&str] = &["input", "select", "option", "textarea", "label", "audio", "video"];
 
 /// The most nodes one script may make, so a loop cannot fill memory.
 const MAX_NODES: usize = 50_000;

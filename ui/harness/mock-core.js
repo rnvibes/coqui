@@ -12,6 +12,8 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /** `<link to="X"/>` becomes a note link, missing when there is no such note; the rest is escaped text. */
 function render(content) {
+  const img = /^<image path=(["'])(.*)\1 alt=\1(.*)\1\/>$/.exec(content);
+  if (img) return `<p><img data-path="${esc(img[2])}" alt="${esc(img[3])}"></p>`;
   const re = /<link to="([^"]*)"\/>/g;
   let out = '';
   let last = 0;
@@ -57,7 +59,9 @@ const handlers = {
   lock: () => ({ mode: 'none', path: null }),
   save_scratch: () => ({ mode: 'vault', path: '/tmp/mock.vault.db' }),
   prettify: ({ content }) => content,
-  list_dir: () => [{ name: 'src', path: '/src', is_dir: true }, { name: 'a.txt', path: '/a.txt', is_dir: false }],
+  view_file: ({ path }) => (/\.png$/i.test(path) ? render(`<image path="${path}" alt="${path.split('/').pop()}"/>`) : null),
+  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui'] }),
+  list_dir: () => [{ name: 'src', path: '/src', is_dir: true }, { name: 'a.txt', path: '/a.txt', is_dir: false }, { name: 'Pic.PNG', path: '/Pic.PNG', is_dir: false }],
 };
 
 export async function invoke(cmd, args = {}) {
@@ -68,3 +72,5 @@ export async function invoke(cmd, args = {}) {
   if (!handler) throw `mock: no command ${cmd}`;
   return handler(args);
 }
+
+export const convertFileSrc = (path) => 'asset://localhost/' + encodeURIComponent(path);

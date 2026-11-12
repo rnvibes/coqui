@@ -60,7 +60,9 @@ goes missing.
 | Tag | Attributes | Shows |
 |---|---|---|
 | `link` | `to` | a link to a note or a web address |
-| `image` | `src`, `alt` | an image |
+| `image` | `src` or `path`, `alt` | an image |
+| `audio` | `path` | an audio player |
+| `video` | `path` | a video player |
 | `code` | `lang`, `highlight`, `inline` | code, exactly as typed |
 | `math` | `block` | a formula, typeset |
 | `script` | | runs a program: see [SCRIPTS.md](SCRIPTS.md) |
@@ -82,8 +84,17 @@ A link to a note that does not exist shows in italics and starts that note when 
 
 ### image
 
-`<image src="files/diagram.png" alt="A diagram"/>`. Only `http`, `https` and relative
-addresses work.
+`<image src="https://example.org/diagram.png" alt="A diagram"/>`. `src` works for `http`, `https`
+and relative addresses. For a file on your computer use `path`:
+`<image path="~/Pictures/diagram.png" alt="A diagram"/>`. `width`, `height` and `title` work too.
+Give `path` or `src`, not both. The note keeps the path as written, so if the file moves or the
+note is opened on another computer, the image shows an error instead.
+
+### audio and video
+
+`<audio path="~/Music/take1.mp3"/>` and `<video path="~/Movies/clip.mp4" width="480"/>` show a
+player for a file on your computer. `loop` and `muted` are flags: `<video path="..." loop muted/>`.
+Only `path` works; there is no `src`.
 
 ### code
 

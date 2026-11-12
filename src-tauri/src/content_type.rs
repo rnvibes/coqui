@@ -11,6 +11,19 @@ pub const MARKDOWN: &str = "text/markdown";
 /// The types a note can have, with the name the editor shows for each.
 pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
 
+/// What the editor needs to know about types, for the page to ask once at the start.
+#[derive(serde::Serialize)]
+pub struct Types {
+    default: &'static str,
+    types: Vec<(&'static str, &'static str)>,
+    markup: Vec<&'static str>,
+}
+
+#[tauri::command]
+pub fn content_types() -> Types {
+    Types { default: NOTE, types: ALL.to_vec(), markup: ALL.iter().map(|(t, _)| *t).filter(|t| is_markup(t)).collect() }
+}
+
 pub fn known(t: &str) -> bool {
     ALL.iter().any(|(v, _)| *v == t)
 }
@@ -60,6 +73,14 @@ mod tests {
         assert_eq!(to_html(&tree("**x**", PLAIN)), "<pre>**x**</pre>");
         assert!(known(NOTE) && known(PLAIN) && known(MARKDOWN) && !known("text/note"));
         assert!(is_markup(NOTE) && !is_markup(PLAIN));
+    }
+
+    #[test]
+    fn the_editor_is_told_the_types_the_default_and_which_are_markup() {
+        let t = content_types();
+        assert_eq!(t.default, NOTE);
+        assert_eq!(t.types, vec![(NOTE, "Rana"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")]);
+        assert_eq!(t.markup, vec![NOTE]);
     }
 
     #[test]

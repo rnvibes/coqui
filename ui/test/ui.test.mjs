@@ -8,10 +8,9 @@ import { taskOf } from '../bound-value.js';
 import { renderMath, MATH_OPTIONS } from '../math.js';
 import { externalUrl } from '../links.js';
 import { isBlankDraft } from '../draft.js';
-import { readFileSync } from 'node:fs';
 import { noteLabel } from '../sidebar.js';
 import { boundValue, bindingOf } from '../bound-value.js';
-import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from '../content-types.js';
+import { setContentTypes, noteType, contentTypes, isMarkupType } from '../content-types.js';
 
 const fmt = (id) => INLINE_FORMATS.find((f) => f.id === id);
 const apply = (text, r) => {
@@ -102,15 +101,12 @@ test('a promised note with only its title is still blank, so backing out leaves 
   assert.equal(isBlankDraft(draft, null), false);
 });
 
-test('the editor offers exactly the content types the backend can show', () => {
-  const rust = readFileSync(new URL('../../src-tauri/src/content_type.rs', import.meta.url), 'utf8');
-  const all = rust.match(/pub const ALL[^=]*= &\[(.*?)\];/s)[1];
-  const consts = Object.fromEntries([...rust.matchAll(/pub const (\w+): &str = "([^"]+)";/g)].map((m) => [m[1], m[2]]));
-  const labels = [...all.matchAll(/\((\w+), "([^"]+)"\)/g)].map((m) => [consts[m[1]], m[2]]);
-  assert.deepEqual(CONTENT_TYPES, labels);
-  assert.equal(NOTE_TYPE, consts.NOTE);
-  assert.ok(isMarkupType(NOTE_TYPE));
-  assert.ok(!isMarkupType('text/plain'));
+test('the content types are what the backend said', () => {
+  setContentTypes({ default: 'a/x', types: [['a/x', 'A'], ['b/y', 'B']], markup: ['a/x'] });
+  assert.equal(noteType(), 'a/x');
+  assert.deepEqual(contentTypes(), [['a/x', 'A'], ['b/y', 'B']]);
+  assert.ok(isMarkupType('a/x'));
+  assert.ok(!isMarkupType('b/y'));
 });
 
 test('a bound control is read as the text the backend stores', () => {

@@ -43,6 +43,22 @@ export async function runChecks() {
     JSON.stringify(tabs()) === '["Notes:false","Files:true"]' && JSON.stringify(pages()) === '[false,true]' && $$('aside > section')[1].children.length === 1 && $('aside > section div.file-explorer'),
     { tabs: tabs(), pages: pages() },
   );
+  // clicking a file: a text file does nothing; an image opens in the modal as a temporary note
+  const fileRow = (name) => $$('.file-explorer li > span').find((r) => r.textContent.trim() === name);
+  fileRow('a.txt').click();
+  await wait(50);
+  check('files: a text file opens nothing', !$('dialog').open, null);
+  fileRow('Pic.PNG').click();
+  await wait(100);
+  const shown = $('dialog img');
+  check(
+    'files: an image opens in the modal, loaded from its path',
+    $('dialog').open && shown && shown.getAttribute('src') === 'asset://localhost/' + encodeURIComponent('/Pic.PNG'),
+    shown && shown.outerHTML,
+  );
+  $('dialog button').click();
+  await wait(50);
+  check('files: Close closes it', !$('dialog').open, null);
   button('Notes').click();
   await wait(50);
   check('aside: Notes again', JSON.stringify(pages()) === '[true,false]', pages());

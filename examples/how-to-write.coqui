@@ -170,6 +170,14 @@ TeX, set by KaTeX. Like code, the body is exactly as typed, so `_`, `*` and `\` 
 
 A tag with no body ends with a slash, as above.
 
+A file on your computer uses `path` instead of `src`, and the same goes for sound and video:
+
+<code>
+<image path="~/Pictures/diagram.png" alt="A diagram"/>
+<audio path="~/Music/take1.mp3"/>
+<video path="~/Movies/clip.mp4" width="480"/>
+</code>
+
 ### Including another note
 
 <code>

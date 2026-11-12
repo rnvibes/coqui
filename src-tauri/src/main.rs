@@ -63,7 +63,9 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(vault::AppState::default())
         .invoke_handler(tauri::generate_handler![
+            content_type::content_types,
             files::list_dir,
+            files::view_file,
             vault::list_vaults,
             vault::add_vault,
             vault::forget_vault,

@@ -41,6 +41,8 @@ pub(super) struct TagDef {
 pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "link", inline: true, raw: false, void: false, view: link },
     TagDef { name: "image", inline: true, raw: false, void: true, view: image },
+    TagDef { name: "audio", inline: true, raw: false, void: true, view: audio },
+    TagDef { name: "video", inline: true, raw: false, void: true, view: video },
     TagDef { name: "code", inline: false, raw: true, void: false, view: code },
     TagDef { name: "script", inline: false, raw: true, void: false, view: script },
     TagDef { name: "math", inline: true, raw: true, void: false, view: math },
@@ -112,14 +114,69 @@ fn link(mut v: View) -> Node {
     }
 }
 
-fn image(mut v: View) -> Node {
-    match v.tag.get("src") {
-        Some(src) => {
-            let alt = v.tag.get("alt").unwrap_or("").to_string();
-            Node::el_attrs("img", vec![("src", src.to_string()), ("alt", alt)], vec![])
-        }
-        None => needs(&mut v, "a src=\"...\" attribute"),
+/// A file on disk named by `path`, as an absolute path: a leading `~/` is the home directory.
+fn expand_path(path: &str) -> String {
+    match (path.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{}/{rest}", home.trim_end_matches('/')),
+        _ => path.to_string(),
     }
+}
+
+/// `<image>`, `<audio>` and `<video>`: the media is either a file on disk (`path="..."`, which the page
+/// turns into something the webview can load) or, for an image, a web or relative `src`.
+fn media(mut v: View, tag: &str, src_ok: bool) -> Node {
+    let path = v.tag.get("path").map(str::trim).filter(|p| !p.is_empty()).map(expand_path);
+    let src = v.tag.get("src").filter(|_| src_ok).map(str::to_string);
+    let mut attrs: Vec<(&str, String)> = Vec::new();
+    match (path, src) {
+        (Some(_), Some(_)) => {
+            v.ctx.err(v.tag_abs, format!("<{tag}> takes a path or a src, not both"));
+            return Node::Fragment(vec![]);
+        }
+        (Some(path), None) => {
+            if let Err(e) = std::fs::metadata(&path).and_then(|m| if m.is_file() { Ok(()) } else { Err(std::io::Error::other("not a file")) }) {
+                v.ctx.err(v.tag_abs, format!("<{tag}> can't read {path}: {e}"));
+                return Node::Fragment(vec![]);
+            }
+            attrs.push(("data-path", path));
+        }
+        (None, Some(src)) => attrs.push(("src", src)),
+        (None, None) => {
+            let what = if src_ok { "a path=\"...\" or src=\"...\" attribute" } else { "a path=\"...\" attribute" };
+            return needs(&mut v, what);
+        }
+    }
+    if tag == "image" {
+        attrs.push(("alt", v.tag.get("alt").unwrap_or("").to_string()));
+    } else {
+        attrs.push(("controls", String::new()));
+    }
+    for name in ["width", "height", "title"] {
+        if let Some(value) = v.tag.get(name) {
+            attrs.push((name, value.to_string()));
+        }
+    }
+    if tag != "image" {
+        for flag in ["loop", "muted"] {
+            if v.tag.flag(flag) {
+                attrs.push((flag, String::new()));
+            }
+        }
+    }
+    let element = if tag == "image" { "img" } else { tag };
+    Node::el_attrs(element, attrs, vec![])
+}
+
+fn image(v: View) -> Node {
+    media(v, "image", true)
+}
+
+fn audio(v: View) -> Node {
+    media(v, "audio", false)
+}
+
+fn video(v: View) -> Node {
+    media(v, "video", false)
 }
 
 fn transclude(mut v: View) -> Node {

@@ -106,7 +106,9 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | Tag | Attributes | Renders |
 |---|---|---|
 | `link` | `to` (note title or `http`, `https`, `mailto` address) | A link. The body is the label (default: the target). A note target is a link when the note exists. When it does not, the link is italic with a tooltip, and clicking it starts that note as a draft |
-| `image` | `src`, `alt` | An image. Only `http`, `https`, `mailto` and relative URLs pass |
+| `image` | `src` or `path`, `alt`, `width`, `height`, `title` | An image. `src` passes only `http`, `https`, `mailto` and relative URLs. `path` is a file on disk (absolute, or starting `~/`), shown as it is when the page is drawn; a file that cannot be read is an error where the tag stands. Give one of the two, not both |
+| `audio` | `path`, `title`, `loop` (flag), `muted` (flag) | A player for an audio file on disk |
+| `video` | `path`, `width`, `height`, `title`, `loop` (flag), `muted` (flag) | A player for a video file on disk |
 | `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
 | `math` | `block` (flag) | TeX, set by KaTeX when the page is drawn. The body is verbatim, like `code`. Inline in the paragraph, or a display equation with `block`. Until KaTeX has run, or if it cannot, the TeX shows as text |
 | `script` | `inline` (flag) | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value is shown as a block: nodes as they are, with no wrapper, and text in `<pre class="result">`. With `inline` it flows in the paragraph: nodes as they are, text in `<span class="result">`. A script that gives nothing shows nothing. An error shows in place (a `div`, or a `span` when inline) and the page goes on. A result that holds blocks (a list, a table) cannot sit in a paragraph, so the paragraph is split where it is |

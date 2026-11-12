@@ -32,6 +32,7 @@ pub const TAGS: &[&str] = &[
     "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "ul", "ol", "li", "table", "thead",
     "tbody", "tr", "th", "td", "a", "img", "strong", "em", "code", "pre", "blockquote", "sub", "sup", "small", "mark",
     "del", "ins", "br", "hr", "details", "summary", "figure", "figcaption", "input", "select", "option", "textarea", "label",
+    "audio", "video",
 ];
 
 pub const VOID: &[&str] = &["br", "hr", "img", "input"];
@@ -39,7 +40,7 @@ pub const VOID: &[&str] = &["br", "hr", "img", "input"];
 const ATTRS: &[&str] = &[
     "class", "id", "href", "src", "alt", "title", "lang", "colspan", "rowspan", "open", "type", "value", "min", "max", "step",
     "checked", "disabled", "selected", "readonly", "role", "rows", "name", "placeholder", "pattern", "minlength", "maxlength",
-    "required", "start",
+    "required", "start", "controls", "width", "height", "loop", "muted", "preload",
 ];
 
 /// The kinds of `<input>` a note can make: every one that holds a value a note can

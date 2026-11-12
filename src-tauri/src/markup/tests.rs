@@ -717,3 +717,19 @@ fn a_script_is_a_block_unless_inline_and_wraps_nothing_that_adds_nothing() {
     // an error flows with the line it is in
     assert!(resolved("a <script inline>(oops)</script> b").contains("<p>a <span class=\"error\">"));
 }
+
+#[test]
+fn media_from_a_path_on_disk() {
+    let dir = std::env::temp_dir();
+    let file = dir.join("coqui-media-test.png");
+    std::fs::write(&file, b"x").unwrap();
+    let p = file.to_string_lossy();
+    assert_eq!(html(&format!("<image path=\"{p}\" alt=\"A\" width=\"10\"/>")), format!("<p><img data-path=\"{p}\" alt=\"A\" width=\"10\"></p>"));
+    assert_eq!(html(&format!("<audio path=\"{p}\"/>")), format!("<p><audio data-path=\"{p}\" controls=\"\"></audio></p>"));
+    assert!(html(&format!("<video path=\"{p}\" loop/>")).contains("loop"));
+    assert_eq!(errors(&format!("<image path=\"{p}\" src=\"x.png\"/>")).len(), 1);
+    assert_eq!(errors("<image path=\"/no/such/file.png\"/>").len(), 1);
+    assert_eq!(errors("<audio src=\"x.mp3\"/>").len(), 1);
+    assert_eq!(errors("<audio/>").len(), 1);
+    std::fs::remove_file(file).ok();
+}
