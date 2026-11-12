@@ -94,7 +94,7 @@ and relative addresses. For a file on your computer use `path`:
 renaming the note renames it here too. To make one from a file, point at the image in View: a button appears
 in its upper right corner (only for `path`, and only in a note's own text). Pressing it keeps a copy of the image in
 the vault as a note named after the file and tagged with its extension (`png`, `gif`, `bmp`...), with a field
-`coqui:original-path` recording where it came from (its `created` time is when), and fields for what the image says of
+`coqui:captured-path` recording where it came from (its `created` time is when), and fields for what the image says of
 itself: `width`, `height`, `colorscale` and, for a photograph, its EXIF as fields, such as `Make`,
 `DateTimeOriginal`, and where it was taken (`GPSLatitude`, `GPSLongitude`, in decimal degrees).
 The tag changes to `note=`.

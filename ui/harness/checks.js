@@ -91,7 +91,7 @@ export async function runChecks() {
   const kept = [...M().notes.values()].find((n) => n.media);
   check(
     'import: pressing it makes the image a note, tagged png, with its path, and the tag shows it from there',
-    kept && kept.title === 'pic.png' && kept.fields[0].name === 'coqui:original-path' && kept.fields[0].text === '/pics/pic.png' && JSON.stringify(kept.tags) === '["png"]' && M().notes.get('P').content === 'see <image note="pic.png" alt="a pic"/> there',
+    kept && kept.title === 'pic.png' && kept.fields[0].name === 'coqui:captured-path' && kept.fields[0].text === '/pics/pic.png' && JSON.stringify(kept.tags) === '["png"]' && M().notes.get('P').content === 'see <image note="pic.png" alt="a pic"/> there',
     { kept, content: M().notes.get('P').content },
   );
   const afterImg = $('#note-view img');
@@ -104,7 +104,7 @@ export async function runChecks() {
   await wait(150);
   check(
     'import: editing an image note offers its title, tags and fields, and no text, type or toolbar',
-    editing() && $('#note-edit .cm-editor').offsetParent === null && $('select[name=content_type]').offsetParent === null && document.activeElement === $('input[name=title]') && $('#note-edit').textContent.includes('coqui:original-path'),
+    editing() && $('#note-edit .cm-editor').offsetParent === null && $('select[name=content_type]').offsetParent === null && document.activeElement === $('input[name=title]') && $('#note-edit').textContent.includes('coqui:captured-path'),
     { editing: editing(), active: document.activeElement && document.activeElement.name },
   );
   const picture = $('#note-edit .media-preview img');

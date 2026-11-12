@@ -13,8 +13,9 @@ use crate::vault::AppState;
 /// The largest image kept in a vault. Bigger ones are refused, with their size.
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Where the file came from, on the note made for it. With the note's `created`, it says what was imported and when.
-pub const ORIGINAL_PATH: &str = "coqui:original-path";
+/// Where the content was captured from (a file on disk), on the note made for it. With the note's `created`, it says what
+/// was captured and when. An image brought into the vault and a quote taken from a viewed file both carry it.
+pub const CAPTURED_PATH: &str = "coqui:captured-path";
 
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
@@ -64,7 +65,7 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
     .map_err(|e| e.to_string())?;
     // tagged with its kind of file (png, gif, bmp...), and saying what it is: the size, the colour, and what a camera wrote
     let extension = std::path::Path::new(file).extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| !e.is_empty());
-    let mut fields = vec![FieldIn { name: ORIGINAL_PATH.into(), text: file.to_string() }];
+    let mut fields = vec![FieldIn { name: CAPTURED_PATH.into(), text: file.to_string() }];
     fields.extend(crate::image_meta::fields(bytes).into_iter().map(|(name, text)| FieldIn { name, text }));
     let note = NoteIn { id: id.clone(), title: title.clone(), content: String::new(), content_type: mime.to_string(), tags: extension.into_iter().collect(), fields };
     if let Err(e) = write_note(conn, &note) {
@@ -186,7 +187,7 @@ mod tests {
         assert_eq!(notes, [("pic.png".to_string(), "image/png".to_string(), PNG.to_vec())]);
         let media = load_note(&conn, &crate::note::find_note_id(&conn, "pic.png").unwrap()).unwrap().unwrap();
         assert!(media.media && media.content.is_empty());
-        assert_eq!(media.fields.iter().find(|f| f.name == ORIGINAL_PATH).map(|f| f.text.as_str()), file.to_str());
+        assert_eq!(media.fields.iter().find(|f| f.name == CAPTURED_PATH).map(|f| f.text.as_str()), file.to_str());
         assert_eq!(media.tags, ["png"], "tagged with the extension of the file");
 
         // after: shown from the vault, with no button; and the tag is an edge, so the media note knows where it is used
