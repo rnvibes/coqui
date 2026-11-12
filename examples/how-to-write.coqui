@@ -29,6 +29,7 @@ Without the space it is not a heading: #like this.
 | `` `code` `` | `code` |
 | `fight -- much` | fight -- much |
 | `Wait...` | Wait... |
+| `&darr; &rArr; &frac12; &forall; &bull; &alpha;` | &darr; &rArr; &frac12; &forall; &bull; &alpha; |
 
 A mark opens after a space or at the start of a line, and closes before a space or punctuation. So user_profile_id, 2 * 3 = 6 and x < y stay exactly as typed. Marks nest: **bold _and italic_**.
 

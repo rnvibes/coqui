@@ -72,6 +72,7 @@ A list line is a chain of `*` (bullet) and `+` (numbered), then a space: `+* a b
 | Ellipsis | `...` becomes `…` |
 | Link | `[[Title]]` or `[[Label\|Title]]`: the same as `<link to="Title">Label</link>`. One line, no brackets inside, at most one `\|` (a title cannot hold one). A `\|` in it is not a table cell edge. `\[[` is plain text |
 | Arrows | `->` becomes `→` and `<-` becomes `←` (not in code, math or script bodies; `-->` is a dash and then `>`) |
+| Character reference | `&darr;`, `&#8595;` and `&#x2193;` become `↓`. Only the names in `markup/entities.rs` are known (arrows, maths, logic, fractions, Greek, bullets, `&lt; &gt; &amp; &quot; &apos;`); another `&name;` stays as typed. Not in code, math or script bodies. `\&` is a plain `&`. What it stands for is text, never markup |
 
 A single `*` is never a format; it is a list marker at a line start and text elsewhere.
 

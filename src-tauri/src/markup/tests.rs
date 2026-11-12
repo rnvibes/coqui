@@ -747,6 +747,19 @@ fn arrows_are_made_from_ascii_in_prose_only() {
 }
 
 #[test]
+fn character_references_are_read_in_prose_only() {
+    assert_eq!(html("go &darr; or &#8593; or &#x2192;, &frac12; &and; &forall; &bull; &alpha;"), "<p>go ↓ or ↑ or →, ½ ∧ ∀ • α</p>");
+    assert_eq!(html("&foo; & &darr"), "<p>&amp;foo; &amp; &amp;darr</p>", "an unknown or unfinished one stays as typed");
+    assert_eq!(html(r"\&darr;"), "<p>&amp;darr;</p>", "a backslash keeps it literal");
+    // what a reference stands for is text, so it cannot be markup
+    assert_eq!(html("&lt;b&gt; &amp;darr; &#60;i&#62;"), "<p>&lt;b&gt; &amp;darr; &lt;i&gt;</p>");
+    assert_eq!(html("`&darr;`"), "<p><code>&amp;darr;</code></p>");
+    assert!(html("<code>&darr;</code>").contains("&amp;darr;"));
+    assert!(!html("<script>(display \"&darr;\")</script>").contains('↓'));
+    assert_eq!(html("[[A &darr;|Berserk]]").contains("A ↓"), true);
+}
+
+#[test]
 fn double_bracket_links_render_like_the_tag() {
     assert_eq!(html("see [[Berserk]]"), html("see <link to=\"Berserk\"/>"));
     assert_eq!(html("[[the manga|Berserk]]"), html("<link to=\"Berserk\">the manga</link>"));

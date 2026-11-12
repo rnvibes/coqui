@@ -18,7 +18,7 @@ use crate::node::Node;
 
 const MAX_DEPTH: usize = 40;
 /// Characters a backslash makes literal.
-const ESC: &str = "\\*_~`<>#|-.+[";
+const ESC: &str = "\\*_~`<>#|-.+[&";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diag {
@@ -75,6 +75,7 @@ impl Ctx<'_> {
 
 mod bind;
 mod block;
+mod entities;
 mod format;
 mod inline;
 mod list;

@@ -40,6 +40,7 @@ test('formats need flanking and a closer, and nest', () => {
   assert.deepEqual(chain.filter((n) => n === 'Strong' || n === 'Emphasis'), ['Emphasis', 'Strong']);
   assert.ok(!names('`**not**`').includes('Strong'), 'backticks are verbatim');
   assert.ok(has('\\*', 'Escape') && has('a -- b ...', 'Dash') && has('a -- b ...', 'Ellipsis'));
+  assert.ok(has('go &darr; &#8595; &#x2193; now', 'Entity') && !has('<code>&darr;</code>', 'Entity') && !has('x & y &', 'Entity'), 'character references in prose, not in raw bodies');
   assert.ok(has('a -> b <- c', 'Arrow') && !has('<code>a -> b</code>', 'Arrow'), 'arrows in prose, not in raw bodies');
   assert.ok(has('see [[Dune]] and [[a|Dune]]', 'WikiLink') && !has('[ ] [x] [[a', 'WikiLink') && !has('<code>[[a]]</code>', 'WikiLink'));
 });

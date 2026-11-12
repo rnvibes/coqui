@@ -160,6 +160,16 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
                     i += 1;
                 }
             },
+            '&' => match super::entities::entity(rest) {
+                Some((len, text)) => {
+                    buf.push_str(&text);
+                    i += len;
+                }
+                None => {
+                    buf.push('&');
+                    i += 1;
+                }
+            },
             '-' if rest.starts_with("--") => {
                 buf.push('—');
                 i += 2;

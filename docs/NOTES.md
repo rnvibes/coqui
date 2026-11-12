@@ -118,6 +118,12 @@ One to six `#` and a space: `# Title`, `## Section`.
 | `fight -- much` | fight — much |
 | `Wait...` | Wait… |
 | `a -> b`, `a <- b` | a → b, a ← b |
+| `&darr; &frac12; &forall; &bull;` | ↓ ½ ∀ • |
+
+Character references work for arrows (`&larr; &rarr; &uarr; &darr; &harr; &rArr; &hArr;`), maths and logic
+(`&times; &divide; &plusmn; &ne; &le; &ge; &infin; &sum; &radic; &forall; &exist; &and; &or; &not; &isin;`),
+fractions (`&frac12; &frac34;` and the rest), Greek letters (`&alpha; &pi; &Omega;`), bullets and ticks
+(`&bull; &middot; &check; &cross;`), and numbers (`&#8595;`, `&#x2193;`). Another `&name;` stays as typed.
 
 A mark opens after a space or at the start of a line and closes before a space or
 punctuation. So `user_profile_id`, `2 * 3` and `x < y` stay as typed. Marks nest, and a
