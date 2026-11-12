@@ -9,9 +9,17 @@ pub struct DirEntry {
     is_dir: bool,
 }
 
+/// A folder: where it is, the folder above it (none at the top), and what is in it.
+#[derive(Serialize)]
+pub struct Listing {
+    path: String,
+    parent: Option<String>,
+    entries: Vec<DirEntry>,
+}
+
 /// The entries of `path` (the current working directory when none), folders first, then by name.
 #[tauri::command]
-pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, String> {
+pub fn list_dir(path: Option<String>) -> Result<Listing, String> {
     let dir = match path {
         Some(p) => std::path::PathBuf::from(p),
         None => std::env::current_dir().map_err(|e| e.to_string())?,
@@ -26,7 +34,7 @@ pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, String> {
         })
         .collect();
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    Ok(entries)
+    Ok(Listing { path: dir.to_string_lossy().to_string(), parent: dir.parent().map(|p| p.to_string_lossy().to_string()), entries })
 }
 
 /// One way to finish a path being typed: the name to put after what is typed, and whether it is a folder.
@@ -100,6 +108,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_folder_knows_the_one_above_it_until_the_top() {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(list_dir(Some(here.to_string_lossy().to_string())).unwrap().parent, Some(here.parent().unwrap().to_string_lossy().to_string()));
+        assert_eq!(list_dir(Some("/".into())).unwrap().parent, None);
+        assert!(list_dir(Some("/no/such/folder".into())).is_err());
+    }
+
+    #[test]
     fn a_path_being_typed_is_finished_from_its_folder() {
         let dir = std::env::temp_dir().join(format!("coqui-complete-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Pics")).unwrap();
@@ -129,7 +145,9 @@ mod tests {
 
     #[test]
     fn directory_listing_puts_folders_first() {
-        let entries = list_dir(Some(env!("CARGO_MANIFEST_DIR").to_string())).unwrap();
+        let listing = list_dir(Some(env!("CARGO_MANIFEST_DIR").to_string())).unwrap();
+        let entries = listing.entries;
+        assert_eq!(listing.path, env!("CARGO_MANIFEST_DIR"));
         let first_file = entries.iter().position(|e| !e.is_dir).unwrap();
         assert!(entries[..first_file].iter().all(|e| e.is_dir) && entries[first_file..].iter().all(|e| !e.is_dir));
     }

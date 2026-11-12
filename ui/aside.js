@@ -38,17 +38,13 @@ export function buildAside(onFile = () => {}) {
   return { aside, pages, show };
 }
 
-/** A file explorer starting at the current working directory; folders load when first opened. */
+/**
+ * A file explorer starting at the current working directory; folders load when first opened. The top
+ * of the list is `.` (read this folder again) and `..` (make the folder above it the top).
+ */
 function fileExplorer(onFile) {
   const root = el('div', '', { className: 'file-explorer' });
-  const list = async (ul, path) => {
-    let entries = [];
-    try {
-      entries = await invoke('list_dir', { path });
-    } catch (e) {
-      ul.append(el('li', String(e)));
-      return;
-    }
+  const fill = (ul, entries) => {
     for (const entry of entries) {
       const li = el('li');
       const row = el('span');
@@ -61,7 +57,11 @@ function fileExplorer(onFile) {
           if (!sub) {
             sub = el('ul');
             li.append(sub);
-            await list(sub, entry.path);
+            try {
+              fill(sub, (await invoke('list_dir', { path: entry.path })).entries);
+            } catch (e) {
+              sub.append(el('li', String(e)));
+            }
           } else {
             sub.hidden = !sub.hidden;
           }
@@ -73,6 +73,26 @@ function fileExplorer(onFile) {
   };
   const top = el('ul');
   root.append(top);
-  list(top, null);
+  const open = async (path) => {
+    let listing;
+    try {
+      listing = await invoke('list_dir', { path });
+    } catch (e) {
+      top.replaceChildren(el('li', String(e)));
+      return;
+    }
+    top.replaceChildren();
+    const dots = [{ name: '.', path: listing.path }, ...(listing.parent === null ? [] : [{ name: '..', path: listing.parent }])];
+    for (const dot of dots) {
+      const li = el('li');
+      const row = el('span', '', { title: dot.path });
+      row.append(icon('folder-open'), ' ', dot.name);
+      row.addEventListener('click', () => open(dot.path));
+      li.append(row);
+      top.append(li);
+    }
+    fill(top, listing.entries);
+  };
+  open(null);
   return root;
 }

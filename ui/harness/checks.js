@@ -93,8 +93,18 @@ export async function runChecks() {
     JSON.stringify(tabs()) === '["Notes:false","Files:true"]' && JSON.stringify(pages()) === '[false,true]' && $$('aside > section')[1].children.length === 1 && $('aside > section div.file-explorer'),
     { tabs: tabs(), pages: pages() },
   );
-  // clicking a file: a text file does nothing; an image opens in the modal as a temporary note
+  // the top of the list: `.` and `..`; `..` makes the folder above the top, until there is none
   const fileRow = (name) => $$('.file-explorer li > span').find((r) => r.textContent.trim() === name);
+  const rows = () => $$('.file-explorer > ul > li > span').map((r) => r.textContent.trim());
+  const listed = (dots) => JSON.stringify(rows()) === JSON.stringify([...dots, 'src', 'a.txt', 'Pic.PNG']);
+  check('files: the list starts with . and .., then the folders and files', listed(['.', '..']), rows());
+  fileRow('..').click();
+  await wait(80);
+  check('files: .. makes the folder above the top, and at the top of the disk there is no ..', listed(['.']) && fileRow('.').title === '/', { rows: rows(), title: fileRow('.').title });
+  fileRow('.').click();
+  await wait(80);
+  check('files: . reads the folder again', listed(['.']), rows());
+  // clicking a file: a text file does nothing; an image opens in the modal as a temporary note
   fileRow('a.txt').click();
   await wait(50);
   check('files: a text file opens nothing', !$('dialog').open, null);
@@ -103,7 +113,7 @@ export async function runChecks() {
   const shown = $('dialog img');
   check(
     'files: an image opens in the modal, from the media scheme',
-    $('dialog').open && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG'),
+    $('dialog').open && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG') /* the top is now / */,
     shown && shown.outerHTML,
   );
   $('dialog button').click();
