@@ -83,7 +83,8 @@ export function showNote(root, status, onLock, notice = '') {
   const toolbar = el('div');
   const editorHost = el('div');
   const fieldsEl = el('div');
-  editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, fieldsEl);
+  const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
+  editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, mediaEl, fieldsEl);
   const { aside, pages } = buildAside((entry) => enqueue(() => viewFile(entry)));
   // the Notes page holds one box, `.notes-list-aside`, around the whole list
   const noteList = el('ul');
@@ -552,6 +553,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!note.media) typeSelect.value = note.content_type;
     toolbar.hidden = note.media || !isMarkupType(note.content_type);
     tags.paint();
+    paintMedia();
     paintFields();
     if (!view) makeEditor();
     else setLanguage();
@@ -563,6 +565,17 @@ export function showNote(root, status, onLock, notice = '') {
       Vim.handleKey(getCM(view), 'i', 'user'); // straight into INSERT
     }
     paintModeline();
+  }
+
+  /** The picture of an image note, drawn by the backend like any page, above the fields it is edited with. */
+  async function paintMedia() {
+    mediaEl.hidden = !note.media;
+    if (!note.media) return void mediaEl.replaceChildren();
+    try {
+      mediaEl.innerHTML = await call('render', { content: '', contentType: note.content_type, noteId: note.id });
+    } catch (e) {
+      setMessage(String(e));
+    }
   }
 
   async function exitEdit() {

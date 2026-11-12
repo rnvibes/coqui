@@ -56,7 +56,7 @@ const handlers = {
     const name = m[2].split('/').pop();
     let media = [...M.notes.values()].find((n) => n.media && n.fields.some((f) => f.text === m[2]));
     if (!media) {
-      media = { id: `media-${M.notes.size}-${name}`, title: name, content: '', content_type: 'image/png', media: true, tags: [], fields: [{ name: 'coqui:original-path', text: m[2] }] };
+      media = { id: `media-${M.notes.size}-${name}`, title: name, content: '', content_type: 'image/png', media: true, tags: [name.split('.').pop().toLowerCase()], fields: [{ name: 'coqui:original-path', text: m[2] }, { name: 'coqui:width', text: '300' }, { name: 'coqui:height', text: '200' }] };
       M.notes.set(media.id, media);
     }
     note.content = note.content.slice(0, at + '<image '.length) + `note="${media.title}"` + note.content.slice(at + m[0].length);

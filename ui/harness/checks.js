@@ -75,8 +75,8 @@ export async function runChecks() {
   await wait(250);
   const kept = [...M().notes.values()].find((n) => n.media);
   check(
-    'import: pressing it makes the image a note, with its path, and the tag shows it from there',
-    kept && kept.title === 'pic.png' && kept.fields[0].name === 'coqui:original-path' && kept.fields[0].text === '/pics/pic.png' && M().notes.get('P').content === 'see <image note="pic.png" alt="a pic"/> there',
+    'import: pressing it makes the image a note, tagged png, with its path, and the tag shows it from there',
+    kept && kept.title === 'pic.png' && kept.fields[0].name === 'coqui:original-path' && kept.fields[0].text === '/pics/pic.png' && JSON.stringify(kept.tags) === '["png"]' && M().notes.get('P').content === 'see <image note="pic.png" alt="a pic"/> there',
     { kept, content: M().notes.get('P').content },
   );
   const afterImg = $('#note-view img');
@@ -91,6 +91,13 @@ export async function runChecks() {
     'import: editing an image note offers its title, tags and fields, and no text, type or toolbar',
     editing() && $('#note-edit .cm-editor').offsetParent === null && $('select[name=content_type]').offsetParent === null && document.activeElement === $('input[name=title]') && $('#note-edit').textContent.includes('coqui:original-path'),
     { editing: editing(), active: document.activeElement && document.activeElement.name },
+  );
+  const picture = $('#note-edit .media-preview img');
+  const fieldsTop = $$('#note-edit input').find((i) => i.value === '/pics/pic.png').getBoundingClientRect().top;
+  check(
+    'import: editing an image note shows the picture above its fields, with its tag and size fields listed',
+    picture && picture.getAttribute('src') === `media://localhost/note/${kept.id}` && picture.getBoundingClientRect().top < fieldsTop && $('#note-edit').textContent.includes('png') && $('#note-edit').textContent.includes('coqui:width'),
+    { picture: picture && picture.outerHTML, pictureTop: picture && picture.getBoundingClientRect().top, fieldsTop },
   );
   setTitle('Renamed pic');
   key($('input[name=title]'), 'Escape');
