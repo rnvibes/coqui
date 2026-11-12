@@ -311,8 +311,8 @@ fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
         None => problem("missing", format!("no image note titled \"{title}\" yet")),
         Some(l) if !crate::content_type::is_media(&l.content_type) => problem("error", format!("\"{title}\" is a note, not an image")),
         Some(l) => {
-            // what the image note says of itself: its `caption` is the alt text, or its title when it has none; its
-            // `description` is the aria-label. An alt written on the tag itself is the more specific, and is kept.
+            // what the image note says of itself: its `caption` is the alt text, or its title when it has none (and
+            // the tooltip when there is one); its `description` is the aria-label. An alt written on the tag itself is the more specific, and is kept.
             let field = |name: &str| vault.value(&l.id, &format!("fields.{name}")).map(|t| plain(&t)).filter(|t| !t.is_empty());
             let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::note_url(&l.id))];
             for (k, v) in attrs.iter().filter(|(k, _)| k != "data-note-image") {
@@ -324,6 +324,10 @@ fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
             }
             if let Some(description) = field("description") {
                 out.push(("aria-label".into(), description));
+            }
+            // the caption is also what a hover shows, unless the tag says its own title
+            if let (Some(caption), false) = (field("caption"), out.iter().any(|(k, _)| k == "title")) {
+                out.push(("title".into(), caption));
             }
             Node::Element { tag: "img".into(), attrs: out, children: vec![] }
         }

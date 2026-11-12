@@ -243,7 +243,9 @@ mod tests {
         // caption is the alt, description the label, both as plain text
         set(&[("caption", "A **bold** claim"), ("description", "A longer\n\ntext, with _marks_ in it")]);
         let said = page("<image note=\"k.png\"/>");
-        assert!(said.contains("alt=\"A bold claim\"") && said.contains("aria-label=\"A longer text, with marks in it\""), "{said}");
+        assert!(said.contains("alt=\"A bold claim\"") && said.contains("aria-label=\"A longer text, with marks in it\"") && said.contains("title=\"A bold claim\""), "{said}");
+        assert!(!none.contains("title="), "no caption, no tooltip: {none}");
+        assert!(page("<image note=\"k.png\" title=\"mine\"/>").contains("title=\"mine\""), "a title on the tag is the tooltip");
         // a description alone leaves the alt as the title; an alt on the tag is the more specific
         set(&[("description", "only this")]);
         let only = page("<image note=\"k.png\"/>");

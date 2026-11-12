@@ -68,8 +68,8 @@ export async function runChecks() {
   await wait(200);
   const [withCaption, withoutCaption] = $$('#note-view img');
   check(
-    'import: alt is the caption, else the title, and aria-label is the description',
-    withCaption.alt === 'A caption' && withCaption.getAttribute('aria-label') === 'A longer description' && withoutCaption.alt === 'plain.png' && !withoutCaption.hasAttribute('aria-label'),
+    'import: alt is the caption, else the title; the caption is the hover tooltip; aria-label is the description',
+    withCaption.alt === 'A caption' && withCaption.title === 'A caption' && withCaption.getAttribute('aria-label') === 'A longer description' && !withoutCaption.title && withoutCaption.alt === 'plain.png' && !withoutCaption.hasAttribute('aria-label'),
     $('#note-view').innerHTML,
   );
   M().notes.delete('MID');

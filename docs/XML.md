@@ -99,7 +99,7 @@ itself: `width`, `height`, `colorscale` and, for a photograph, its EXIF as field
 `DateTimeOriginal`, and where it was taken (`GPSLatitude`, `GPSLongitude`, in decimal degrees).
 The tag changes to `note=`.
 
-An image note's fields say how it is shown: `caption` is the `alt` text (the note's title when it has none), and
+An image note's fields say how it is shown: `caption` is the `alt` text (the note's title when it has none) and the tooltip shown when you hover the image, and
 `description` is the `aria-label` for screen readers. Both are read as plain text. An `alt="…"` on the tag itself
 wins over the caption. Images over 10 MB are refused.
 Give `path` or `src`, not both. The note keeps the path as written, so if the file moves or the
