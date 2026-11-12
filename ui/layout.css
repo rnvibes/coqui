@@ -60,6 +60,15 @@ aside > section[hidden] {
   display: none;
 }
 
+/* the Files tab: nested lists with no bullets */
+.file-explorer ul {
+  list-style: none;
+  padding-left: 1em;
+}
+.file-explorer > ul {
+  padding-left: 0;
+}
+
 /* the Notes tab: the list with no bullets and no indent; the links are left as links */
 .notes-list-aside ul {
   list-style: none;

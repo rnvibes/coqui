@@ -35,12 +35,12 @@ export async function runChecks() {
   // the aside: two tabs, each its own page; only the selected one is shown
   const tabs = () => $$('aside > nav > button').map((b) => `${b.textContent}:${b.getAttribute('aria-selected')}`);
   const pages = () => $$('aside > section').map((s) => !s.hidden);
-  check('aside: two tabs, Notes first and selected, its page shown', JSON.stringify(tabs()) === '["Notes:true","Import:false"]' && JSON.stringify(pages()) === '[true,false]', { tabs: tabs(), pages: pages() });
-  button('Import').click();
+  check('aside: two tabs, Notes first and selected, its page shown', JSON.stringify(tabs()) === '["Notes:true","Files:false"]' && JSON.stringify(pages()) === '[true,false]', { tabs: tabs(), pages: pages() });
+  button('Files').click();
   await wait(50);
   check(
-    'aside: Import shows its own page, and Notes is hidden',
-    JSON.stringify(tabs()) === '["Notes:false","Import:true"]' && JSON.stringify(pages()) === '[false,true]' && $$('aside > section')[1].textContent === 'Not implemented.',
+    'aside: Files shows its own page, and Notes is hidden',
+    JSON.stringify(tabs()) === '["Notes:false","Files:true"]' && JSON.stringify(pages()) === '[false,true]' && $$('aside > section')[1].children.length === 1 && $('aside > section div.file-explorer'),
     { tabs: tabs(), pages: pages() },
   );
   button('Notes').click();

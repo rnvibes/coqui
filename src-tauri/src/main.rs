@@ -5,6 +5,7 @@ mod content_type;
 mod db;
 mod deps;
 mod dialect;
+mod files;
 mod html;
 mod links;
 mod markdown;
@@ -62,6 +63,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(vault::AppState::default())
         .invoke_handler(tauri::generate_handler![
+            files::list_dir,
             vault::list_vaults,
             vault::add_vault,
             vault::forget_vault,

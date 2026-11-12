@@ -57,6 +57,7 @@ const handlers = {
   lock: () => ({ mode: 'none', path: null }),
   save_scratch: () => ({ mode: 'vault', path: '/tmp/mock.vault.db' }),
   prettify: ({ content }) => content,
+  list_dir: () => [{ name: 'src', path: '/src', is_dir: true }, { name: 'a.txt', path: '/a.txt', is_dir: false }],
 };
 
 export async function invoke(cmd, args = {}) {

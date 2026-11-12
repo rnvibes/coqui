@@ -2,12 +2,13 @@
 // selected tab is shown. A tab's page is its own element, so what it holds never touches
 // another's.
 
-import { el } from './dom.js';
+import { invoke } from '@tauri-apps/api/core';
+import { el, icon } from './dom.js';
 
 /** The tabs, in order: an id and what the tab says. */
 export const ASIDE_TABS = [
   ['notes', 'Notes'],
-  ['import', 'Import'],
+  ['files', 'Files'],
 ];
 
 /**
@@ -31,8 +32,46 @@ export function buildAside() {
     pages[id] = el('section', '', { role: 'tabpanel' });
     bar.append(tabs[id]);
   }
-  pages.import.append(el('p', 'Not implemented.'));
+  pages.files.append(fileExplorer());
   aside.append(bar, ...ASIDE_TABS.map(([id]) => pages[id]));
   show('notes');
   return { aside, pages, show };
+}
+
+/** A file explorer starting at the current working directory; folders load when first opened. */
+function fileExplorer() {
+  const root = el('div', '', { className: 'file-explorer' });
+  const list = async (ul, path) => {
+    let entries = [];
+    try {
+      entries = await invoke('list_dir', { path });
+    } catch (e) {
+      ul.append(el('li', String(e)));
+      return;
+    }
+    for (const entry of entries) {
+      const li = el('li');
+      const row = el('span');
+      row.append(icon(entry.is_dir ? 'folder' : 'file'), ' ', entry.name);
+      li.append(row);
+      if (entry.is_dir) {
+        let sub = null;
+        row.addEventListener('click', async () => {
+          if (!sub) {
+            sub = el('ul');
+            li.append(sub);
+            await list(sub, entry.path);
+          } else {
+            sub.hidden = !sub.hidden;
+          }
+          row.firstChild.className = `ph ph-folder${sub.hidden ? '' : '-open'}`;
+        });
+      }
+      ul.append(li);
+    }
+  };
+  const top = el('ul');
+  root.append(top);
+  list(top, null);
+  return root;
 }
