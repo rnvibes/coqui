@@ -16,6 +16,7 @@ import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el } from './dom.js';
 import { tagsEditor } from './tags.js';
+import { addImportButtons } from './import-button.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { openExtract, transcludeOf } from './extract.js';
@@ -48,7 +49,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), tags: [], fields: [], content: '' };
+  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' };
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -129,7 +130,7 @@ export function showNote(root, status, onLock, notice = '') {
     noteList.replaceChildren(
       ...notes.map((n) => {
         const item = el('li');
-        item.append(el('i', '', { className: 'ph ph-note' }), ' ');
+        item.append(el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` }), ' ');
         if (n.id === note.id) {
           item.append(el('strong', n.label));
         } else {
@@ -176,6 +177,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.title = saved.title;
     note.content = saved.content;
     note.content_type = saved.content_type;
+    note.media = Boolean(saved.media);
     note.tags = saved.tags;
     note.fields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
     everSaved = true;
@@ -407,6 +409,24 @@ export function showNote(root, status, onLock, notice = '') {
   /** What a drawn page needs once it is in the document. */
   function decorate(target) {
     renderMath(target, katex.render);
+    addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
+  }
+
+  /** The button over an image of a file: the backend makes the image a note and rewrites the tag; this page follows. */
+  async function importImage(noteId, at) {
+    let changed;
+    try {
+      changed = await call('import_image', { noteId, at });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    setMessage('');
+    if (changed.id === note.id) {
+      note.content = changed.content;
+      if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+    }
+    await paintView();
+    void refreshSidebar();
   }
 
   /** A file from the Files tab shown as a temporary note in the modal; the backend says what it is. */
@@ -480,9 +500,11 @@ export function showNote(root, status, onLock, notice = '') {
     });
     // Esc, Esc as a double click. The first Esc is Vim's; a quick second one leaves the editor.
     // Alt, Alt toggles the symbols (lambda and λ) in the scripts of the note.
-    editorHost.addEventListener(
+    // (an image note has no editor, so its Esc, Esc is heard anywhere in the form)
+    editEl.addEventListener(
       'keydown',
       (e) => {
+        if (!note.media && !editorHost.contains(e.target)) return;
         if (e.key === 'Escape' && doubleEsc.press()) {
           e.preventDefault();
           e.stopPropagation();
@@ -524,14 +546,17 @@ export function showNote(root, status, onLock, notice = '') {
     viewEl.hidden = true;
     editEl.hidden = false;
     titleInput.value = note.title;
-    typeSelect.value = note.content_type;
-    toolbar.hidden = !isMarkupType(note.content_type);
+    // an image kept in the vault has no text: its title, tags and fields are all there is to edit
+    typeLabel.hidden = note.media;
+    editorHost.hidden = note.media;
+    if (!note.media) typeSelect.value = note.content_type;
+    toolbar.hidden = note.media || !isMarkupType(note.content_type);
     tags.paint();
     paintFields();
     if (!view) makeEditor();
     else setLanguage();
     doubleEsc.reset();
-    if (focusTitle) {
+    if (focusTitle || note.media) {
       titleInput.focus();
     } else {
       view.focus();
@@ -676,6 +701,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.id = crypto.randomUUID();
     note.title = '';
     note.content_type = noteType();
+    note.media = false;
     note.content = '';
     note.tags = [];
     note.fields = [];
@@ -769,6 +795,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.id = n.id;
     note.title = n.title;
     note.content_type = n.content_type || noteType();
+    note.media = Boolean(n.media);
     note.content = n.content;
     note.tags = n.tags;
     note.fields = n.fields.map((f) => ({ name: f.name, text: f.text }));
@@ -796,6 +823,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.id = crypto.randomUUID();
     note.title = title;
     note.content_type = noteType();
+    note.media = false;
     note.content = '';
     note.tags = [];
     note.fields = [];
@@ -813,6 +841,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.id = crypto.randomUUID();
     note.title = '';
     note.content_type = noteType();
+    note.media = false;
     note.content = '';
     note.tags = [];
     note.fields = [];

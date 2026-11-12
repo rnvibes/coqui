@@ -117,3 +117,19 @@ dialog img {
   align-items: center;
   background: white;
 }
+
+/* an image of a file on disk offers to be kept in the vault: a button in its upper right corner, shown on hover */
+.importable {
+  position: relative;
+  display: inline-block;
+}
+.import-image {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+}
+.importable:hover .import-image,
+.import-image:focus-visible {
+  opacity: 1;
+}

@@ -7,7 +7,7 @@
 
 import { $, $$, M, button, editing, editor, emit, escEsc, key, seed as seedNote, setDoc, setTitle, wait } from './drive.js';
 
-const PIECES = ['word ', '**bold** ', '_it_ ', '\n\n', '# Head\n', '* [ ] task\n', '[[Alpha]] ', '<link to="Beta"/> ', '&darr; ', 'x -> y ', '`code` ', '<transclude note="Alpha"/>\n\n', '| a | b |\n|---|---|\n', '<script>(+ 1 2)</script>\n', 'é😀 '];
+const PIECES = ['word ', '**bold** ', '_it_ ', '\n\n', '# Head\n', '* [ ] task\n', '[[Alpha]] ', '<link to="Beta"/> ', '&darr; ', 'x -> y ', '`code` ', '<transclude note="Alpha"/>\n\n', '| a | b |\n|---|---|\n', '<script>(+ 1 2)</script>\n', '<image path="/pics/f.png" alt="f"/> ', '<image path="/pics/g.png"/>\n\n', 'é😀 '];
 const TITLES = ['Alpha', 'Beta', 'Gamma', 'a b', 'Dune', ''];
 const TAGS = ['x', 'y', 'anime'];
 
@@ -114,6 +114,12 @@ export async function runFuzz(seed, steps) {
       $$('.file-explorer li > span')[r.below(5)]?.click();
       await wait(80);
       $('dialog').open && $('dialog button')?.click();
+    }],
+    ['write an image tag', 3, async () => inEdit() && editor().dispatch({ changes: { from: editor().state.selection.main.head, insert: `<image path="/pics/${r.pick(['f', 'g', 'h'])}.png" alt="x"/>\n\n` } })],
+    ['keep an image in the vault', 5, async () => {
+      if (inEdit()) return;
+      const buttons = $$('#note-view button.import-image');
+      if (buttons.length) r.pick(buttons).click();
     }],
     ['extract', 3, async () => {
       if (!inEdit()) return;

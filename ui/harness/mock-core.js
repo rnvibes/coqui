@@ -10,18 +10,29 @@ const M = (window.__mock = window.__mock || { notes: new Map(), calls: [], fail:
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
-/** `<link to="X"/>` becomes a note link, missing when there is no such note; the rest is escaped text. */
-function render(content) {
-  const img = /^<image path=(["'])(.*)\1 alt=\1(.*)\1\/>$/.exec(content);
-  if (img) return `<p><img src="media://localhost/file/${encodeURIComponent(img[2])}" alt="${esc(img[3])}"></p>`;
-  const re = /<link to="([^"]*)"\/>/g;
+/**
+ * The page for `content`: `<link to="X"/>` is a note link, missing when there is no such note; `<image path="X"/>` is a file
+ * on disk (with the button to import it, when the note it is in is known); `<image note="X"/>` is the image kept in a note;
+ * the rest is escaped text. An image kept in the vault is its picture.
+ */
+function render(content, contentType, noteId) {
+  if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?\/>/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = re.exec(content))) {
     out += esc(content.slice(last, m.index));
-    const missing = !byTitle(m[1]);
-    out += `<a data-target="${esc(m[1])}" ${missing ? 'class="missing"' : 'href="#"'}>${esc(m[1])}</a>`;
+    if (m[1] !== undefined) {
+      const missing = !byTitle(m[1]);
+      out += `<a data-target="${esc(m[1])}" ${missing ? 'class="missing"' : 'href="#"'}>${esc(m[1])}</a>`;
+    } else if (m[2] === 'path') {
+      const marks = noteId ? ` data-import-at="${m.index}" data-import-note="${noteId}"` : '';
+      out += `<img src="media://localhost/file/${encodeURIComponent(m[4])}"${marks} alt="${esc(m[5] || '')}">`;
+    } else {
+      const media = byTitle(m[4]);
+      out += media && media.media ? `<img src="media://localhost/note/${media.id}" alt="${esc(m[5] || m[4])}">` : `<span class="missing">no image note titled "${esc(m[4])}" yet</span>`;
+    }
     last = m.index + m[0].length;
   }
   out += esc(content.slice(last));
@@ -35,9 +46,22 @@ const handlers = {
     M.notes.clear();
     return { mode: 'scratch', path: null };
   },
-  list_notes: () => [...M.notes.values()].map((n) => ({ id: n.id, title: n.title, label: n.title.trim() || `Untitled (${n.id.slice(0, 8)})` })).sort((a, b) => a.title.localeCompare(b.title)),
+  list_notes: () => [...M.notes.values()].map((n) => ({ id: n.id, title: n.title, label: n.title.trim() || `Untitled (${n.id.slice(0, 8)})`, media: Boolean(n.media) })).sort((a, b) => a.title.localeCompare(b.title)),
   note_label: ({ id, title }) => title.trim() || `Untitled (${id.slice(0, 8)})`,
   get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
+  import_image: ({ noteId, at }) => {
+    const note = M.notes.get(noteId);
+    const m = note && /^<image path=(["'])(.*?)\1/.exec(note.content.slice(at));
+    if (!m) throw 'that image is no longer there: the note has changed since it was shown';
+    const name = m[2].split('/').pop();
+    let media = [...M.notes.values()].find((n) => n.media && n.fields.some((f) => f.text === m[2]));
+    if (!media) {
+      media = { id: `media-${M.notes.size}-${name}`, title: name, content: '', content_type: 'image/png', media: true, tags: [], fields: [{ name: 'coqui:original-path', text: m[2] }] };
+      M.notes.set(media.id, media);
+    }
+    note.content = note.content.slice(0, at + '<image '.length) + `note="${media.title}"` + note.content.slice(at + m[0].length);
+    return { ...note };
+  },
   open_note: ({ title }) => {
     const exact = byTitle(title);
     const prefixed = [...M.notes.values()].filter((n) => title && n.title.startsWith(title));
@@ -49,10 +73,11 @@ const handlers = {
     const clash = [...M.notes.values()].find((n) => n.title && n.title === note.title.trim() && n.id !== note.id);
     if (clash) throw `a note titled "${note.title}" already exists`;
     const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
-    M.notes.set(note.id, { ...note, title: note.title.trim(), fields });
+    const old = M.notes.get(note.id);
+    M.notes.set(note.id, { ...note, title: note.title.trim(), fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}) });
     return { revision: 1, modified: 'now', content: note.content, fields };
   },
-  render: ({ content }) => render(content),
+  render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
   delete_note: ({ noteId }) => {
     if (!M.notes.delete(noteId)) throw 'that note is gone';
   },

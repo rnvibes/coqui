@@ -46,6 +46,48 @@ export async function runChecks() {
   check('paths: nothing is offered outside a media tag', currentCompletions(editor().state).length === 0, currentCompletions(editor().state).map((c) => c.label));
   setDoc('');
 
+  // the button over an image of a file: brings it into the vault, and the tag shows the vault's copy
+  seed('P', 'Pics', 'see <image path="/pics/pic.png" alt="a pic"/> there');
+  await command('open Pics');
+  await wait(200);
+  const importBox = $('#note-view .importable');
+  const keep = importBox && $('button.import-image', importBox);
+  check(
+    'import: an image of a file has a button in its corner, drawn only on hover',
+    keep && $('img', importBox).getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/pics/pic.png') && keep.querySelector('i.ph-box-arrow-down') && getComputedStyle(keep).position === 'absolute' && getComputedStyle(keep).opacity === '0',
+    importBox && importBox.outerHTML,
+  );
+  keep.click();
+  await wait(250);
+  const kept = [...M().notes.values()].find((n) => n.media);
+  check(
+    'import: pressing it makes the image a note, with its path, and the tag shows it from there',
+    kept && kept.title === 'pic.png' && kept.fields[0].name === 'coqui:original-path' && kept.fields[0].text === '/pics/pic.png' && M().notes.get('P').content === 'see <image note="pic.png" alt="a pic"/> there',
+    { kept, content: M().notes.get('P').content },
+  );
+  const afterImg = $('#note-view img');
+  check('import: the page now shows the vault copy, with no button', afterImg && afterImg.getAttribute('src') === `media://localhost/note/${kept.id}` && !$('#note-view .importable') && !$('#note-view button'), $('#note-view').innerHTML);
+  check('import: the sidebar lists the new note with an image icon', $$('.notes-list-aside li').some((li) => li.textContent.trim() === 'pic.png' && li.querySelector('i.ph-image')), $$('.notes-list-aside li').map((li) => li.outerHTML));
+  await command('open pic.png');
+  await wait(200);
+  check('import: opening the image note shows the picture', $('#note-view img')?.getAttribute('src') === `media://localhost/note/${kept.id}` && title() === 'pic.png', $('#note-view').innerHTML);
+  key(document.body, 'i');
+  await wait(150);
+  check(
+    'import: editing an image note offers its title, tags and fields, and no text, type or toolbar',
+    editing() && $('#note-edit .cm-editor').offsetParent === null && $('select[name=content_type]').offsetParent === null && document.activeElement === $('input[name=title]') && $('#note-edit').textContent.includes('coqui:original-path'),
+    { editing: editing(), active: document.activeElement && document.activeElement.name },
+  );
+  setTitle('Renamed pic');
+  key($('input[name=title]'), 'Escape');
+  key($('input[name=title]'), 'Escape');
+  await wait(250);
+  const stillMedia = M().notes.get(kept.id);
+  check('import: Esc, Esc saves it and leaves, and it is still an image with no text', !editing() && stillMedia.title === 'Renamed pic' && stillMedia.media && stillMedia.content === '' && stillMedia.content_type === 'image/png', { editing: editing(), stillMedia });
+  M().notes.delete(kept.id);
+  await command('open Pics');
+  await wait(150);
+
   // Extract: the selection goes to a new note, in a modal, tagged with this note; a transclusion takes its place
   setTitle('Source');
   setDoc('keep this and cut that part, then more');
@@ -112,8 +154,8 @@ export async function runChecks() {
   await wait(100);
   const shown = $('dialog img');
   check(
-    'files: an image opens in the modal, from the media scheme',
-    $('dialog').open && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG') /* the top is now / */,
+    'files: an image opens in the modal, from the media scheme, with no import button',
+    $('dialog').open && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG') /* the top is now / */ && !$('dialog .importable'),
     shown && shown.outerHTML,
   );
   $('dialog button').click();
