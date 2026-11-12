@@ -178,3 +178,15 @@ test('the toolbar has each inline format once, and the tag formats wrap and unwr
   assert.equal(formatTitle(fmt('bold')), 'Bold (**…**, Cmd+B)');
   assert.equal(formatTitle(fmt('mark')), 'Highlight (<mark>…</mark>)');
 });
+
+import { pathBeingTyped } from '../path-complete.js';
+
+test('a media path being typed is found at the end of the line, and nowhere else', () => {
+  assert.equal(pathBeingTyped('<image path="/Users/me/Pi'), '/Users/me/Pi');
+  assert.equal(pathBeingTyped("text <video width=\"3\" path='~/Mov"), '~/Mov');
+  assert.equal(pathBeingTyped('<audio path="'), '');
+  assert.equal(pathBeingTyped('<image path="/a.png" alt="x'), null, 'the path is closed');
+  assert.equal(pathBeingTyped('<link path="/a'), null, 'not a media tag');
+  assert.equal(pathBeingTyped('<image src="/a'), null);
+  assert.equal(pathBeingTyped('plain /Users/me'), null);
+});

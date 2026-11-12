@@ -67,6 +67,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             content_type::content_types,
             files::list_dir,
+            files::complete_path,
             files::view_file,
             links::open_external,
             vault::list_vaults,

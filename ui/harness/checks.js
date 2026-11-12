@@ -1,6 +1,7 @@
 // Checks for the bugs in BUGS.md that are about the page: each one starts from the page as it is, makes
 // the fake backend slow or failing, and says what it expects. A check is `[name, passed, detail]`.
 
+import { startCompletion, currentCompletions } from '@codemirror/autocomplete';
 import { $, $$, M, button, command, editor, emit, escEsc, key, message, seed, setDoc, setTitle, title, view, wait, editing } from './drive.js';
 
 const calls = (...names) => M().calls.map(([c, a]) => (a.title ? `${c}:${a.title}` : c)).filter((c) => names.some((n) => c.startsWith(n)));
@@ -28,6 +29,23 @@ export async function runChecks() {
   bar.find((b) => b.getAttribute('aria-label') === 'Highlight').click();
   await wait(50);
   check('toolbar: and a second press takes it off', editor().state.doc.toString() === 'a word here', editor().state.doc.toString());
+  // a path being typed in an <image> is completed from the folder; Tab takes one, and a folder opens the list again
+  setDoc('<image path="/Pi');
+  editor().dispatch({ selection: { anchor: editor().state.doc.length } });
+  startCompletion(editor());
+  await wait(200);
+  const offered = currentCompletions(editor().state).map((c) => c.label);
+  check('paths: the folder is listed as the path is typed, folders first', JSON.stringify(offered) === '["Pics/","Pic.PNG"]', offered);
+  key($('.cm-content'), 'Tab');
+  await wait(200);
+  check('paths: Tab takes the first, a folder is closed with / and its list opens', editor().state.doc.toString() === '<image path="/Pics/' && currentCompletions(editor().state).map((c) => c.label).join() === 'a.png', { doc: editor().state.doc.toString(), next: currentCompletions(editor().state).map((c) => c.label) });
+  setDoc('plain /Pi');
+  editor().dispatch({ selection: { anchor: editor().state.doc.length } });
+  startCompletion(editor());
+  await wait(150);
+  check('paths: nothing is offered outside a media tag', currentCompletions(editor().state).length === 0, currentCompletions(editor().state).map((c) => c.label));
+  setDoc('');
+
   // Extract: the selection goes to a new note, in a modal, tagged with this note; a transclusion takes its place
   setTitle('Source');
   setDoc('keep this and cut that part, then more');

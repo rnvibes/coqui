@@ -181,6 +181,8 @@ A file on your computer uses `path` instead of `src`, and the same goes for soun
 <video path="~/Movies/clip.mp4" width="480"/>
 </code>
 
+While you type a `path`, starting with `/` or `~/`, the editor lists the files and folders that fit. Press Tab (or Enter) to take the highlighted one; a folder ends in `/` and its contents are listed next.
+
 ### Including another note
 
 <code>

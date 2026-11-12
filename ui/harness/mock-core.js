@@ -63,6 +63,7 @@ const handlers = {
   prettify: ({ content }) => content,
   view_file: ({ path }) => (/\.png$/i.test(path) ? render(`<image path="${path}" alt="${path.split('/').pop()}"/>`) : null),
   content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui'] }),
+  complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: () => [{ name: 'src', path: '/src', is_dir: true }, { name: 'a.txt', path: '/a.txt', is_dir: false }, { name: 'Pic.PNG', path: '/Pic.PNG', is_dir: false }],
 };
 

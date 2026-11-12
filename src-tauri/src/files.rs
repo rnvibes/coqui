@@ -29,6 +29,43 @@ pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, String> {
     Ok(entries)
 }
 
+/// One way to finish a path being typed: the name to put after what is typed, and whether it is a folder.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct PathChoice {
+    name: String,
+    is_dir: bool,
+}
+
+/// The names that could finish `typed`, an absolute path or one under `~/`: everything in its folder that
+/// starts with what follows the last `/`, folders first. Hidden names only when a dot was typed. Nothing for
+/// a path that is neither absolute nor under `~/`, or a folder that cannot be read.
+fn path_choices(typed: &str) -> Vec<PathChoice> {
+    let expanded = crate::markup::expand_path(typed);
+    if !expanded.starts_with('/') {
+        return vec![];
+    }
+    let cut = expanded.rfind('/').map_or(0, |i| i + 1);
+    let (dir, partial) = expanded.split_at(cut);
+    let Ok(read) = std::fs::read_dir(dir) else { return vec![] };
+    let mut found: Vec<PathChoice> = read
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let wanted = name.starts_with(partial) && (partial.starts_with('.') || !name.starts_with('.'));
+            wanted.then(|| PathChoice { is_dir: e.path().is_dir(), name })
+        })
+        .collect();
+    found.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    found.truncate(200);
+    found
+}
+
+/// Completions for a `path="..."` being typed in the editor.
+#[tauri::command]
+pub fn complete_path(typed: String) -> Vec<PathChoice> {
+    path_choices(&typed)
+}
+
 /// Whether the viewer has a tag for the file: the images.
 fn is_image(path: &str) -> bool {
     crate::media::mime_of(path).starts_with("image/")
@@ -61,6 +98,25 @@ pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_being_typed_is_finished_from_its_folder() {
+        let dir = std::env::temp_dir().join(format!("coqui-complete-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Pics")).unwrap();
+        std::fs::write(dir.join("pic1.png"), b"").unwrap();
+        std::fs::write(dir.join("pic2.png"), b"").unwrap();
+        std::fs::write(dir.join("other.txt"), b"").unwrap();
+        std::fs::write(dir.join(".hidden"), b"").unwrap();
+        let at = |t: &str| path_choices(&format!("{}/{t}", dir.display())).into_iter().map(|c| format!("{}{}", c.name, if c.is_dir { "/" } else { "" })).collect::<Vec<_>>();
+        assert_eq!(at("pi"), ["pic1.png", "pic2.png"]);
+        assert_eq!(at("P"), ["Pics/"]);
+        assert_eq!(at(""), ["Pics/", "other.txt", "pic1.png", "pic2.png"], "folders first, nothing hidden");
+        assert_eq!(at("."), [".hidden"]);
+        assert!(at("zzz").is_empty());
+        assert!(path_choices("relative/pi").is_empty() && path_choices("").is_empty());
+        assert!(path_choices("/no/such/folder/x").is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_images_become_a_note() {

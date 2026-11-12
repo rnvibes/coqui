@@ -115,7 +115,7 @@ fn link(mut v: View) -> Node {
 }
 
 /// A file on disk named by `path`, as an absolute path: a leading `~/` is the home directory.
-fn expand_path(path: &str) -> String {
+pub(crate) fn expand_path(path: &str) -> String {
     match (path.strip_prefix("~/"), std::env::var("HOME")) {
         (Some(rest), Ok(home)) => format!("{}/{rest}", home.trim_end_matches('/')),
         _ => path.to_string(),

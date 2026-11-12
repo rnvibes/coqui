@@ -90,6 +90,7 @@ use block::blocks;
 mod tests;
 
 pub use show::cell;
+pub(crate) use views::expand_path;
 pub use tag::tag_name_problem;
 pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 

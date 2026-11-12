@@ -10,12 +10,14 @@ import { showFullScreenError } from './full-screen-error.js';
 import { listen } from '@tauri-apps/api/event';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
-import { EditorState, Compartment } from '@codemirror/state';
+import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el } from './dom.js';
 import { tagsEditor } from './tags.js';
+import { pathCompletion } from './path-complete.js';
+import { acceptCompletion } from '@codemirror/autocomplete';
 import { openExtract, transcludeOf } from './extract.js';
 import { DoubleEsc } from './double-esc.js';
 import { minimalChange } from './prettify.js';
@@ -451,6 +453,7 @@ export function showNote(root, status, onLock, notice = '') {
     const state = EditorState.create({
       doc: note.content,
       extensions: [
+        Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])), // Tab takes the highlighted completion, if there is a list
         vim(),
         language.of(languageFor(note.content_type)),
         keymap.of(
@@ -463,6 +466,7 @@ export function showNote(root, status, onLock, notice = '') {
           })),
         ),
         basicSetup,
+        pathCompletion((typed) => call('complete_path', { typed })),
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();

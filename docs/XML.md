@@ -96,6 +96,8 @@ note is opened on another computer, the image shows an error instead.
 
 `<audio path="~/Music/take1.mp3"/>` and `<video path="~/Movies/clip.mp4" width="480"/>` show a
 player for a file on your computer. `loop` and `muted` are flags: `<video path="..." loop muted/>`.
+In the editor, typing a `path` that starts with `/` or `~/` lists the files and folders that fit; Tab (or
+Enter) takes the highlighted one, and a folder is followed by `/` and its own list.
 Only `path` works; there is no `src`.
 
 ### code
