@@ -16,6 +16,8 @@ mod script;
 mod note;
 mod pages;
 mod query;
+#[cfg(test)]
+mod roundtrip;
 mod temporal;
 mod vault;
 
