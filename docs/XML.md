@@ -97,7 +97,11 @@ the vault as a note named after the file and tagged with its extension (`png`, `
 `coqui:original-path` recording where it came from (its `created` time is when), and fields for what the image says of
 itself: `width`, `height`, `colorscale` and, for a photograph, its EXIF as fields, such as `Make`,
 `DateTimeOriginal`, and where it was taken (`GPSLatitude`, `GPSLongitude`, in decimal degrees).
-The tag changes to `note=`. Images over 10 MB are refused.
+The tag changes to `note=`.
+
+An image note's fields say how it is shown: `caption` is the `alt` text (the note's title when it has none), and
+`description` is the `aria-label` for screen readers. Both are read as plain text. An `alt="…"` on the tag itself
+wins over the caption. Images over 10 MB are refused.
 Give `path` or `src`, not both. The note keeps the path as written, so if the file moves or the
 note is opened on another computer, the image shows an error instead.
 

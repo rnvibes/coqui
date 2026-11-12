@@ -60,6 +60,21 @@ export async function runChecks() {
     { box: wide.width, page: pageWidth, right: [wideButton.right, wide.right], top: [wideButton.top, wide.top] },
   );
 
+  // an image note's caption is the alt text (else its title) and its description the aria-label
+  M().notes.set('MID', { id: 'MID', title: 'cap.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [{ name: 'caption', text: 'A caption' }, { name: 'description', text: 'A longer description' }] });
+  M().notes.set('MID2', { id: 'MID2', title: 'plain.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [] });
+  seed('Q', 'Quoted', '<image note="cap.png"/> and <image note="plain.png"/>');
+  await command('open Quoted');
+  await wait(200);
+  const [withCaption, withoutCaption] = $$('#note-view img');
+  check(
+    'import: alt is the caption, else the title, and aria-label is the description',
+    withCaption.alt === 'A caption' && withCaption.getAttribute('aria-label') === 'A longer description' && withoutCaption.alt === 'plain.png' && !withoutCaption.hasAttribute('aria-label'),
+    $('#note-view').innerHTML,
+  );
+  M().notes.delete('MID');
+  M().notes.delete('MID2');
+
   // the button over an image of a file: brings it into the vault, and the tag shows the vault's copy
   seed('P', 'Pics', 'see <image path="/pics/pic.png" alt="a pic"/> there');
   await command('open Pics');

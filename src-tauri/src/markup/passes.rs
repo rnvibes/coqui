@@ -285,6 +285,23 @@ fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
     }
 }
 
+/// A field's text as plain text, for an attribute: read as markup, with the marks and tags gone and the spaces made single.
+fn plain(text: &str) -> String {
+    fn words(node: &Node, out: &mut String) {
+        match node {
+            Node::Text(t) => out.push_str(t),
+            Node::Fragment(children) => children.iter().for_each(|c| words(c, out)),
+            Node::Element { children, .. } => {
+                children.iter().for_each(|c| words(c, out));
+                out.push(' ');
+            }
+        }
+    }
+    let mut out = String::new();
+    words(&super::parse_full(text).tree, &mut out);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `<image note="Title">`: the image kept in the vault as a note, shown from there. A title that names no note, or a
 /// note that is not an image, is an error in the place of the image.
 fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
@@ -294,13 +311,19 @@ fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
         None => problem("missing", format!("no image note titled \"{title}\" yet")),
         Some(l) if !crate::content_type::is_media(&l.content_type) => problem("error", format!("\"{title}\" is a note, not an image")),
         Some(l) => {
+            // what the image note says of itself: its `caption` is the alt text, or its title when it has none; its
+            // `description` is the aria-label. An alt written on the tag itself is the more specific, and is kept.
+            let field = |name: &str| vault.value(&l.id, &format!("fields.{name}")).map(|t| plain(&t)).filter(|t| !t.is_empty());
             let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::note_url(&l.id))];
             for (k, v) in attrs.iter().filter(|(k, _)| k != "data-note-image") {
                 if k == "alt" && v.is_empty() {
-                    out.push((k.clone(), title.to_string()));
+                    out.push((k.clone(), field("caption").unwrap_or_else(|| title.to_string())));
                 } else {
                     out.push((k.clone(), v.clone()));
                 }
+            }
+            if let Some(description) = field("description") {
+                out.push(("aria-label".into(), description));
             }
             Node::Element { tag: "img".into(), attrs: out, children: vec![] }
         }

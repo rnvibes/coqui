@@ -31,7 +31,8 @@ function render(content, contentType, noteId) {
       out += `<img src="media://localhost/file/${encodeURIComponent(m[4])}"${marks} alt="${esc(m[5] || '')}"${m[6] ? ` width="${esc(m[6])}"` : ''}>`;
     } else {
       const media = byTitle(m[4]);
-      out += media && media.media ? `<img src="media://localhost/note/${media.id}" alt="${esc(m[5] || m[4])}">` : `<span class="missing">no image note titled "${esc(m[4])}" yet</span>`;
+      const field = (n) => media && media.fields.find((f) => f.name === n)?.text;
+      out += media && media.media ? `<img src="media://localhost/note/${media.id}" alt="${esc(m[5] || field('caption') || m[4])}"${field('description') ? ` aria-label="${esc(field('description'))}"` : ''}>` : `<span class="missing">no image note titled "${esc(m[4])}" yet</span>`;
     }
     last = m.index + m[0].length;
   }

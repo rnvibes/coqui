@@ -224,6 +224,46 @@ mod tests {
     }
 
     #[test]
+    fn an_image_note_gives_its_caption_as_alt_and_its_description_as_aria_label() {
+        let dir = folder("alt");
+        let file = dir.join("k.png");
+        std::fs::write(&file, PNG).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "s", "S", &format!("<image path=\"{}\"/>", file.display()));
+        import_image_in(&conn, "s", 0, MAX_IMAGE_BYTES).unwrap();
+        let id = crate::note::find_note_id(&conn, "k.png").unwrap();
+        let set = |fields: &[(&str, &str)]| {
+            write_note(&conn, &NoteIn { id: id.clone(), title: "k.png".into(), content: String::new(), content_type: "image/png".into(), tags: vec![], fields: fields.iter().map(|(n, t)| FieldIn { name: n.to_string(), text: t.to_string() }).collect() }).unwrap();
+        };
+        let page = |tag: &str| render_page(Some(&conn), tag, crate::content_type::NOTE, Some("s"));
+
+        // nothing said: the title is the alt, and there is no label
+        let none = page("<image note=\"k.png\"/>");
+        assert!(none.contains("alt=\"k.png\"") && !none.contains("aria-label"), "{none}");
+        // caption is the alt, description the label, both as plain text
+        set(&[("caption", "A **bold** claim"), ("description", "A longer\n\ntext, with _marks_ in it")]);
+        let said = page("<image note=\"k.png\"/>");
+        assert!(said.contains("alt=\"A bold claim\"") && said.contains("aria-label=\"A longer text, with marks in it\""), "{said}");
+        // a description alone leaves the alt as the title; an alt on the tag is the more specific
+        set(&[("description", "only this")]);
+        let only = page("<image note=\"k.png\"/>");
+        assert!(only.contains("alt=\"k.png\"") && only.contains("aria-label=\"only this\""), "{only}");
+        set(&[("caption", "from the note"), ("description", "d")]);
+        assert!(page("<image note=\"k.png\" alt=\"from the tag\"/>").contains("alt=\"from the tag\""));
+
+        // a page that includes another note keeps its page while nothing changes, and a changed caption is seen
+        save(&conn, "in", "Inner", "<image note=\"k.png\"/>");
+        let pages = crate::pages::PageCache::default();
+        let host = |c: &str| crate::note::render_page_with(Some((&conn, &pages)), c, crate::content_type::NOTE, Some("h"));
+        let first = host("<transclude note=\"Inner\"/>");
+        assert!(first.contains("alt=\"from the note\""), "{first}");
+        set(&[("caption", "changed")]);
+        let second = host("<transclude note=\"Inner\"/>");
+        assert!(second.contains("alt=\"changed\""), "a kept page must not outlive a caption: {second}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn the_same_bytes_are_one_note_and_the_same_name_with_other_bytes_is_another() {
         let dir = folder("dupes");
         let (a, b, c) = (dir.join("pic.png"), dir.join("copy.png"), dir.join("sub-pic.png"));
