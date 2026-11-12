@@ -18,6 +18,8 @@ mod pages;
 mod query;
 #[cfg(test)]
 mod roundtrip;
+#[cfg(test)]
+mod wiring;
 mod temporal;
 mod vault;
 
@@ -51,22 +53,9 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     Ok(menu)
 }
 
-fn main() {
-    use tauri::Emitter;
-    script::warm(); // build the script engine while the app starts
-    tauri::Builder::default()
-        .menu(build_menu)
-        .on_menu_event(|app, event| {
-            let id = event.id().as_ref();
-            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault") {
-                let _ = app.emit(id, ());
-            }
-        })
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("media", |_ctx, request| media::serve(request))
-        .manage(vault::AppState::default())
-        .invoke_handler(tauri::generate_handler![
+/// Every command the page can call. One list, so the app and the wiring test use the same one.
+fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
             content_type::content_types,
             files::list_dir,
             files::complete_path,
@@ -91,7 +80,25 @@ fn main() {
             note::note_label,
             note::open_note,
             note::prettify,
-        ])
+    ]
+}
+
+fn main() {
+    use tauri::Emitter;
+    script::warm(); // build the script engine while the app starts
+    tauri::Builder::default()
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault") {
+                let _ = app.emit(id, ());
+            }
+        })
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol("media", |_ctx, request| media::serve(request))
+        .manage(vault::AppState::default())
+        .invoke_handler(invoke_handler())
         .run(tauri::generate_context!())
         .expect("error while running Coqui");
 }

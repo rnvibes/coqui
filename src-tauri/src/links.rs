@@ -19,7 +19,7 @@ pub fn external_url(href: &str) -> Option<&str> {
 /// Open a link of the page in the default browser or mail program. Left alone, the web view would
 /// navigate the whole window away from the app. A link that is not a web or mail address does nothing.
 #[tauri::command]
-pub fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+pub fn open_external<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     match external_url(&url) {
         Some(u) => app.opener().open_url(u, None::<&str>).map_err(|e| format!("Could not open {u}: {e}")),

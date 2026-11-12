@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::db;
 
@@ -45,13 +45,13 @@ struct Registry {
     vaults: Vec<String>,
 }
 
-fn registry_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn registry_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.join("vaults.json"))
 }
 
-fn read_registry(app: &AppHandle) -> Result<Registry, String> {
+fn read_registry<R: Runtime>(app: &AppHandle<R>) -> Result<Registry, String> {
     let path = registry_path(app)?;
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
@@ -60,12 +60,12 @@ fn read_registry(app: &AppHandle) -> Result<Registry, String> {
     }
 }
 
-fn write_registry(app: &AppHandle, reg: &Registry) -> Result<(), String> {
+fn write_registry<R: Runtime>(app: &AppHandle<R>, reg: &Registry) -> Result<(), String> {
     let text = serde_json::to_string_pretty(reg).map_err(|e| e.to_string())?;
     std::fs::write(registry_path(app)?, text).map_err(|e| e.to_string())
 }
 
-fn remember(app: &AppHandle, path: &Path) -> Result<(), String> {
+fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {
     let mut reg = read_registry(app)?;
     let p = path.to_string_lossy().to_string();
     if !reg.vaults.contains(&p) {
@@ -84,7 +84,7 @@ fn status_of(session: &Option<Session>) -> Status {
 }
 
 #[tauri::command]
-pub fn list_vaults(app: AppHandle) -> Result<Vec<VaultEntry>, String> {
+pub fn list_vaults<R: Runtime>(app: AppHandle<R>) -> Result<Vec<VaultEntry>, String> {
     Ok(read_registry(&app)?
         .vaults
         .into_iter()
@@ -98,7 +98,7 @@ pub fn list_vaults(app: AppHandle) -> Result<Vec<VaultEntry>, String> {
 
 /// Add an existing vault file to the list ("Open file...").
 #[tauri::command]
-pub fn add_vault(app: AppHandle, path: String) -> Result<(), String> {
+pub fn add_vault<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !p.is_file() {
         return Err("that is not a file".into());
@@ -108,7 +108,7 @@ pub fn add_vault(app: AppHandle, path: String) -> Result<(), String> {
 
 /// Take a vault off the list. The file is left alone.
 #[tauri::command]
-pub fn forget_vault(app: AppHandle, path: String) -> Result<(), String> {
+pub fn forget_vault<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {
     let mut reg = read_registry(&app)?;
     reg.vaults.retain(|p| p != &path);
     write_registry(&app, &reg)
@@ -140,7 +140,7 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String) ->
 
 /// Save the scratch vault as an encrypted file and carry on working in it.
 #[tauri::command]
-pub fn save_scratch(app: AppHandle, state: State<AppState>, path: String, passphrase: String) -> Result<Status, String> {
+pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path: String, passphrase: String) -> Result<Status, String> {
     if passphrase.is_empty() {
         return Err("a passphrase is required".into());
     }
@@ -173,7 +173,7 @@ fn remove_vault_files(path: &Path) -> std::io::Result<()> {
 /// Delete the open vault. A scratch vault is simply dropped. A saved one is closed, its file
 /// deleted, and it is taken off the list. Only the vault that is open can be deleted this way.
 #[tauri::command]
-pub fn delete_vault(app: AppHandle, state: State<AppState>) -> Result<Status, String> {
+pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
     let mut session = state.session.lock().unwrap();
     let Some(open) = session.take() else { return Err("no vault is open".into()) };
     let path = open.path.clone();
