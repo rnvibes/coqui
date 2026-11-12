@@ -128,6 +128,8 @@ pub struct NoteOut {
     pub title: String,
     pub content: String,
     pub content_type: String,
+    /// An image kept in the vault: it has no text to edit, and its page is the picture.
+    pub media: bool,
     pub tags: Vec<String>,
     pub fields: Vec<FieldOut>,
 }
@@ -222,7 +224,19 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
             ));
         }
     }
-    if !crate::content_type::known(&note.content_type) {
+    // an image note keeps its type and its bytes: a text note cannot be made into one by saving, and one cannot be turned into text
+    let stored: Option<(String, bool)> = conn
+        .query_row("SELECT content_type, data IS NOT NULL FROM notes WHERE id = ?1", [&note.id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let has_data = stored.as_ref().is_some_and(|(_, d)| *d);
+    if crate::content_type::is_media(&note.content_type) {
+        if !has_data || stored.as_ref().is_some_and(|(t, _)| *t != note.content_type) {
+            return Err("an image note's type can't be set or changed by saving".into());
+        }
+    } else if has_data {
+        return Err("an image note can't be turned into text".into());
+    } else if !crate::content_type::known(&note.content_type) {
         return Err(format!("`{}` is not a content type this app can show", note.content_type));
     }
     let title = note.title.trim();
@@ -252,6 +266,7 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     // a link from the note's own text follows the rename
     let content = match renaming {
         Some(old) if crate::content_type::is_markup(&note.content_type) => rename_target(&note.content, old, title),
+        _ if has_data => String::new(), // an image has no text
         _ => note.content.clone(),
     };
 
@@ -433,7 +448,8 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, tags, fields }))
+    let media = crate::content_type::is_media(&content_type);
+    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields }))
 }
 
 #[tauri::command]
@@ -449,6 +465,8 @@ pub struct NoteRef {
     pub title: String,
     /// What to call the note in a list: its title, or a stand-in for a note with none.
     pub label: String,
+    /// An image kept in the vault.
+    pub media: bool,
 }
 
 /// How a note is named where it has no title to show: used for the sidebar and for tags that point back.
@@ -468,11 +486,11 @@ fn label_of(id: &str, title: &str) -> String {
 
 /// Every note, titled ones first by title (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
-    conn.prepare("SELECT id, title FROM notes ORDER BY title = '', lower(title), title, id")
+    conn.prepare("SELECT id, title, content_type FROM notes ORDER BY title = '', lower(title), title, id")
         .map_err(|e| e.to_string())?
         .query_map([], |r| {
-            let (id, title): (String, String) = (r.get(0)?, r.get(1)?);
-            Ok(NoteRef { label: label_of(&id, &title), id, title })
+            let (id, title, ty): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            Ok(NoteRef { label: label_of(&id, &title), media: crate::content_type::is_media(&ty), id, title })
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
@@ -735,6 +753,11 @@ pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str,
 /// As `render_page`, keeping the pages of included notes in `pages` while the vault does not change.
 pub fn render_page_with(vault: Option<(&Connection, &crate::pages::PageCache)>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
     use crate::markup::{mark_links, resolve, NoVault, Vault};
+    // an image kept in the vault is its picture
+    if let (true, Some(id)) = (crate::content_type::is_media(content_type), note_id) {
+        let img = crate::node::Node::el_attrs("img", vec![("src", crate::media::note_url(id)), ("alt", String::new())], vec![]);
+        return crate::node::to_html(&crate::node::Node::el("p", vec![img]));
+    }
     let mut tree = crate::content_type::page(content, content_type);
     match vault {
         Some((conn, pages)) => {
@@ -770,6 +793,7 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
         title: String::new(),
         content: String::new(),
         content_type: crate::content_type::NOTE.to_string(),
+        media: false,
         tags: vec![],
         fields: vec![],
     });

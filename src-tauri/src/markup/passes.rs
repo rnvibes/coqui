@@ -127,6 +127,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     expand_custom(node, &mut session);
     split_paragraphs(node);
     stamp_tasks(node, scope);
+    stamp_imports(node, scope);
     scope_styles(node, scope, &session);
 }
 
@@ -197,6 +198,25 @@ fn stamp_tasks(node: &mut Node, note: Option<&str>) {
     }
 }
 
+/// The images of files on disk in this note's own text say which note they are written in, so a click on
+/// the button to bring one into the vault knows what to change. An image that already says (from an included
+/// note) is left alone; without a note in scope there is nothing to change, and it gets no button.
+fn stamp_imports(node: &mut Node, note: Option<&str>) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(|c| stamp_imports(c, note)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "img" && attrs.iter().any(|(k, _)| k == "data-import-at") && !attrs.iter().any(|(k, _)| k == "data-import-note") {
+                match note {
+                    Some(id) => attrs.push(("data-import-note".into(), id.to_string())),
+                    None => attrs.retain(|(k, _)| k != "data-import-at"),
+                }
+            }
+            children.iter_mut().for_each(|c| stamp_imports(c, note));
+        }
+    }
+}
+
 /// Task boxes in text that is not a note's own content (a field, shown elsewhere) have no
 /// place in a note's text to change: they are shown, and cannot be ticked.
 pub(super) fn disable_tasks(node: &mut Node) {
@@ -207,6 +227,10 @@ pub(super) fn disable_tasks(node: &mut Node) {
             if tag == "input" && attrs.iter().any(|(k, _)| k == "data-task-at") {
                 attrs.retain(|(k, _)| k != "data-task-at");
                 attrs.push(("disabled".into(), String::new()));
+            }
+            // an image in a field is not in a note's text either
+            if tag == "img" {
+                attrs.retain(|(k, _)| k != "data-import-at" && k != "data-import-note");
             }
             children.iter_mut().for_each(disable_tasks);
         }
@@ -261,6 +285,28 @@ fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
     }
 }
 
+/// `<image note="Title">`: the image kept in the vault as a note, shown from there. A title that names no note, or a
+/// note that is not an image, is an error in the place of the image.
+fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
+    let title = attrs.iter().find(|(k, _)| k == "data-note-image").map(|(_, v)| v.as_str()).unwrap_or_default();
+    let problem = |class: &str, msg: String| Node::el_attrs("span", vec![("class", class.to_string())], vec![Node::text(msg)]);
+    match vault.load(title) {
+        None => problem("missing", format!("no image note titled \"{title}\" yet")),
+        Some(l) if !crate::content_type::is_media(&l.content_type) => problem("error", format!("\"{title}\" is a note, not an image")),
+        Some(l) => {
+            let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::note_url(&l.id))];
+            for (k, v) in attrs.iter().filter(|(k, _)| k != "data-note-image") {
+                if k == "alt" && v.is_empty() {
+                    out.push((k.clone(), title.to_string()));
+                } else {
+                    out.push((k.clone(), v.clone()));
+                }
+            }
+            Node::Element { tag: "img".into(), attrs: out, children: vec![] }
+        }
+    }
+}
+
 fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, session: &mut crate::script::Session) {
     match node {
         Node::Text(_) => {}
@@ -268,6 +314,10 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
         Node::Element { tag, attrs, children } => {
             if tag == "note-view" {
                 *node = super::show::show(attrs, vault, scope, stack);
+                return;
+            }
+            if tag == "img" && attrs.iter().any(|(k, _)| k == "data-note-image") {
+                *node = note_image(attrs, vault);
                 return;
             }
             if tag == "note-script" {

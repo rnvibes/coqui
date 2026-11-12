@@ -21,6 +21,11 @@ pub fn file_url(path: &str) -> String {
     format!("{BASE}/file/{}", utf8_percent_encode(path, COMPONENT))
 }
 
+/// The address the page loads the image kept in the note `id` from.
+pub fn note_url(id: &str) -> String {
+    format!("{BASE}/note/{}", utf8_percent_encode(id, COMPONENT))
+}
+
 /// The type a file is served as, by its extension.
 pub fn mime_of(path: &str) -> &'static str {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -63,8 +68,45 @@ fn failure(status: StatusCode, message: impl Into<String>) -> Response<Vec<u8>> 
     Response::builder().status(status).header(header::CONTENT_TYPE, "text/plain").body(message.into().into_bytes()).unwrap()
 }
 
-/// Answer one request of the `media` scheme.
-pub fn serve(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+/// The response to a request for `len` bytes of `mime`: all of them, or the range asked for, read by `read(first, last)`.
+fn answer(request: &Request<Vec<u8>>, len: u64, mime: &str, cacheable: bool, read: &mut dyn FnMut(u64, u64) -> std::io::Result<Vec<u8>>) -> Response<Vec<u8>> {
+    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(|v| (v, parse_range(v, len)));
+    let (status, start, end) = match range {
+        Some((_, Some((start, end)))) => (StatusCode::PARTIAL_CONTENT, start, end.min(start + CHUNK - 1)),
+        Some((_, None)) => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(vec![])
+                .unwrap()
+        }
+        None => (StatusCode::OK, 0, len.saturating_sub(1)),
+    };
+    let body = if len == 0 {
+        vec![]
+    } else {
+        match read(start, end) {
+            Ok(body) => body,
+            Err(e) => return failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    };
+    let mut response = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, body.len())
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    if cacheable {
+        response = response.header(header::CACHE_CONTROL, "private, max-age=31536000, immutable");
+    }
+    if status == StatusCode::PARTIAL_CONTENT {
+        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+    }
+    response.body(body).unwrap()
+}
+
+/// A file on disk, at `/file/<path>`.
+fn serve_file(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(encoded) = request.uri().path().strip_prefix("/file/") else {
         return failure(StatusCode::NOT_FOUND, "not found");
     };
@@ -80,32 +122,39 @@ pub fn serve(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
         Ok(_) => return failure(StatusCode::NOT_FOUND, "not a file"),
         Err(e) => return failure(StatusCode::NOT_FOUND, e.to_string()),
     };
-    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(|v| (v, parse_range(v, len)));
-    let (status, start, end) = match range {
-        Some((_, Some((start, end)))) => (StatusCode::PARTIAL_CONTENT, start, end.min(start + CHUNK - 1)),
-        Some((_, None)) => {
-            return Response::builder()
-                .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
-                .body(vec![])
-                .unwrap()
-        }
-        None => (StatusCode::OK, 0, len.saturating_sub(1)),
+    answer(request, len, mime_of(&path), false, &mut |start, end| {
+        let mut body = vec![0u8; (end - start + 1) as usize];
+        file.seek(SeekFrom::Start(start)).and_then(|_| file.read_exact(&mut body)).map(|_| body)
+    })
+}
+
+/// The image kept in a note, at `/note/<id>`. Only an image note answers, and its bytes never change.
+fn serve_note(request: &Request<Vec<u8>>, conn: &rusqlite::Connection) -> Response<Vec<u8>> {
+    let Some(encoded) = request.uri().path().strip_prefix("/note/") else {
+        return failure(StatusCode::NOT_FOUND, "not found");
     };
-    let mut body = vec![0u8; if len == 0 { 0 } else { (end - start + 1) as usize }];
-    if let Err(e) = file.seek(SeekFrom::Start(start)).and_then(|_| file.read_exact(&mut body)) {
-        return failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let Ok(id) = percent_decode_str(encoded).decode_utf8() else {
+        return failure(StatusCode::BAD_REQUEST, "bad id");
+    };
+    match crate::import::image_of(conn, &id) {
+        Ok(Some((mime, bytes))) => answer(request, bytes.len() as u64, &mime, true, &mut |start, end| Ok(bytes[start as usize..=end as usize].to_vec())),
+        Ok(None) => failure(StatusCode::NOT_FOUND, "no such image"),
+        Err(e) => failure(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
-    let mut response = Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, mime_of(&path))
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, body.len())
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-    if status == StatusCode::PARTIAL_CONTENT {
-        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+}
+
+/// Answer one request of the `media` scheme: a file on disk, or an image in the open vault.
+pub fn serve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+    use tauri::Manager;
+    if request.uri().path().starts_with("/note/") {
+        let state = app.state::<crate::vault::AppState>();
+        let guard = state.session.lock().unwrap();
+        return match guard.as_ref() {
+            Some(session) => serve_note(&request, &session.conn),
+            None => failure(StatusCode::NOT_FOUND, "no vault is open"),
+        };
     }
-    response.body(body).unwrap()
+    serve_file(&request)
 }
 
 #[cfg(test)]
@@ -117,7 +166,7 @@ mod tests {
         if let Some(r) = range {
             request = request.header(header::RANGE, r);
         }
-        serve(request.body(vec![]).unwrap())
+        serve_file(&request.body(vec![]).unwrap())
     }
 
     #[test]
@@ -128,6 +177,34 @@ mod tests {
         let uri: tauri::http::Uri = url.parse().unwrap();
         let back = percent_decode_str(uri.path().strip_prefix("/file/").unwrap()).decode_utf8().unwrap();
         assert_eq!(back, path);
+    }
+
+    #[test]
+    fn an_image_kept_in_a_note_is_served_whole_or_by_range_and_only_when_it_is_one() {
+        let conn = crate::db::open_scratch().unwrap();
+        let add = |id: &str, ty: &str, data: Option<&[u8]>| {
+            conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified, data) VALUES (?1, ?1, 'text', ?2, 'x', 'x', ?3)", rusqlite::params![id, ty, data]).unwrap();
+        };
+        add("img", "image/png", Some(b"0123456789"));
+        add("txt", "text/plain", None);
+        add("sneaky", "text/plain", Some(b"secret")); // bytes under a type that is not an image are not served
+        let ask = |id: &str, range: Option<&str>| {
+            let mut r = Request::builder().uri(note_url(id));
+            if let Some(range) = range {
+                r = r.header(header::RANGE, range);
+            }
+            serve_note(&r.body(vec![]).unwrap(), &conn)
+        };
+        let whole = ask("img", None);
+        assert_eq!((whole.status(), whole.body().as_slice()), (StatusCode::OK, &b"0123456789"[..]));
+        assert_eq!(whole.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(whole.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("immutable"));
+        let part = ask("img", Some("bytes=3-5"));
+        assert_eq!((part.status(), part.body().as_slice()), (StatusCode::PARTIAL_CONTENT, &b"345"[..]));
+        assert_eq!(ask("img", Some("bytes=50-")).status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        for id in ["txt", "sneaky", "nothing", "../img"] {
+            assert_eq!(ask(id, None).status(), StatusCode::NOT_FOUND, "{id}");
+        }
     }
 
     #[test]

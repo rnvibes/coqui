@@ -11,6 +11,9 @@ pub(super) struct Attr {
     /// Byte span of the value, relative to the start of the tag.
     pub(super) vstart: usize,
     pub(super) vend: usize,
+    /// Byte span of the whole attribute (`name="value"`, quotes included), relative to the start of the tag.
+    pub(super) nstart: usize,
+    pub(super) end: usize,
 }
 
 pub(super) struct OpenTag {
@@ -64,7 +67,7 @@ pub(super) fn open_tag(s: &str) -> Option<OpenTag> {
         }
         let aname = s[ns..i].to_string();
         if b.get(i) != Some(&b'=') {
-            attrs.push(Attr { name: aname, value: None, vstart: i, vend: i });
+            attrs.push(Attr { name: aname, value: None, vstart: i, vend: i, nstart: ns, end: i });
             continue;
         }
         i += 1;
@@ -72,7 +75,7 @@ pub(super) fn open_tag(s: &str) -> Option<OpenTag> {
             Some(&q) if q == b'"' || q == b'\'' => {
                 let vs = i + 1;
                 let rel = s[vs..].find(q as char)?;
-                attrs.push(Attr { name: aname, value: Some(s[vs..vs + rel].to_string()), vstart: vs, vend: vs + rel });
+                attrs.push(Attr { name: aname, value: Some(s[vs..vs + rel].to_string()), vstart: vs, vend: vs + rel, nstart: ns, end: vs + rel + 1 });
                 i = vs + rel + 1;
             }
             _ => {
@@ -81,10 +84,10 @@ pub(super) fn open_tag(s: &str) -> Option<OpenTag> {
                     i += 1;
                 }
                 if b.get(i) == Some(&b'>') && i > vs && b[i - 1] == b'/' {
-                    attrs.push(Attr { name: aname, value: Some(s[vs..i - 1].to_string()), vstart: vs, vend: i - 1 });
+                    attrs.push(Attr { name: aname, value: Some(s[vs..i - 1].to_string()), vstart: vs, vend: i - 1, nstart: ns, end: i - 1 });
                     return Some(OpenTag { name, attrs, self_close: true, len: i + 1 });
                 }
-                attrs.push(Attr { name: aname, value: Some(s[vs..i].to_string()), vstart: vs, vend: i });
+                attrs.push(Attr { name: aname, value: Some(s[vs..i].to_string()), vstart: vs, vend: i, nstart: ns, end: i });
             }
         }
     }

@@ -42,6 +42,25 @@ pub struct Parsed {
     pub scripts: Vec<std::ops::Range<usize>>,
     /// Each task item's `[ ]` or `[x]`, where it is in the source.
     pub tasks: Vec<TaskMark>,
+    /// The byte offset of each `<image path="...">` tag in the source: an image that is a file on disk, which can be brought into the vault.
+    pub imports: Vec<usize>,
+}
+
+/// The `path` of the `<image>` tag at `at`, and where the attribute `path="..."` is in the source. None unless
+/// the parser finds an image of a path there now, so a position that went stale is refused.
+pub fn image_path_at(src: &str, at: usize) -> Option<ImagePath> {
+    if !parse_full(src).imports.contains(&at) {
+        return None;
+    }
+    let tag = tag::open_tag(&src[at..])?;
+    let attr = tag.attrs.iter().find(|a| a.name == "path")?;
+    Some(ImagePath { path: attr.value.clone()?.trim().to_string(), attr: at + attr.nstart..at + attr.end })
+}
+
+pub struct ImagePath {
+    pub path: String,
+    /// The attribute `path="..."`, quotes included.
+    pub attr: std::ops::Range<usize>,
 }
 
 /// A task marker in the source: the byte offset of its `[`, and whether it is ticked.
@@ -62,6 +81,7 @@ struct Ctx<'a> {
     links: Vec<LinkRef>,
     scripts: Vec<std::ops::Range<usize>>,
     tasks: Vec<TaskMark>,
+    imports: Vec<usize>,
 }
 
 impl Ctx<'_> {
@@ -98,11 +118,11 @@ pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 
 pub fn parse_full(src: &str) -> Parsed {
     let _custom = tag::CustomTags::of(src);
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new() };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);
     ctx.links.dedup();
-    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks }
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks, imports: ctx.imports }
 }
 
 /// The page, with any errors listed above it.

@@ -724,7 +724,7 @@ fn media_from_a_path_on_disk() {
     let file = dir.join("coqui-media-test.png");
     std::fs::write(&file, b"x").unwrap();
     let p = file.to_string_lossy();
-    assert_eq!(html(&format!("<image path=\"{p}\" alt=\"A\" width=\"10\"/>")), format!("<p><img src=\"{}\" alt=\"A\" width=\"10\"></p>", crate::media::file_url(&p)));
+    assert_eq!(html(&format!("<image path=\"{p}\" alt=\"A\" width=\"10\"/>")), format!("<p><img src=\"{}\" data-import-at=\"0\" alt=\"A\" width=\"10\"></p>", crate::media::file_url(&p)));
     assert_eq!(html(&format!("<audio path=\"{p}\"/>")), format!("<p><audio src=\"{}\" controls=\"\"></audio></p>", crate::media::file_url(&p)));
     assert!(html(&format!("<video path=\"{p}\" loop/>")).contains("loop"));
     assert_eq!(errors(&format!("<image path=\"{p}\" src=\"x.png\"/>")).len(), 1);
@@ -923,4 +923,35 @@ fn a_format_may_open_right_at_the_start_of_another() {
     assert_eq!(html("a**_x_**"), "<p>a**_x_**</p>");
     assert_eq!(html("snake_case_word"), "<p>snake_case_word</p>");
     assert_eq!(html("**x**_y_"), "<p><strong>x</strong>_y_</p>");
+}
+
+// ---- images of files, and of notes ----------------------------------------------------------------------------------
+
+#[test]
+fn an_image_of_a_file_can_be_imported_and_one_of_a_note_is_an_edge() {
+    let dir = std::env::temp_dir().join(format!("coqui-md-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p.png");
+    std::fs::write(&file, b"x").unwrap();
+    let src = format!("a <image path=\"{}\"/> b `<image path=\"{}\"/>` <image src=\"https://x/y.png\"/>", file.display(), file.display());
+    let p = parse_full(&src);
+    assert_eq!(p.imports, [src.find("<image").unwrap()], "only the image of a file in the note's own text");
+    assert!(to_html(&p.tree).contains(&format!("data-import-at=\"{}\"", p.imports[0])));
+    let found = image_path_at(&src, p.imports[0]).unwrap();
+    assert_eq!(found.path, file.to_str().unwrap());
+    assert_eq!(&src[found.attr.clone()], format!("path=\"{}\"", file.display()));
+    assert!(image_path_at(&src, p.imports[0] + 1).is_none() && image_path_at("<image path=\"/x\"/>", 0).is_none(), "a stale position, or a file that is not there");
+
+    // by note: an edge, like a link, found by the parser for renames; the resolve pass gives it its address
+    let by_note = "<image note=\"Pic\" alt=\"x\"/>";
+    let p = parse_full(by_note);
+    assert_eq!(p.links.iter().map(|l| l.target.as_str()).collect::<Vec<_>>(), ["Pic"]);
+    assert_eq!(&by_note[p.links[0].start..p.links[0].end], "Pic");
+    assert!(p.imports.is_empty() && to_html(&p.tree).contains("data-note-image=\"Pic\""));
+    assert_eq!(crate::links::rename_target(by_note, "Pic", "New"), "<image note=\"New\" alt=\"x\"/>");
+    // more than one source is an error, and none says what is needed
+    assert!(html("<image path=\"/a.png\" note=\"x\"/>").contains("takes one of a path, a src or a note"));
+    assert!(html("<image alt=\"x\"/>").contains("or note=&quot;...&quot; attribute"));
+    assert!(html("<audio note=\"x\"/>").contains("needs a path"), "only images are kept in the vault");
+    let _ = std::fs::remove_dir_all(dir);
 }

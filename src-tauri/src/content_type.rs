@@ -28,6 +28,12 @@ pub fn known(t: &str) -> bool {
     ALL.iter().any(|(v, _)| *v == t)
 }
 
+/// A note that is an image kept in the vault: its type is the image's own (`image/png`), its bytes are in the
+/// row's `data`, and it has no text. It is not a type one chooses for a note.
+pub fn is_media(t: &str) -> bool {
+    t.starts_with("image/")
+}
+
 /// Notes whose text is this app's markup: links in them are edges, a rename rewrites
 /// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {

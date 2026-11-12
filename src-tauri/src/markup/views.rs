@@ -122,27 +122,39 @@ pub(crate) fn expand_path(path: &str) -> String {
     }
 }
 
-/// `<image>`, `<audio>` and `<video>`: the media is either a file on disk (`path="..."`, which the page
-/// is served by the `media` scheme) or, for an image, a web or relative `src`.
+/// `<image>`, `<audio>` and `<video>`: the media is a file on disk (`path="..."`, which the page is served by
+/// the `media` scheme), or, for an image, a web or relative `src`, or an image kept in the vault as a note
+/// (`note="Title"`, which the resolve pass finds).
 fn media(mut v: View, tag: &str, src_ok: bool) -> Node {
     let path = v.tag.get("path").map(str::trim).filter(|p| !p.is_empty()).map(expand_path);
     let src = v.tag.get("src").filter(|_| src_ok).map(str::to_string);
+    let named = src_ok && v.tag.get("note").is_some_and(|n| !n.trim().is_empty());
     let mut attrs: Vec<(&str, String)> = Vec::new();
+    if [path.is_some(), src.is_some(), named].iter().filter(|x| **x).count() > 1 {
+        v.ctx.err(v.tag_abs, format!("<{tag}> takes one of a path, a src or a note"));
+        return Node::Fragment(vec![]);
+    }
     match (path, src) {
-        (Some(_), Some(_)) => {
-            v.ctx.err(v.tag_abs, format!("<{tag}> takes a path or a src, not both"));
-            return Node::Fragment(vec![]);
-        }
         (Some(path), None) => {
             if let Err(e) = std::fs::metadata(&path).and_then(|m| if m.is_file() { Ok(()) } else { Err(std::io::Error::other("not a file")) }) {
                 v.ctx.err(v.tag_abs, format!("<{tag}> can't read {path}: {e}"));
                 return Node::Fragment(vec![]);
             }
             attrs.push(("src", crate::media::file_url(&path)));
+            if tag == "image" {
+                // a file on disk can be brought into the vault: where this tag is, for the resolve pass to say whose it is
+                v.ctx.imports.push(v.tag_abs);
+                attrs.push(("data-import-at", v.tag_abs.to_string()));
+            }
         }
         (None, Some(src)) => attrs.push(("src", src)),
-        (None, None) => {
-            let what = if src_ok { "a path=\"...\" or src=\"...\" attribute" } else { "a path=\"...\" attribute" };
+        _ if named => {
+            // the resolve pass finds the note and gives the image its address; the name is an edge, like a link's
+            let title = record(&mut v, "note").unwrap_or_default();
+            attrs.push(("data-note-image", title));
+        }
+        _ => {
+            let what = if src_ok { "a path=\"...\", src=\"...\" or note=\"...\" attribute" } else { "a path=\"...\" attribute" };
             return needs(&mut v, what);
         }
     }

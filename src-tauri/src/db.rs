@@ -78,6 +78,11 @@ CREATE INDEX IF NOT EXISTS idx_note_field_name_num  ON note_field(name, value_nu
 pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
     conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    // an image kept in the vault is a note whose bytes are in `data` (and its text empty); the hash finds the same bytes again
+    add_column(conn, "notes", "data", "BLOB")?;
+    add_column(conn, "notes", "data_hash", "TEXT")?;
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_data_hash ON notes(data_hash) WHERE data_hash IS NOT NULL", [])
+        .map_err(|e| e.to_string())?;
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')", [])
         .map_err(|e| e.to_string())?;
     register_functions(conn)?;
@@ -91,6 +96,17 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
         crate::note::reindex_all(conn)?;
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('edges_indexed', '1')", [])
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Add a column to a table that may have been made before it existed.
+fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Result<(), String> {
+    let has: bool = conn
+        .query_row("SELECT count(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if !has {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"), []).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

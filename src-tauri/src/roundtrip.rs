@@ -33,10 +33,13 @@ const PIECES: &[&str] = &[
 ];
 
 fn has_links(content: &str) -> bool {
-    ["[[", "<link", "<transclude", "<input", "<view", "<script"].iter().any(|p| content.contains(p))
+    ["[[", "<link", "<transclude", "<input", "<view", "<script", "<image"].iter().any(|p| content.contains(p))
 }
 
-fn snapshot(conn: &Connection) -> Vec<(NoteOut, Vec<(String, String, Option<String>)>)> {
+type Edges = Vec<(String, String, Option<String>)>;
+type Snapshot = Vec<(NoteOut, Edges, Option<Vec<u8>>)>;
+
+fn snapshot(conn: &Connection) -> Snapshot {
     let mut all = Vec::new();
     for r in list_notes_in(conn).unwrap() {
         let note = load_note(conn, &r.id).unwrap().unwrap();
@@ -47,17 +50,19 @@ fn snapshot(conn: &Connection) -> Vec<(NoteOut, Vec<(String, String, Option<Stri
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        all.push((note, edges));
+        let data: Option<Vec<u8>> = conn.query_row("SELECT data FROM notes WHERE id = ?1", [&r.id], |row| row.get(0)).unwrap();
+        all.push((note, edges, data));
     }
     all.sort_by(|a, b| a.0.id.cmp(&b.0.id));
     all
 }
 
-fn same(a: &[(NoteOut, Vec<(String, String, Option<String>)>)], b: &[(NoteOut, Vec<(String, String, Option<String>)>)], what: &str) {
+fn same(a: &Snapshot, b: &Snapshot, what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: the number of notes");
     for (x, y) in a.iter().zip(b) {
         assert_eq!(format!("{:?}", x.0), format!("{:?}", y.0), "{what}: note {}", x.0.id);
         assert_eq!(x.1, y.1, "{what}: edges of {}", x.0.id);
+        assert_eq!(x.2, y.2, "{what}: the image bytes of {}", x.0.id);
     }
 }
 
@@ -71,8 +76,22 @@ fn run(seed: u64) {
 
     for step in 0..250 {
         let id = rng.pick(&ids).clone();
-        if rng.below(6) == 0 {
+        if rng.below(9) == 0 {
+            // a note with an image of a file in it, and the image brought into the vault
+            let n = rng.below(3);
+            let file = dir.join(format!("img{n}.png"));
+            std::fs::write(&file, format!("image bytes {n} \u{0}\u{1}\u{ff}").as_bytes()).unwrap();
+            let content = format!("pic <image path=\"{}\"/> end", file.display());
+            let note = NoteIn { id: id.clone(), title: String::new(), content: content.clone(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] };
+            if write_note_refreshing(&conn, &note).is_ok() {
+                let at = content.find("<image").unwrap();
+                let done = crate::import::import_image_in(&conn, &id, at, crate::import::MAX_IMAGE_BYTES).unwrap_or_else(|e| panic!("step {step}: importing: {e}"));
+                assert!(done.content.contains("<image note=\"img"), "step {step}: {}", done.content);
+                saved.insert(id.clone(), (String::new(), done.content, vec![], vec![]));
+            }
+        } else if rng.below(6) == 0 {
             let had = saved.remove(&id).is_some();
+            // (an image note made by an import is not in the model, and is not among the ids)
             assert_eq!(remove_note(&conn, &id).is_ok(), had, "step {step}: deleting {id}");
         } else {
             let title = rng.pick(TITLES).to_string();

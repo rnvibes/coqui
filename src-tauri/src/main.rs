@@ -7,6 +7,7 @@ mod deps;
 mod dialect;
 mod files;
 mod html;
+mod import;
 mod links;
 mod markdown;
 mod media;
@@ -60,6 +61,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             files::list_dir,
             files::complete_path,
             files::view_file,
+            import::import_image,
             links::open_external,
             vault::list_vaults,
             vault::add_vault,
@@ -96,7 +98,7 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("media", |_ctx, request| media::serve(request))
+        .register_uri_scheme_protocol("media", |ctx, request| media::serve(ctx.app_handle(), request))
         .manage(vault::AppState::default())
         .invoke_handler(invoke_handler())
         .run(tauri::generate_context!())

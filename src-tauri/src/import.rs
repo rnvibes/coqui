@@ -1,0 +1,316 @@
+//! Bringing an image into the vault. An `<image path="...">` shows a file on disk, which can change or go away.
+//! Importing it makes the picture a note of its own (its type is the image's, its bytes are kept in the note's
+//! `data`, and the note records where it came from), and the tag in the note it was written in becomes
+//! `<image note="Title">`, which shows the vault's copy. The file on disk is not touched.
+
+use rusqlite::{Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use tauri::State;
+
+use crate::note::{load_note, write_note, write_note_refreshing, FieldIn, NoteIn, NoteOut};
+use crate::vault::AppState;
+
+/// The largest image kept in a vault. Bigger ones are refused, with their size.
+pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Where the file came from, on the note made for it. With the note's `created`, it says what was imported and when.
+pub const ORIGINAL_PATH: &str = "coqui:original-path";
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+/// A title for a file name: the name, with what a title cannot hold made into `_`, and ` (2)`, ` (3)` ... until no note has it.
+fn free_title(conn: &Connection, file_name: &str) -> Result<String, String> {
+    let clean: String = file_name.chars().map(|c| if matches!(c, '|' | '[' | ']' | '"' | '\n' | '\r') { '_' } else { c }).collect();
+    let base = if clean.trim().is_empty() { "image".to_string() } else { clean.trim().to_string() };
+    let taken = |t: &str| -> Result<bool, String> {
+        conn.query_row("SELECT count(*) > 0 FROM notes WHERE title = ?1", [t], |r| r.get(0)).map_err(|e| e.to_string())
+    };
+    if !taken(&base)? {
+        return Ok(base);
+    }
+    (2..).map(|n| format!("{base} ({n})")).find_map(|t| match taken(&t) {
+        Ok(false) => Some(Ok(t)),
+        Ok(true) => None,
+        Err(e) => Some(Err(e)),
+    }).unwrap()
+}
+
+/// The title of the note that already keeps exactly these bytes, if there is one with a title to name it by.
+fn existing(conn: &Connection, hash: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT title, data FROM notes WHERE data_hash = ?1 AND title <> '' AND length(data) = ?2")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![hash, bytes.len() as i64], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().find(|(_, data)| data == bytes).map(|(title, _)| title))
+}
+
+/// Make the note for an image, returning its title. The row is made first, with its bytes, so the note can be
+/// saved as an image; if saving it fails the row is taken away again.
+fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str) -> Result<String, String> {
+    let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let title = free_title(conn, &name)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = jiff::Timestamp::now().to_string();
+    conn.execute(
+        "INSERT INTO notes (id, revision, title, content, content_type, created, modified, data, data_hash) VALUES (?1, 0, '', '', ?2, ?3, ?3, ?4, ?5)",
+        rusqlite::params![id, mime, now, bytes, hash],
+    )
+    .map_err(|e| e.to_string())?;
+    let note = NoteIn {
+        id: id.clone(),
+        title: title.clone(),
+        content: String::new(),
+        content_type: mime.to_string(),
+        tags: vec![],
+        fields: vec![FieldIn { name: ORIGINAL_PATH.into(), text: file.to_string() }],
+    };
+    if let Err(e) = write_note(conn, &note) {
+        let _ = conn.execute("DELETE FROM notes WHERE id = ?1", [&id]);
+        return Err(e);
+    }
+    Ok(title)
+}
+
+/// Bring the image at `at` in the note `note_id` into the vault, and make the tag show it from there. `at` comes from
+/// the page the reader was looking at, so it is checked: the parser must find an image of a file there now.
+pub fn import_image_in(conn: &Connection, note_id: &str, at: usize, max: u64) -> Result<NoteOut, String> {
+    let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    if !crate::content_type::is_markup(&note.content_type) {
+        return Err("this note has no images to bring in".into());
+    }
+    let Some(image) = crate::markup::image_path_at(&note.content, at) else {
+        return Err("that image is no longer there: the note has changed since it was shown".into());
+    };
+    let file = crate::markup::expand_path(&image.path);
+    let name = std::path::Path::new(&file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.clone());
+    let mime = crate::media::mime_of(&file);
+    if !crate::content_type::is_media(mime) {
+        return Err(format!("{name} is not an image this app keeps"));
+    }
+    let meta = std::fs::metadata(&file).map_err(|e| format!("can't read {file}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{file} is not a file"));
+    }
+    if meta.len() > max {
+        return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(meta.len()), megabytes(max)));
+    }
+    let bytes = std::fs::read(&file).map_err(|e| format!("can't read {file}: {e}"))?;
+    let hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let title = match existing(conn, &hash, &bytes)? {
+        Some(title) => title,
+        None => make_note(conn, &file, mime, &bytes, &hash)?,
+    };
+    let mut content = note.content.clone();
+    content.replace_range(image.attr, &format!("note=\"{title}\""));
+    write_note_refreshing(
+        conn,
+        &NoteIn {
+            id: note.id.clone(),
+            title: note.title.clone(),
+            content,
+            content_type: note.content_type.clone(),
+            tags: note.tags.clone(),
+            fields: note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
+        },
+    )?;
+    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+/// The button on an image of a file: bring it into the vault.
+#[tauri::command]
+pub fn import_image(state: State<AppState>, note_id: String, at: usize) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    import_image_in(&session.conn, &note_id, at, MAX_IMAGE_BYTES)
+}
+
+/// The bytes and type of the image kept in a note, if it is one.
+pub fn image_of(conn: &Connection, id: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+    conn.query_row("SELECT content_type, data FROM notes WHERE id = ?1 AND data IS NOT NULL", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())
+        .map(|o| o.filter(|(t, _): &(String, Vec<u8>)| crate::content_type::is_media(t)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::note::{render_page, NoteIn};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake image bytes";
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("coqui-import-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn save(conn: &Connection, id: &str, title: &str, content: &str) {
+        write_note(conn, &NoteIn { id: id.into(), title: title.into(), content: content.into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
+    }
+
+    fn at(content: &str) -> usize {
+        content.find("<image").unwrap()
+    }
+
+    fn media_notes(conn: &Connection) -> Vec<(String, String, Vec<u8>)> {
+        conn.prepare("SELECT title, content_type, data FROM notes WHERE data IS NOT NULL ORDER BY title")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_image_of_a_file_becomes_a_note_and_the_tag_shows_it_from_the_vault() {
+        let dir = folder("basic");
+        let file = dir.join("pic.png");
+        std::fs::write(&file, PNG).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let text = format!("Look <image path=\"{}\" alt=\"a pic\"/> here", file.display());
+        save(&conn, "src", "Source", &text);
+
+        // before: the image offers to be imported, and says which note and where
+        let before = render_page(Some(&conn), &text, crate::content_type::NOTE, Some("src"));
+        assert!(before.contains(&format!("data-import-at=\"{}\"", at(&text))) && before.contains("data-import-note=\"src\""), "{before}");
+
+        let out = import_image_in(&conn, "src", at(&text), MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(out.content, "Look <image note=\"pic.png\" alt=\"a pic\"/> here");
+
+        let notes = media_notes(&conn);
+        assert_eq!(notes, [("pic.png".to_string(), "image/png".to_string(), PNG.to_vec())]);
+        let media = load_note(&conn, &crate::note::find_note_id(&conn, "pic.png").unwrap()).unwrap().unwrap();
+        assert!(media.media && media.content.is_empty());
+        assert_eq!(media.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [(ORIGINAL_PATH, file.to_str().unwrap())]);
+
+        // after: shown from the vault, with no button; and the tag is an edge, so the media note knows where it is used
+        let after = render_page(Some(&conn), &out.content, crate::content_type::NOTE, Some("src"));
+        assert!(after.contains(&format!("src=\"{}\"", crate::media::note_url(&media.id))) && after.contains("alt=\"a pic\"") && !after.contains("data-import"), "{after}");
+        let used_by: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'src' AND dst_id = ?1", [&media.id], |r| r.get(0)).unwrap();
+        assert_eq!(used_by, 1);
+        // the file on disk is untouched
+        assert_eq!(std::fs::read(&file).unwrap(), PNG);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_same_bytes_are_one_note_and_the_same_name_with_other_bytes_is_another() {
+        let dir = folder("dupes");
+        let (a, b, c) = (dir.join("pic.png"), dir.join("copy.png"), dir.join("sub-pic.png"));
+        std::fs::write(&a, PNG).unwrap();
+        std::fs::write(&b, PNG).unwrap();
+        std::fs::write(&c, b"other bytes").unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let text = format!("<image path=\"{}\"/>\n\n<image path=\"{}\"/>\n\n<image path=\"{}\"/>", a.display(), b.display(), c.display());
+        save(&conn, "s", "S", &text);
+        let mut content = text.clone();
+        for _ in 0..3 {
+            let next = content.find("<image path").unwrap();
+            content = import_image_in(&conn, "s", next, MAX_IMAGE_BYTES).unwrap().content;
+        }
+        assert_eq!(content, "<image note=\"pic.png\"/>\n\n<image note=\"pic.png\"/>\n\n<image note=\"sub-pic.png\"/>", "{content}");
+        assert_eq!(media_notes(&conn).len(), 2, "identical bytes are kept once");
+
+        // a different file with a name already taken gets a number, and a number already taken is skipped
+        save(&conn, "u", "pic.png (2)", "");
+        let e = dir.join("pic.png");
+        std::fs::write(&e, b"changed").unwrap(); // the name is taken, and the bytes are new
+        save(&conn, "v", "V", &format!("<image path=\"{}\"/>", e.display()));
+        let out = import_image_in(&conn, "v", 0, MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(out.content, "<image note=\"pic.png (3)\"/>", "(2) was taken too");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_cannot_be_imported_is_refused_and_nothing_changes() {
+        let dir = folder("refused");
+        let big = dir.join("big.png");
+        std::fs::write(&big, vec![0u8; 3000]).unwrap();
+        let text = std::fs::write(dir.join("a.txt"), b"x").map(|_| format!("<image path=\"{}\"/>", dir.join("a.txt").display())).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let tag = format!("<image path=\"{}\"/>", big.display());
+        save(&conn, "s", "S", &tag);
+        save(&conn, "t", "T", &text);
+
+        let err = import_image_in(&conn, "s", 0, 2048).unwrap_err();
+        assert!(err.contains("big.png is 0.0 MB, over the 0.0 MB"), "{err}");
+        assert!(import_image_in(&conn, "t", 0, MAX_IMAGE_BYTES).unwrap_err().contains("not an image"));
+        assert!(import_image_in(&conn, "s", 5, MAX_IMAGE_BYTES).unwrap_err().contains("no longer there"), "a position that is not an image tag");
+        assert!(import_image_in(&conn, "gone", 0, MAX_IMAGE_BYTES).unwrap_err().contains("gone"));
+        std::fs::remove_file(&big).unwrap();
+        save(&conn, "m", "M", &format!("<image path=\"{}\"/>", big.display()));
+        assert!(import_image_in(&conn, "m", 0, MAX_IMAGE_BYTES).is_err(), "a file that is gone");
+        // an image that is not in the note's text, but in code, is not one
+        save(&conn, "c", "C", "<code><image path=\"/x.png\"/></code>");
+        assert!(import_image_in(&conn, "c", 6, MAX_IMAGE_BYTES).is_err());
+        assert!(media_notes(&conn).is_empty());
+        for (id, content) in [("s", tag.as_str()), ("t", text.as_str())] {
+            assert_eq!(load_note(&conn, id).unwrap().unwrap().content, content);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_image_in_an_included_note_is_changed_in_that_note() {
+        let dir = folder("included");
+        let file = dir.join("deep.png");
+        std::fs::write(&file, PNG).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let inner = format!("<image path=\"{}\"/>", file.display());
+        save(&conn, "in", "Inner", &inner);
+        save(&conn, "out", "Outer", "<transclude note=\"Inner\"/>");
+        let page = render_page(Some(&conn), "<transclude note=\"Inner\"/>", crate::content_type::NOTE, Some("out"));
+        assert!(page.contains("data-import-note=\"in\""), "the button belongs to the note the tag is written in: {page}");
+        let done = import_image_in(&conn, "in", 0, MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(done.content, "<image note=\"deep.png\"/>");
+        assert_eq!(load_note(&conn, "out").unwrap().unwrap().content, "<transclude note=\"Inner\"/>");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_image_in_the_viewer_or_a_field_has_no_button() {
+        let dir = folder("nobutton");
+        let file = dir.join("v.png");
+        std::fs::write(&file, PNG).unwrap();
+        let tag = format!("<image path=\"{}\" alt=\"v\"/>", file.display());
+        let conn = crate::db::open_scratch().unwrap();
+        // the viewer shows a file as a note with no id
+        assert!(!render_page(Some(&conn), &tag, crate::content_type::NOTE, None).contains("data-import"));
+        // a field is not the note's text
+        write_note(&conn, &NoteIn { id: "f".into(), title: "F".into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![FieldIn { name: "pic".into(), text: tag.clone() }] }).unwrap();
+        let shown = render_page(Some(&conn), "<view note=\"F\" field=\"pic\" block/>", crate::content_type::NOTE, Some("h"));
+        assert!(shown.contains("<img src=") && !shown.contains("data-import"), "{shown}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_image_note_keeps_its_bytes_and_its_type() {
+        let dir = folder("keep");
+        let file = dir.join("k.png");
+        std::fs::write(&file, PNG).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        save(&conn, "s", "S", &format!("<image path=\"{}\"/> and <link to=\"k.png\"/>", file.display()));
+        import_image_in(&conn, "s", 0, MAX_IMAGE_BYTES).unwrap();
+        let id = crate::note::find_note_id(&conn, "k.png").unwrap();
+        let note = |title: &str, content: &str, ty: &str| NoteIn { id: id.clone(), title: title.into(), content: content.into(), content_type: ty.into(), tags: vec!["t".into()], fields: vec![] };
+        // a title, tags and fields can change; the text stays empty and the bytes stay
+        write_note(&conn, &note("Renamed", "ignored text", "image/png")).unwrap();
+        assert_eq!(media_notes(&conn), [("Renamed".to_string(), "image/png".to_string(), PNG.to_vec())]);
+        assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, "");
+        // it cannot become text, or another kind of image, and a text note cannot be made an image
+        assert!(write_note(&conn, &note("Renamed", "", "text/plain")).unwrap_err().contains("can't be turned into text"));
+        assert!(write_note(&conn, &note("Renamed", "", "image/jpeg")).unwrap_err().contains("can't be set or changed"));
+        assert!(write_note(&conn, &NoteIn { id: "s".into(), title: "S".into(), content: "x".into(), content_type: "image/png".into(), tags: vec![], fields: vec![] }).is_err());
+        // renaming it rewrites the tags that name it, like a link
+        assert_eq!(load_note(&conn, "s").unwrap().unwrap().content, "<image note=\"Renamed\"/> and <link to=\"Renamed\"/>");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

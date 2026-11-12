@@ -101,6 +101,23 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
     let after = ok("set_task", json!({ "noteId": "n3", "at": 2, "done": true }));
     assert!(after["content"].as_str().unwrap().contains("[x]"), "{after}");
 
+    // the button on an image of a file: `noteId` and `at` as the page sends them, and the image is a note afterwards
+    let file = std::env::temp_dir().join(format!("coqui-wiring-{}.png", std::process::id()));
+    std::fs::write(&file, b"\x89PNG wiring").unwrap();
+    let text = format!("see <image path=\"{}\" alt=\"w\"/>", file.display());
+    ok("save_note", json!({ "note": { "id": "n4", "title": "Pics", "content": text, "tags": [], "fields": [] } }));
+    let page = ok("render", json!({ "content": text, "contentType": "text/vnd.coqui", "noteId": "n4" }));
+    assert!(page.as_str().unwrap().contains("data-import-at=\"4\"") && page.as_str().unwrap().contains("data-import-note=\"n4\""), "{page}");
+    let imported = ok("import_image", json!({ "noteId": "n4", "at": 4 }));
+    let name = file.file_name().unwrap().to_str().unwrap();
+    assert_eq!(imported["content"], format!("see <image note=\"{name}\" alt=\"w\"/>"));
+    let media = ok("open_note", json!({ "title": name }));
+    assert_eq!((media["media"].clone(), media["content_type"].clone()), (json!(true), json!("image/png")));
+    assert_eq!(ok("list_notes", json!({})).as_array().unwrap().iter().filter(|n| n["media"] == true).count(), 1);
+    assert!(call(&window, "import_image", json!({ "noteId": "n4", "at": 4 })).unwrap_err().as_str().unwrap().contains("no longer there"), "the tag is no longer an image of a file");
+    assert!(call(&window, "import_image", json!({ "note_id": "n4", "at": 4 })).is_err(), "a misspelt argument must fail");
+    std::fs::remove_file(&file).ok();
+
     // the files side, which needs no vault
     let listing = ok("list_dir", json!({ "path": env!("CARGO_MANIFEST_DIR") }));
     assert!(listing["entries"].as_array().unwrap().iter().any(|e| e["name"] == "Cargo.toml") && listing["parent"].is_string());
