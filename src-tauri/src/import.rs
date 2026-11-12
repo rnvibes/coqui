@@ -62,14 +62,11 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
         rusqlite::params![id, mime, now, bytes, hash],
     )
     .map_err(|e| e.to_string())?;
-    let note = NoteIn {
-        id: id.clone(),
-        title: title.clone(),
-        content: String::new(),
-        content_type: mime.to_string(),
-        tags: vec![],
-        fields: vec![FieldIn { name: ORIGINAL_PATH.into(), text: file.to_string() }],
-    };
+    // tagged with its kind of file (png, gif, bmp...), and saying what it is: the size, the colour, and what a camera wrote
+    let extension = std::path::Path::new(file).extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| !e.is_empty());
+    let mut fields = vec![FieldIn { name: ORIGINAL_PATH.into(), text: file.to_string() }];
+    fields.extend(crate::image_meta::fields(bytes).into_iter().map(|(name, text)| FieldIn { name, text }));
+    let note = NoteIn { id: id.clone(), title: title.clone(), content: String::new(), content_type: mime.to_string(), tags: extension.into_iter().collect(), fields };
     if let Err(e) = write_note(conn, &note) {
         let _ = conn.execute("DELETE FROM notes WHERE id = ?1", [&id]);
         return Err(e);
@@ -189,7 +186,8 @@ mod tests {
         assert_eq!(notes, [("pic.png".to_string(), "image/png".to_string(), PNG.to_vec())]);
         let media = load_note(&conn, &crate::note::find_note_id(&conn, "pic.png").unwrap()).unwrap().unwrap();
         assert!(media.media && media.content.is_empty());
-        assert_eq!(media.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [(ORIGINAL_PATH, file.to_str().unwrap())]);
+        assert_eq!(media.fields.iter().find(|f| f.name == ORIGINAL_PATH).map(|f| f.text.as_str()), file.to_str());
+        assert_eq!(media.tags, ["png"], "tagged with the extension of the file");
 
         // after: shown from the vault, with no button; and the tag is an edge, so the media note knows where it is used
         let after = render_page(Some(&conn), &out.content, crate::content_type::NOTE, Some("src"));
@@ -198,6 +196,30 @@ mod tests {
         assert_eq!(used_by, 1);
         // the file on disk is untouched
         assert_eq!(std::fs::read(&file).unwrap(), PNG);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_new_note_is_tagged_with_its_extension_and_says_what_the_image_is() {
+        let dir = folder("meta");
+        // a PNG header: 300 x 200, 8-bit RGBA
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+        png.extend(300u32.to_be_bytes());
+        png.extend(200u32.to_be_bytes());
+        png.extend([8, 6, 0, 0, 0]);
+        let file = dir.join("Photo.PNG");
+        std::fs::write(&file, &png).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let text = format!("<image path=\"{}\"/>", file.display());
+        save(&conn, "s", "S", &text);
+        import_image_in(&conn, "s", 0, MAX_IMAGE_BYTES).unwrap();
+        let media = load_note(&conn, &crate::note::find_note_id(&conn, "Photo.PNG").unwrap()).unwrap().unwrap();
+        assert_eq!(media.tags, ["png"], "lower case, whatever the file called it");
+        let f = |name: &str| media.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
+        assert_eq!((f("coqui:width").as_deref(), f("coqui:height").as_deref(), f("coqui:color").as_deref()), (Some("300"), Some("200"), Some("RGBA 8-bit")));
+        // the size is a number the vault can compare, not only text
+        let kind: String = conn.query_row("SELECT value_type FROM note_field WHERE note_id = ?1 AND name = 'coqui:width'", [&media.id], |r| r.get(0)).unwrap();
+        assert_eq!(kind, "number");
         let _ = std::fs::remove_dir_all(dir);
     }
 

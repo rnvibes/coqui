@@ -7,6 +7,7 @@ mod deps;
 mod dialect;
 mod files;
 mod html;
+mod image_meta;
 mod import;
 mod links;
 mod markdown;

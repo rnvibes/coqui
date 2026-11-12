@@ -26,6 +26,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 tauri-plugin-opener = "2.7.3"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
+kamadak-exif = "0.6.2"
+imagesize = "0.15.0"
 
 # Dependencies (Steel, SQLite) run ten times faster optimized; our own code stays quick to build and debug.
 [profile.dev.package."*"]
