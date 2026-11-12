@@ -6,15 +6,22 @@
 //! Raw HTML in it is shown as text. A link passes only as `http`, `https` or
 //! `mailto`, and an image only as `http` or `https`; anything else leaves just its
 //! text. A task box is drawn disabled: ticking it edits nothing.
+//!
+//! A Markdown *file* being viewed (see `mdview`) is read with a folder: an image whose address is a path is
+//! looked for from there, and drawn as a placeholder when it is not found.
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::collections::HashMap;
+use std::path::Path;
+
+use percent_encoding::percent_decode_str;
+use pulldown_cmark::{Alignment, BrokenLink, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::node::Node;
 
 enum Kind {
     El(&'static str, Vec<(String, String)>),
     Frag,
-    Image(Option<String>),
+    Image(Option<Pic>),
     Table,
     TableHead,
 }
@@ -39,18 +46,66 @@ fn plain_text(nodes: &[Node], out: &mut String) {
     }
 }
 
+/// What an image address came to.
+enum Pic {
+    Src(String),
+    Missing(String),
+}
+
+/// A link label as the parser compares them: spaces collapsed, case folded.
+pub fn label(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Whether `url` starts with a scheme (`data:`, `file:`). A single letter is a drive, not a scheme.
+fn has_scheme(url: &str) -> bool {
+    match url.find(':') {
+        Some(i) => i > 1 && !url[..i].contains(['/', '\\', '.']) && url[..i].chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-'),
+        None => false,
+    }
+}
+
+/// An image address: a web one as it is; with a folder, a path to an image file (relative ones from the folder).
+fn picture(url: &str, base: Option<&Path>) -> Option<Pic> {
+    if scheme_ok(url, &["http://", "https://"]) {
+        return Some(Pic::Src(url.to_string()));
+    }
+    let base = base?;
+    let url = url.trim();
+    if url.is_empty() || has_scheme(url) {
+        return None;
+    }
+    let decoded = percent_decode_str(url).decode_utf8_lossy().to_string();
+    let path = Path::new(&decoded);
+    let full = if path.is_absolute() { path.to_path_buf() } else { base.join(path) };
+    let full = full.to_string_lossy().to_string();
+    if !crate::media::mime_of(&full).starts_with("image/") {
+        return None;
+    }
+    Some(if Path::new(&full).is_file() { Pic::Src(crate::media::file_url(&full)) } else { Pic::Missing(url.to_string()) })
+}
+
 fn el(tag: &'static str) -> Kind {
     Kind::El(tag, Vec::new())
 }
 
+/// What a chunk of a longer file needs from the rest of it: the link definitions, by `label`.
+pub type Defs = HashMap<String, (String, String)>;
+
 pub fn to_node(src: &str) -> Node {
+    to_node_with(src, None, None)
+}
+
+/// As `to_node`, for a file in the folder `base`, with the link definitions of the whole file when `src` is a part of it.
+pub fn to_node_with(src: &str, base: Option<&Path>, defs: Option<&Defs>) -> Node {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut stack = vec![Frame { kind: Kind::Frag, kids: Vec::new() }];
     let mut aligns: Vec<Alignment> = Vec::new();
     let mut col = 0usize;
     let mut in_head = false;
 
-    for event in Parser::new_ext(src, options) {
+    let broken = |link: BrokenLink| defs.and_then(|d| d.get(&label(&link.reference))).map(|(dest, title)| (CowStr::from(dest.clone()), CowStr::from(title.clone())));
+    for event in Parser::new_with_broken_link_callback(src, options, Some(broken)) {
         match event {
             Event::Start(tag) => {
                 let kind = match tag {
@@ -117,7 +172,7 @@ pub fn to_node(src: &str) -> Node {
                             Kind::Frag
                         }
                     }
-                    Tag::Image { dest_url, .. } => Kind::Image(scheme_ok(&dest_url, &["http://", "https://"]).then(|| dest_url.to_string())),
+                    Tag::Image { dest_url, .. } => Kind::Image(picture(&dest_url, base)),
                     _ => Kind::Frag,
                 };
                 stack.push(Frame { kind, kids: Vec::new() });
@@ -138,7 +193,8 @@ pub fn to_node(src: &str) -> Node {
                         }
                     }
                     Kind::Frag => Node::Fragment(kids),
-                    Kind::Image(Some(src)) => {
+                    Kind::Image(Some(Pic::Missing(url))) => Node::el_attrs("span", vec![("class", "image-missing".into()), ("title", url)], vec![Node::el_attrs("span", vec![("class", "image-missing-text".into())], vec![Node::text("image not found")])]),
+                    Kind::Image(Some(Pic::Src(src))) => {
                         let mut alt = String::new();
                         plain_text(&kids, &mut alt);
                         Node::el_attrs("img", vec![("src", src), ("alt", alt)], vec![])

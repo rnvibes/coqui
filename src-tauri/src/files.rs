@@ -96,11 +96,35 @@ fn viewer_note(path: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("<image path={quote}{path}{quote} alt={quote}{name}{quote}/>")))
 }
 
-/// A file as a temporary note, drawn like any note: the page for it, or None when it is not a
-/// kind of file the viewer opens. Nothing is saved.
+/// A file in the viewer: the page for it, and for a long one the number to ask for the rest by.
+#[derive(serde::Serialize)]
+pub struct Viewed {
+    pub html: String,
+    /// Set while more of the file follows: `view_more` gives the next piece, `view_close` lets it go.
+    pub session: Option<u64>,
+}
+
+/// A file as a temporary page: an image as a note, drawn like any note, a Markdown file as Markdown, a piece at a
+/// time. None when it is not a kind of file the viewer opens. Nothing is saved.
 #[tauri::command]
-pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> Result<Option<String>, String> {
-    Ok(viewer_note(&path)?.map(|content| crate::note::render(state, content, None, None)))
+pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> Result<Option<Viewed>, String> {
+    if crate::mdview::is_markdown(&path) {
+        let piece = crate::mdview::open(&path)?;
+        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id) }));
+    }
+    Ok(viewer_note(&path)?.map(|content| Viewed { html: crate::note::render(state, content, None, None), session: None }))
+}
+
+/// The next piece of a long file being viewed, and whether another follows after it.
+#[tauri::command]
+pub fn view_more(session: u64) -> (String, bool) {
+    crate::mdview::more(session)
+}
+
+/// The viewer is done with a long file.
+#[tauri::command]
+pub fn view_close(session: u64) {
+    crate::mdview::close(session)
 }
 
 #[cfg(test)]
