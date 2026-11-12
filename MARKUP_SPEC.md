@@ -76,7 +76,7 @@ A list line is a chain of `*` (bullet) and `+` (numbered), then a space: `+* a b
 
 A single `*` is never a format; it is a list marker at a line start and text elsewhere.
 
-**Flanking.** A delimiter opens when it is at the start of the text (or of a tag body) or follows whitespace, and is followed by a non-space. It closes when it follows a non-space and is followed by whitespace, punctuation or the end. So `user_profile_id`, `2 * 3` and `x < y` stay text. A closer takes the nearest opener of its own kind. A delimiter that never pairs is text.
+**Flanking.** A delimiter opens when it is at the start of the text (or of a tag body), follows whitespace, or comes straight after another delimiter that opens (so `**_x_**` is italic inside bold), and is followed by a non-space. It closes when it follows a non-space and is followed by whitespace, punctuation or the end. So `user_profile_id`, `2 * 3` and `x < y` stay text. A closer takes the nearest opener of its own kind. A delimiter that never pairs is text.
 
 **Containment.** A format cannot cross a tag boundary: delimiters pair only inside one scope (a paragraph, heading, cell, list item or tag body). A format left open in a tag body, or left open in a paragraph that contains a tag after it, is an error.
 

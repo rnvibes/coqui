@@ -197,7 +197,9 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
                 };
                 let prev = s[..i].chars().next_back();
                 let next = s[i + len..].chars().next();
-                let open = prev.is_none_or(char::is_whitespace) && next.is_some_and(|n| !n.is_whitespace());
+                // the start of a format's body is a start: `**_x_**` is italic inside bold
+                let after_opener = buf.is_empty() && matches!(toks.last(), Some(Tok::Delim { open: true, len: l, at, .. }) if at + l == i);
+                let open = (prev.is_none_or(char::is_whitespace) || after_opener) && next.is_some_and(|n| !n.is_whitespace());
                 let close = prev.is_some_and(|p| !p.is_whitespace()) && next.is_none_or(|n| n.is_whitespace() || is_punct(n));
                 flush(&mut buf, &mut toks);
                 toks.push(Tok::Delim { ch: c, len, open, close, at: i });

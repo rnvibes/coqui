@@ -856,3 +856,71 @@ fn pathological_inputs_stay_fast() {
         assert!(t.elapsed() < std::time::Duration::from_secs(3), "{name} x{} took {:?}", src.len(), t.elapsed());
     }
 }
+
+// ---- the Rust parser and the editor's grammar read the same prose --------------------------------------------------
+//
+// `ui/test/corpus.json` holds a set of prose inputs and what the Rust parser finds in each (how many bold, italic,
+// underline, strike, code, link, arrow, dash and ellipsis). This test checks the file is what Rust finds now; the
+// Lezer grammar that colours the editor is checked against the same file in `ui/test/agree.test.mjs`. So if the
+// colouring and the meaning part ways, one of the two tests fails. Regenerate with `UPDATE_CORPUS=1 cargo test corpus`.
+
+fn corpus_inputs() -> Vec<String> {
+    let mut v: Vec<String> = [
+        "plain", "**bold**", "a **bold** b", "_it_", "snake_case_word", "__under__", "~gone~", "`code`", "a `code` b", "**bold _and it_**", "_it **and bold**_",
+        "**open", "close**", "2 * 3 = 6", "user_profile_id", "x < y", "a -- b", "a --> b", "a -> b", "a <- b", "wait...", "wait.... more", "\\*not bold\\*", "\\_not\\_", "`**not bold**`",
+        "`unclosed", "** spaced **", "**a**b", "a**b**", "__a__b", "_a_b_", "~a~b", "a~b~", "(**bold**)", "**bold**.", "**bold**, then _it_.", "_it_ and _it2_", "**a** **b**", "***both***", "__**x**__",
+        "[[Title]]", "[[Label|Title]]", "a [[T]] b", "[[]]", "[[a|]]", "[[a|b|c]]", "[[a [b]]]", "[[open", "\\[[T]]", "[[T]] and [[U|V]]", "[[**b**|T]]", "`[[T]]`",
+        "->", "<-", "<->", "->->", "- > x", "a->b", "a<-b", "--", "---", "----", "...", "....", "a...b",
+        "**bold** -> _it_ ... done -- ok", "~s~ `c` [[L|T]]", "~~", "~ ~", "``", "` `", "**", "__", "_", "*", "~",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let pieces = ["**", "_", "__", "~", "`", "word", " ", "a", "->", "<-", "--", "...", "[[T]]", "[[L|T]]", "\\", "*", ".", ",", "(", ")", "x_y"];
+    let mut seed: u64 = 0x1234_5678_9ABC_DEF1;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..300 {
+        let n = (next() % 9) as usize + 1;
+        v.push((0..n).map(|_| pieces[(next() % pieces.len() as u64) as usize]).collect());
+    }
+    v.dedup();
+    v
+}
+
+fn features(src: &str) -> serde_json::Value {
+    let out = html(src);
+    let n = |needle: &str| out.matches(needle).count();
+    serde_json::json!({
+        "Strong": n("<strong>"), "Emphasis": n("<em>"), "Underline": n("text-decoration: underline"), "Strike": n("<del>"),
+        "InlineCode": n("<code>"), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"),
+    })
+}
+
+#[test]
+fn the_corpus_for_the_editor_grammar_is_what_the_parser_finds() {
+    let rows: Vec<serde_json::Value> = corpus_inputs().iter().map(|s| serde_json::json!({ "src": s, "found": features(s) })).collect();
+    let text = serde_json::to_string_pretty(&rows).unwrap() + "\n";
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/test/corpus.json");
+    if std::env::var("UPDATE_CORPUS").is_ok() {
+        std::fs::write(path, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap_or_default(), text, "ui/test/corpus.json is out of date: run `UPDATE_CORPUS=1 cargo test corpus`");
+}
+
+#[test]
+fn a_format_may_open_right_at_the_start_of_another() {
+    assert_eq!(html("**_x_**"), "<p><strong><em>x</em></strong></p>");
+    assert_eq!(html("_**x**_"), "<p><em><strong>x</strong></em></p>");
+    assert_eq!(html("__**x**__ and ~_y_~"), "<p><span style=\"text-decoration: underline\"><strong>x</strong></span> and <del><em>y</em></del></p>");
+    assert_eq!(html("**_x_ y**"), "<p><strong><em>x</em> y</strong></p>");
+    // only straight after an opener: the rest of the flanking rules are as before
+    assert_eq!(html("(**x**)"), "<p>(**x**)</p>");
+    assert_eq!(html("a**_x_**"), "<p>a**_x_**</p>");
+    assert_eq!(html("snake_case_word"), "<p>snake_case_word</p>");
+    assert_eq!(html("**x**_y_"), "<p><strong>x</strong>_y_</p>");
+}

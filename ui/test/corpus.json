@@ -1,0 +1,5266 @@
+[
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "plain"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**bold**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a **bold** b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_it_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "snake_case_word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 1,
+      "WikiLink": 0
+    },
+    "src": "__under__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 1,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~gone~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`code`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a `code` b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**bold _and it_**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_it **and bold**_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**open"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "close**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "2 * 3 = 6"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "user_profile_id"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x < y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a -- b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a --> b"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a -> b"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a <- b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "wait..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "wait.... more"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\*not bold\\*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\_not\\_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`**not bold**`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`unclosed"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "** spaced **"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**a**b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a**b**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__a__b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_a_b_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~a~b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a~b~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(**bold**)"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**bold**."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**bold**, then _it_."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 2,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_it_ and _it2_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 2,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**a** **b**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "***both***"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 1,
+      "WikiLink": 0
+    },
+    "src": "__**x**__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[Title]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[Label|Title]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "a [[T]] b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "[[]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "[[a|]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "[[a|b|c]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "[[a [b]]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "[[open"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "[[T]] and [[U|V]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[**b**|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`[[T]]`"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<->"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->->"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "- > x"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a->b"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a<-b"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "---"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 2,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "----"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a...b"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**bold** -> _it_ ... done -- ok"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 1,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~s~ `c` [[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~ ~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "``"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "` `"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y,....[[L|T]]`"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**.__."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]]--"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "__[[L|T]]~ ->~word`("
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--__*\\)"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 3
+    },
+    "src": "[[L|T]](**([[L|T]]->[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "* "
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...*"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "__* ...<-[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]]`\\( ...word\\<-"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": ",,[[L|T]]x_y)x_y[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "\\* [[T]]<- [[L|T]]..."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...-> .....( "
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " )->x_y(word~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 2,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "__--`--\\([[L|T]](..."
+  },
+  {
+    "found": {
+      "Arrow": 4,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-,-><-<-~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ". (*)_x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]](word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "`**\\[[T]]`[[L|T]]\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "word**._**[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*_\\->__"
+  },
+  {
+    "found": {
+      "Arrow": 3,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(--**<-~->_.->"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": " ,->[[T]]x_y**__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",word__**"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<- "
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",word*x_y\\__->\\"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")->__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",__,*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y_[[T]]~--_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": " ._a...[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 3
+    },
+    "src": "[[L|T]]`,...[[T]]\\.[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->...->*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**,"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "-><-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~.((**"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ",*->word`__x_y[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 4
+    },
+    "src": ")[[L|T]][[L|T]]*[[T]][[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]]a\\__*x_y~~**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "wordx_yax_y.x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*word..."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "word**,[[T]]<-"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "--,**<-*[[T]]`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ","
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " .* *.),"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".)a_word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~***--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " "
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "_,<-->~)[[T]]_"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__x_y(***<-*."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_x_y\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "~~[[T]]--x_y[[T]]("
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\a(--<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "[[T]]word..__ `word[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " **`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "word[[L|T]][[L|T]]...x_y\\[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(*->~)*"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "<-[[L|T]]~`x_y__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~.x_y*)`_--)"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word,--*x_y__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~(\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**)x_yx_y**  word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "--_(...word)[[T]]__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "...a\\`**__`[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".`*word.)**("
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y)(,[[T]],**x_y->"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",*.<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "`,_)[[L|T]]~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`~,"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(.**.`<-\\"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a*( __<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\<-wordword<-**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~->`[[L|T]]a\\a<-"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")<-"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "*<-,[[L|T]]<-**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "  a"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "_`[[L|T]][[L|T]] "
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--~<-`\\**...~)"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**__\\...word->x_yx_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]],...."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "_)word) --[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y *, "
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_`_->"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**)--<-*\\."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "\\wordword_[[L|T]]__->\\"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 1,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~->~...~_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~***.[[L|T]]**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_-- a(word(__)"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*_~ **."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*`______~"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " __~ ->_<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 3
+    },
+    "src": "**a...x_y__[[L|T]][[T]][[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`....--...->"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->*aword"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(a((word~.__\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ")--[[T]]x_ywordx_yx_y~*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~...[[T]])___"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`((__"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "<-word[[T]]<-[[T]]__"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y<-word)..."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ".**...,<-`__)[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "*__-><-.[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-(\\"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**->,_"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " -> ......__`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "--[[T]]x_y,"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "**[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")a.x_yword`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",...~,(x_y\\word..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]].)"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 2,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "_*_...[[L|T]]a...`\\"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`->,(word->*~."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]].\\~\\<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "` "
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " **x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y\\x_y"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",->..`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")word"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...,word\\.`)<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "()"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ",x_y[[T]]->"
+  },
+  {
+    "found": {
+      "Arrow": 3,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 3
+    },
+    "src": "<-a[[T]]->a[[T]]->[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")*\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a ..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "  **"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]] )~->"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y***x_y~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~(\\(--`"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "<-a*)[[L|T]]...,->\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".,~*)~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]]--,,,..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(`)"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`_wordx_y,..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ","
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~ax_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**__,a(x_y,..."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": " *a(...[[T]]<-)"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]]__**__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(__ "
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "*->__~(,)[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\,**<-_"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "...[[L|T]] ((_->`[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ",--[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ".,*[[L|T]])<-....)"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_~~--...->)->"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "--__[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--->"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "`--[[T]]x_y......"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y--word\\`...[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".*~--___(\\~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]])*x_y*<-\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " \\\\_,***"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 2,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "[[T]] _)[[T]]----word~"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*<-**"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word->__*,(~~."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ",.[[T]] a"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "\\a([[T]] ~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "([[L|T]][[T]]a),*x_ya"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...~~__\\[[T]](("
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**~(`x_yword**.\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "\\"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "->__--__[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "**.--(<-[[T]]a"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]](.~*,"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "ax_y<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "word`a(\\([[L|T]]_("
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "\\->[[T]]_word->,*("
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".(\\)_"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "`[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]]ax_y\\~\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a)...~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y...\\."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-_ax_y--\\`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 1,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...,**``word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~**))__a**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "(*[[L|T]]___`a"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--\\--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "("
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ",[[L|T]]...** "
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__~\\(_, "
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**("
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")->"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "word<-)(`[[T]],"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`-> ***,"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "->...[[T]],..[[T]]word\\"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ". x_y,->"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "--__~[[T]]__[[L|T]]...\\"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--a."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word...__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")_,word~_*,word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word--__**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")_x_ya`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**a).a__..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "*,."
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ", <-word__\\,__"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "--->**) ~ [[L|T]]x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]]~~**_) ***"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y[[T]]__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[T]]a~ __"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y__*--.,"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 1,
+      "WikiLink": 0
+    },
+    "src": "__--\\....word.__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**  *"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 2,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word.--***--a"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 2,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__~**_----"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "\\word`[[L|T]]<-"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "<-`\\\\,[[L|T]]_ "
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "_->[[L|T]]\\("
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "__[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "([[T]]`"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**<-x_y "
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**a"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ",->**<-a [[L|T]]x_y"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": " <-(____.,x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_).\\x_y<---"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "***aword"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "[[L|T]]*~[[L|T]]_)x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ", \\ wordx_y**.[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "...->**~[[T]],"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__\\((<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "~*(*--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_yx_y)"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": " [[L|T]][[T]],,<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "___a."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 2,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(,x_y)----,"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "[[T]][[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~,,[[T]]--"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "<-"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a\\**(__"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ".*_.wordx_y"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "a_<-_[[T]]->word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ",--x_y~a*__"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "`**word[[T]]*<- [[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(_--...\\[[T]]*x_y"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "~ [[L|T]]**._____"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a*\\`\\"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "->,<-...)...[[T]],"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "word__->--"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "<-a\\~[[T]]word"
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->(->_... x_y(word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 1,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "_)___"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "word( [[L|T]]a~[[T]] ."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 2,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "( ......__--(**`"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "`<-**"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "x_y..._,"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")) "
+  },
+  {
+    "found": {
+      "Arrow": 2,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "x_y->....<-~__x_y[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "[[L|T]]"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": "...[[T]]"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "->(\\[[T]]."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 1
+    },
+    "src": ".....,[[L|T]]x_y"
+  },
+  {
+    "found": {
+      "Arrow": 1,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 2
+    },
+    "src": "[[T]]<-[[L|T]]x_y..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "a... ,"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 1,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "--"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "__...`"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(,..."
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 1,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "...word"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": ")(\\~,"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 0,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "(a*"
+  },
+  {
+    "found": {
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Emphasis": 0,
+      "InlineCode": 0,
+      "Strike": 0,
+      "Strong": 1,
+      "Underline": 0,
+      "WikiLink": 0
+    },
+    "src": "**__***__*("
+  }
+]

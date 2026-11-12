@@ -155,7 +155,8 @@ const at = (input, n, delim) => delim.every((d, i) => input.peek(n + i) === d);
 function format(input, term, delim) {
   const len = delim.length;
   const before = input.peek(-1);
-  if (!(before < 0 || isSpace(before) || before === GT)) return false;
+  // a `>` that ends a tag opens a body; a `>` that ends an arrow (`->`) does not
+  if (!(before < 0 || isSpace(before) || (before === GT && input.peek(-2) !== 45))) return false;
   const after = input.peek(len);
   if (after < 0 || isSpace(after) || after === delim[0]) return false;
   for (let n = len; n < 20000; n++) {
@@ -173,7 +174,8 @@ function format(input, term, delim) {
     } else if (at(input, n, delim)) {
       const prev = input.peek(n - 1);
       const next = input.peek(n + len);
-      if (!isSpace(prev) && prev !== delim[0] && (next < 0 || isSpace(next) || isPunct(next))) {
+      // a single-character closer is not half of a longer run (`__` does not close a `_`)
+      if (!isSpace(prev) && prev !== delim[0] && !(len === 1 && next === delim[0]) && (next < 0 || isSpace(next) || isPunct(next))) {
         input.acceptToken(term, n + len);
         return true;
       }
