@@ -36,6 +36,7 @@ const handlers = {
     return { mode: 'scratch', path: null };
   },
   list_notes: () => [...M.notes.values()].map((n) => ({ id: n.id, title: n.title, label: n.title.trim() || `Untitled (${n.id.slice(0, 8)})` })).sort((a, b) => a.title.localeCompare(b.title)),
+  note_label: ({ id, title }) => title.trim() || `Untitled (${id.slice(0, 8)})`,
   get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
   open_note: ({ title }) => {
     const exact = byTitle(title);

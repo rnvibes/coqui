@@ -28,7 +28,39 @@ export async function runChecks() {
   bar.find((b) => b.getAttribute('aria-label') === 'Highlight').click();
   await wait(50);
   check('toolbar: and a second press takes it off', editor().state.doc.toString() === 'a word here', editor().state.doc.toString());
+  // Extract: the selection goes to a new note, in a modal, tagged with this note; a transclusion takes its place
+  setTitle('Source');
+  setDoc('keep this and cut that part, then more');
+  editor().dispatch({ selection: { anchor: 14, head: 28 } });
+  button('Extract').click();
+  await wait(100);
+  const exTitle = () => $('dialog input[name=title]');
+  check(
+    'extract: opens a modal for the new note, no title yet, holding the selection, tagged with the original',
+    $('dialog').open && $('dialog h2').textContent === 'EXTRACT-TRANSCLUSION' && exTitle().value === '' && document.activeElement === exTitle() && $('dialog .cm-content').textContent === 'cut that part,' && $('dialog form > div span').textContent === 'Source',
+    { open: $('dialog').open, heading: $('dialog h2')?.textContent, text: $('dialog .cm-content')?.textContent, tags: $('dialog form > div span')?.textContent },
+  );
+  check('extract: nothing is changed in the original yet', editor().state.doc.toString() === 'keep this and cut that part, then more', editor().state.doc.toString());
+  $('dialog button[type=submit]').click();
+  await wait(100);
+  check('extract: no title, no note', $('dialog').open && $('dialog p[role=alert]').textContent !== '' && ![...M().notes.values()].some((n) => n.content === 'cut that part,'), $('dialog p[role=alert]').textContent);
+  exTitle().value = 'Cut';
+  $('dialog button[type=submit]').click();
+  await wait(150);
+  const made = [...M().notes.values()].find((n) => n.title === 'Cut');
+  check('extract: the new note is saved, with the text and the original as its tag', made && made.content === 'cut that part,' && JSON.stringify(made.tags) === '["Source"]', made);
+  check(
+    'extract: the text is replaced by a transclusion, with the cursor after it, and the modal is closed',
+    !$('dialog').open && editor().state.doc.toString() === 'keep this and <transclude note="Cut"/> then more' && editor().state.selection.main.head === 14 + '<transclude note="Cut"/>'.length,
+    { doc: editor().state.doc.toString(), open: $('dialog').open },
+  );
+  setDoc('abc');
+  editor().dispatch({ selection: { anchor: 1 } });
+  button('Extract').click();
+  await wait(50);
+  check('extract: nothing selected says so, and opens nothing', !$('dialog').open && message() === 'Select some text to extract.', message());
   setDoc('');
+  setTitle('');
   await escEsc();
   await wait(100);
 

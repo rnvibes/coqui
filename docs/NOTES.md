@@ -83,6 +83,13 @@ text and press a button to wrap it; press it again to take the format off. Point
 see what it writes. Cmd+B, Cmd+I and Cmd+U do the first three from the keyboard. Cmd+N starts a
 new note, and Cmd+S saves. The toolbar is there for notes written in Rana only.
 
+The **Extract** button at the end of the toolbar moves the selected text into a note of its own.
+A window called EXTRACT-TRANSCLUSION opens with the text, an empty title and a tag naming the
+note it came from. Give it a title and press **Extract**: the new note is saved, and the
+selection is replaced by `<transclude note="Title"/>`. Cancel leaves everything as it was. The
+note you are editing is saved as usual, so leaving the editor without saving it leaves the new
+note in place and the text still in the old one.
+
 The status line shows the mode, the title and tags, a word count, the line and column, and
 how far down you are. Colours in the editor follow the markup: headings, marks, tags, and the
 Scheme inside scripts.
@@ -189,6 +196,7 @@ The tag form, `<link to="How to write a note">the guide</link>`, means the same.
 `<transclude note="Dose table"/>` puts that note's page right here. The included note runs as
 itself: its own scripts, its own tags and styles. A note that includes itself, directly or
 through others, shows an error in that place. The same page used several times is built once.
+To make one from text you already have, select it and press Extract in the editor's toolbar.
 
 ## What to read next
 

@@ -15,6 +15,8 @@ import { keymap } from '@codemirror/view';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el } from './dom.js';
+import { tagsEditor } from './tags.js';
+import { openExtract, transcludeOf } from './extract.js';
 import { DoubleEsc } from './double-esc.js';
 import { minimalChange } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -73,13 +75,12 @@ export function showNote(root, status, onLock, notice = '') {
   const typeLabel = el('label', 'Type: ');
   typeLabel.append(typeSelect);
 
-  const tagsEl = el('div');
-  const tagInput = el('input', '', { type: 'text', placeholder: 'add tag', autocomplete: 'off' });
+  const tags = tagsEditor(() => note.tags, () => paintModeline());
 
   const toolbar = el('div');
   const editorHost = el('div');
   const fieldsEl = el('div');
-  editEl.append(titleLabel, typeLabel, tagsEl, toolbar, editorHost, fieldsEl);
+  editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, fieldsEl);
   const { aside, pages } = buildAside((entry) => enqueue(() => viewFile(entry)));
   // the Notes page holds one box, `.notes-list-aside`, around the whole list
   const noteList = el('ul');
@@ -262,30 +263,6 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
   });
 
-  function paintTags() {
-    tagsEl.replaceChildren('Tags: ');
-    for (const tag of note.tags) {
-      const remove = el('button', '×', { type: 'button', title: `Remove ${tag}` });
-      remove.addEventListener('click', () => {
-        note.tags = note.tags.filter((t) => t !== tag);
-        paintTags();
-        paintModeline();
-      });
-      tagsEl.append(el('span', tag), remove, ' ');
-    }
-    tagsEl.append(tagInput);
-  }
-  tagInput.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ',') return;
-    e.preventDefault();
-    const tag = tagInput.value.trim();
-    if (tag && !note.tags.includes(tag)) note.tags.push(tag);
-    tagInput.value = '';
-    paintTags();
-    tagInput.focus();
-    paintModeline();
-  });
-
   // ---- fields -------------------------------------------------------------
   function paintFields() {
     fieldsEl.replaceChildren();
@@ -352,6 +329,38 @@ export function showNote(root, status, onLock, notice = '') {
     b.addEventListener('click', () => applyFormat(fmt));
     toolbar.append(b, ' ');
   }
+
+  // Extract: the selection becomes a note of its own (in a modal, tagged with this note), and is replaced here
+  // by a transclusion of it. Only the new note is saved; this one is saved as it always is.
+  async function extract() {
+    if (!view || dialogEl.open) return;
+    const { from, to } = view.state.selection.main;
+    const text = view.state.sliceDoc(from, to);
+    if (!text.trim()) return setMessage('Select some text to extract.');
+    syncFromEditor();
+    let source;
+    try {
+      source = await call('note_label', { id: note.id, title: note.title });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    openExtract(dialogEl, {
+      text,
+      contentType: note.content_type,
+      source,
+      commit: (n) => call('save_note', { note: n }),
+      done: (title) => {
+        const insert = transcludeOf(title);
+        view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
+        view.focus();
+        void refreshSidebar();
+      },
+    });
+  }
+  const extractButton = el('button', 'Extract', { type: 'button', title: 'Move the selected text into a new note, and transclude it here' });
+  extractButton.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
+  extractButton.addEventListener('click', () => enqueue(extract));
+  toolbar.append(extractButton);
 
   // ---- saving -------------------------------------------------------------
   function syncFromEditor() {
@@ -513,7 +522,7 @@ export function showNote(root, status, onLock, notice = '') {
     titleInput.value = note.title;
     typeSelect.value = note.content_type;
     toolbar.hidden = !isMarkupType(note.content_type);
-    paintTags();
+    tags.paint();
     paintFields();
     if (!view) makeEditor();
     else setLanguage();

@@ -85,6 +85,7 @@ fn main() {
             note::delete_note,
             vault::delete_vault,
             note::list_notes,
+            note::note_label,
             note::open_note,
             note::prettify,
         ])

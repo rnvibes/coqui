@@ -188,6 +188,8 @@ A file on your computer uses `path` instead of `src`, and the same goes for soun
 
 The other note's page appears in that place. A note that includes itself, directly or through others, shows an error there instead.
 
+To move part of a note into a note of its own, select the text and press **Extract** in the toolbar. A window called EXTRACT-TRANSCLUSION opens with the text, an empty title and a tag naming the note it came from. Give it a title and press **Extract**: the new note is saved, and the selection is replaced by a `transclude` of it. The note you are editing is saved as usual, when you leave the editor.
+
 ### Inputs
 
 An input shows a property or field of a note and changes it when you change the control. It is bound to the note you are in unless it names another with `note`. Inside an included note, the note you are in is that included note.

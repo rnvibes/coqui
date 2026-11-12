@@ -1,0 +1,40 @@
+import { el } from './dom.js';
+
+/**
+ * The tags row of a note form: each tag with a × to remove it, and a box to add one (Enter or comma).
+ * `getTags` returns the array being edited, so the note can swap its array whenever it likes;
+ * `onChange` runs after an add or a remove. Call `paint()` when the array has changed from outside.
+ */
+export function tagsEditor(getTags, onChange = () => {}) {
+  const root = el('div');
+  const input = el('input', '', { type: 'text', placeholder: 'add tag', autocomplete: 'off' });
+
+  function paint() {
+    root.replaceChildren('Tags: ');
+    for (const tag of getTags()) {
+      const remove = el('button', '×', { type: 'button', title: `Remove ${tag}` });
+      remove.addEventListener('click', () => {
+        const tags = getTags();
+        tags.splice(tags.indexOf(tag), 1);
+        paint();
+        onChange();
+      });
+      root.append(el('span', tag), remove, ' ');
+    }
+    root.append(input);
+  }
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ',') return;
+    e.preventDefault();
+    const tag = input.value.trim();
+    const tags = getTags();
+    if (tag && !tags.includes(tag)) tags.push(tag);
+    input.value = '';
+    paint();
+    input.focus();
+    onChange();
+  });
+
+  return { el: root, paint };
+}

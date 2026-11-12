@@ -451,6 +451,12 @@ pub struct NoteRef {
     pub label: String,
 }
 
+/// How a note is named where it has no title to show: used for the sidebar and for tags that point back.
+#[tauri::command]
+pub fn note_label(id: String, title: String) -> String {
+    label_of(&id, &title)
+}
+
 fn label_of(id: &str, title: &str) -> String {
     let title = title.trim();
     if title.is_empty() {
