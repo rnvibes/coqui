@@ -181,7 +181,7 @@ A file on your computer uses `path` instead of `src`, and the same goes for soun
 <video path="~/Movies/clip.mp4" width="480"/>
 </code>
 
-Point at an image of a file in a note and a button appears in its upper right corner. Pressing it keeps a copy of the image in the vault, as a note named after the file (the field `coqui:original-path` says where it came from), and the tag becomes `<image note="diagram.png"/>`, which shows the vault's copy even if the file moves or goes away. Images over 10 MB are not kept.
+Point at an image of a file in a note and a button appears in its upper right corner. Pressing it keeps a copy of the image in the vault, as a note named after the file, tagged with its extension, with fields for where it came from (`coqui:original-path`), its size and colour, and a photograph's EXIF, such as where it was taken, and the tag becomes `<image note="diagram.png"/>`, which shows the vault's copy even if the file moves or goes away. Images over 10 MB are not kept.
 
 While you type a `path`, starting with `/` or `~/`, the editor lists the files and folders that fit. Press Tab (or Enter) to take the highlighted one; a folder ends in `/` and its contents are listed next.
 
