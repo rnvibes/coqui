@@ -12,6 +12,8 @@ Then open one of:
 - `http://localhost:1430/harness/run.html?suite=checks`: the checks for the page bugs in `BUGS.md`, pass or fail
 - `http://localhost:1430/harness/run.html?suite=recording`: 24 steps through the everyday flows, compared with `expected.json`
 
+- `http://localhost:1430/harness/run.html?suite=fuzz&seed=7&steps=80`: a seeded run of random actions (type, retitle, tag, save, open, delete, extract, switch tabs), with the fake backend sometimes slow or failing; after each one the page must still make sense. The same seed and steps replay the same run, so a failure comes with its seed. A suite takes a few seconds per ten steps
+
 Results are on the right of the page. `window.__harness` holds them for a script (`done`, `failed`).
 
 If you change the page on purpose, run the recording with `&record=1`, read the diff of `expected.json`, and keep it if it is what you meant.
@@ -21,7 +23,7 @@ If you change the page on purpose, run the recording with `&record=1`, read the 
 | `mock-core.js` | the fake backend: notes in memory, `__mock.fail` and `__mock.delay` to make a command fail or answer late |
 | `mock-event.js`, `mock-dialog.js` | menu events, file dialogs |
 | `drive.js` | helpers to press keys, fire events, find things |
-| `recording.js`, `checks.js` | the two suites |
+| `recording.js`, `checks.js`, `fuzz.js` | the three suites |
 | `run.html`, `run.js` | the page that runs a suite and shows the result |
 | `vite.config.mjs` | serves `ui/` with the fakes in place of the Tauri modules |
 

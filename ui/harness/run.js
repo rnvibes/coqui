@@ -1,9 +1,10 @@
 // Runs one suite against the page beside it and writes the result into #results.
-// `?suite=checks` (default) or `?suite=recording`; add `&record=1` to make the recording the expected one.
+// `?suite=checks` (default), `?suite=recording` or `?suite=fuzz&seed=N&steps=M`; add `&record=1` to make the recording the expected one.
 // A script can read `window.__harness` when `done` is true.
 
 import { runChecks } from './checks.js';
 import { runRecording } from './recording.js';
+import { runFuzz } from './fuzz.js';
 
 const params = new URLSearchParams(location.search);
 const suite = params.get('suite') || 'checks';
@@ -20,11 +21,11 @@ function show(lines) {
   }
 }
 
-const links = `other suite: ${suite === 'checks' ? '?suite=recording' : '?suite=checks'}`;
+const links = 'other suites: ?suite=checks, ?suite=recording, ?suite=fuzz&seed=1&steps=60';
 
 async function main() {
-  if (suite === 'checks') {
-    const checks = await runChecks();
+  if (suite === 'checks' || suite === 'fuzz') {
+    const checks = suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
     const failed = checks.filter((c) => !c[1]);
     show([
       [`checks: ${checks.length - failed.length} passed, ${failed.length} failed`, failed.length ? 'fail' : 'pass'],
