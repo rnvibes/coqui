@@ -1,14 +1,5 @@
-// A bound control in the rendered page: how to read what the reader chose, as
-// the text the backend stores. A checkbox is `true` or `false`; every other
-// control is its own value.
-
-/** The text to store for a control's current state. */
-export function boundValue({ type, checked, value }) {
-  if (type === 'checkbox') return checked ? 'true' : 'false';
-  // a date and time control gives 2026-11-09T14:30; a bare time is a time today
-  if (type === 'time' && value) return `T${value}`;
-  return value ?? '';
-}
+// A bound control in the rendered page: what it says it is bound to. What the reader
+// chose goes to the backend as the control's own state; the backend decides how it is stored.
 
 /** What the control says it is bound to, or null when it is not a bound control. */
 export function bindingOf(dataset) {

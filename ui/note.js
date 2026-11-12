@@ -1,5 +1,5 @@
 import { isBlankDraft } from './draft.js';
-import { boundValue, bindingOf, taskOf } from './bound-value.js';
+import { bindingOf, taskOf } from './bound-value.js';
 import { noteLabel } from './sidebar.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
@@ -123,8 +123,7 @@ export function showNote(root, status, onLock, notice = '') {
     try {
       notes = await call('list_notes');
     } catch (e) {
-      // no vault yet: the list is simply empty. Anything else is worth saying.
-      if (!String(e).includes('no vault is open')) setMessage(String(e));
+      setMessage(String(e)); // with no vault open `call` has already taken over the window
       return;
     }
     if (ticket !== listTicket) return; // a newer refresh has started; this answer is old
@@ -199,11 +198,11 @@ export function showNote(root, status, onLock, notice = '') {
     }
     // what the reader chose, read now: by the time the queue gets to it the control may have moved on
     const done = e.target.checked;
-    const value = bound ? boundValue({ type: e.target.type, checked: e.target.checked, value: e.target.value }) : null;
-    enqueue(() => applyChange({ task, bound, done, value }));
+    const control = bound ? { type: e.target.type, checked: e.target.checked, value: e.target.value } : null;
+    enqueue(() => applyChange({ task, bound, done, control }));
   });
 
-  async function applyChange({ task, bound, done, value }) {
+  async function applyChange({ task, bound, done, control }) {
     if ((task || bound).noteId === note.id) {
       syncFromEditor();
       if (!(await save())) return;
@@ -211,7 +210,7 @@ export function showNote(root, status, onLock, notice = '') {
     try {
       const saved = task
         ? await call('set_task', { noteId: task.noteId, at: task.at, done })
-        : await call('set_bound', { noteId: bound.noteId, prop: bound.prop, value });
+        : await call('set_bound', { noteId: bound.noteId, prop: bound.prop, control });
       if (saved.id === note.id) applySaved(saved);
       setMessage('');
     } catch (err) {

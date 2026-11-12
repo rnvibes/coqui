@@ -858,16 +858,56 @@ pub fn set_task(state: State<AppState>, note_id: String, at: usize, done: bool) 
     toggle_task(&session.conn, &note_id, at, done)
 }
 
+/// What a bound control in the page says it holds, as the page read it from the control.
+#[derive(serde::Deserialize)]
+pub struct Control {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    checked: bool,
+    #[serde(default)]
+    value: String,
+}
+
+/// The text a control's state is stored as. A checkbox is `true` or `false`; a bare `time` is a time
+/// today (`T09:15`, which `infer` reads back); every other control is its own value.
+fn control_text(c: &Control) -> String {
+    match c.kind.as_str() {
+        "checkbox" => c.checked.to_string(),
+        "time" if !c.value.is_empty() => format!("T{}", c.value),
+        _ => c.value.clone(),
+    }
+}
+
 #[tauri::command]
-pub fn set_bound(state: State<AppState>, note_id: String, prop: String, value: String) -> Result<NoteOut, String> {
+pub fn set_bound(state: State<AppState>, note_id: String, prop: String, control: Control) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
-    bind_set(&session.conn, &note_id, &prop, &value)
+    bind_set(&session.conn, &note_id, &prop, &control_text(&control))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_control_is_stored_as_the_text_that_reads_back_as_what_it_holds() {
+        let text = |kind: &str, checked: bool, value: &str| control_text(&Control { kind: kind.into(), checked, value: value.into() });
+        assert_eq!(text("checkbox", true, "on"), "true");
+        assert_eq!(text("checkbox", false, "on"), "false");
+        assert_eq!(text("range", false, "7"), "7");
+        assert_eq!(text("time", false, "09:15"), "T09:15");
+        assert_eq!(text("time", false, ""), "");
+        assert_eq!(text("datetime-local", false, "2026-11-09T14:30"), "2026-11-09T14:30");
+        assert_eq!(text("select-one", false, "done"), "done");
+        // the shape the page sends: a control's own type, checked and value, any of the last two missing
+        let sent: Control = serde_json::from_str(r#"{"type":"checkbox","checked":true,"value":"on"}"#).unwrap();
+        assert_eq!(control_text(&sent), "true");
+        let sent: Control = serde_json::from_str(r#"{"type":"text"}"#).unwrap();
+        assert_eq!(control_text(&sent), "");
+        assert_eq!(infer(&text("checkbox", true, "on")), FieldValue::Boolean(true));
+        assert!(matches!(infer(&text("time", false, "09:15")), FieldValue::Time { .. }));
+    }
 
     #[test]
     fn text_is_typed_by_what_it_says() {

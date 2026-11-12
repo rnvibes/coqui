@@ -112,18 +112,13 @@ export async function runChecks() {
   button('Cancel').click();
   await wait(80);
 
-  // B-014: a failing sidebar refresh says so; "no vault is open" does not
+  // B-014: a failing sidebar refresh says so
   M().fail = { list_notes: 'the database is on fire' };
   await emit('new-note');
   await wait(300);
   check('B-014 a real error is shown', message() === 'the database is on fire', message());
   M().fail = {};
-  await wait(50);
-  M().fail = { list_notes: 'no vault is open' };
-  await emit('new-note');
-  await wait(300);
-  check('B-014 "no vault is open" stays quiet', message() === '', message());
-  M().fail = {};
+  // (with no vault open the window is the full-screen error instead: see the checks at the end)
 
   // B-014: a failing action is shown, and the next action still runs
   if (editing()) await escEsc();

@@ -9,7 +9,7 @@ import { renderMath, MATH_OPTIONS } from '../math.js';
 import { externalUrl } from '../links.js';
 import { isBlankDraft } from '../draft.js';
 import { noteLabel } from '../sidebar.js';
-import { boundValue, bindingOf } from '../bound-value.js';
+import { bindingOf } from '../bound-value.js';
 import { setContentTypes, noteType, contentTypes, isMarkupType } from '../content-types.js';
 
 const fmt = (id) => INLINE_FORMATS.find((f) => f.id === id);
@@ -109,14 +109,7 @@ test('the content types are what the backend said', () => {
   assert.ok(!isMarkupType('b/y'));
 });
 
-test('a bound control is read as the text the backend stores', () => {
-  assert.equal(boundValue({ type: 'checkbox', checked: true, value: 'on' }), 'true');
-  assert.equal(boundValue({ type: 'checkbox', checked: false, value: 'on' }), 'false');
-  assert.equal(boundValue({ type: 'range', value: '7' }), '7');
-  assert.equal(boundValue({ type: 'time', value: '09:15' }), 'T09:15');
-  assert.equal(boundValue({ type: 'time', value: '' }), '');
-  assert.equal(boundValue({ type: 'datetime-local', value: '2026-11-09T14:30' }), '2026-11-09T14:30');
-  assert.equal(boundValue({ type: 'select-one', value: 'done' }), 'done');
+test('a bound control says what it is bound to', () => {
   assert.deepEqual(bindingOf({ bind: 'fields.dose', note: 'abc' }), { prop: 'fields.dose', noteId: 'abc' });
   assert.equal(bindingOf({ bind: 'title' }), null);
   assert.equal(bindingOf({}), null);
