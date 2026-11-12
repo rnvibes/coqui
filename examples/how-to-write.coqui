@@ -1,6 +1,6 @@
 # How to write a note
 
-A note is plain text. Most of it is prose, and the few marks you need are shown here twice: what you type, and what you get.
+A note is plain text, written in a small markup language called Rana. Most of it is prose, and the few marks you need are shown here twice: what you type, and what you get.
 
 ## Paragraphs
 
@@ -31,6 +31,21 @@ Without the space it is not a heading: #like this.
 | `Wait...` | Wait... |
 
 A mark opens after a space or at the start of a line, and closes before a space or punctuation. So user_profile_id, 2 * 3 = 6 and x < y stay exactly as typed. Marks nest: **bold _and italic_**.
+
+Tags give the same kind of styling, and a few more. They flow inside a sentence and nest with the marks:
+
+| You type | You get |
+|---|---|
+| `<em>emphasis</em>` | <em>emphasis</em> |
+| `<strong>strong</strong>` | <strong>strong</strong> |
+| `<small>fine print</small>` | <small>fine print</small> |
+| `<mark>marked</mark>` | <mark>marked</mark> |
+| `H<sub>2</sub>O` | H<sub>2</sub>O |
+| `x<sup>2</sup>` | x<sup>2</sup> |
+| `<del>removed</del>` | <del>removed</del> |
+| `<ins>added</ins>` | <ins>added</ins> |
+
+They take `class`, `style` and `title` too, like `<mark style="color: red">text</mark>`.
 
 ## Escaping
 
@@ -234,7 +249,7 @@ You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style
 
 ## Note type
 
-The Type dropdown in the editor says how a note's text is read. _Note_ is this markup. _Markdown_ is shown as Markdown and does nothing else: no links to notes, no tags, no scripts. _Plain text_ is shown exactly as typed: no marks, no tags, and no links.
+The Type dropdown in the editor says how a note's text is read. _Rana_ is this markup. _Markdown_ is shown as Markdown and does nothing else: no links to notes, no tags, no scripts. _Plain text_ is shown exactly as typed: no marks, no tags, and no links.
 
 ## Mistakes
 

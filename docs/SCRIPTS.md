@@ -1,0 +1,247 @@
+# Scripts
+
+A note can compute. A `<script>` runs a small program when the page is shown, and the page
+shows what it gives back: a list of other notes, a table, a total, a date written your way.
+The language is Scheme (the [Steel](https://github.com/mattwparas/steel) engine) with a few
+conveniences. See [NOTES.md](NOTES.md) for the basics of notes and [XML.md](XML.md) for your
+own tags and styles.
+
+## Your first script
+
+```coqui
+<script>
+(* 6 7)
+</script>
+```
+
+The page shows `42`, not the script. The last value of the script is what appears:
+
+- **Text and numbers** show as text.
+- **Nodes** (built with `ul`, `table`, `link` and the rest, below) show as a page.
+- **A list** of nodes shows as all of them.
+- **Nothing** shows nothing, so a script that only defines things leaves no trace.
+
+A script is a **block**: its output stands on its own, and a script in the middle of a line
+splits the paragraph. Nodes appear exactly as built, with nothing wrapped around them; text
+appears in a monospace block. Write `<script inline>` to put the result inside a sentence
+instead (text becomes a plain span). If an inline script makes a list or a table, which
+cannot sit in a sentence, the paragraph is split there.
+
+If a script fails, the error shows in its place with the reason, and the rest of the note
+still shows.
+
+## How scripts run
+
+- A script runs each time the page is built, so what it shows is always current.
+- **Safe by design.** A script cannot read files, start programs, use the network or touch
+  the app's window. It only sees your notes, through the functions below.
+- **Two seconds.** A script that runs longer is stopped and shows an error; so do the
+  note's later scripts, since they share its engine.
+- **Scripts in one note share their definitions.** A `(def x 3)` in one script is there in
+  the scripts after it. Another note has its own: an included note's definitions are its own.
+- A script can build at most 50,000 nodes, so a loop cannot fill memory.
+
+## The language
+
+Scheme writes a call as `(function argument ...)`: `(+ 1 2)` is 3. A few things are enough to
+start:
+
+```
+(def x 3)                      ; a value. Everything after ; is a comment
+(def (square n) (* n n))       ; a function
+(square x)                     ; 9
+(if (> x 2) "big" "small")
+(map square (list 1 2 3))      ; (1 4 9)
+(filter %(> _ 1) (list 1 2 3)) ; (2 3)
+(let ([a 2] [b 5]) (* a b))
+```
+
+Available as usual: `+ - * /`, `max`, `abs`, `round`, `expt`, comparisons, `and or not`,
+`cond`, `when`, `unless`, `let`, `lambda`, lists (`list`, `length`, `append`, `reverse`,
+`first`, `second`, `take`, `list-ref`, `sort`), higher-order functions (`map`, `filter`,
+`foldl`, `apply`, `range`), and strings (`string-append`, `string-join`, `substring`,
+`string-length`, `string-upcase`, `number->string`, `string->number`).
+
+Coqui adds a few spellings:
+
+| Write | Means |
+|---|---|
+| `:name` | a keyword, a name that stands for itself: `:title`, `:year` |
+| `%(+ _ 1)` | a short function of one argument, `_`. Same as `(lambda (_) (+ _ 1))` |
+| `(def ...)` | `define`: `(def x 3)` and `(def (f x) ...)` |
+| `lambda`, `->`, `<=`, `>=`, `!=`, `sqrt` | may be typed as `λ`, `→`, `≤`, `≥`, `≠`, `√` and mean the same |
+
+Press **Alt twice** in the editor to turn every one of those words in your scripts into its
+symbol, or back again. A list of keywords needs a quote: `'(:title :created)`; without it
+Scheme reads it as a call.
+
+## Reading notes
+
+`*self*` is the note the script is in. `(note "Title")` is the note with that exact title, or
+`#f` if there is none.
+
+| Write | Gives |
+|---|---|
+| `(note-title)` | the title of this note. With a note, `(note-title n)` is that note's |
+| `note-content`, `note-content-type`, `note-id`, `note-created`, `note-modified` | the same way |
+| `(note-tags)` | the tags, as a list |
+| `(field :dose)` | a field of this note, or `#f` if it has none |
+| `(field :dose :note n)` | a field of another note |
+
+Fields keep their kind: a number is a number, true or false is a boolean, several values are
+a list, and a date or time is a **time-span** with a start and an end (`(time-span-start v)`,
+`(time-span-end v)`). A property such as `:title` or `:created` is text. Times are stored in
+UTC.
+
+```coqui
+<script>
+(string-append "This note is called " (note-title) ".")
+</script>
+```
+
+## Finding notes: `select-notes`
+
+`(select-notes :tag "anime")` is a list of the notes that match. Each is a note you can read
+as above. The conditions:
+
+| Keyword | Matches |
+|---|---|
+| `:tag "x"` | has the tag. Repeat it to need several |
+| `:title "x"` | the title contains the text, any case |
+| `:search "x"` | the title or text contains it, any case |
+| `:field :name value` | the field holds exactly this text, number or true/false |
+| `:above :name 3`, `:below :name 3` | a number field above or below |
+| `:has :name` | has the field |
+| `:linked-to "Title"` | links to that note |
+| `:linked-from "Title"` | is linked from that note |
+| `:sort :title`, `:modified`, `:created` | the order. `:title` by default |
+| `:desc #t` | reverse it |
+| `:limit n` | at most n notes. 100 by default, never more than 1000 |
+
+A field name is a keyword or a string. `:field :year 1995` matches the number 1995, not the
+text `"1995"`.
+
+Put a list of notes first to look only at those, so queries chain:
+`(select-notes (select-notes :tag "anime") :field :year 1995)`. `*all-notes*` means every
+note, and is the default.
+
+```coqui
+<script>
+(ul (map %(li (link (note-title _) :to (note-title _)))
+         (select-notes :tag "anime" :sort :title)))
+</script>
+```
+
+## Tables
+
+`(notes->table notes :fields '(:title "Title" :created))` makes a table with a header and a
+row per note. Each key is a property (`:title`, `:content`, `:created`, `:modified`, `:id`,
+`:tags`, `:content-type`) or a field name, with an optional label in quotes. Without a label,
+the key is Title-cased.
+
+| Option | Does |
+|---|---|
+| `:fields` | Required: the columns |
+| `:header #f` | no header row |
+| `:empty-message "None yet."` | shown instead of an empty table |
+| `:sort :year` or `'(:year :desc)` | the order of the rows. Numbers sort as numbers, text without case, times by start. A note without the field goes last |
+| `:on-cell f` | change a cell: `f` gets the row number, the column and the raw value (`#f` if the note lacks the field) and returns what to show |
+
+```coqui
+<script>
+(notes->table (select-notes :tag "anime")
+              :fields '(:title "Title" :year :created "Added")
+              :sort '(:year :desc)
+              :on-cell (lambda (row col v)
+                         (if (equal? col :created) (format :time "%-d %B %Y" v) v)))
+</script>
+```
+
+An `:on-cell` that hands the value back, `(lambda (row col v) v)`, always works. A `#f` shows
+as a blank cell, so to show a field that is `false`, return the text yourself.
+
+## Formatting values: `format`
+
+`(format :string "text" values ...)` fills in the text as `printf` does:
+
+| Directive | Takes |
+|---|---|
+| `%d` | a whole number |
+| `%f` | a number: 6 decimals, or `%.2f` for two |
+| `%s` | anything: text as itself, other values as Scheme writes them |
+| `%%` | a percent sign |
+
+Between the `%` and the letter you may put a flag (`-` to pad on the right, `0` to fill with
+zeros, `+` or a space for a sign), a width and a precision: `%05d` gives `-0042`, `%8.3f`
+gives `   3.142`, `%.2s` keeps two characters.
+
+```coqui
+<script>
+(format :string "%d items, %.2f total, %s" 3 4.5 "ok")
+</script>
+```
+
+Too few or too many values, `%d` with `2.5`, an unknown directive and a width over 1000 are
+errors where the call is.
+
+`(format :time "%A %-d %B %Y" v)` writes one time the way `strftime` does: `%Y %m %d %H %M %S`,
+`%A %a` (day), `%B %b` (month), `%-d` (no leading zero), `%Z` (zone name). `v` is a time
+field, or text such as `2026-11-09` or `2026-11-09T14:30:00Z`; a time field is written at its
+start (`(time-span-end v)` writes the end). Add `:zone` after it: `"local"` (the default),
+`"UTC"` or a name like `"Europe/Paris"`. A missing time (`#f`) gives blank text.
+`(time-format v "…")` is the same with the time first.
+
+## Building a page
+
+A script builds a page with one function for each tag. Text, numbers, nodes and lists of
+them are content, and a keyword with a value is an attribute:
+
+```coqui
+<script>
+(div :class "box"
+  (h3 "Doses")
+  (ul (li "one") (li "two"))
+  (a :href "https://example.org" "a web link"))
+</script>
+```
+
+The functions: `h1` to `h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`,
+`table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`,
+`blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`,
+`figure`, `figcaption`, and `link`. Controls come from `<input>`, not from scripts.
+
+- `(link "label" :to "Title")` is a link to a note, shown found or missing like a written
+  one. With an `http`, `https` or `mailto` address it is a web link. The label defaults to the
+  target.
+- `:open #t` makes a bare attribute, and `#f` leaves it out. `br`, `hr` and `img` take no
+  content.
+- Text is always escaped, and every call is checked: an unknown attribute, an event handler
+  (`on…`) or a `javascript:` address is an error at that call. A `:style` is cleaned when the
+  page is written: a property the page does not allow is dropped and the rest stay. See
+  [XML.md](XML.md) for the style rules.
+- A true/false value is not content; use `(if x node "")`.
+
+## Your own tags and styles
+
+A script can also define tags and style rules for its note: `def-xml` and `def-css`. They are
+described in [XML.md](XML.md). Scripts in the same note share them, so a function you define
+is there for every script below it.
+
+## When something goes wrong
+
+The error shows where the script stands, with its reason, and the page carries on. Common
+ones:
+
+| Message | Usually means |
+|---|---|
+| "a keyword is not a function" | a list of keywords written without the quote: use `'(:a :b)` |
+| "… took too long and was stopped" | an endless loop; fix the script |
+| "the scripts of this note were stopped" | an earlier script of the note took too long, so the later ones did not run |
+| `format: …` | a `%` directive that does not fit its value |
+
+## What a script's reads mean for other notes
+
+Links a script makes count as links: `:linked-to` and `:linked-from` find them, but renaming
+a note never rewrites them, since they are not in the text. When you
+save a note, every page whose scripts looked it up or queried for it is brought up to date.
+Pages themselves are not stored; they are built each time you look at them.

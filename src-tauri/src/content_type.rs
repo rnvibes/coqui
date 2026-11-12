@@ -9,7 +9,7 @@ pub const PLAIN: &str = "text/plain";
 pub const MARKDOWN: &str = "text/markdown";
 
 /// The types a note can have, with the name the editor shows for each.
-pub const ALL: &[(&str, &str)] = &[(NOTE, "Note"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
+pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
 
 pub fn known(t: &str) -> bool {
     ALL.iter().any(|(v, _)| *v == t)

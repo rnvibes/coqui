@@ -1,4 +1,4 @@
-// Coqui markup (see MARKUP_SPEC.md), for highlighting. It is read to colour the text, so it is
+// Rana, Coqui's markup (see MARKUP_SPEC.md), for highlighting. It is read to colour the text, so it is
 // forgiving: a tag is not matched with its closer, and a mistake never stops what follows.
 //
 // Two tops: `Note` is a whole note; `Inline` is the inside of a bold, italic, underline or struck span,

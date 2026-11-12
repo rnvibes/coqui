@@ -155,9 +155,70 @@ fn clean_style(style: &str) -> String {
         .join("; ")
 }
 
-/// A name a stylesheet rule may select: lowercase letters, digits and hyphens, starting with a letter.
-pub fn css_name_ok(name: &str) -> bool {
-    name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+const PSEUDO_CLASSES: &[&str] = &[
+    "hover", "focus", "active", "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "empty", "checked", "disabled",
+];
+
+fn ident_ok(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// One compound selector: an optional element name or `*`, then any number of `.class`, `#id` and
+/// `:pseudo-class` from the list, with nothing else and no spaces: `small`, `.fine`, `td.hot:hover`.
+fn compound_ok(c: &str) -> bool {
+    let rest = c.trim_start_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '*');
+    let head = &c[..c.len() - rest.len()];
+    if !head.is_empty() && head != "*" && !ident_ok(head) {
+        return false;
+    }
+    if head.is_empty() && rest.is_empty() {
+        return false;
+    }
+    // what follows is a run of .class, #id and :pseudo-class
+    let mut parts = rest.split(['.', '#', ':']);
+    if parts.next() != Some("") {
+        return false;
+    }
+    let marks: Vec<char> = rest.chars().filter(|ch| matches!(ch, '.' | '#' | ':')).collect();
+    let names: Vec<&str> = parts.collect();
+    marks.len() == names.len()
+        && marks.iter().zip(&names).all(|(m, n)| if *m == ':' { PSEUDO_CLASSES.contains(n) } else { ident_ok(n) })
+}
+
+/// Why a stylesheet selector is refused, if it is. A selector is written as CSS writes it, from
+/// this much of it: compound selectors (see `compound_ok`) joined by a space (a descendant) or `>`
+/// (a child), and lists of those separated by commas. No attributes, no `+` or `~`, no functions
+/// (`:not()`, `:is()`), no pseudo-elements.
+pub fn selector_problem(selector: &str) -> Option<String> {
+    let bad = |why: &str| Some(format!("`{selector}` is not a selector this page allows: {why}"));
+    if selector.trim().is_empty() || selector.len() > 200 {
+        return bad("it is empty or too long");
+    }
+    for part in selector.split(',') {
+        let spaced = part.replace('>', " > ");
+        let tokens: Vec<&str> = spaced.split_whitespace().collect();
+        if tokens.is_empty() {
+            return bad("a part is empty");
+        }
+        // a compound, then any number of: `>` and a compound, or a compound (a descendant)
+        let mut after_compound = false;
+        for t in tokens {
+            if t == ">" {
+                if !after_compound {
+                    return bad("a part is empty, or starts or ends with `>`");
+                }
+                after_compound = false;
+            } else if compound_ok(t) {
+                after_compound = true;
+            } else {
+                return bad("use element names, .classes, #ids, * and :hover :focus :active :first-child :last-child ..., joined by a space, `>` or `,`");
+            }
+        }
+        if !after_compound {
+            return bad("a part is empty, or starts or ends with `>`");
+        }
+    }
+    None
 }
 
 /// The part of a note's id that a scope marker keeps.
@@ -166,19 +227,20 @@ pub fn scope_id(id: &str) -> String {
 }
 
 /// The tag a note's own rules are written under. Only the code that builds a page makes it, with
-/// the `scope` attribute first and then one attribute per rule: the class it selects, and its
+/// the `@scope` attribute first and then one attribute per rule: the selector, and its
 /// declarations. It is written as a `<style>` that reaches only inside that note's scope marker
 /// (`data-css`), and stops at the marker of any other note inside it. Every part is checked again here.
 pub const RULES: &str = "coqui-rules";
 
 fn write_rules(attrs: &[(String, String)], out: &mut String) {
-    let scope = attrs.iter().find(|(k, _)| k == "scope").map(|(_, v)| scope_id(v)).unwrap_or_default();
+    // `@scope` cannot be a selector, so no rule can be mistaken for it
+    let scope = attrs.iter().find(|(k, _)| k == "@scope").map(|(_, v)| scope_id(v)).unwrap_or_default();
     let rules: Vec<String> = attrs
         .iter()
-        .filter(|(k, _)| css_name_ok(k))
-        .filter_map(|(class, decls)| {
+        .filter(|(k, _)| selector_problem(k).is_none())
+        .filter_map(|(selector, decls)| {
             let cleaned = clean_style(decls);
-            (!cleaned.is_empty()).then(|| format!(".{class} {{ {cleaned} }}"))
+            (!cleaned.is_empty()).then(|| format!("{} {{ {cleaned} }}", selector.trim()))
         })
         .collect();
     if scope.is_empty() || rules.is_empty() {
@@ -194,10 +256,77 @@ pub fn attr_ok(name: &str) -> bool {
     ATTRS.contains(&name) || name.starts_with("data-") || name.starts_with("aria-") || name == "style"
 }
 
-pub fn write_html(node: &Node, out: &mut String) {
+/// The attributes of an element that are written: the allowed ones, with `style` cleaned.
+fn kept_attrs(tag: &str, attrs: &[(String, String)]) -> Vec<(String, String)> {
+    let mut kept = Vec::new();
+    for (name, value) in attrs {
+        if !attr_ok(name) {
+            continue;
+        }
+        let value = match name.as_str() {
+            "type" if !(tag == "input" && INPUT_TYPES.contains(&value.as_str())) => continue,
+            // `name` on other elements could shadow things on `document`
+            "name" if tag != "input" => continue,
+            "href" | "src" if !url_ok(value) => continue,
+            "style" => {
+                let cleaned = clean_style(value);
+                if cleaned.is_empty() {
+                    continue;
+                }
+                cleaned
+            }
+            _ => value.clone(),
+        };
+        kept.push((name.clone(), value));
+    }
+    kept
+}
+
+/// The children of an element, with fragments opened, so that "the only child" means what is on the page.
+fn flat<'a>(children: &'a [Node], out: &mut Vec<&'a Node>) {
+    for c in children {
+        match c {
+            Node::Fragment(inner) => flat(inner, out),
+            other => out.push(other),
+        }
+    }
+}
+
+/// Where a node stands: inside which element, and whether it is that element's only child.
+#[derive(Clone, Copy)]
+struct Around<'a> {
+    parent: Option<&'a str>,
+    sole: bool,
+}
+
+/// Formatting elements that say the same thing twice when one is inside another: italic in italic is italic.
+/// (`strong`, `small`, `sub` and `sup` compound, so they are not here.)
+const SAME_INSIDE_SAME: &[&str] = &["em", "mark", "del", "ins"];
+
+/// Whether an element with no attributes written adds nothing to the page, so that its children
+/// can stand in its place: a `span` always (it has no look of its own), a `div` when it is the only
+/// child of its parent (a block among siblings breaks the line, so it stays), and a formatting
+/// element inside or around one of its own kind.
+fn adds_nothing(tag: &str, children: &[&Node], around: Around) -> bool {
+    match tag {
+        "span" => true,
+        "div" => around.sole || children.is_empty(),
+        t if SAME_INSIDE_SAME.contains(&t) => {
+            around.parent == Some(t) || matches!(children, [Node::Element { tag: inner, .. }] if inner == t)
+        }
+        _ => false,
+    }
+}
+
+fn write(node: &Node, out: &mut String, around: Around) {
     match node {
         Node::Text(s) => escape(s, out),
-        Node::Fragment(children) => children.iter().for_each(|c| write_html(c, out)),
+        Node::Fragment(children) => {
+            let mut leaves = Vec::new();
+            flat(children, &mut leaves);
+            let sole = around.sole && leaves.len() == 1;
+            leaves.iter().for_each(|c| write(c, out, Around { parent: around.parent, sole }));
+        }
         Node::Element { tag, attrs, .. } if tag == RULES => write_rules(attrs, out),
         Node::Element { tag, attrs, children } => {
             if !TAGS.contains(&tag.as_str()) {
@@ -206,42 +335,40 @@ pub fn write_html(node: &Node, out: &mut String) {
                 out.push_str("` is not allowed</span>");
                 return;
             }
+            let kept = kept_attrs(tag, attrs);
+            let mut leaves = Vec::new();
+            flat(children, &mut leaves);
+            // an element with nothing written on it, and nothing to say, is left out: its children stand in its place
+            if kept.is_empty() && adds_nothing(tag, &leaves, around) {
+                let sole = around.sole && leaves.len() == 1;
+                leaves.iter().for_each(|c| write(c, out, Around { parent: around.parent, sole }));
+                return;
+            }
             out.push('<');
             out.push_str(tag);
-            for (name, value) in attrs {
-                if !attr_ok(name) {
-                    continue;
-                }
-                let value = match name.as_str() {
-                    "type" if !(tag == "input" && INPUT_TYPES.contains(&value.as_str())) => continue,
-                    // `name` on other elements could shadow things on `document`
-                    "name" if tag != "input" => continue,
-                    "href" | "src" if !url_ok(value) => continue,
-                    "style" => {
-                        let cleaned = clean_style(value);
-                        if cleaned.is_empty() {
-                            continue;
-                        }
-                        cleaned
-                    }
-                    _ => value.clone(),
-                };
+            for (name, value) in &kept {
                 out.push(' ');
                 out.push_str(name);
                 out.push_str("=\"");
-                escape(&value, out);
+                escape(value, out);
                 out.push('"');
             }
             out.push('>');
             if VOID.contains(&tag.as_str()) {
                 return;
             }
-            children.iter().for_each(|c| write_html(c, out));
+            let sole = leaves.len() == 1;
+            leaves.iter().for_each(|c| write(c, out, Around { parent: Some(tag), sole }));
             out.push_str("</");
             out.push_str(tag);
             out.push('>');
         }
     }
+}
+
+/// Write a node as HTML. An element that adds nothing (see `adds_nothing`) is not written.
+pub fn write_html(node: &Node, out: &mut String) {
+    write(node, out, Around { parent: None, sole: true });
 }
 
 pub fn to_html(node: &Node) -> String {
@@ -317,10 +444,57 @@ mod tests {
             "-moz-binding: none", "-webkit-box-shadow: 0 0 1px red", "width: attr(x)", "color: red /* c */",
             "transform: rotate(9deg)", "z-index: 9", "content: 'x'", "cursor: pointer", "--x: 1", "width: foo(1)",
         ] {
-            let n = Node::el_attrs("div", vec![("style", bad.into())], vec![]);
-            assert_eq!(to_html(&n), "<div></div>", "{bad}");
+            let n = Node::el_attrs("td", vec![("style", bad.into())], vec![]);
+            assert_eq!(to_html(&n), "<td></td>", "{bad}");
         }
-        let all_bad =Node::el_attrs("td", vec![("style", "background: url(x)".into())], vec![]);
+        let all_bad = Node::el_attrs("td", vec![("style", "background: url(x)".into())], vec![]);
         assert_eq!(to_html(&all_bad), "<td></td>");
+    }
+
+    #[test]
+    fn selectors_are_a_small_safe_part_of_css() {
+        for ok in ["small", ".fine", "#top", "*", "td.hot", "a:hover", "li:first-child", "ul > li", "ul li", "h1, h2", "div.a.b#c:focus > p", "UL"] {
+            assert_eq!(selector_problem(ok), None, "{ok}");
+        }
+        for bad in [
+            "", " ", ",", "a,", "> a", "a >", "a > > b", "a + b", "a ~ b", "a[href]", "a:not(.b)", ":is(a)", "a::before", ".1a", "a b{", "a;b",
+            "a /* x */", "a\\b", "a:unknown", "a.", "a#", "a:", "@scope", "a\"b", "<a>", &"a".repeat(300),
+        ] {
+            assert!(selector_problem(bad).is_some(), "{bad:?}");
+        }
+    }
+
+    fn el(tag: &str, kids: Vec<Node>) -> Node {
+        Node::el(tag, kids)
+    }
+
+    #[test]
+    fn an_element_that_adds_nothing_is_not_written() {
+        let t = |s: &str| Node::text(s);
+        let with = |tag: &str, class: &str, kids: Vec<Node>| Node::el_attrs(tag, vec![("class", class.into())], kids);
+        // a span has no look of its own, so a bare one is only its children
+        assert_eq!(to_html(&el("span", vec![el("em", vec![t("blah")])])), "<em>blah</em>");
+        assert_eq!(to_html(&el("p", vec![t("a "), el("span", vec![t("b")]), t(" c")])), "<p>a b c</p>");
+        assert_eq!(to_html(&el("span", vec![])), "");
+        // one with an attribute, or a style that is kept, is something
+        assert_eq!(to_html(&with("span", "x", vec![t("b")])), "<span class=\"x\">b</span>");
+        assert_eq!(to_html(&Node::el_attrs("span", vec![("style", "color: red".into())], vec![t("b")])), "<span style=\"color: red\">b</span>");
+        // a style that is all refused leaves nothing written, so it is bare
+        assert_eq!(to_html(&Node::el_attrs("span", vec![("style", "position: fixed".into())], vec![t("b")])), "b");
+        // a div is a block, so it goes only when it is the only thing in its parent
+        assert_eq!(to_html(&el("div", vec![el("ul", vec![el("li", vec![t("a")])])])), "<ul><li>a</li></ul>");
+        assert_eq!(to_html(&el("div", vec![el("div", vec![t("x")])])), "x");
+        assert_eq!(to_html(&el("li", vec![t("a"), el("div", vec![t("b")]), t("c")])), "<li>a<div>b</div>c</li>");
+        assert_eq!(to_html(&Node::Fragment(vec![el("p", vec![t("a")]), el("div", vec![t("b")])])), "<p>a</p><div>b</div>");
+        assert_eq!(to_html(&with("div", "box", vec![el("div", vec![t("x")])])), "<div class=\"box\">x</div>");
+        // a formatting element that says what its parent or its only child says is not repeated
+        assert_eq!(to_html(&el("em", vec![el("em", vec![t("x")])])), "<em>x</em>");
+        assert_eq!(to_html(&with("em", "k", vec![el("em", vec![t("x")])])), "<em class=\"k\">x</em>");
+        assert_eq!(to_html(&el("em", vec![t("a "), el("strong", vec![t("b")])])), "<em>a <strong>b</strong></em>");
+        // these compound (smaller in smaller, higher in higher), so they stay
+        assert_eq!(to_html(&el("sup", vec![el("sup", vec![t("x")])])), "<sup><sup>x</sup></sup>");
+        assert_eq!(to_html(&el("small", vec![el("small", vec![t("x")])])), "<small><small>x</small></small>");
+        // fragments are opened, and an empty text does not make a second child
+        assert_eq!(to_html(&el("div", vec![Node::Fragment(vec![el("p", vec![t("x")])])])), "<p>x</p>");
     }
 }

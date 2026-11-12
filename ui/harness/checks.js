@@ -1,7 +1,7 @@
 // Checks for the bugs in BUGS.md that are about the page: each one starts from the page as it is, makes
 // the fake backend slow or failing, and says what it expects. A check is `[name, passed, detail]`.
 
-import { $, $$, M, button, command, emit, escEsc, key, message, seed, setTitle, title, view, wait, editing } from './drive.js';
+import { $, $$, M, button, command, editor, emit, escEsc, key, message, seed, setDoc, setTitle, title, view, wait, editing } from './drive.js';
 
 const calls = (...names) => M().calls.map(([c, a]) => (a.title ? `${c}:${a.title}` : c)).filter((c) => names.some((n) => c.startsWith(n)));
 
@@ -9,6 +9,43 @@ export async function runChecks() {
   const out = [];
   const check = (name, passed, detail) => out.push([name, Boolean(passed), passed ? '' : JSON.stringify(detail)]);
   await wait(300);
+
+  // the toolbar: a button with an icon for each inline format; one wraps the selection in its tag
+  key(document.body, 'i');
+  await wait(300);
+  const bar = $$('#note-edit button[aria-label]').filter((b) => b.querySelector('i.ph'));
+  const labels = bar.map((b) => b.getAttribute('aria-label'));
+  check(
+    'toolbar: one icon button for each inline format, marks then tags',
+    JSON.stringify(labels) === '["Bold","Italic","Underline","Strikethrough","Monospace","Small","Highlight","Subscript","Superscript","Inserted"]',
+    labels,
+  );
+  setDoc('a word here');
+  editor().dispatch({ selection: { anchor: 2, head: 6 } });
+  bar.find((b) => b.getAttribute('aria-label') === 'Highlight').click();
+  await wait(50);
+  check('toolbar: Highlight wraps the selection in <mark>', editor().state.doc.toString() === 'a <mark>word</mark> here', editor().state.doc.toString());
+  bar.find((b) => b.getAttribute('aria-label') === 'Highlight').click();
+  await wait(50);
+  check('toolbar: and a second press takes it off', editor().state.doc.toString() === 'a word here', editor().state.doc.toString());
+  setDoc('');
+  await escEsc();
+  await wait(100);
+
+  // the aside: two tabs, each its own page; only the selected one is shown
+  const tabs = () => $$('aside > nav > button').map((b) => `${b.textContent}:${b.getAttribute('aria-selected')}`);
+  const pages = () => $$('aside > section').map((s) => !s.hidden);
+  check('aside: two tabs, Notes first and selected, its page shown', JSON.stringify(tabs()) === '["Notes:true","Import:false"]' && JSON.stringify(pages()) === '[true,false]', { tabs: tabs(), pages: pages() });
+  button('Import').click();
+  await wait(50);
+  check(
+    'aside: Import shows its own page, and Notes is hidden',
+    JSON.stringify(tabs()) === '["Notes:false","Import:true"]' && JSON.stringify(pages()) === '[false,true]' && $$('aside > section')[1].textContent === 'Not implemented.',
+    { tabs: tabs(), pages: pages() },
+  );
+  button('Notes').click();
+  await wait(50);
+  check('aside: Notes again', JSON.stringify(pages()) === '[true,false]', pages());
 
   // B-012, B-013: a slow note opened just before a fast one: the page ends on the fast one, calls in order
   seed('A', 'Aaa', 'AAAA slow');
@@ -28,6 +65,21 @@ export async function runChecks() {
     'B-013 two opens at once run one after the other',
     JSON.stringify(order) === JSON.stringify(['open_note:Aaa', 'render', 'open_note:Bbb', 'render']),
     order,
+  );
+
+  // the Notes page: the whole list is in `.notes-list-aside`, each item has the note icon before its name,
+  // there are no bullets and no indent, and the other notes are still links
+  const box = $('aside > section .notes-list-aside');
+  const list = box && $('ul', box);
+  check(
+    'aside: the list is inside .notes-list-aside, with an icon on each item',
+    box && box.children.length === 1 && list === box.firstElementChild && $$('li', box).length >= 2 && $$('li', box).every((li) => li.firstElementChild?.matches('i.ph.ph-note')),
+    { html: box && box.outerHTML.slice(0, 300) },
+  );
+  check(
+    'aside: no bullets, no indent, and the other notes are still links',
+    list && getComputedStyle(list).listStyleType === 'none' && getComputedStyle(list).paddingLeft === '0px' && $$('a[data-id][href="#"]', box).length >= 1,
+    { type: list && getComputedStyle(list).listStyleType, padding: list && getComputedStyle(list).paddingLeft, links: box && $$('a[data-id]', box).length },
   );
 
   // B-013: a menu item pressed while a dialog is open is ignored

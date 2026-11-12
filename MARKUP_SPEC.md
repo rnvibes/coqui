@@ -1,6 +1,6 @@
-# Coqui markup (draft)
+# Rana (draft)
 
-What the parser in `src-tauri/src/markup.rs` does today. Prose is small; everything else is a tag. The guide note "How to write a note" (`examples/how-to-write.coqui`) teaches this to a writer.
+Rana is the name of Coqui's markup language. This is what the parser in `src-tauri/src/markup/` does today. Prose is small; everything else is a tag. The guide note "How to write a note" (`examples/how-to-write.coqui`) teaches this to a writer.
 
 ## Content types
 
@@ -8,7 +8,7 @@ Every note has a content type, a MIME type chosen in the editor's **Type** dropd
 
 | Type | Name | Reads the text as |
 |---|---|---|
-| `text/vnd.coqui` | Note (default) | This markup. Links in it are edges, and renames rewrite them |
+| `text/vnd.coqui` | Rana (default) | This markup. Links in it are edges, and renames rewrite them |
 | `text/markdown` | Markdown | CommonMark with tables, strikethrough and task lists, shown and nothing more. See below |
 | `text/plain` | Plain text | Nothing: shown exactly as typed, with no edges and no rewriting |
 
@@ -91,7 +91,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 - Same-name tags nest. A close tag may have spaces before `>`.
 - `inline`, `block` and `whitespace` are reserved: as a tag name they are an error. As attributes they are flags.
 
-**Layout.** A tag is a block by default: a paragraph break before and after. With the `inline` flag it flows in the paragraph, and with `block` it stands apart. `link`, `image`, `input` and `view` are inline by default. A block tag at the start of a line is a block; mid-line it splits the paragraph.
+**Layout.** A tag is a block by default: a paragraph break before and after. With the `inline` flag it flows in the paragraph, and with `block` it stands apart. `link`, `image`, `input`, `view`, `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del` and `ins` are inline by default. A block tag at the start of a line is a block; mid-line it splits the paragraph.
 
 **Whitespace.** By default one newline after the opening tag and one before the closing tag are dropped. With the `whitespace` flag the body is kept verbatim, including every space and newline, and is not split into blocks (marks still apply).
 
@@ -109,10 +109,18 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `image` | `src`, `alt` | An image. Only `http`, `https`, `mailto` and relative URLs pass |
 | `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
 | `math` | `block` (flag) | TeX, set by KaTeX when the page is drawn. The body is verbatim, like `code`. Inline in the paragraph, or a display equation with `block`. Until KaTeX has run, or if it cannot, the TeX shows as text |
-| `script` | none | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value shows as text in `<pre class="result">`; a script that gives nothing shows nothing. An error shows in place and the page goes on |
+| `script` | `inline` (flag) | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value is shown as a block: nodes as they are, with no wrapper, and text in `<pre class="result">`. With `inline` it flows in the paragraph: nodes as they are, text in `<span class="result">`. A script that gives nothing shows nothing. An error shows in place (a `div`, or a `span` when inline) and the page goes on. A result that holds blocks (a list, a table) cannot sit in a paragraph, so the paragraph is split where it is |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
 | `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
+| `em` | `class`, `style`, `title`, ... | `<em>`, from the body read as inline text. Flows in the paragraph |
+| `strong` | `class`, `style`, `title`, ... | `<strong>`, the same |
+| `small` | `class`, `style`, `title`, ... | `<small>`, the same |
+| `mark` | `class`, `style`, `title`, ... | `<mark>`, the same |
+| `sub` | `class`, `style`, `title`, ... | `<sub>`, the same |
+| `sup` | `class`, `style`, `title`, ... | `<sup>`, the same |
+| `del` | `class`, `style`, `title`, ... | `<del>`, the same |
+| `ins` | `class`, `style`, `title`, ... | `<ins>`, the same |
 
 ## Inputs
 
@@ -212,7 +220,7 @@ Each is a line number and a message, shown above the note:
 
 ### Scripts
 
-Each script runs in a fresh sandbox, with these names:
+The scripts of a note run in one sandbox, with these names:
 
 | Name | Meaning |
 |---|---|
@@ -284,36 +292,36 @@ Red is <red>the text</red> now.
 - Attributes written on the tag come after the body, as keywords: `<sized size="3">` calls the function with the body and `:size "3"`, so it needs `(lambda (kids . attrs) ...)`. A function of the body alone, given attributes, shows an error in place
 - A tag name is lowercase letters, digits and hyphens, starting with a letter, and not a built-in tag or `inline`, `block`, `whitespace`
 - A defined tag is a block by default, like the built-in ones: its body may hold blank lines and blocks. `:inline #t` makes it flow in the paragraph, for a tag used inside a sentence. The layout of a page is decided before its scripts run, so this is read from the `:tag` and `:inline` written after each `(def-xml` in the note's text, not from running it
-- Each script runs in an environment of its own: a `def` in one script is not there in the next, and neither is the function `def-xml` made (`red-text` above). What reaches further is the tag, and only into the prose of the note the script is in. The engine of a script that defines a tag is kept until the page is done, so the tag can be expanded wherever the prose uses it
+- The scripts of a note share one engine, made when the first runs and kept until the page is done: a `def` in one script is there in the scripts after it, and so is the function `def-xml` made (`red-text` above). A tag is expanded wherever the note's prose uses it. A script that outruns the limit (2 seconds) is stopped: Steel makes it fail at its next safepoint, the engine is let go, and the note's later scripts say they were stopped; the next page is not affected. A note whose scripts all define nothing runs them on a cheap shared engine
 - Definitions belong to the note they are written in, including a note shown through `<transclude>`: its tags are its own, and the note that includes it cannot use them. A tag with no definition in the note is stripped and its body kept, as any unknown tag is
 - Tags are expanded after all the note's scripts have run, so a tag may be used above its definition. Inside, innermost first
 - A tag shown in a field (`<view field=...>`) is laid out as a block, since fields are read without the note's text; it is still expanded
 - The element a defined tag makes gets the tag's name as a class (`<callout>` gives `<div class="callout">`), added to any class the function sets. A function that returns several nodes, or text, has nowhere to put it
 - The definition itself shows nothing
-- `:style '(:padding "1rem" :color "gray")` is optional: it is a `def-css` for the class the tag leaves, with the tag name as the selector, so `(def-xml callout :tag "callout" :renders %(div _) :style '(...))` and a separate `(def-css c :selector "callout" :style '(...))` are the same. It is checked as `def-css` is, and the rule belongs to the note
+- `:style '(:padding "1rem" :color "gray")` is optional: it writes the rule for the class the tag leaves, `.callout` for `:tag "callout"`, so `(def-xml callout :tag "callout" :renders %(div _) :style '(...))` and a separate `(def-css c :selector ".callout" :style '(...))` are the same. It is checked as `def-css` is, and the rule belongs to the note
 - `def-xml` needs `:tag`; a mistake is an error where the script stands, and the page goes on
-- `:renders` is optional. Without it the tag is the HTML element of its own name, if scripts can build one (`small`, `section`, `blockquote`, ...), and otherwise a `div`, or a `span` with `:inline #t`. Attributes on the tag go to that element, and one it does not have is an error in place. `(def-xml small-tag :tag "small" :inline #t)` is the same as `:renders %(small _)`
+- `:renders` is optional. Without it the tag is the HTML element of its own name, if scripts can build one (`section`, `blockquote`, `figure`, ...; the formatting tags `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del` and `ins` are built in, so they cannot be defined), and otherwise a `div`, or a `span` with `:inline #t`. Attributes on the tag go to that element, and one it does not have is an error in place. `(def-xml note-box :tag "section")` is the same as `:renders %(section _)`
 
 ### Styling a note's tags
 
 ```
 <script>
 (def-css callout-css
-  :selector "callout"
+  :selector ".callout"
   :style '(:padding "1rem"
            :border "1px solid blue"
            :font-weight 300))
 </script>
 ```
 
-- `:selector` is a class name, so `"callout"` styles `.callout`: the elements a `callout` tag leaves, or any element given `:class "callout"`. `:style` is a quoted list of CSS properties, each with a value in quotes (or a number). A property may also be written beside `:selector` as `:padding "1rem"`. They are checked against the same list as `:style`; a property or value that list refuses is an error where the script stands, and the rule is not made
+- `:selector` is written as CSS writes it, and is not changed: `"small"` styles every `<small>`, `".callout"` the elements a `callout` tag leaves (or any element given `:class "callout"`), `"ul > li"` the items of a list. Allowed: element names, `.class`, `#id`, `*`, the pseudo-classes `:hover :focus :active :first-child :last-child :only-child :first-of-type :last-of-type :empty :checked :disabled`, a space (descendant), `>` (child), and `,` for a list. Not allowed: attribute selectors, `+` and `~`, functions such as `:not()`, and pseudo-elements; a selector outside this is an error where the script stands. `:style` is a quoted list of CSS properties, each with a value in quotes (or a number). A property may also be written beside `:selector` as `:padding "1rem"`. They are checked against the same list as `:style`; a property or value that list refuses is an error where the script stands, and the rule is not made
 - The rules belong to the note they are written in. The page of a note that has rules is wrapped in a marker, and the rules reach only inside it, and stop at the marker of another note nested in it (a `<transclude>` of a note with rules of its own keeps its own). A note included without rules of its own is inside the host's marker, so the host's rules reach it
 - Rules are written as a `<style>` the node writer makes itself from the checked rules; a note cannot write CSS text. Rules need a web view with CSS `@scope`
 - Rules shared by every note (a note marked `coqui:global-style-decl`) are an idea, not built, like global definitions below
 
 ### Highlighting in the editor
 
-The editor colours a note of type Note with Lezer grammars in `ui/lang/`: `markup.grammar` for the markup and `scheme.grammar` for the dialect. The Scheme grammar is used inside `<script>` bodies, and the inside of a bold, italic, underline or struck span is read again so formats nest. `markup-tokens.js` holds what patterns cannot say: marks that depend on the start of the line, formats that need a closer, raw bodies that end at their closing tag. It is a second, simpler reading of the markup, only for colour: the Rust parser decides what a note means. After a change to a `.grammar` file, run `pnpm grammar`; the generated `*-parser.js` files are committed.
+The editor colours a note of type Rana with Lezer grammars in `ui/lang/`: `markup.grammar` for the markup and `scheme.grammar` for the dialect. The Scheme grammar is used inside `<script>` bodies, and the inside of a bold, italic, underline or struck span is read again so formats nest. `markup-tokens.js` holds what patterns cannot say: marks that depend on the start of the line, formats that need a closer, raw bodies that end at their closing tag. It is a second, simpler reading of the markup, only for colour: the Rust parser decides what a note means. After a change to a `.grammar` file, run `pnpm grammar`; the generated `*-parser.js` files are committed.
 
 ### Scripts and JavaScript
 
@@ -423,6 +431,8 @@ Wishlist, not built: more rewrites of the same kind. They read the script as a l
 
 The pipeline: **source text, parse (a node tree plus links and errors), expand transclusions, mark which links resolve, write HTML.** Only the last step produces HTML, and it is the one place with allowlists (`node.rs`). `note.rs::render_page` runs the passes against the vault.
 
+The writer leaves out an element that adds nothing, so a script or a tag does not have to be careful about wrappers: a `span` with no attributes written (it has no look of its own), a `div` with none that is the only child of its parent, and an `em`, `mark`, `del` or `ins` inside or directly around one of its own kind. `strong`, `small`, `sub` and `sup` compound when nested, so they stay. An element with a class, an id, a kept style or any `data-` or `aria-` attribute is something, and stays. A style rule that selects a bare `span` or `div` by name would therefore find fewer of them: select by class.
+
 To add a built-in tag: add one entry to `REGISTRY` in `views.rs` (layout, raw or void, and its view function), then add an example to the guide and a row to the table above. A test fails until both exist.
 
 ## Decided for scripts (not built)
@@ -432,3 +442,10 @@ To add a built-in tag: add one entry to `REGISTRY` in `views.rs` (layout, raw or
 - **Written and computed edges are kept apart** (`kind` on the edge row). A rename rewrites written links in the source. A computed link has no source text to rewrite, so it is rebuilt the next time the note is evaluated.
 - **Computed edges refresh when a change is saved, never while typing.** Once the save commits, the change is propagated: every note that depends on the changed note is re-evaluated and its computed edges rebuilt. While a note is evaluated, the walk records every read it makes at any depth (notes transcluded or loaded, queries run), so a note that reads B, which reads C, also has C in its own record. Saving C therefore finds both notes directly, with no graph to walk. A re-evaluation can change edges but not saved text, so it does not trigger further saves. Built as `note_dep` beside the edge table (see Dependencies).
 - **Open:** how a query dependency is recorded, since "everything tagged x" depends on notes that don't exist yet. The simple answer is to re-evaluate every note that ran any query whenever any note is saved, which is correct but costs more as a vault grows.
+
+### Optimizations
+
+Not built. Measured on the dev profile with dependencies optimized; measure again before and after.
+
+- **One cloned engine for a whole refresh.** Saving a note refreshes every page that depends on it (`deps.rs`, up to 100), and each refresh clones its own engine: about 5 ms a page, so about 0.5 s to refresh 100 pages, inside the save (B-019). One engine cloned once for the whole refresh, with each page's scripts run in turn, should cut most of that. Each page would still need its own session, so that definitions stay within a note.
+- **Build the engines for different notes in parallel.** A page that includes several notes that define something (`def`, `def-xml`, `def-css`) needs an engine for each, and only one is kept ready, so they are built one after another on demand: about 37 ms a note (5 notes in a chain took 185 ms). The notes a page includes are known from its text before its scripts run, so their engines could be started together. The page cache already makes the second view of each note free; this is for the first.

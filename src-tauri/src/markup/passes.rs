@@ -115,14 +115,17 @@ thread_local! {
 /// in any loop, or nests too deep, shows an error in that place instead; `stack`
 /// holds the titles being resolved, starting with the note itself.
 ///
-/// The scripts of one note share an engine for the walk, so a definition is there for
-/// the scripts after it. When the walk is done, the tags those scripts defined with
+/// The scripts of one note share an engine, so a definition is there for the scripts after it. When the walk is done, the tags those scripts defined with
 /// `def-xml` are expanded, wherever they are used in the note, and any other tag the
 /// note uses is stripped and its body kept.
 pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) {
-    let mut session = crate::script::Session::new(vault, scope);
+    // one engine for the note: a cheap reusable one unless some script of it can define a name
+    let mut sources = Vec::new();
+    script_sources(node, &mut sources);
+    let mut session = crate::script::Session::new(vault, scope, sources.iter().all(|s| crate::script::is_pure(s)));
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session);
+    split_paragraphs(node);
     stamp_tasks(node, scope);
     scope_styles(node, scope, &session);
 }
@@ -134,11 +137,42 @@ fn scope_styles(node: &mut Node, scope: Option<&str>, session: &crate::script::S
         return;
     }
     let id = crate::node::scope_id(scope.unwrap_or("page"));
-    let mut attrs = vec![("scope".to_string(), id.clone())];
+    let mut attrs = vec![("@scope".to_string(), id.clone())];
     attrs.extend(session.styles().iter().cloned());
     let rules = Node::Element { tag: crate::node::RULES.into(), attrs, children: vec![] };
     let page = std::mem::replace(node, Node::Fragment(vec![]));
     *node = Node::el_attrs("div", vec![("data-css", id)], vec![rules, page]);
+}
+
+/// A paragraph that came to hold a block (a script's list, a tag that made a `div`) cannot stay one: HTML
+/// closes a `<p>` at a block, whatever wraps it. It is split where the block is, as the parser
+/// would have done if it had known what the script or the tag would make.
+fn split_paragraphs(node: &mut Node) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter_mut().for_each(split_paragraphs),
+        Node::Element { tag, children, .. } => {
+            children.iter_mut().for_each(split_paragraphs);
+            if tag == "p" && children.iter().any(super::block::is_block) {
+                let kids = std::mem::take(children);
+                *node = Node::Fragment(super::block::split_blocks(kids));
+            }
+        }
+    }
+}
+
+/// The source of every script in the note's own text (an included note's scripts are its own).
+fn script_sources(node: &Node, out: &mut Vec<String>) {
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => children.iter().for_each(|c| script_sources(c, out)),
+        Node::Element { tag, attrs, children } => {
+            if tag == "note-script" {
+                out.extend(attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.clone()));
+            }
+            children.iter().for_each(|c| script_sources(c, out));
+        }
+    }
 }
 
 /// The task boxes of this note's own text say which note they belong to, so a click knows
@@ -245,11 +279,17 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                     note_links(page, &mut links);
                 }
                 vault.script_ran(&links);
+                // what the result is wrapped in, if anything: a page stands as it is, and text or an error
+                // gets the element for its layout, a block or a span
+                let inline = attrs.iter().any(|(k, v)| k == "inline" && v == "1");
+                let result_class = |class: &str| vec![("class", class.to_string())];
                 *node = match result {
                     Ok(crate::script::Shown::Page(page)) => page,
                     Ok(crate::script::Shown::Text(value)) if value.is_empty() => Node::Fragment(vec![]),
-                    Ok(crate::script::Shown::Text(value)) => Node::el_attrs("pre", vec![("class", "result".into())], vec![Node::text(value)]),
-                    Err(why) => Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(why)]),
+                    Ok(crate::script::Shown::Text(value)) if inline => Node::el_attrs("span", result_class("result"), vec![Node::text(value)]),
+                    Ok(crate::script::Shown::Text(value)) => Node::el_attrs("pre", result_class("result"), vec![Node::text(value)]),
+                    Err(why) if inline => Node::el_attrs("span", result_class("error"), vec![Node::text(why)]),
+                    Err(why) => Node::el_attrs("div", result_class("error"), vec![Node::text(why)]),
                 };
                 return;
             }

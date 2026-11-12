@@ -1,0 +1,193 @@
+# Notes
+
+How to use Coqui: vaults, notes, writing, links and fields. Two other pages go further:
+[XML.md](XML.md) for tags (links, images, inputs, your own tags and styles) and
+[SCRIPTS.md](SCRIPTS.md) for notes that compute. Keys are in [HOTKEYS.md](HOTKEYS.md).
+Notes are written in **Rana**, Coqui's small markup language: mostly plain prose, with a few marks and tags. Every new vault also has a note called **How to write a note**, which shows each mark twice:
+what you type, and what you get.
+
+## Vaults
+
+A **vault** is where your notes live: one encrypted file, opened with a passphrase.
+
+- **Scratch vault.** *New* on the start screen opens a vault in memory. Nothing is saved, so
+  it is lost when you close the app. Press Cmd+S (or type `:saveas`) to keep it: choose a
+  place, a passphrase and the same passphrase again, and you carry on in the saved vault.
+- **Open a vault.** The start screen lists the vaults it knows. Pick one, type its passphrase
+  and press *Unlock*, or use *Open file…* to find one. *Remove from list* only forgets it;
+  the file stays where it is.
+- **Lock.** `:lock` closes the vault and returns to the start screen. A scratch vault asks
+  first, because it would be lost.
+- **Delete.** File ▸ *Delete Note…* (Cmd+Backspace) and *Delete Vault…* (Cmd+Shift+Backspace)
+  both ask first, and there is no undo. Deleting a vault removes its file.
+
+Nothing leaves your computer. There is no account and no sync.
+
+## A note
+
+Every note has a title, some text, and optionally tags and fields. The **sidebar** has a tab
+bar with two tabs. **Notes** lists all your notes: click one to open it; the open one is only
+named. **Import** is where files will be added; it does nothing yet.
+
+### Title
+
+The title is the note's name, and it is how other notes link to it. It must be unique, and
+case counts: *Dose table* and *dose table* are two different notes. A title cannot contain
+`|`, `[`, `]`, `"` or a line break. Rename a note and every link to it is rewritten for you,
+in other notes' text and in their fields.
+
+### Tags
+
+Type a tag in *add tag* and press Enter (or a comma); the × beside a tag removes it. Tags group notes,
+and a script can ask for all the notes with a tag.
+
+### Fields
+
+A field is a named value on a note, like `dose` = `5`. Type a name and a value and press
+*+ ADD*. Coqui looks at what you typed to decide the kind:
+
+| You type | It is |
+|---|---|
+| `5`, `-3`, `2.5` | a number |
+| `true`, `false` | true or false |
+| `2026-11-09` | a date: the whole day |
+| `2026-11-09 14:30`, `2026-11-09T14:30:15` | a moment, to the minute or the second |
+| `T14:30` | that time today |
+| anything else | text |
+| `"5"` (in quotes) | text, even though it looks like a number |
+
+Times are read in your local time. A field can hold several values: add the same name
+again. Once a field has a kind, a value of another kind is refused, so a number field stays
+a number. Fields can be shown on the page and edited from it; see `input` and `view` in
+[XML.md](XML.md).
+
+### Type
+
+The *Type* dropdown says how the text is read:
+
+| Type | Reads the text as |
+|---|---|
+| **Rana** (the default) | Coqui's markup language, described below. Links in it connect notes |
+| **Markdown** | Markdown, shown and nothing more: no links between notes, no tags, no scripts |
+| **Plain text** | Exactly as typed: no marks, no links |
+
+## Reading and editing
+
+A note is either on show (**View**) or being edited (**Edit**). In View, press `i` to start
+editing; the editor uses Vim keys, and you start in insert mode. Press **Esc twice** quickly
+to save and go back to View. If a save fails, you stay in the editor and the reason is shown.
+
+The toolbar above the editor has a button for each inline format: bold, italic, underline,
+strikethrough, monospace, small, highlight, subscript, superscript and inserted. Select some
+text and press a button to wrap it; press it again to take the format off. Point at a button to
+see what it writes. Cmd+B, Cmd+I and Cmd+U do the first three from the keyboard. Cmd+N starts a
+new note, and Cmd+S saves. The toolbar is there for notes written in Rana only.
+
+The status line shows the mode, the title and tags, a word count, the line and column, and
+how far down you are. Colours in the editor follow the markup: headings, marks, tags, and the
+Scheme inside scripts.
+
+You never lose work to a mistake in the text: errors are listed above the note with their
+line numbers, the rest still shows, and the note always saves.
+
+## Writing
+
+Most of a note is plain prose, and a few marks do the rest. A blank line starts a new
+paragraph; a single line break is only a space.
+
+### Headings
+
+One to six `#` and a space: `# Title`, `## Section`.
+
+### Text styles
+
+| You type | You get |
+|---|---|
+| `**bold**` | **bold** |
+| `_italic_` | *italic* |
+| `__underline__` | underline |
+| `~strikethrough~` | ~~strikethrough~~ |
+| `` `code` `` | `code` |
+| `fight -- much` | fight — much |
+| `Wait...` | Wait… |
+
+A mark opens after a space or at the start of a line and closes before a space or
+punctuation. So `user_profile_id`, `2 * 3` and `x < y` stay as typed. Marks nest, and a
+backslash makes a mark plain: `\*not bold\*`. The tags `<em>`, `<strong>`, `<small>`,
+`<mark>`, `<sub>`, `<sup>`, `<del>` and `<ins>` do similar jobs; see [XML.md](XML.md).
+
+### Lists and tasks
+
+A list line starts with marks and a space. `*` is a bullet, `+` is a numbered item, and each
+mark is one level of nesting:
+
+```coqui
++ one
++ two
++* a bullet inside two
++* another bullet
++ three
+```
+
+Add `[ ]` or `[x]` after the marks for a task. **Click the box** on the page to tick it: the
+note's text changes to match, and it is saved like any edit.
+
+```coqui
+* [ ] write the note
+* [x] open the guide
+```
+
+A line without marks continues the item above, and a blank line ends the list. An item can
+be one level deeper than the one above it, no more.
+
+### Quotes
+
+Start lines with `>`. A `>` alone on a line separates paragraphs inside the quote; a line
+without one ends it.
+
+```coqui
+> Stand firm, or the hill will be our tomb.
+>
+> A quote can hold **marks** too.
+```
+
+### Tables
+
+Rows of cells between pipes. A row of dashes under the first row makes it the header, and
+colons align the columns (`:---` left, `:---:` centre, `---:` right). A pipe inside a cell
+is `\|`.
+
+```coqui
+| Tissue | Receptor | Result |
+|:---|:---:|---:|
+| SA node | beta1 | slower rate |
+| Kidney | beta1 | less renin |
+```
+
+## Links
+
+A link names a note by its exact title:
+
+```coqui
+See <link to="How to write a note"/> or <link to="How to write a note">the guide</link>.
+```
+
+- The text between the tags is the label; with none, the title is shown.
+- A link to a note that doesn't exist yet is shown in italics, as a promise. Click it to
+  start that note. It is created when you save, and every link waiting for it starts working.
+- `to` can also be a web address (`https://…`) or `mailto:…`. A web link opens in your
+  browser, never in the app's window.
+- Links inside code, scripts and backticks are not links.
+- Deleting a note leaves links to it as written; they go back to being promises.
+
+## Showing one note inside another
+
+`<transclude note="Dose table"/>` puts that note's page right here. The included note runs as
+itself: its own scripts, its own tags and styles. A note that includes itself, directly or
+through others, shows an error in that place. The same page used several times is built once.
+
+## What to read next
+
+- [XML.md](XML.md): every tag, how to make your own, and how to style them.
+- [SCRIPTS.md](SCRIPTS.md): notes that read other notes, query the vault and build tables.
+- [HOTKEYS.md](HOTKEYS.md): the keys, and what Delete does.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INLINE_FORMATS, isActive, toggleInline } from '../inline-format.js';
+import { INLINE_FORMATS, formatTitle, isActive, toggleInline } from '../inline-format.js';
 import { modelineText, countWords, scrollPercent, scrollLabel } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
 import { minimalChange } from '../prettify.js';
@@ -37,7 +37,7 @@ test('takes markers off when they are inside the selection', () => {
 });
 
 test('every format uses its own markers; an empty selection leaves the cursor between', () => {
-  assert.deepEqual(INLINE_FORMATS.map((f) => f.open), ['**', '_', '~', '__', '`']);
+  assert.deepEqual(INLINE_FORMATS.map((f) => f.open), ['**', '_', '__', '~', '`', '<small>', '<mark>', '<sub>', '<sup>', '<ins>']);
   const r = toggleInline('ab', 1, 1, fmt('italic'));
   assert.equal(apply('ab', r), 'a__b');
   assert.deepEqual(r.selection, { anchor: 2, head: 2 });
@@ -191,4 +191,19 @@ test('only web and mail addresses are opened from a link', () => {
   for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'tel:123', 'other.md', '#frag', '/path', '', 'ftp://x', 'https', null, undefined, 5]) {
     assert.equal(externalUrl(bad), null, String(bad));
   }
+});
+
+test('the toolbar has each inline format once, and the tag formats wrap and unwrap like the marks', () => {
+  assert.equal(new Set(INLINE_FORMATS.map((f) => f.id)).size, INLINE_FORMATS.length);
+  assert.ok(INLINE_FORMATS.every((f) => f.icon.startsWith('ph-') && f.title));
+  // the tags that the marks already write are not repeated
+  assert.ok(!INLINE_FORMATS.some((f) => ['<strong>', '<em>', '<del>'].includes(f.open)));
+  for (const id of ['small', 'mark', 'sub', 'sup', 'ins']) {
+    const f = fmt(id);
+    const wrapped = apply('a word here', toggleInline('a word here', 2, 6, f));
+    assert.equal(wrapped, `a ${f.open}word${f.close} here`, id);
+    assert.equal(apply(wrapped, toggleInline(wrapped, 2 + f.open.length, 6 + f.open.length, f)), 'a word here', id);
+  }
+  assert.equal(formatTitle(fmt('bold')), 'Bold (**…**, Cmd+B)');
+  assert.equal(formatTitle(fmt('mark')), 'Highlight (<mark>…</mark>)');
 });

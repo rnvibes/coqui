@@ -2,13 +2,28 @@
 // or take the markers off when they are already there. Pure text in, a
 // change out, so it can be tested without an editor.
 
+// Every inline format the markup has, once. The first five are marks; `**` is `<strong>`, `_` is
+// `<em>` and `~` is `<del>`, so those tags are not repeated. The rest are tags with no mark.
+// `icon` is a Phosphor icon, and `title` is what the button says when you point at it.
 export const INLINE_FORMATS = [
-  { id: 'bold', label: 'B', title: 'Bold', open: '**', close: '**', key: 'Mod-b' },
-  { id: 'italic', label: 'I', title: 'Italic', open: '_', close: '_', key: 'Mod-i' },
-  { id: 'strike', label: 'S', title: 'Strikethrough', open: '~', close: '~', key: null },
-  { id: 'underline', label: 'U', title: 'Underline', open: '__', close: '__', key: 'Mod-u' },
-  { id: 'code', label: '</>', title: 'Monospace', open: '`', close: '`', key: null },
+  { id: 'bold', icon: 'ph-text-b', title: 'Bold', open: '**', close: '**', key: 'Mod-b' },
+  { id: 'italic', icon: 'ph-text-italic', title: 'Italic', open: '_', close: '_', key: 'Mod-i' },
+  { id: 'underline', icon: 'ph-text-underline', title: 'Underline', open: '__', close: '__', key: 'Mod-u' },
+  { id: 'strike', icon: 'ph-text-strikethrough', title: 'Strikethrough', open: '~', close: '~', key: null },
+  { id: 'code', icon: 'ph-code', title: 'Monospace', open: '`', close: '`', key: null },
+  { id: 'small', icon: 'ph-text-aa', title: 'Small', open: '<small>', close: '</small>', key: null },
+  { id: 'mark', icon: 'ph-highlighter', title: 'Highlight', open: '<mark>', close: '</mark>', key: null },
+  { id: 'sub', icon: 'ph-text-subscript', title: 'Subscript', open: '<sub>', close: '</sub>', key: null },
+  { id: 'sup', icon: 'ph-text-superscript', title: 'Superscript', open: '<sup>', close: '</sup>', key: null },
+  { id: 'ins', icon: 'ph-plus', title: 'Inserted', open: '<ins>', close: '</ins>', key: null },
 ];
+
+/** What a button says when pointed at: its name, what it writes, and its key. */
+export function formatTitle(fmt) {
+  const parts = fmt.key ? fmt.key.replace('Mod', 'Cmd').split('-') : [];
+  const key = parts.length ? `, ${parts.map((p, i) => (i === parts.length - 1 ? p.toUpperCase() : p)).join('+')}` : '';
+  return `${fmt.title} (${fmt.open}…${fmt.close}${key})`;
+}
 
 /** The marker lengths around [from, to), or null when the format is not applied there. */
 function wrapped(text, from, to, fmt) {

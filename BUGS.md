@@ -21,13 +21,6 @@ Nothing open here: the entries below need a decision first.
 
 ## Needs a decision
 
-- [ ] **B-017** A runaway script keeps a core busy until the app exits · S2 · script
-  - What:  `(define (f) (f)) (f)` is given up on after 2 seconds, but its thread never stops.
-  - Why:   Steel 0.8.3 stores an interrupt flag and never reads it, so a running script cannot be stopped from outside.
-  - Fix:   options: accept it; run scripts in a child process that can be killed; patch Steel. Not started.
-  - Decision: accepted for now. A replacement for Steel is being looked for.
-  - Test:  none.
-
 - [ ] **B-018** Cmd+Backspace no longer deletes to the start of a line in text fields · S3 · menu
   - What:  in the editor and in the title and tag boxes the key opens the delete dialog instead.
   - Why:   a menu accelerator is handled before the page sees the key. Chosen on request.
@@ -41,6 +34,12 @@ Nothing open here: the entries below need a decision first.
   - Test:  the ignored `timing` test.
 
 ## Fixed
+
+- [x] **B-017** A runaway script kept a core busy until the app exits · S2 · script
+  - What:  `(define (f) (f)) (f)` was given up on after 2 seconds, but its thread never stopped.
+  - Why:   the interrupt flag Steel 0.8.3 stores (`with_interrupted`) is never read. It has another that is: the engine's thread state controller, which makes the running script fail at its next safepoint. It was missed, and the earlier decision to accept this rested on that mistake.
+  - Fix:   the worker hands its controller to the session; at the limit the session interrupts the engine, waits for it to unwind, and lets it go.
+  - Test:  `runaway_loop_is_given_up_on`, `a_runaway_script_on_a_reusable_engine_is_stopped_too` (the error says "was stopped", which only happens once the engine has unwound). The process's CPU time stays flat after the script is stopped.
 
 - [x] **B-001** The sidebar stretched the page, and scrolling the note scrolled the sidebar · S2 · ui
   - What:  a long note made the sidebar as tall as the page; the sidebar moved with the note.
@@ -75,7 +74,7 @@ Nothing open here: the entries below need a decision first.
 - [x] **B-006** One script's definitions broke the next script · S1 · script
   - What:  after a script defined `a`, `map` or `+`, later scripts failed; a test failed now and then.
   - Why:   engines cloned from one share their global slots, so a redefinition survives into later clones.
-  - Fix:   a script that cannot define a name runs on a reusable engine; any other gets a single-use engine. (f4de8d3)
+  - Fix:   a script that cannot define a name runs on a reusable engine; any other gets a single-use engine. (f4de8d3) Since then the scripts of one note share one engine by decision, so this holds between notes and pages, not between a note's own scripts.
   - Test:  `one_script_cannot_break_the_next_whatever_it_defines`, `only_a_script_that_cannot_define_a_name_is_judged_pure`.
 
 - [x] **B-007** `:on-cell` handing back the value failed · S2 · script

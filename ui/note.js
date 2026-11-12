@@ -1,6 +1,7 @@
 import { isBlankDraft } from './draft.js';
 import { boundValue, bindingOf, taskOf } from './bound-value.js';
 import { noteLabel } from './sidebar.js';
+import { buildAside } from './aside.js';
 import { CONTENT_TYPES, NOTE_TYPE, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
 import katex from 'katex';
@@ -19,7 +20,7 @@ import { el } from './dom.js';
 import { DoubleEsc } from './double-esc.js';
 import { minimalChange } from './prettify.js';
 import { languageFor } from './lang/language.js';
-import { INLINE_FORMATS, toggleInline } from './inline-format.js';
+import { INLINE_FORMATS, formatTitle, toggleInline } from './inline-format.js';
 import { countWords, modelineText, scrollLabel } from './modeline.js';
 
 let teardown = null;
@@ -69,9 +70,11 @@ export function showNote(root, status, onLock, notice = '') {
   const editorHost = el('div');
   const fieldsEl = el('div');
   editEl.append(titleLabel, typeLabel, tagsEl, toolbar, editorHost, fieldsEl);
-  const aside = el('aside');
+  const { aside, pages } = buildAside();
+  // the Notes page holds one box, `.notes-list-aside`, around the whole list
   const noteList = el('ul');
-  aside.append(noteList);
+  pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
+  pages.notes.firstChild.append(noteList);
   root.append(aside, viewEl, editEl, cmdForm, message, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
@@ -114,6 +117,7 @@ export function showNote(root, status, onLock, notice = '') {
     noteList.replaceChildren(
       ...notes.map((n) => {
         const item = el('li');
+        item.append(el('i', '', { className: 'ph ph-note' }), ' ');
         if (n.id === note.id) {
           item.append(el('strong', noteLabel(n)));
         } else {
@@ -332,7 +336,9 @@ export function showNote(root, status, onLock, notice = '') {
     view.focus();
   }
   for (const fmt of INLINE_FORMATS) {
-    const b = el('button', fmt.label, { type: 'button', title: fmt.title });
+    const b = el('button', '', { type: 'button', title: formatTitle(fmt) });
+    b.setAttribute('aria-label', fmt.title);
+    b.append(el('i', '', { className: `ph ${fmt.icon}` }));
     b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
     b.addEventListener('click', () => applyFormat(fmt));
     toolbar.append(b, ' ');

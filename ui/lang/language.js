@@ -1,4 +1,4 @@
-// The editor's languages: Coqui markup, with the Scheme of `<script>` bodies inside it, and bold,
+// The editor's languages: Rana, Coqui's markup, with the Scheme of `<script>` bodies inside it, and bold,
 // italic, underline and struck spans read again so that formats nest. The grammars are
 // `markup.grammar` and `scheme.grammar`; `pnpm grammar` makes the parsers from them.
 
@@ -81,7 +81,7 @@ const markup = markupBase.configure({ wrap });
 // Notes are prose: an apostrophe or a quote is not a pair, so only brackets close themselves
 const markupData = { closeBrackets: { brackets: ['(', '['] } };
 
-export const coquiMarkup = LRLanguage.define({ parser: markup, languageData: markupData, name: 'coqui' });
+export const coquiMarkup = LRLanguage.define({ parser: markup, languageData: markupData, name: 'rana' });
 
 /** Colours for the tags above, readable on a light page and a dark one. */
 export const coquiHighlight = HighlightStyle.define([

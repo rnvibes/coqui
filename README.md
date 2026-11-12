@@ -1,10 +1,17 @@
 # Coqui
 
-A desktop notes app. Notes live in an encrypted SQLite file, are written in a small
+A desktop notes app. Notes live in an encrypted SQLite file, are written in Rana, a small
 markup language, and can compute: a note can run Scheme to read other notes, query
 the vault and build parts of its own page.
 
 Tauri 2, Rust, a plain-JS frontend (Vite, CodeMirror 6 with Vim keys).
+
+## Using it
+
+- [docs/NOTES.md](docs/NOTES.md): vaults, notes, writing, links and fields
+- [docs/XML.md](docs/XML.md): tags, making your own, and styling
+- [docs/SCRIPTS.md](docs/SCRIPTS.md): scripts, queries, tables and formatting
+- [docs/HOTKEYS.md](docs/HOTKEYS.md): the keys
 
 ## Run
 
@@ -56,8 +63,9 @@ Its last value is shown: text as text, nodes as a page.
 - One function per allowed HTML tag, and `link`. Output is checked when it is built.
 - `(def-xml red-text :tag "red" :inline #t :renders %(span :style "color: red" _))` defines
   `<red>` for that note's prose. A defined tag is a block unless `:inline #t`, and `:style '(...)` styles it as `def-css` would.
-- `(def-css callout-css :selector "callout" :style '(:padding "1rem" :border "1px solid blue"))` styles
-  the class `callout`, which is what a `<callout>` tag leaves. The rule is for that note only.
+- `(def-css callout-css :selector ".callout" :style '(:padding "1rem" :border "1px solid blue"))` styles
+  what the selector says, written as in CSS (`small`, `.callout`, `ul > li`). A tag from `def-xml` leaves its
+  name as a class. The rule is for that note only.
 - Dialect on top of Steel: `:name` for keywords, `%(...)` for short functions,
   `def`, and symbols (`lambda` and `λ`, `<=` and `≤`, ...) toggled with Alt, Alt.
 - Saving a note rebuilds what depends on it: links a script makes are edges, and a
@@ -72,6 +80,7 @@ Its last value is shown: text as text, nodes as a page.
 | `src-tauri/src/script.rs`, `html.rs`, `dialect.rs` | Scheme: workers, constructors, reader rewrites |
 | `src-tauri/src/query.rs`, `deps.rs` | queries, dependencies |
 | `ui/` | the page: editor, view, sidebar |
+| `docs/` | the end-user documentation |
 | `MARKUP_SPEC.md` | the language, in full |
 | `examples/how-to-write.coqui` | the guide note every new vault gets |
 | `DIALECT_WISHLIST.md` | the script dialect, agreed and proposed |

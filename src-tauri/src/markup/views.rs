@@ -47,6 +47,14 @@ pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "transclude", inline: false, raw: false, void: true, view: transclude },
     TagDef { name: "input", inline: true, raw: false, void: true, view: input },
     TagDef { name: "view", inline: true, raw: false, void: true, view: view },
+    TagDef { name: "em", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "strong", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "small", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "mark", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "sub", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "sup", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "del", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "ins", inline: true, raw: false, void: false, view: formatted },
 ];
 
 pub(super) fn def(name: &str) -> Option<&'static TagDef> {
@@ -163,7 +171,34 @@ fn math(mut v: View) -> Node {
 fn script(v: View) -> Node {
     v.ctx.scripts.push(v.body_abs..v.body_abs + v.body.len());
     let (text, _) = trim_newlines(v.body);
-    Node::Element { tag: "note-script".into(), attrs: vec![("source".to_string(), text.to_string())], children: vec![] }
+    let mut attrs = vec![("source".to_string(), text.to_string())];
+    if !v.block {
+        // `<script inline>`: its result flows in the paragraph
+        attrs.push(("inline".to_string(), "1".to_string()));
+    }
+    Node::Element { tag: "note-script".into(), attrs, children: vec![] }
+}
+
+/// A formatting element (`em`, `strong`, `small`, `mark`, `sub`, `sup`, `del`, `ins`): the element of its
+/// own name around its body, read as inline text. No script runs for it. Its attributes go to the
+/// element, where the node writer keeps the ones it allows (`class`, `style`, `title`, ...). `block`
+/// gives it a paragraph of its own, and `whitespace` keeps the body's spaces and line breaks.
+fn formatted(v: View) -> Node {
+    let mut attrs: Vec<(String, String)> = Vec::new();
+    for a in &v.tag.attrs {
+        if !matches!(a.name.as_str(), "inline" | "block" | "whitespace") {
+            attrs.push((a.name.clone(), a.value.clone().unwrap_or_default()));
+        }
+    }
+    if v.tag.flag("whitespace") {
+        // one `style` attribute: join with the one written on the tag, if any
+        match attrs.iter_mut().find(|(k, _)| k == "style") {
+            Some((_, style)) => *style = format!("{}; white-space: pre-wrap", style.trim_end().trim_end_matches(';')),
+            None => attrs.push(("style".into(), "white-space: pre-wrap".into())),
+        }
+    }
+    let kids = inline(v.body, v.body_abs, v.ctx, v.depth, true);
+    Node::Element { tag: v.tag.name.clone(), attrs, children: kids }
 }
 
 /// A tag with no built-in view. Its body is read as `generic` reads it, and the tag

@@ -57,6 +57,8 @@ enum Msg {
     Defined(String, String),
     /// A script wrote a style rule: the class it selects, and its declarations.
     Styled(String, String),
+    /// The way to stop the engine that took the job, sent when it starts.
+    Controller(steel::steel_vm::ThreadStateController),
     /// A table cell: a field of a note, as `<view>` shows it.
     Cell(String, String, Sender<Node>),
 }
@@ -611,7 +613,8 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
     let decls = css_decls(&style, "def-xml")?;
     if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
         if !decls.is_empty() {
-            let _ = tx.send(Msg::Styled(tag.clone(), decls.join("; ")));
+            // the class every element a defined tag leaves carries
+            let _ = tx.send(Msg::Styled(format!(".{tag}"), decls.join("; ")));
         }
         let _ = tx.send(Msg::Defined(tag, name));
     }
@@ -658,8 +661,8 @@ fn style_list(value: &SteelVal, who: &str) -> steel::rvals::Result<Vec<SteelVal>
     }
 }
 
-/// `(__def-css 'name (list :selector "callout" :style '(:padding "1rem" ...)))`: a style rule for the
-/// class `callout` in this note. The properties are in `:style`, a quoted list of keywords and values,
+/// `(__def-css 'name (list :selector ".callout" :style '(:padding "1rem" ...)))`: a style rule for this
+/// note, whose selector is written as CSS writes it (`small`, `.callout`, `td.hot`; see `selector_problem`). The properties are in `:style`, a quoted list of keywords and values,
 /// or are written as keywords beside `:selector`. Gives back the selector.
 fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
     use steel::rerrs::{ErrorKind, SteelErr};
@@ -681,7 +684,7 @@ fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         match key.as_str() {
             "selector" => match value {
                 SteelVal::StringV(t) => selector = Some(t.to_string()),
-                other => return Err(fail(format!("def-css: :selector needs a class name in quotes, not {other}"))),
+                other => return Err(fail(format!("def-css: :selector needs a selector in quotes, like \".fine\", not {other}"))),
             },
             "style" => props.extend(style_list(value, "def-css")?),
             // any other keyword is a property written directly
@@ -689,9 +692,9 @@ fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         }
     }
     let decls = css_decls(&props, "def-css")?;
-    let Some(selector) = selector else { return Err(fail("def-css needs :selector \"name\"".into())) };
-    if !crate::node::css_name_ok(&selector) {
-        return Err(fail(format!("def-css: `{selector}` is not a class name: use lowercase letters, digits and hyphens, starting with a letter")));
+    let Some(selector) = selector else { return Err(fail("def-css needs :selector \".class\" or an element name".into())) };
+    if let Some(why) = crate::node::selector_problem(&selector) {
+        return Err(fail(format!("def-css: {why}")));
     }
     if decls.is_empty() {
         return Err(fail("def-css needs at least one property, in :style '(:padding \"1rem\") or as :padding \"1rem\"".into()));
@@ -743,6 +746,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 let fresh = if reusable { template.clone() } else { template.take() };
                 match fresh {
                     Some(mut fresh) => {
+                        let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
                         let r = run(&mut fresh, PRELUDE).map(shown);
                         engine = r.is_ok().then_some(fresh);
                         r
@@ -826,24 +830,38 @@ pub fn warm() {
 }
 
 /// Whether a script cannot define or change a name, so it is safe on a reusable engine. This
-/// reads the text, and is cautious: any `define`, `def` (which `def-xml` and `default` both
-/// contain), `set!`, `struct`, `eval` or `syntax` sends it to a single-use engine. The only
-/// cost of a script wrongly judged not pure is the time to build an engine for it.
+/// reads the text a word at a time, and is cautious: any word that is `define...`, `def` or `def-...`
+/// (as `def-xml` and `def-css`), `set!`, `struct`, `eval`, `syntax...`, `macro`, `import`, `require` or
+/// `load` sends it to a single-use engine, even inside a string. A word that only contains one, like
+/// `default`, does not. The only cost of a script wrongly judged not pure is the time to build an engine for it.
 pub fn is_pure(source: &str) -> bool {
-    !["def", "set!", "struct", "eval", "syntax", "macro", "import", "require", "load"].iter().any(|w| source.contains(w))
+    let word = |c: char| c.is_alphanumeric() || "-_!?*<>=/+".contains(c);
+    !source.split(|c: char| !word(c)).any(|w| {
+        w == "def" || w.starts_with("def-") || w.starts_with("define") || w.starts_with("syntax")
+            || matches!(w, "set!" | "struct" | "eval" | "macro" | "import" | "require" | "load")
+    })
 }
 
-/// The scripts of one note on one page. Each runs in an engine of its own, which is not used
-/// again, so one script cannot see another's definitions. The exception is a script that
-/// defines a tag with `def-xml`: its engine is kept until the page is done, so the tag can be
-/// expanded wherever the note's prose uses it. The note in scope is `*self*`.
+/// The scripts of one note on one page. They share one engine, so a definition in one script is there
+/// for the scripts after it, and for the tags it defines wherever the note's prose uses them. The
+/// engine is made when the first script runs, and kept until the page is done. Another note, one
+/// included here for instance, has a session and an engine of its own. The note in scope is `*self*`.
+///
+/// A script that outruns the limit is stopped (see `exchange`), and the engine is let go: the
+/// note's later scripts say so instead of running.
 pub struct Session<'v> {
     vault: &'v dyn Vault,
     scope: Option<String>,
-    /// Engines kept for the tags their scripts defined.
-    kept: Vec<Option<Sender<Job>>>,
-    /// Tags defined: where its engine is in `kept`, and the function that renders it.
-    tags: std::collections::HashMap<String, (usize, String)>,
+    /// Whether no script of the note can define a name, so that a reusable engine will do.
+    pure: bool,
+    /// The note's engine, once a script has needed it.
+    worker: Option<Sender<Job>>,
+    /// Why there is no engine, when there is not: it could not start, or a script outran the limit.
+    lost: Option<String>,
+    /// How to stop the engine, if a script has to be stopped.
+    controller: Option<steel::steel_vm::ThreadStateController>,
+    /// Tags defined, and the function that renders each.
+    tags: std::collections::HashMap<String, String>,
     /// Tags the script now running is defining.
     defining: Vec<(String, String)>,
     /// The style rules the note's scripts wrote: the class, and its declarations.
@@ -852,11 +870,16 @@ pub struct Session<'v> {
 }
 
 impl<'v> Session<'v> {
-    pub fn new(vault: &'v dyn Vault, scope: Option<&str>) -> Self {
+    /// `pure` says that none of the note's scripts can define a name (`is_pure`), which lets the
+    /// session use a cheap reusable engine and not a single-use one.
+    pub fn new(vault: &'v dyn Vault, scope: Option<&str>, pure: bool) -> Self {
         Session {
             vault,
             scope: scope.map(str::to_string),
-            kept: Vec::new(),
+            pure,
+            worker: None,
+            lost: None,
+            controller: None,
             tags: Default::default(),
             defining: Vec::new(),
             styles: Vec::new(),
@@ -864,43 +887,51 @@ impl<'v> Session<'v> {
         }
     }
 
-    /// Run a script in an engine of its own: a reusable one if the script cannot define a name,
-    /// else a single-use one, which is kept if the script defines tags.
-    pub fn eval(&mut self, source: &str) -> Result<Shown, String> {
-        let pure = is_pure(source);
-        let worker = if pure { acquire_reusable() } else { acquire_single() };
-        let done = |worker: Sender<Job>| {
-            if pure {
-                release_reusable(worker);
-            } else {
-                let _ = worker.send(Job::End);
-            }
-        };
+    /// The note's engine, made now if no script has needed it yet.
+    fn engine(&mut self) -> Result<Sender<Job>, String> {
+        if let Some(why) = &self.lost {
+            return Err(why.clone());
+        }
+        if let Some(worker) = &self.worker {
+            return Ok(worker.clone());
+        }
+        let worker = if self.pure { acquire_reusable() } else { acquire_single() };
         let (out, gave_up) = self.exchange(&worker, |reply| Job::Begin { reply });
         if gave_up {
-            return out; // the worker is stuck: let it go
+            let why = "the scripts of this note were stopped: one took too long".to_string();
+            self.lost = Some(why.clone());
+            return Err(out.err().unwrap_or(why));
         }
         if let Err(why) = out {
-            done(worker);
+            finish(worker, self.pure);
+            self.lost = Some(why.clone());
             return Err(why);
         }
+        self.worker = Some(worker.clone());
+        Ok(worker)
+    }
+
+    /// Run a script in the note's engine.
+    pub fn eval(&mut self, source: &str) -> Result<Shown, String> {
+        let worker = self.engine()?;
         self.defining.clear();
         let source = source.to_string();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Eval { source, reply });
-        if gave_up {
-            self.defining.clear();
-            return out;
-        }
-        if self.defining.is_empty() {
-            done(worker);
-        } else {
-            let at = self.kept.len();
-            self.kept.push(Some(worker));
-            for (tag, func) in self.defining.drain(..) {
-                self.tags.insert(tag, (at, func));
-            }
+        self.worker_after(gave_up);
+        for (tag, func) in self.defining.drain(..) {
+            self.tags.insert(tag, func);
         }
         out
+    }
+
+    /// The engine is let go when a script outran the limit: it is stuck, and cannot be stopped.
+    fn worker_after(&mut self, gave_up: bool) {
+        if gave_up {
+            self.worker = None;
+            self.controller = None;
+            self.defining.clear();
+            self.lost = Some("the scripts of this note were stopped: one took too long".into());
+        }
     }
 
     /// The style rules the scripts so far have written.
@@ -915,21 +946,16 @@ impl<'v> Session<'v> {
 
     /// The nodes a defined tag gives for this body and these attributes.
     pub fn expand(&mut self, tag: &str, attrs: Vec<(String, String)>, children: Vec<Node>) -> Result<Shown, String> {
-        let Some((at, func)) = self.tags.get(tag).cloned() else { return Err(format!("no tag `{tag}` is defined")) };
-        let Some(worker) = self.kept.get(at).cloned().flatten() else {
-            return Err("the script that defines this tag took too long".into());
-        };
+        let Some(func) = self.tags.get(tag).cloned() else { return Err(format!("no tag `{tag}` is defined")) };
+        let worker = self.engine()?;
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Expand { func, attrs, children, reply });
-        if gave_up {
-            self.kept[at] = None; // stuck: let it go
-        }
+        self.worker_after(gave_up);
         out
     }
 
-    /// Send a job and answer what it asks of the vault until it is done. The flag says
-    /// it outran the limit, so the worker is lost. (Steel 0.8.3 stores an interrupt flag
-    /// but never reads it, so a runaway script cannot be stopped: we stop waiting, and
-    /// the worker keeps spinning until the app exits.)
+    /// Send a job and answer what it asks of the vault until it is done. The flag says it outran
+    /// the limit, so the engine is lost: it is stopped (Steel's thread state controller makes the
+    /// running script fail at its next safepoint), and its thread ends once its channel is dropped.
     fn exchange(&mut self, worker: &Sender<Job>, make: impl FnOnce(Sender<Msg>) -> Job) -> (Result<Shown, String>, bool) {
         let (tx, rx) = channel::<Msg>();
         if worker.send(make(tx)).is_err() {
@@ -942,6 +968,7 @@ impl<'v> Session<'v> {
             match rx.recv_timeout(wait) {
                 Ok(Msg::Started) => deadline = Some(Instant::now() + self.limit),
                 Ok(Msg::Done(r)) => return (r, false),
+                Ok(Msg::Controller(c)) => self.controller = Some(c),
                 Ok(Msg::Defined(tag, func)) => self.defining.push((tag, func)),
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Select(q, reply)) => {
@@ -957,23 +984,46 @@ impl<'v> Session<'v> {
                     };
                     let _ = reply.send(id.and_then(|id| self.vault.note_data(&id)));
                 }
-                Err(_) => return (Err("the script took too long".into()), true),
+                Err(_) => return (Err(self.stop(&rx)), true),
             }
         }
+    }
+
+    /// Stop the engine whose script outran the limit, and say whether it did stop. A script waiting
+    /// for the vault is answered with nothing, so that it too can reach a safepoint.
+    fn stop(&mut self, rx: &std::sync::mpsc::Receiver<Msg>) -> String {
+        let Some(controller) = self.controller.take() else { return "the script took too long".into() };
+        controller.interrupt();
+        let end = Instant::now() + Duration::from_secs(1);
+        while let Ok(msg) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            if matches!(msg, Msg::Done(_)) {
+                return "the script took too long and was stopped".into();
+            }
+        }
+        "the script took too long".into()
     }
 }
 
 impl Drop for Session<'_> {
     fn drop(&mut self) {
-        for worker in self.kept.drain(..).flatten() {
-            let _ = worker.send(Job::End);
+        if let Some(worker) = self.worker.take() {
+            finish(worker, self.pure);
         }
+    }
+}
+
+/// Give an engine back: a reusable one to the pool, a single-use one to end.
+fn finish(worker: Sender<Job>, pure: bool) {
+    if pure {
+        release_reusable(worker);
+    } else {
+        let _ = worker.send(Job::End);
     }
 }
 
 /// Run one script on its own, for the note in scope.
 pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
-    Session::new(vault, scope).eval(source)
+    Session::new(vault, scope, is_pure(source)).eval(source)
 }
 
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
@@ -1092,13 +1142,27 @@ mod tests {
     #[test]
     fn runaway_loop_is_given_up_on() {
         let t = Instant::now();
-        let mut session = Session::new(&NoVault, None);
+        let mut session = Session::new(&NoVault, None, false);
         session.limit = Duration::from_millis(300);
         let r = session.eval("(define (f) (f)) (f)");
-        assert!(r.is_err(), "{r:?}");
-        assert!(t.elapsed() < Duration::from_secs(5));
-        // the stuck worker was let go: the page's next script, and the next page, get working ones
-        assert_eq!(text(session.eval("(+ 1 2)")).unwrap(), "3");
+        assert!(r.as_ref().is_err_and(|e| e.contains("was stopped")), "the script is stopped, not just waited out: {r:?}");
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // the stuck engine was let go: the note's later scripts say so, and the next page gets a working one
+        let later = text(session.eval("(+ 1 2)")).unwrap_err();
+        assert!(later.contains("stopped"), "{later}");
+        assert_eq!(run_plain("(+ 1 2)").unwrap(), "3");
+    }
+
+    #[test]
+    fn a_runaway_script_on_a_reusable_engine_is_stopped_too() {
+        // no `def`, so the note's engine is a reusable one: the loop is a named let
+        let t = Instant::now();
+        let mut session = Session::new(&NoVault, None, true);
+        session.limit = Duration::from_millis(300);
+        let r = session.eval("(let loop () (loop))");
+        assert!(r.as_ref().is_err_and(|e| e.contains("was stopped")), "{r:?}");
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // the pool is not poisoned: the next page's pure script runs
         assert_eq!(run_plain("(+ 1 2)").unwrap(), "3");
     }
 
@@ -1188,7 +1252,8 @@ mod tests {
     #[test]
     fn def_xml_without_renders_uses_the_element_of_that_name_or_a_div_or_a_span() {
         let f = |src: &str| text(eval(src, &NoVault, None));
-        assert!(f("(def-xml a :tag \"small\")").is_ok(), "an element that exists");
+        assert!(f("(def-xml a :tag \"section\")").is_ok(), "an element that exists");
+        assert!(f("(def-xml a :tag \"small\")").unwrap_err().contains("built-in"), "a formatting tag is built in");
         assert!(f("(def-xml a :tag \"mine\")").is_ok(), "a name that is no element");
         assert!(f("(def-xml a :tag \"mine\" :inline #t)").is_ok());
         assert!(f("(def-xml a :tag \"link\")").unwrap_err().contains("built-in"));
@@ -1272,7 +1337,7 @@ mod tests {
 
     #[test]
     fn only_a_script_that_cannot_define_a_name_is_judged_pure() {
-        for pure in ["(ul (map %(li (note-title _)) (select-notes :tag \"x\")))", "(+ 1 2)", "(let loop ([i 0]) (if (< i 3) (loop (+ i 1)) i))", "(notes->table (select-notes) :fields '(:title))"] {
+        for pure in ["(ul (map %(li (note-title _)) (select-notes :tag \"x\")))", "(+ 1 2)", "(string-append \"default\" \"undefined\")", "(let loop ([i 0]) (if (< i 3) (loop (+ i 1)) i))", "(notes->table (select-notes) :fields '(:title))"] {
             assert!(is_pure(pure), "{pure}");
         }
         for impure in ["(define x 1)", "(def x 1)", "(def-xml r :tag \"r\" :renders %(em _))", "(set! x 1)", "(struct p (x))", "(define-syntax m (syntax-rules () ((_) 1)))", "(eval '(+ 1 2))", "(define-values (a b) (values 1 2))"] {
