@@ -785,3 +785,74 @@ fn a_bar_in_a_link_is_not_a_cell_separator() {
     // a paragraph line whose only bar is inside a link is not a table row
     assert_eq!(html("before\n[[A|B]]"), html("before\n<link to=\"B\">A</link>"));
 }
+
+/// A fixed-seed fuzz: strings made of the pieces that matter to the parser. What comes out never panics, never
+/// holds a live script, style, handler or javascript: address, and every link span is a real range on a char boundary.
+#[test]
+fn random_markup_never_panics_leaks_html_or_gives_a_bad_link_span() {
+    let pieces = [
+        "<", ">", "</", "/>", "[[", "]]", "[", "]", "|", "&darr;", "&", "&#x41;", "**", "*", "_", "__", "~", "`", "\\", "\"", "'", "\n", "\n\n", " ", "-", "--", "->", "<-", "...", "#", "## ", "- ", "1. ", "[ ] ", "| a | b |", "|---|---|",
+        "<link to=\"", "<link to='", "<transclude note=\"", "<code>", "</code>", "<script>", "</script>", "<math>", "</math>", "<input bind=\"", "<view note=\"", "<image path=\"", "<image src=\"javascript:alert(1)\"/>", "<a href=\"javascript:x\">", "<img src=x onerror=alert(1)>",
+        "<def-xml", "<style>", "<mark>", "<b>", "</b>", "word", "Title", "é", "😀", "\r", "\t", "=", "(+ 1 2)", "<small>", "<sub>", "<ins>", "<span style=\"x\">", "on", "error=",
+    ];
+    let mut seed: u64 = 0x9E3779B97F4A7C15;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..20_000 {
+        let n = (next() % 40) as usize + 1;
+        let src: String = (0..n).map(|_| pieces[(next() % pieces.len() as u64) as usize]).collect();
+        let out = to_html(&parse(&src));
+        // every real tag in the output (an escaped `<` is `&lt;`): none may be script or style, or carry a handler or a javascript: address
+        for seg in out.split('<').skip(1) {
+            let tag = seg.split('>').next().unwrap_or("").to_lowercase();
+            let name: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            assert!(name != "script" && name != "style" && (name != "img" || !tag.contains("src=") || tag.contains("src=\"media://") || tag.contains("src=\"http")), "BAD TAG <{tag}> from {src:?}\n=> {out}");
+            // outside the quoted values (which are escaped), no attribute is a handler; inside them, none starts a javascript: address
+            let mut bare = String::new();
+            let mut q = false;
+            for c in tag.chars() {
+                if c == '"' {
+                    q = !q;
+                } else if !q {
+                    bare.push(c);
+                }
+            }
+            assert!(!bare.contains(" on") && !tag.contains("=\"javascript:"), "BAD ATTR <{tag}> from {src:?}\n=> {out}");
+        }
+        let links = crate::links::scan_links(&src);
+        for l in &links {
+            assert!(l.start <= l.end && l.end <= src.len() && src.is_char_boundary(l.start) && src.is_char_boundary(l.end), "BAD SPAN {l:?} in {src:?}");
+            assert_eq!(src[l.start..l.end].trim(), l.target.as_str(), "SPAN != TARGET {l:?} in {src:?}");
+        }
+    }
+}
+
+/// Long runs of an opener that never closes must not make the parser quadratic.
+#[test]
+fn pathological_inputs_stay_fast() {
+    let cases: Vec<(&str, String)> = vec![
+        ("[[", "[[".repeat(20_000)),
+        ("[[a|", "[[a|".repeat(10_000)),
+        ("<link to=\"", "<link to=\"".repeat(5_000)),
+        ("<b>", "<b>".repeat(5_000)),
+        ("*_", "*_".repeat(20_000)),
+        ("**a ", "**a ".repeat(10_000)),
+        ("&", "&".repeat(50_000)),
+        ("&#x", "&#x".repeat(20_000)),
+        ("`", "`".repeat(30_000)),
+        ("| a ", "| a |\n".repeat(5_000)),
+        ("nested <b>", format!("{}x{}", "<span>".repeat(3_000), "</span>".repeat(3_000))),
+        ("- list", "- a\n".repeat(20_000)),
+        ("\\", "\\".repeat(50_000)),
+    ];
+    for (name, src) in cases {
+        let t = std::time::Instant::now();
+        let _ = html(&src);
+        let _ = crate::links::scan_links(&src);
+        assert!(t.elapsed() < std::time::Duration::from_secs(3), "{name} x{} took {:?}", src.len(), t.elapsed());
+    }
+}

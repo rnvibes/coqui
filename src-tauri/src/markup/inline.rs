@@ -20,11 +20,12 @@ pub(super) struct WikiLink {
 /// Anything else that starts with `[[` is only text.
 pub(super) fn wiki_link(s: &str) -> Option<WikiLink> {
     let body = s.strip_prefix("[[")?;
-    let close = body.find("]]")?;
-    let body = &body[..close];
-    if body.contains(['\n', '\r', '[', ']']) {
+    // look no further than the first thing a link cannot hold, so a run of `[[` costs one step each
+    let close = body.find(['\n', '\r', '[', ']'])?;
+    if !body[close..].starts_with("]]") {
         return None;
     }
+    let body = &body[..close];
     let (label, target) = match body.find('|') {
         Some(bar) => (Some((2, 2 + bar)), (2 + bar + 1, 2 + close)),
         None => (None, (2, 2 + close)),

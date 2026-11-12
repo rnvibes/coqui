@@ -39,7 +39,7 @@ const NAMES: &[(&str, &str)] = &[
 /// The reference at the start of `s`: its length in bytes and the text it stands for.
 pub(super) fn entity(s: &str) -> Option<(usize, String)> {
     let body = s.strip_prefix('&')?;
-    let end = body.find(';')?;
+    let end = body.bytes().take(32).position(|b| b == b';')?; // the longest name is far shorter
     let name = &body[..end];
     let text = if let Some(num) = name.strip_prefix('#') {
         let code = match num.strip_prefix(['x', 'X']) {
