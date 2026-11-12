@@ -96,7 +96,7 @@ export async function runChecks() {
   const fieldsTop = $$('#note-edit input').find((i) => i.value === '/pics/pic.png').getBoundingClientRect().top;
   check(
     'import: editing an image note shows the picture above its fields, with its tag and size fields listed',
-    picture && picture.getAttribute('src') === `media://localhost/note/${kept.id}` && picture.getBoundingClientRect().top < fieldsTop && $('#note-edit').textContent.includes('png') && $('#note-edit').textContent.includes('coqui:width'),
+    picture && picture.getAttribute('src') === `media://localhost/note/${kept.id}` && picture.getBoundingClientRect().top < fieldsTop && $('#note-edit').textContent.includes('png') && $('#note-edit').textContent.includes('width'),
     { picture: picture && picture.outerHTML, pictureTop: picture && picture.getBoundingClientRect().top, fieldsTop },
   );
   setTitle('Renamed pic');

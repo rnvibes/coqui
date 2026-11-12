@@ -216,9 +216,9 @@ mod tests {
         let media = load_note(&conn, &crate::note::find_note_id(&conn, "Photo.PNG").unwrap()).unwrap().unwrap();
         assert_eq!(media.tags, ["png"], "lower case, whatever the file called it");
         let f = |name: &str| media.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
-        assert_eq!((f("coqui:width").as_deref(), f("coqui:height").as_deref(), f("coqui:color").as_deref()), (Some("300"), Some("200"), Some("RGBA 8-bit")));
+        assert_eq!((f("width").as_deref(), f("height").as_deref(), f("colorscale").as_deref()), (Some("300"), Some("200"), Some("RGBA 8-bit")));
         // the size is a number the vault can compare, not only text
-        let kind: String = conn.query_row("SELECT value_type FROM note_field WHERE note_id = ?1 AND name = 'coqui:width'", [&media.id], |r| r.get(0)).unwrap();
+        let kind: String = conn.query_row("SELECT value_type FROM note_field WHERE note_id = ?1 AND name = 'width'", [&media.id], |r| r.get(0)).unwrap();
         assert_eq!(kind, "number");
         let _ = std::fs::remove_dir_all(dir);
     }

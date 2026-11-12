@@ -209,8 +209,8 @@ To make one from text you already have, select it and press Extract in the edito
 An image shown from a file on your computer (`<image path="...">`) is only as permanent as the file. Point at it in
 View and press the button in its upper right corner: the image is copied into the vault as a note named after the
 file and tagged with its extension (`png`, `gif`...), with a field `coqui:original-path` recording where it came
-from and fields for its size and colour (`coqui:width`, `coqui:height`, `coqui:color`). A photograph also gets its
-EXIF as `exif:` fields, location included (`exif:GPSLatitude`, `exif:GPSLongitude`). The tag changes to
+from and fields for its size and colour (`width`, `height`, `colorscale`). A photograph also gets its
+EXIF as fields named as EXIF names them, location included (`GPSLatitude`, `GPSLongitude`). The tag changes to
 `<image note="Title"/>`. The file is not touched. The same file twice makes one note. Images over 10 MB are refused.
 An image note has no text; in Edit you see the picture above its fields, and change its title, tags and fields.
 

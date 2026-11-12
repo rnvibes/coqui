@@ -1,6 +1,6 @@
 //! What an image says about itself, read from its bytes: its size, its colour, and the EXIF of a photograph (the
-//! camera, the time, and where it was taken). They become fields of the note made for the image: `coqui:width`,
-//! `coqui:height`, `coqui:color`, and `exif:Name` for each EXIF entry that is text or a number.
+//! camera, the time, and where it was taken). They become fields of the note made for the image, named for what they are and not for this app: `width`, `height`,
+//! `colorscale`, and the EXIF tag's own name (`Make`, `GPSLatitude`) for each entry that is text or a number.
 
 use std::io::Cursor;
 
@@ -8,11 +8,11 @@ use std::io::Cursor;
 pub fn fields(bytes: &[u8]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Ok(size) = imagesize::blob_size(bytes) {
-        out.push(("coqui:width".to_string(), size.width.to_string()));
-        out.push(("coqui:height".to_string(), size.height.to_string()));
+        out.push(("width".to_string(), size.width.to_string()));
+        out.push(("height".to_string(), size.height.to_string()));
     }
     if let Some(color) = color(bytes) {
-        out.push(("coqui:color".to_string(), color));
+        out.push(("colorscale".to_string(), color));
     }
     out.extend(exif_fields(bytes));
     out
@@ -91,7 +91,7 @@ fn iso(exif_time: &str) -> Option<String> {
     ok.then(|| format!("{date}T{time}"))
 }
 
-/// The EXIF entries worth keeping: each text or number as `exif:Name`, location as signed decimal degrees, and times
+/// The EXIF entries worth keeping: each text or number under its EXIF name, location as signed decimal degrees, and times
 /// as ISO. Binary entries (maker notes, thumbnails) and entries this reader has no name for are left out.
 fn exif_fields(bytes: &[u8]) -> Vec<(String, String)> {
     use exif::{In, Tag, Value};
@@ -109,21 +109,23 @@ fn exif_fields(bytes: &[u8]) -> Vec<(String, String)> {
         Some(if text(reference).is_some_and(|r| r.eq_ignore_ascii_case(negative)) { -degrees } else { degrees })
     };
     if let Some(lat) = signed(Tag::GPSLatitude, Tag::GPSLatitudeRef, "S") {
-        out.push(("exif:GPSLatitude".to_string(), format!("{lat:.6}")));
+        out.push(("GPSLatitude".to_string(), format!("{lat:.6}")));
     }
     if let Some(lon) = signed(Tag::GPSLongitude, Tag::GPSLongitudeRef, "W") {
-        out.push(("exif:GPSLongitude".to_string(), format!("{lon:.6}")));
+        out.push(("GPSLongitude".to_string(), format!("{lon:.6}")));
     }
     if let Some(Value::Rational(v)) = get(Tag::GPSAltitude).map(|f| &f.value) {
         if let Some(alt) = v.first() {
             let below = matches!(get(Tag::GPSAltitudeRef).map(|f| &f.value), Some(Value::Byte(b)) if b.first() == Some(&1));
-            out.push(("exif:GPSAltitude".to_string(), format!("{:.1}", if below { -alt.to_f64() } else { alt.to_f64() })));
+            out.push(("GPSAltitude".to_string(), format!("{:.1}", if below { -alt.to_f64() } else { alt.to_f64() })));
         }
     }
     let skip = [Tag::MakerNote, Tag::UserComment, Tag::GPSLatitude, Tag::GPSLongitude, Tag::GPSAltitude, Tag::GPSLatitudeRef, Tag::GPSLongitudeRef, Tag::GPSAltitudeRef, Tag::ExifIFDPointer, Tag::GPSInfoIFDPointer, Tag::InteropIFDPointer];
     for f in exif.fields().filter(|f| f.ifd_num == In::PRIMARY && !skip.contains(&f.tag)) {
         let name = f.tag.to_string();
-        if name.starts_with("Tag(") || out.len() >= 60 {
+        // a name this app keeps for its own properties (`title`, `size`...) cannot be a field, in any case
+        let taken = crate::note::RESERVED.contains(&name.to_lowercase().as_str()) || ["width", "height", "colorscale"].contains(&name.to_lowercase().as_str());
+        if name.starts_with("Tag(") || taken || out.len() >= 60 {
             continue;
         }
         let value = match &f.value {
@@ -137,7 +139,7 @@ fn exif_fields(bytes: &[u8]) -> Vec<(String, String)> {
             _ => continue,
         };
         if !value.is_empty() && value.len() <= 200 {
-            out.push((format!("exif:{name}"), value));
+            out.push((format!("{name}"), value));
         }
     }
     out
@@ -209,7 +211,7 @@ mod tests {
     #[test]
     fn size_and_colour_come_from_the_header() {
         let f = fields(&png(300, 200, 8, 6));
-        assert_eq!(f, [("coqui:width".to_string(), "300".to_string()), ("coqui:height".to_string(), "200".to_string()), ("coqui:color".to_string(), "RGBA 8-bit".to_string())]);
+        assert_eq!(f, [("width".to_string(), "300".to_string()), ("height".to_string(), "200".to_string()), ("colorscale".to_string(), "RGBA 8-bit".to_string())]);
         assert_eq!(color(&png(1, 1, 16, 0)).as_deref(), Some("grayscale 16-bit"));
         assert_eq!(color(&png(1, 1, 8, 3)).as_deref(), Some("indexed 8-bit"));
         assert_eq!(color(b"GIF89a\x02\0\x02\0\xf7\0\0").as_deref(), Some("indexed, 256 colors"));
@@ -225,14 +227,14 @@ mod tests {
     fn a_photograph_says_what_made_it_and_where() {
         let jpeg = jpeg_with_exif();
         let f: std::collections::HashMap<_, _> = fields(&jpeg).into_iter().collect();
-        assert_eq!(f["coqui:width"], "64");
-        assert_eq!(f["coqui:height"], "32");
-        assert_eq!(f["coqui:color"], "RGB 8-bit");
-        assert_eq!(f["exif:Make"], "Canon");
-        assert_eq!(f["exif:Orientation"], "row 0 at right and column 0 at top", "{f:?}");
-        assert_eq!(f["exif:GPSLatitude"], "40.500000");
-        assert_eq!(f["exif:GPSLongitude"], "-74.250000", "west is negative");
-        assert_eq!(f["exif:GPSAltitude"], "10.5");
+        assert_eq!(f["width"], "64");
+        assert_eq!(f["height"], "32");
+        assert_eq!(f["colorscale"], "RGB 8-bit");
+        assert_eq!(f["Make"], "Canon");
+        assert_eq!(f["Orientation"], "row 0 at right and column 0 at top", "{f:?}");
+        assert_eq!(f["GPSLatitude"], "40.500000");
+        assert_eq!(f["GPSLongitude"], "-74.250000", "west is negative");
+        assert_eq!(f["GPSAltitude"], "10.5");
         assert!(!f.keys().any(|k| k.contains("Pointer") || k.contains("Ref")), "{f:?}");
     }
 

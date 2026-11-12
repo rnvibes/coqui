@@ -95,8 +95,8 @@ renaming the note renames it here too. To make one from a file, point at the ima
 in its upper right corner (only for `path`, and only in a note's own text). Pressing it keeps a copy of the image in
 the vault as a note named after the file and tagged with its extension (`png`, `gif`, `bmp`...), with a field
 `coqui:original-path` recording where it came from (its `created` time is when), and fields for what the image says of
-itself: `coqui:width`, `coqui:height`, `coqui:color` and, for a photograph, `exif:` fields such as `exif:Make`,
-`exif:DateTimeOriginal`, and where it was taken (`exif:GPSLatitude`, `exif:GPSLongitude`, in decimal degrees).
+itself: `width`, `height`, `colorscale` and, for a photograph, its EXIF as fields, such as `Make`,
+`DateTimeOriginal`, and where it was taken (`GPSLatitude`, `GPSLongitude`, in decimal degrees).
 The tag changes to `note=`. Images over 10 MB are refused.
 Give `path` or `src`, not both. The note keeps the path as written, so if the file moves or the
 note is opened on another computer, the image shows an error instead.
