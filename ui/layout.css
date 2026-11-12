@@ -122,6 +122,10 @@ dialog img {
 .importable {
   position: relative;
   display: inline-block;
+  max-width: 100%;
+}
+.importable img {
+  max-width: 100%;
 }
 .import-image {
   position: absolute;

@@ -17,7 +17,7 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  */
 function render(content, contentType, noteId) {
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
-  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?\/>/g;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>/g;
   let out = '';
   let last = 0;
   let m;
@@ -28,7 +28,7 @@ function render(content, contentType, noteId) {
       out += `<a data-target="${esc(m[1])}" ${missing ? 'class="missing"' : 'href="#"'}>${esc(m[1])}</a>`;
     } else if (m[2] === 'path') {
       const marks = noteId ? ` data-import-at="${m.index}" data-import-note="${noteId}"` : '';
-      out += `<img src="media://localhost/file/${encodeURIComponent(m[4])}"${marks} alt="${esc(m[5] || '')}">`;
+      out += `<img src="media://localhost/file/${encodeURIComponent(m[4])}"${marks} alt="${esc(m[5] || '')}"${m[6] ? ` width="${esc(m[6])}"` : ''}>`;
     } else {
       const media = byTitle(m[4]);
       out += media && media.media ? `<img src="media://localhost/note/${media.id}" alt="${esc(m[5] || m[4])}">` : `<span class="missing">no image note titled "${esc(m[4])}" yet</span>`;

@@ -46,6 +46,20 @@ export async function runChecks() {
   check('paths: nothing is offered outside a media tag', currentCompletions(editor().state).length === 0, currentCompletions(editor().state).map((c) => c.label));
   setDoc('');
 
+  // a percent width is of the page, and the button stays in the image's corner (not the page's)
+  seed('W', 'Wide', '<image path="/pics/wide.png" alt="w" width="50%"/>');
+  await command('open Wide');
+  await wait(200);
+  const wideBox = $('#note-view .importable');
+  const pageWidth = $('#note-view').clientWidth;
+  const wide = wideBox.getBoundingClientRect();
+  const wideButton = $('button.import-image', wideBox).getBoundingClientRect();
+  check(
+    'import: width="50%" is half the page, with the button in the image\'s upper right corner',
+    Math.abs(wide.width - pageWidth / 2) < pageWidth * 0.08 && wideButton.right <= wide.right && wideButton.right > wide.right - 30 && wideButton.top >= wide.top && wideButton.top < wide.top + 30,
+    { box: wide.width, page: pageWidth, right: [wideButton.right, wide.right], top: [wideButton.top, wide.top] },
+  );
+
   // the button over an image of a file: brings it into the vault, and the tag shows the vault's copy
   seed('P', 'Pics', 'see <image path="/pics/pic.png" alt="a pic"/> there');
   await command('open Pics');
