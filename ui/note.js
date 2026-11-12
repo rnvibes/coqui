@@ -433,20 +433,68 @@ export function showNote(root, status, onLock, notice = '') {
   /** A file from the Files tab shown as a temporary note in the modal; the backend says what it is. */
   async function viewFile(entry) {
     if (dialogEl.open) return;
-    let html;
+    let viewed;
     try {
-      html = await call('view_file', { path: entry.path });
+      viewed = await call('view_file', { path: entry.path });
     } catch (e) {
       return setMessage(String(e));
     }
-    if (html === null) return; // not a kind of file the viewer opens
-    const page = el('div');
-    page.innerHTML = html;
+    if (viewed === null) return; // not a kind of file the viewer opens
+    const page = el('div', '', { className: 'viewed' });
+    page.innerHTML = viewed.html;
     decorate(page);
     const form = el('form', '', { method: 'dialog' });
-    form.append(el('h2', entry.name), page, el('button', 'Close', { type: 'submit' }));
+    // Close comes first: the dialog focuses its first button, and one at the end of a long file would scroll there
+    form.append(el('h2', entry.name), el('button', 'Close', { type: 'submit' }), page);
     dialogEl.replaceChildren(form);
+    dialogEl.classList.toggle('long-view', viewed.session !== null);
+    if (viewed.session !== null) readOn(page, viewed.session);
     dialogEl.showModal();
+  }
+
+  /**
+   * A long file is read as it is scrolled: when the end of what is shown comes near, the next piece is asked for and
+   * added after it. What is added stays, so text can be selected across pieces. `session` is let go when the dialog closes.
+   */
+  function readOn(page, session) {
+    const end = el('div', '', { className: 'view-end' });
+    page.append(end);
+    let loading = false;
+    const watch = new IntersectionObserver(
+      async (seen) => {
+        if (loading || !seen.some((s) => s.isIntersecting)) return;
+        loading = true;
+        try {
+          const [html, more] = await call('view_more', { session });
+          const piece = el('div');
+          piece.innerHTML = html;
+          decorate(piece);
+          end.before(...piece.childNodes);
+          if (!more) return finish();
+        } catch (e) {
+          setMessage(String(e));
+          return finish();
+        }
+        loading = false;
+        // still in sight after the add (a short piece): look again
+        watch.unobserve(end);
+        watch.observe(end);
+      },
+      { root: dialogEl, rootMargin: '0px 0px 1500px 0px' },
+    );
+    function finish() {
+      watch.disconnect();
+      end.remove();
+    }
+    dialogEl.addEventListener(
+      'close',
+      () => {
+        watch.disconnect();
+        call('view_close', { session }).catch(() => {});
+      },
+      { once: true },
+    );
+    watch.observe(end);
   }
 
   let paintTicket = 0;

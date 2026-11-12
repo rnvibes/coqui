@@ -174,7 +174,7 @@ export async function runChecks() {
   // the top of the list: `.` and `..`; `..` makes the folder above the top, until there is none
   const fileRow = (name) => $$('.file-explorer li > span').find((r) => r.textContent.trim() === name);
   const rows = () => $$('.file-explorer > ul > li > span').map((r) => r.textContent.trim());
-  const listed = (dots) => JSON.stringify(rows()) === JSON.stringify([...dots, 'src', 'a.txt', 'Pic.PNG']);
+  const listed = (dots) => JSON.stringify(rows()) === JSON.stringify([...dots, 'src', 'a.txt', 'Pic.PNG', 'Read.md']);
   check('files: the list starts with . and .., then the folders and files', listed(['.', '..']), rows());
   fileRow('..').click();
   await wait(80);
@@ -197,6 +197,38 @@ export async function runChecks() {
   $('dialog button').click();
   await wait(50);
   check('files: Close closes it', !$('dialog').open, null);
+  // a Markdown file opens as a page of its own; the rest of a long one is read as it is scrolled to, and let go on Close
+  const tall = (n) => `<h1>Part ${n}</h1><p style="height:6000px">text ${n}</p>`;
+  window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2), '<p>The end</p>'] } };
+  fileRow('Read.md').click();
+  await wait(150);
+  const viewing = () => $('dialog .viewed');
+  check(
+    'markdown: it opens in a modal with only its first piece, and more is not asked for yet',
+    $('dialog').open && $('dialog').classList.contains('long-view') && $('dialog h2').textContent === 'Read.md' && viewing().textContent.includes('Part 1') && !viewing().textContent.includes('Part 2') && !M().calls.some((c) => c[0] === 'view_more'),
+    { open: $('dialog').open, text: viewing()?.textContent.slice(0, 40), calls: M().calls.map((c) => c[0]).slice(-4) },
+  );
+  const trace = [];
+  $('dialog').scrollTop = $('dialog').scrollHeight;
+  for (let i = 0; i < 6; i++) {
+    await wait(50);
+    trace.push([M().calls.filter((c) => c[0] === 'view_more').length, $('dialog').scrollTop, $('dialog').scrollHeight]);
+  }
+  check('markdown: scrolling to the end of it brings the next piece after it, and keeps the first', viewing().textContent.includes('Part 1') && viewing().textContent.includes('Part 2') && !viewing().textContent.includes('The end'), { trace, text: viewing().textContent.slice(0, 80), top: $('dialog').scrollTop, scrollHeight: $('dialog').scrollHeight, client: $('dialog').clientHeight, overflow: getComputedStyle($('dialog')).overflow, calls: M().calls.map((c) => c[0]).slice(-3) });
+  $('dialog').scrollTop = $('dialog').scrollHeight;
+  await wait(300);
+  check('markdown: the last piece ends the reading, and no more is asked for', viewing().textContent.includes('The end') && !$('dialog .view-end') && M().calls.filter((c) => c[0] === 'view_more').length === 2, M().calls.filter((c) => c[0] === 'view_more').length);
+  $('dialog button').click();
+  await wait(100);
+  check('markdown: Close lets the file go', !$('dialog').open && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
+  // a short one has no more to read
+  window.__mock.markdown = { '/Read.md': { pieces: ['<p>Short</p>'] } };
+  M().calls.length = 0;
+  fileRow('Read.md').click();
+  await wait(150);
+  check('markdown: a short file is one piece with nothing to read on', $('dialog').open && !$('dialog').classList.contains('long-view') && !$('dialog .view-end') && viewing().textContent === 'Short', null);
+  $('dialog button').click();
+  await wait(50);
   button('Notes').click();
   await wait(50);
   check('aside: Notes again', JSON.stringify(pages()) === '[true,false]', pages());

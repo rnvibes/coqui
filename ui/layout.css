@@ -101,6 +101,44 @@ aside > section[hidden] {
 
 .math-error { color: #b00; }
 
+/* a long file in the viewer: a page of its own to scroll in */
+dialog.long-view {
+  width: min(60rem, 90vw);
+  height: 85vh;
+  /* what is added at the end must not move what is being read */
+  overflow-anchor: none;
+}
+dialog .viewed table,
+dialog .viewed pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* an image a Markdown file points at that is not there */
+.image-missing {
+  display: inline-block;
+  position: relative;
+  overflow: hidden;
+  width: 11rem;
+  height: 6rem;
+  vertical-align: middle;
+  border: 1px dashed currentColor;
+  opacity: 0.55;
+  background: repeating-linear-gradient(45deg, transparent 0 8px, rgba(128, 128, 128, 0.15) 8px 16px);
+}
+.image-missing-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(-20deg);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.view-end {
+  height: 1px;
+}
+
 /* the file viewer: an image never outgrows the dialog */
 dialog img {
   max-width: 100%;

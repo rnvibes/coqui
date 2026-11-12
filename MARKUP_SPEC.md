@@ -206,6 +206,12 @@ A note can be an image. Its type is the image's own (`image/png`, `image/jpeg`, 
 
 The file on disk is not touched, and the image is not resized or recoded. An image in an included note is changed in that note, not in the note that includes it. An image of a file in a field, one made by a script, and one shown in the Files tab viewer have no button.
 
+A Markdown file chosen in the Files tab is shown read-only in the viewer, by the same reader as a `text/markdown` note,
+in pieces of about 200 KB of source cut at top-level blocks, the next added as the page is scrolled to its end. Link
+definitions (`[x]: url`) anywhere in the file serve every piece. An image address that is a path (relative to the file's
+folder, or absolute) to an image file is shown from there, and a missing one is a `span.image-missing` placeholder
+reading "image not found"; other schemes (`data:`, `file:`) are not shown, as in a note.
+
 ## Links and renames
 
 - A note is named by its exact, case-sensitive title.

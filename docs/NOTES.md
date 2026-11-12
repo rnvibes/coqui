@@ -214,6 +214,14 @@ EXIF as fields named as EXIF names them, location included (`GPSLatitude`, `GPSL
 `<image note="Title"/>`. The file is not touched. The same file twice makes one note. Images over 10 MB are refused.
 An image note has no text; in Edit you see the picture above its fields, and change its title, tags and fields.
 
+## Reading a Markdown file
+
+In the Files tab, click a `.md` or `.markdown` file to read it in a window. Nothing is saved or imported, and it is
+not a note: it is only drawn, as in a Markdown note (links are not followed, raw HTML shows as text). A picture the
+file points at is looked for from the file's own folder; when it is not there you see a placeholder that says
+"image not found". There is no size limit. A long file is drawn a piece at a time as you scroll down it, so it opens
+at once, and text you select stays selected as more is added.
+
 ## What to read next
 
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.
