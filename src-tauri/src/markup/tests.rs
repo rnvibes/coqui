@@ -745,3 +745,30 @@ fn arrows_are_made_from_ascii_in_prose_only() {
     let script = html("<script>(string->number \"1\")</script>");
     assert!(!script.contains('→'), "{script}");
 }
+
+#[test]
+fn double_bracket_links_render_like_the_tag() {
+    assert_eq!(html("see [[Berserk]]"), html("see <link to=\"Berserk\"/>"));
+    assert_eq!(html("[[the manga|Berserk]]"), html("<link to=\"Berserk\">the manga</link>"));
+    assert_eq!(html("[[the **manga**|Berserk]]"), html("<link to=\"Berserk\">the **manga**</link>"));
+    assert_eq!(html("[[https://example.org]]"), html("<link to=\"https://example.org\"/>"));
+    assert_eq!(html("[[ Dune ]]"), html("<link to=\"Dune\"/>"));
+}
+
+#[test]
+fn double_brackets_that_are_not_a_link_stay_text() {
+    for src in ["[[]]", "[[a|]]", "[[a|b|c]]", "[[a [b]]]", "[[open", "[x](y)", "[ ] [x]"] {
+        assert!(!html(src).contains("<a"), "{src}");
+    }
+    assert_eq!(html("\\[[Berserk]]"), "<p>[[Berserk]]</p>");
+}
+
+#[test]
+fn a_bar_in_a_link_is_not_a_cell_separator() {
+    let table = html("| a | b |\n|---|---|\n| [[Label|Title]] | x |");
+    assert!(table.contains("<td><a data-target=\"Title\">Label</a></td><td>x</td>"), "{table}");
+    let head = html("| [[A|B]] | c |\n|---|---|\n| 1 | 2 |");
+    assert!(head.contains("<th><a data-target=\"B\">A</a></th><th>c</th>"), "{head}");
+    // a paragraph line whose only bar is inside a link is not a table row
+    assert_eq!(html("before\n[[A|B]]"), html("before\n<link to=\"B\">A</link>"));
+}

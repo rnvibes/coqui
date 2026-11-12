@@ -43,6 +43,7 @@ const markupStyle = styleTags({
   MathBody: t.special(t.string),
   Escape: t.escape,
   'Dash Ellipsis Arrow': t.operator,
+  WikiLink: t.link,
   'TagOpen ScriptOpen CodeOpen MathOpen CloseTag CloseScript CloseCode CloseMath': t.tagName,
   'TagEnd TagSelfEnd': t.angleBracket,
   AttributeName: t.attributeName,

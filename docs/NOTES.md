@@ -170,10 +170,13 @@ is `\|`.
 A link names a note by its exact title:
 
 ```coqui
-See <link to="How to write a note"/> or <link to="How to write a note">the guide</link>.
+See [[How to write a note]] or [[the guide|How to write a note]].
 ```
 
-- The text between the tags is the label; with none, the title is shown.
+The tag form, `<link to="How to write a note">the guide</link>`, means the same.
+
+- The text before the `|` (or between the link tags) is the label; with none, the title is shown.
+  A link in double brackets sits on one line, and a `|` in it is never a table cell edge.
 - A link to a note that doesn't exist yet is shown in italics, as a promise. Click it to
   start that note. It is created when you save, and every link waiting for it starts working.
 - `to` can also be a web address (`https://…`) or `mailto:…`. A web link opens in your

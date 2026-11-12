@@ -97,9 +97,9 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        // two links name the guide itself and one names a note that does not exist;
+        // four links name the guide itself (two as tags, two in double brackets) and one names a note that does not exist;
         // the URL is not an edge, and the examples inside code tags are not links
-        assert_eq!((resolved, dangling), (2, 1));
+        assert_eq!((resolved, dangling), (4, 1));
     }
 
     #[test]

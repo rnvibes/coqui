@@ -14,7 +14,7 @@ Heading { HeadingMark inl* }
 Quote { QuoteMark+ inl* }
 ListItem { ListMark TaskMark? inl* }
 
-inl { Strong | Emphasis | Underline | Strike | InlineCode | Escape | Dash | Ellipsis | Arrow | TableBar
+inl { Strong | Emphasis | Underline | Strike | InlineCode | Escape | Dash | Ellipsis | Arrow | WikiLink | TableBar
     | Tag | CloseTag | Script | Code | Math | text | other }
 
 @skip { space }
@@ -40,6 +40,7 @@ inl { Strong | Emphasis | Underline | Strike | InlineCode | Escape | Dash | Elli
   Dash { "--" }
   Ellipsis { "..." }
   Arrow { "->" | "<-" }
+  WikiLink { "[[" ![\[\]\n]+ "]]" }
 
   TagEnd { ">" }
   TagSelfEnd { "/>" }

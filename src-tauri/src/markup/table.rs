@@ -8,7 +8,7 @@ use crate::node::Node;
 // ---------------------------------------------------------------------- tables
 
 /// Byte ranges of the cells of a row, relative to the line. A pipe is a
-/// separator unless escaped or inside a backtick span.
+/// separator unless escaped, inside a backtick span or inside a `[[link]]`.
 pub(super) fn split_row(line: &str) -> Vec<(usize, usize)> {
     let mut s = line.len() - line.trim_start().len();
     let mut e = line.trim_end().len();
@@ -28,6 +28,10 @@ pub(super) fn split_row(line: &str) -> Vec<(usize, usize)> {
             '\\' => i += 1 + line[i + 1..e].chars().next().map_or(0, char::len_utf8),
             '`' => match line[i + 1..e].find('`') {
                 Some(close) => i += close + 2,
+                None => i += 1,
+            },
+            '[' => match super::inline::wiki_link(&line[i..e]) {
+                Some(w) => i += w.len,
                 None => i += 1,
             },
             '|' => {
@@ -50,8 +54,30 @@ pub(super) enum Align {
     Right,
 }
 
+/// Whether the line has a pipe that separates cells.
+fn has_bar(line: &str) -> bool {
+    let mut i = 0;
+    while i < line.len() {
+        let c = line[i..].chars().next().unwrap();
+        match c {
+            '\\' => i += 1 + line[i + 1..].chars().next().map_or(0, char::len_utf8),
+            '`' => match line[i + 1..].find('`') {
+                Some(close) => i += close + 2,
+                None => i += 1,
+            },
+            '[' => match super::inline::wiki_link(&line[i..]) {
+                Some(w) => i += w.len,
+                None => i += 1,
+            },
+            '|' => return true,
+            _ => i += c.len_utf8(),
+        }
+    }
+    false
+}
+
 pub(super) fn separator(line: &str) -> Option<Vec<Align>> {
-    if !line.contains('|') {
+    if !has_bar(line) {
         return None;
     }
     let mut out = Vec::new();
@@ -78,7 +104,7 @@ pub(super) fn looks_like_table(src: &str, pos: usize) -> bool {
     if line.trim_start().starts_with('|') {
         return true;
     }
-    if !line.contains('|') || le + 1 >= src.len() {
+    if !has_bar(line) || le + 1 >= src.len() {
         return false;
     }
     let next = &src[le + 1..line_end(src, le + 1)];
@@ -91,7 +117,7 @@ pub(super) fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: us
     while p < src.len() {
         let e = line_end(src, p);
         let l = &src[p..e];
-        if l.trim().is_empty() || !l.contains('|') {
+        if l.trim().is_empty() || !has_bar(l) {
             break;
         }
         lines.push((p, e));

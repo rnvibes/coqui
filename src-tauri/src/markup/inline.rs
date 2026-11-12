@@ -2,10 +2,43 @@
 
 use super::tag::{is_inline, open_tag, reserved, tag_extent};
 use super::views::build;
-use super::{Ctx, ESC, MAX_DEPTH};
+use super::{is_external, Ctx, LinkRef, ESC, MAX_DEPTH};
 use crate::node::Node;
 
 // ---------------------------------------------------------------------- inline
+
+/// A `[[Title]]` or `[[Label|Title]]` at the start of `s`: byte ranges relative to `s`.
+pub(super) struct WikiLink {
+    /// The whole link, brackets included.
+    pub len: usize,
+    pub label: Option<(usize, usize)>,
+    pub target: (usize, usize),
+}
+
+/// A link written with double brackets. It holds one line, no bracket of its own, and at most one
+/// `|`, which a note title cannot contain: so what is before it is the label and the rest the title.
+/// Anything else that starts with `[[` is only text.
+pub(super) fn wiki_link(s: &str) -> Option<WikiLink> {
+    let body = s.strip_prefix("[[")?;
+    let close = body.find("]]")?;
+    let body = &body[..close];
+    if body.contains(['\n', '\r', '[', ']']) {
+        return None;
+    }
+    let (label, target) = match body.find('|') {
+        Some(bar) => (Some((2, 2 + bar)), (2 + bar + 1, 2 + close)),
+        None => (None, (2, 2 + close)),
+    };
+    if s[target.0..target.1].contains('|') {
+        return None;
+    }
+    let trimmed = s[target.0..target.1].trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let start = target.0 + (s[target.0..target.1].len() - s[target.0..target.1].trim_start().len());
+    Some(WikiLink { len: close + 4, label, target: (start, start + trimmed.len()) })
+}
 
 pub(super) enum Tok {
     Text(String),
@@ -99,6 +132,31 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
                 }
                 None => {
                     buf.push('<');
+                    i += 1;
+                }
+            },
+            '[' if rest.starts_with("[[") => match wiki_link(rest) {
+                Some(w) => {
+                    let target = rest[w.target.0..w.target.1].to_string();
+                    ctx.links.push(LinkRef { start: base + i + w.target.0, end: base + i + w.target.1, target: target.clone() });
+                    let mut label = match w.label {
+                        Some((a, b)) => inline(&rest[a..b], base + i + a, ctx, depth + 1, true),
+                        None => vec![],
+                    };
+                    if label.iter().all(|n| matches!(n, Node::Text(t) if t.trim().is_empty())) {
+                        label = vec![Node::text(target.clone())];
+                    }
+                    let node = if is_external(&target) {
+                        Node::el_attrs("a", vec![("href", target)], label)
+                    } else {
+                        Node::el_attrs("a", vec![("data-target", target)], label)
+                    };
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(node));
+                    i += w.len;
+                }
+                None => {
+                    buf.push('[');
                     i += 1;
                 }
             },

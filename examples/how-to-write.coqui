@@ -133,12 +133,14 @@ A link names a note by its exact title, and case matters. Rename a note and the 
 
 | You type | You get |
 |---|---|
+| `[[How to write a note]]` | [[How to write a note]] |
+| `[[this guide|How to write a note]]` | [[this guide|How to write a note]] |
 | `<link to="How to write a note"/>` | <link to="How to write a note"/> |
 | `<link to="How to write a note">this guide</link>` | <link to="How to write a note">this guide</link> |
 | `<link to="No such note yet"/>` | <link to="No such note yet"/> |
 | `<link to="https://example.com">a website</link>` | <link to="https://example.com">a website</link> |
 
-A title cannot contain a pipe, square brackets or a double quote, because a link could not be written to it.
+The double-bracket form is the short way to write a link: `[[Title]]`, or `[[Label|Title]]` to say what it shows. The tag form does the same and is the one to use when the label needs more than text. A title cannot contain a pipe, square brackets or a double quote, because a link could not be written to it.
 
 ### Code
 

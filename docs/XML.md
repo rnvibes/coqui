@@ -73,6 +73,8 @@ goes missing.
 
 ### link
 
+The short form is `[[Title]]`, or `[[Label|Title]]`. It makes the same link as the tag below, and is read the same way for renames and backlinks.
+
 `<link to="Title"/>` links to the note with that exact title. The body is the label; with
 none, the target is shown. `to` can be a web address (`http`, `https`) or `mailto:`.
 A link to a note that does not exist shows in italics and starts that note when clicked.

@@ -86,7 +86,19 @@ mod tests {
     #[test]
     fn broken_tags_are_not_links() {
         assert!(targets("<link>x</link> <link to=\"\"/> <link to=\"a\" <link to=\"unterminated").is_empty());
-        assert!(targets("[[Old style]] [x](url)").is_empty());
+        assert!(targets("[x](url) [[]] [[|]] [[a|]] [[a [b]]] [[a\nb]] [[a|b|c]] \\[[d]] [[unclosed").is_empty());
+    }
+
+    #[test]
+    fn double_bracket_links_are_links() {
+        assert_eq!(targets("see [[Berserk]], [[the manga|Berserk]] and [[ Dune ]] <link to=\"Other\"/>"), ["Berserk", "Berserk", "Dune", "Other"]);
+        assert!(targets("`[[a]]` <code>[[b]]</code> <script>[[c]]</script> <math>[[d]]</math>").is_empty());
+    }
+
+    #[test]
+    fn renaming_rewrites_double_bracket_links_and_keeps_their_labels() {
+        let src = "[[Old]] [[a label|Old]] [[ Old ]] [[Older]] [[old]] `[[Old]]` <link to=\"Old\"/>";
+        assert_eq!(rename_target(src, "Old", "New"), "[[New]] [[a label|New]] [[ New ]] [[Older]] [[old]] `[[Old]]` <link to=\"New\"/>");
     }
 
     #[test]
