@@ -52,8 +52,8 @@ export async function runChecks() {
   await wait(100);
   const shown = $('dialog img');
   check(
-    'files: an image opens in the modal, loaded from its path',
-    $('dialog').open && shown && shown.getAttribute('src') === 'asset://localhost/' + encodeURIComponent('/Pic.PNG'),
+    'files: an image opens in the modal, from the media scheme',
+    $('dialog').open && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG'),
     shown && shown.outerHTML,
   );
   $('dialog button').click();

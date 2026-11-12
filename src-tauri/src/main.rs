@@ -9,6 +9,7 @@ mod files;
 mod html;
 mod links;
 mod markdown;
+mod media;
 mod markup;
 mod node;
 mod script;
@@ -61,11 +62,13 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol("media", |_ctx, request| media::serve(request))
         .manage(vault::AppState::default())
         .invoke_handler(tauri::generate_handler![
             content_type::content_types,
             files::list_dir,
             files::view_file,
+            links::open_external,
             vault::list_vaults,
             vault::add_vault,
             vault::forget_vault,

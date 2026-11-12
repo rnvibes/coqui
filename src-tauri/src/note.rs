@@ -447,13 +447,27 @@ pub fn get_note(state: State<AppState>, id: String) -> Result<Option<NoteOut>, S
 pub struct NoteRef {
     pub id: String,
     pub title: String,
+    /// What to call the note in a list: its title, or a stand-in for a note with none.
+    pub label: String,
+}
+
+fn label_of(id: &str, title: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() {
+        format!("Untitled ({})", id.chars().take(8).collect::<String>())
+    } else {
+        title.to_string()
+    }
 }
 
 /// Every note, titled ones first by title (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     conn.prepare("SELECT id, title FROM notes ORDER BY title = '', lower(title), title, id")
         .map_err(|e| e.to_string())?
-        .query_map([], |r| Ok(NoteRef { id: r.get(0)?, title: r.get(1)? }))
+        .query_map([], |r| {
+            let (id, title): (String, String) = (r.get(0)?, r.get(1)?);
+            Ok(NoteRef { label: label_of(&id, &title), id, title })
+        })
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())
@@ -889,6 +903,14 @@ pub fn set_bound(state: State<AppState>, note_id: String, prop: String, control:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_labelled_by_its_title_or_a_stand_in() {
+        assert_eq!(label_of("abcdef123456", "Dune"), "Dune");
+        assert_eq!(label_of("abcdef123456", "  Dune  "), "Dune");
+        assert_eq!(label_of("abcdef123456", ""), "Untitled (abcdef12)");
+        assert_eq!(label_of("abcdef123456", "   "), "Untitled (abcdef12)");
+    }
 
     #[test]
     fn a_control_is_stored_as_the_text_that_reads_back_as_what_it_holds() {

@@ -6,9 +6,7 @@ import { DoubleEsc } from '../double-esc.js';
 import { minimalChange } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
 import { renderMath, MATH_OPTIONS } from '../math.js';
-import { externalUrl } from '../links.js';
 import { isBlankDraft } from '../draft.js';
-import { noteLabel } from '../sidebar.js';
 import { bindingOf } from '../bound-value.js';
 import { setContentTypes, noteType, contentTypes, isMarkupType } from '../content-types.js';
 
@@ -115,13 +113,6 @@ test('a bound control says what it is bound to', () => {
   assert.equal(bindingOf({}), null);
 });
 
-test('a sidebar entry is the title, or something to click when there is none', () => {
-  assert.equal(noteLabel({ id: 'abcdef123456', title: 'Dune' }), 'Dune');
-  assert.equal(noteLabel({ id: 'abcdef123456', title: '  Dune  ' }), 'Dune');
-  assert.equal(noteLabel({ id: 'abcdef123456', title: '' }), 'Untitled (abcdef12)');
-  assert.equal(noteLabel({ id: 'abcdef123456', title: '   ' }), 'Untitled (abcdef12)');
-});
-
 test('prettify applies as the smallest single change', () => {
   assert.equal(minimalChange('same', 'same'), null);
   const apply = (a, c) => a.slice(0, c.from) + c.insert + a.slice(c.to);
@@ -171,15 +162,6 @@ test('bad TeX leaves the TeX showing, marked, with the reason', () => {
   });
   assert.deepEqual(classes, ['math-error']);
   assert.match(bad.title, /parse error/);
-});
-
-test('only web and mail addresses are opened from a link', () => {
-  for (const ok of ['https://example.org/a?b=c', 'http://x.org', 'HTTPS://X.ORG', 'mailto:a@b.c', '  https://x.org  ']) {
-    assert.equal(externalUrl(ok), ok.trim(), ok);
-  }
-  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'tel:123', 'other.md', '#frag', '/path', '', 'ftp://x', 'https', null, undefined, 5]) {
-    assert.equal(externalUrl(bad), null, String(bad));
-  }
 });
 
 test('the toolbar has each inline format once, and the tag formats wrap and unwrap like the marks', () => {

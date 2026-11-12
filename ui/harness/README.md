@@ -19,7 +19,7 @@ If you change the page on purpose, run the recording with `&record=1`, read the 
 | File | Does |
 |---|---|
 | `mock-core.js` | the fake backend: notes in memory, `__mock.fail` and `__mock.delay` to make a command fail or answer late |
-| `mock-event.js`, `mock-dialog.js`, `mock-opener.js` | menu events, file dialogs, opening links |
+| `mock-event.js`, `mock-dialog.js` | menu events, file dialogs |
 | `drive.js` | helpers to press keys, fire events, find things |
 | `recording.js`, `checks.js` | the two suites |
 | `run.html`, `run.js` | the page that runs a suite and shows the result |

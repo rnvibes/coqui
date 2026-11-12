@@ -35,7 +35,6 @@ export default {
       '@tauri-apps/api/core': here('mock-core.js'),
       '@tauri-apps/api/event': here('mock-event.js'),
       '@tauri-apps/plugin-dialog': here('mock-dialog.js'),
-      '@tauri-apps/plugin-opener': here('mock-opener.js'),
     },
   },
   // writing expected.json must not reload the page that is writing it

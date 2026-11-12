@@ -13,7 +13,7 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 /** `<link to="X"/>` becomes a note link, missing when there is no such note; the rest is escaped text. */
 function render(content) {
   const img = /^<image path=(["'])(.*)\1 alt=\1(.*)\1\/>$/.exec(content);
-  if (img) return `<p><img data-path="${esc(img[2])}" alt="${esc(img[3])}"></p>`;
+  if (img) return `<p><img src="media://localhost/file/${encodeURIComponent(img[2])}" alt="${esc(img[3])}"></p>`;
   const re = /<link to="([^"]*)"\/>/g;
   let out = '';
   let last = 0;
@@ -35,7 +35,7 @@ const handlers = {
     M.notes.clear();
     return { mode: 'scratch', path: null };
   },
-  list_notes: () => [...M.notes.values()].map((n) => ({ id: n.id, title: n.title })).sort((a, b) => a.title.localeCompare(b.title)),
+  list_notes: () => [...M.notes.values()].map((n) => ({ id: n.id, title: n.title, label: n.title.trim() || `Untitled (${n.id.slice(0, 8)})` })).sort((a, b) => a.title.localeCompare(b.title)),
   get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
   open_note: ({ title }) => {
     const exact = byTitle(title);
@@ -58,6 +58,7 @@ const handlers = {
   delete_vault: () => ({ mode: 'none', path: null }),
   lock: () => ({ mode: 'none', path: null }),
   save_scratch: () => ({ mode: 'vault', path: '/tmp/mock.vault.db' }),
+  open_external: () => null,
   prettify: ({ content }) => content,
   view_file: ({ path }) => (/\.png$/i.test(path) ? render(`<image path="${path}" alt="${path.split('/').pop()}"/>`) : null),
   content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui'] }),
@@ -73,4 +74,3 @@ export async function invoke(cmd, args = {}) {
   return handler(args);
 }
 
-export const convertFileSrc = (path) => 'asset://localhost/' + encodeURIComponent(path);

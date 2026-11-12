@@ -29,14 +29,9 @@ pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, String> {
     Ok(entries)
 }
 
-/// The image types the viewer opens, by file extension.
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg"];
-
+/// Whether the viewer has a tag for the file: the images.
 fn is_image(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    crate::media::mime_of(path).starts_with("image/")
 }
 
 /// The note that is only the file `path`, as an `<image>` tag. None when the viewer has no tag for it.

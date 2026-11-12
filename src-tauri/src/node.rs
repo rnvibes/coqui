@@ -113,10 +113,10 @@ pub fn escape(s: &str, out: &mut String) {
     }
 }
 
-/// `http`, `https`, `mailto` and relative paths. Nothing else (`javascript:`, `data:`).
+/// `http`, `https`, `mailto`, our own `media` scheme and relative paths. Nothing else (`javascript:`, `data:`).
 pub fn url_ok(url: &str) -> bool {
     let u = url.trim().to_ascii_lowercase();
-    if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:") {
+    if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:") || u.starts_with("media://localhost/") {
         return true;
     }
     match u.find(':') {

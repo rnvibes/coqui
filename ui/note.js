@@ -1,16 +1,12 @@
 import { isBlankDraft } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
-import { noteLabel } from './sidebar.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderMath } from './math.js';
-import { loadMedia } from './media.js';
 import { showFullScreenError } from './full-screen-error.js';
-import { externalUrl } from './links.js';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { listen } from '@tauri-apps/api/event';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
@@ -132,9 +128,9 @@ export function showNote(root, status, onLock, notice = '') {
         const item = el('li');
         item.append(el('i', '', { className: 'ph ph-note' }), ' ');
         if (n.id === note.id) {
-          item.append(el('strong', noteLabel(n)));
+          item.append(el('strong', n.label));
         } else {
-          const link = el('a', noteLabel(n), { href: '#' });
+          const link = el('a', n.label, { href: '#' });
           link.dataset.id = n.id;
           item.append(link);
         }
@@ -166,8 +162,8 @@ export function showNote(root, status, onLock, notice = '') {
     if (!web) return;
     e.preventDefault();
     if (e.type === 'auxclick') return;
-    const url = externalUrl(web.getAttribute('href'));
-    if (url) openUrl(url).catch((err) => setMessage(`Could not open ${url}: ${err}`));
+    // the backend opens web and mail addresses, and ignores any other link
+    call('open_external', { url: web.getAttribute('href') }).catch((err) => setMessage(String(err)));
   };
   viewEl.addEventListener('click', onLinkClick);
   viewEl.addEventListener('auxclick', onLinkClick); // a middle click must not open a window either
@@ -400,7 +396,6 @@ export function showNote(root, status, onLock, notice = '') {
   /** What a drawn page needs once it is in the document. */
   function decorate(target) {
     renderMath(target, katex.render);
-    loadMedia(target, convertFileSrc);
   }
 
   /** A file from the Files tab shown as a temporary note in the modal; the backend says what it is. */

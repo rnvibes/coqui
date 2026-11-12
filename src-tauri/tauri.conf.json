@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [{ "title": "Coqui", "width": 900, "height": 700 }],
-    "security": { "csp": null, "assetProtocol": { "enable": true, "scope": ["**"] } }
+    "security": { "csp": null }
   },
   "bundle": {
     "active": true,

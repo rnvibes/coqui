@@ -8,6 +8,25 @@
 pub use crate::markup::{is_external, LinkRef};
 use crate::markup::parse_full;
 
+/// The address to open for a link's `href`: web and mail addresses only, as written but for the
+/// spaces around it. Anything else (a note, a relative path, `javascript:`, `file:`) is not opened.
+pub fn external_url(href: &str) -> Option<&str> {
+    let h = href.trim();
+    let lower = h.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)).then_some(h)
+}
+
+/// Open a link of the page in the default browser or mail program. Left alone, the web view would
+/// navigate the whole window away from the app. A link that is not a web or mail address does nothing.
+#[tauri::command]
+pub fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    match external_url(&url) {
+        Some(u) => app.opener().open_url(u, None::<&str>).map_err(|e| format!("Could not open {u}: {e}")),
+        None => Ok(()),
+    }
+}
+
 /// Why `title` cannot be a note title, or None. These characters would make
 /// the title impossible to write in a `to="..."` value.
 pub fn title_problem(title: &str) -> Option<String> {
@@ -38,6 +57,16 @@ mod tests {
 
     fn targets(src: &str) -> Vec<String> {
         scan_links(src).into_iter().map(|l| l.target).collect()
+    }
+
+    #[test]
+    fn only_web_and_mail_addresses_are_opened() {
+        for ok in ["https://example.org/a?b=c", "http://x.org", "HTTPS://X.ORG", "mailto:a@b.c", "  https://x.org  "] {
+            assert_eq!(external_url(ok), Some(ok.trim()), "{ok}");
+        }
+        for bad in ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "tel:123", "other.md", "#frag", "/path", "", "ftp://x", "https"] {
+            assert_eq!(external_url(bad), None, "{bad}");
+        }
     }
 
     #[test]

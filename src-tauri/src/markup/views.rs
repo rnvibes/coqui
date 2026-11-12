@@ -123,7 +123,7 @@ fn expand_path(path: &str) -> String {
 }
 
 /// `<image>`, `<audio>` and `<video>`: the media is either a file on disk (`path="..."`, which the page
-/// turns into something the webview can load) or, for an image, a web or relative `src`.
+/// is served by the `media` scheme) or, for an image, a web or relative `src`.
 fn media(mut v: View, tag: &str, src_ok: bool) -> Node {
     let path = v.tag.get("path").map(str::trim).filter(|p| !p.is_empty()).map(expand_path);
     let src = v.tag.get("src").filter(|_| src_ok).map(str::to_string);
@@ -138,7 +138,7 @@ fn media(mut v: View, tag: &str, src_ok: bool) -> Node {
                 v.ctx.err(v.tag_abs, format!("<{tag}> can't read {path}: {e}"));
                 return Node::Fragment(vec![]);
             }
-            attrs.push(("data-path", path));
+            attrs.push(("src", crate::media::file_url(&path)));
         }
         (None, Some(src)) => attrs.push(("src", src)),
         (None, None) => {

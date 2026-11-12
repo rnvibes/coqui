@@ -9,7 +9,8 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = [] }
+percent-encoding = "2"
 tauri-plugin-dialog = "2"
 rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
 jiff = { version = "0.2", features = ["serde"] }
