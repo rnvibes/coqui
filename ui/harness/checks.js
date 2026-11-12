@@ -159,6 +159,15 @@ export async function runChecks() {
     title: title(),
     sidebar: $$('aside li').length,
   });
+  // starting fails (the vault cannot be opened): a full-screen "No vault", with the error
+  M().fail = { delete_vault: 'x', list_vaults: 'no disk' };
+  M().vaultGone = true;
+  await emit('delete-vault');
+  await wait(100);
+  button('Delete vault').click();
+  await wait(500);
+  const full = $('.full-screen-error');
+  check('start: a failed start is a full-screen error saying no vault, with the error', full && full.textContent === 'No vaultno disk', full && full.textContent);
   M().fail = {};
   M().vaultGone = false;
   return out;
