@@ -154,11 +154,26 @@ export async function runChecks() {
   await wait(100);
   button('Delete vault').click();
   await wait(500);
-  check('B-015 failed delete, vault closed: the start screen, with the error', message() === 'cannot remove the file' && title() === '' && $$('aside li').length === 0, {
+  check('B-015 failed delete, vault closed: the start screen, with the error', message() === 'cannot remove the file' && title() === '' && $$('.notes-list-aside li').length === 0, {
     message: message(),
     title: title(),
-    sidebar: $$('aside li').length,
+    sidebar: $$('.notes-list-aside li').length,
   });
+  // the vault goes away while a note is open: the next command that fails takes over the window
+  M().fail = {};
+  M().vaultGone = false;
+  seed('Z', 'Zed', 'zzz');
+  M().fail = { open_note: 'no vault is open' };
+  M().vaultGone = true;
+  await command('open Zed');
+  await wait(300);
+  const gone = $('.full-screen-error');
+  check('start: a command failing with the vault closed is the full-screen error', gone && gone.textContent === 'No vaultno vault is open', gone && gone.textContent);
+  // the window is the full-screen error now; start the app again for a page to go on with
+  M().fail = {};
+  M().vaultGone = false;
+  await import('../main.js?restart');
+  await wait(300);
   // starting fails (the vault cannot be opened): a full-screen "No vault", with the error
   M().fail = { delete_vault: 'x', list_vaults: 'no disk' };
   M().vaultGone = true;

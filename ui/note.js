@@ -8,6 +8,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderMath } from './math.js';
 import { loadMedia } from './media.js';
+import { showFullScreenError } from './full-screen-error.js';
 import { externalUrl } from './links.js';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { listen } from '@tauri-apps/api/event';
@@ -34,6 +35,18 @@ let teardown = null;
 export function showNote(root, status, onLock, notice = '') {
   if (teardown) teardown();
   root.replaceChildren();
+
+  /** `invoke`, except that a failure after which the vault is closed takes over the window: with no
+   *  vault there is no note page to show the error on. */
+  async function call(command, args) {
+    try {
+      return await invoke(command, args);
+    } catch (e) {
+      const closed = await invoke('status').then((st) => st.mode === 'none', () => false);
+      if (closed) showFullScreenError(root, e);
+      throw e;
+    }
+  }
 
   const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), tags: [], fields: [], content: '' };
   let mode = 'view'; // 'view' or 'edit'
@@ -108,7 +121,7 @@ export function showNote(root, status, onLock, notice = '') {
     const ticket = ++listTicket;
     let notes;
     try {
-      notes = await invoke('list_notes');
+      notes = await call('list_notes');
     } catch (e) {
       // no vault yet: the list is simply empty. Anything else is worth saying.
       if (!String(e).includes('no vault is open')) setMessage(String(e));
@@ -197,8 +210,8 @@ export function showNote(root, status, onLock, notice = '') {
     }
     try {
       const saved = task
-        ? await invoke('set_task', { noteId: task.noteId, at: task.at, done })
-        : await invoke('set_bound', { noteId: bound.noteId, prop: bound.prop, value });
+        ? await call('set_task', { noteId: task.noteId, at: task.at, done })
+        : await call('set_bound', { noteId: bound.noteId, prop: bound.prop, value });
       if (saved.id === note.id) applySaved(saved);
       setMessage('');
     } catch (err) {
@@ -359,7 +372,7 @@ export function showNote(root, status, onLock, notice = '') {
     syncFromEditor();
     if (!everSaved && isBlank()) return true;
     try {
-      const saved = await invoke('save_note', {
+      const saved = await call('save_note', {
         note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
       });
       everSaved = true;
@@ -396,7 +409,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (dialogEl.open) return;
     let html;
     try {
-      html = await invoke('view_file', { path: entry.path });
+      html = await call('view_file', { path: entry.path });
     } catch (e) {
       return setMessage(String(e));
     }
@@ -414,7 +427,7 @@ export function showNote(root, status, onLock, notice = '') {
   async function paintView() {
     const ticket = ++paintTicket;
     try {
-      const html = await invoke('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+      const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
       if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
       viewEl.innerHTML = html;
       decorate(viewEl);
@@ -488,7 +501,7 @@ export function showNote(root, status, onLock, notice = '') {
     const before = view.state.doc.toString();
     let after;
     try {
-      after = await invoke('prettify', { content: before, contentType: note.content_type });
+      after = await call('prettify', { content: before, contentType: note.content_type });
     } catch (e) {
       setMessage(String(e));
       return;
@@ -583,7 +596,7 @@ export function showNote(root, status, onLock, notice = '') {
       if (pass.value !== confirm.value) return void (err.textContent = 'The passphrases do not match.');
       if (!(await save())) return void (err.textContent = message.textContent);
       try {
-        await invoke('save_scratch', { path: chosen, passphrase: pass.value });
+        await call('save_scratch', { path: chosen, passphrase: pass.value });
         scratch = false;
         vaultPath = chosen;
         dialogEl.close();
@@ -686,7 +699,7 @@ export function showNote(root, status, onLock, notice = '') {
     const name = note.title ? `“${note.title}”` : 'this note';
     if (!(await confirmDialog(`Delete ${name}?`, 'It, its tags and its fields will be gone, and this cannot be undone.', 'Delete note'))) return;
     try {
-      await invoke('delete_note', { noteId: note.id });
+      await call('delete_note', { noteId: note.id });
     } catch (e) {
       return setMessage(String(e));
     }
@@ -717,7 +730,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!(await save())) return;
     let n;
     try {
-      n = await invoke('open_note', { title });
+      n = await call('open_note', { title });
     } catch (e) {
       setMessage(String(e));
       return;
@@ -731,7 +744,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!(await save())) return;
     let n;
     try {
-      n = await invoke('get_note', { id });
+      n = await call('get_note', { id });
     } catch (e) {
       setMessage(String(e));
       return;

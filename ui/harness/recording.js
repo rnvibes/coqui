@@ -28,7 +28,7 @@ function snapshot(label) {
     type: $('select[name=content_type]')?.value,
     modeline: $('#modeline').textContent,
     message: $('p[role=alert]').textContent,
-    sidebar: $$('aside li').map((li) => (li.querySelector('a') ? `${li.textContent} [link]` : `${li.textContent} [current]`)),
+    sidebar: $$('.notes-list-aside li').map((li) => (li.querySelector('a') ? `${li.textContent} [link]` : `${li.textContent} [current]`)),
     dialog: dialog.open ? dialog.textContent.replace(/\s+/g, ' ').slice(0, 90) : null,
     commandLineOpen: commandLine ? !commandLine.hidden : null,
     toolbarHidden: edit.children[3]?.hidden,

@@ -17,8 +17,10 @@
   "editorDoc": null,
   "focus": "body",
   "calls": [
+   "content_types",
    "list_vaults",
    "new_scratch",
+   "list_dir",
    "render",
    "list_notes"
   ]
@@ -68,10 +70,10 @@
   "viewHtml": "<p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p>",
   "title": "First",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ Top",
+  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [current]"
+   " First [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -96,7 +98,7 @@
   "modeline": "INSERT ▸ Other ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
-   "First [current]"
+   " First [link]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -117,11 +119,11 @@
   "viewHtml": "<p>other body</p>",
   "title": "Other",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ Top",
+  "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -143,11 +145,11 @@
   "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
   "title": "First",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ Top",
+  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [current]",
-   "Other [link]"
+   " First [current]",
+   " Other [link]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -174,8 +176,8 @@
   "modeline": "NORMAL ▸ Untitled Note ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [link]"
+   " First [link]",
+   " Other [link]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -197,11 +199,11 @@
   "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
   "title": "First",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ Top",
+  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [current]",
-   "Other [link]"
+   " First [current]",
+   " Other [link]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -223,11 +225,11 @@
   "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
   "title": "First",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ Top",
+  "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [current]",
-   "Other [link]"
+   " First [current]",
+   " Other [link]"
   ],
   "dialog": null,
   "commandLineOpen": true,
@@ -245,11 +247,11 @@
   "viewHtml": "<p>other body</p>",
   "title": "Other",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ Top",
+  "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -273,11 +275,11 @@
   "viewHtml": "<p>other body</p>",
   "title": "Other",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ Top",
+  "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
   "message": "Not an editor command: nonsense",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -298,8 +300,8 @@
   "modeline": "INSERT ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -317,11 +319,11 @@
   "viewHtml": "<p>other body</p>",
   "title": "Other",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ Top",
+  "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -343,11 +345,11 @@
   "viewHtml": "<p>other body</p>",
   "title": "Other",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ Top",
+  "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": "Delete “Other”?It, its tags and its fields will be gone, and this cannot be undone.Delete ",
   "commandLineOpen": false,
@@ -365,11 +367,11 @@
   "viewHtml": "<p>other body</p>",
   "title": "Other",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ Top",
+  "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]",
-   "Other [current]"
+   " First [link]",
+   " Other [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -390,7 +392,7 @@
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
   "message": "",
   "sidebar": [
-   "First [link]"
+   " First [link]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -415,7 +417,7 @@
   "modeline": "NORMAL ▸ Dup ▸ scratch  ‖  1 word ◂ Ln 1, Col 1 ◂ All",
   "message": "a note titled \"Dup\" already exists",
   "sidebar": [
-   "Dup [link]"
+   " Dup [link]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -434,7 +436,8 @@
    "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
    "list_notes",
    "list_notes",
-   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"second\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}"
+   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"second\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "status"
   ]
  },
  {
@@ -444,11 +447,11 @@
   "viewHtml": "<p>second</p>",
   "title": "Dup two",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ Top",
+  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
   "message": "",
   "sidebar": [
-   "Dup [link]",
-   "Dup two [current]"
+   " Dup [link]",
+   " Dup two [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -470,11 +473,11 @@
   "viewHtml": "<p>second</p>",
   "title": "Dup two",
   "type": "text/vnd.coqui",
-  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ Top",
+  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
   "message": "",
   "sidebar": [
-   "Dup [link]",
-   "Dup two [current]"
+   " Dup [link]",
+   " Dup two [current]"
   ],
   "dialog": "Save as vaultChoose file… (no file chosen)Passphrase: Confirm: If you lose this passphrase",
   "commandLineOpen": false,
@@ -495,8 +498,8 @@
   "modeline": "INSERT ▸ Dup two ▸ scratch  ‖  1 word ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
-   "Dup [link]",
-   "Dup two [current]"
+   " Dup [link]",
+   " Dup two [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -514,11 +517,11 @@
   "viewHtml": "<p>second</p>",
   "title": "Dup two",
   "type": "text/plain",
-  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ Top",
+  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
   "message": "",
   "sidebar": [
-   "Dup [link]",
-   "Dup two [current]"
+   " Dup [link]",
+   " Dup two [current]"
   ],
   "dialog": null,
   "commandLineOpen": false,
@@ -540,11 +543,11 @@
   "viewHtml": "<p>second</p>",
   "title": "Dup two",
   "type": "text/plain",
-  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ Top",
+  "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
   "message": "",
   "sidebar": [
-   "Dup [link]",
-   "Dup two [current]"
+   " Dup [link]",
+   " Dup two [current]"
   ],
   "dialog": "Delete this vault?This scratch vault exists only in memory. Everything in it will be lost.",
   "commandLineOpen": false,
@@ -574,8 +577,10 @@
   "focus": "body",
   "calls": [
    "delete_vault",
+   "content_types",
    "list_vaults",
    "new_scratch",
+   "list_dir",
    "render",
    "list_notes"
   ]
