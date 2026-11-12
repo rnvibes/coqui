@@ -102,6 +102,8 @@ pub struct Viewed {
     pub html: String,
     /// Set while more of the file follows: `view_more` gives the next piece, `view_close` lets it go.
     pub session: Option<u64>,
+    /// Whether a selection in it can be kept as a quote in a note of its own: the text files, not the pictures.
+    pub quotable: bool,
 }
 
 /// A file as a temporary page: an image as a note, drawn like any note, a Markdown file as Markdown, a piece at a
@@ -110,9 +112,9 @@ pub struct Viewed {
 pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> Result<Option<Viewed>, String> {
     if crate::mdview::is_markdown(&path) {
         let piece = crate::mdview::open(&path)?;
-        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id) }));
+        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true }));
     }
-    Ok(viewer_note(&path)?.map(|content| Viewed { html: crate::note::render(state, content, None, None), session: None }))
+    Ok(viewer_note(&path)?.map(|content| Viewed { html: crate::note::render(state, content, None, None), session: None, quotable: false }))
 }
 
 /// The next piece of a long file being viewed, and whether another follows after it.

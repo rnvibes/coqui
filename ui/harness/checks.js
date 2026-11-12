@@ -1,6 +1,7 @@
 // Checks for the bugs in BUGS.md that are about the page: each one starts from the page as it is, makes
 // the fake backend slow or failing, and says what it expects. A check is `[name, passed, detail]`.
 
+import { EditorView } from 'codemirror';
 import { startCompletion, currentCompletions } from '@codemirror/autocomplete';
 import { $, $$, M, button, command, editor, emit, escEsc, key, message, seed, setDoc, setTitle, title, view, wait, editing } from './drive.js';
 
@@ -216,6 +217,58 @@ export async function runChecks() {
   );
   $('dialog button').click();
   await wait(50);
+  // a selection in it gets an icon at its end; the icon opens a form with an empty title and the quote, quoted as a note
+  window.__mock.markdown = { '/Read.md': { pieces: ['<h2>Spike</h2><ol><li>Speed on a load.</li><li>Is it <b>bounded</b> &lt;b&gt;?</li></ol><p>after</p>'] } };
+  fileRow('Read.md').click();
+  await wait(150);
+  check('annotate: with nothing selected there is no icon', $('dialog .annotate-icon')?.hidden === true, $('dialog .annotate-icon')?.outerHTML);
+  getSelection().setBaseAndExtent($('dialog .viewed h2').firstChild, 0, $('dialog .viewed ol li:last-child'), 3);
+  await wait(300);
+  const quoteIcon = $('dialog .annotate-icon');
+  const iconBox = quoteIcon.getBoundingClientRect();
+  const lastLine = $('dialog .viewed ol li:last-child').getBoundingClientRect();
+  check(
+    'annotate: selecting text shows the quotes icon at the end of the selection',
+    !quoteIcon.hidden && quoteIcon.querySelector('i.ph-quotes') && iconBox.left >= lastLine.left && iconBox.top >= lastLine.top - 4 && iconBox.top <= lastLine.bottom + 4,
+    { hidden: quoteIcon.hidden, iconBox: [iconBox.left, iconBox.top], lastLine: [lastLine.left, lastLine.top, lastLine.bottom] },
+  );
+  quoteIcon.click();
+  await wait(100);
+  const quote = $('dialog .annotate-form .cm-content').innerText;
+  check(
+    'annotate: the icon opens a form with the title empty and focused, the folder of the file, and the selection quoted',
+    $('dialog .annotate-form') && $('dialog .annotate-form input[name=title]').value === '' && document.activeElement === $('dialog .annotate-form input[name=title]') && $('dialog .annotate-path').textContent === 'Path: /' && /^> Spike/m.test(quote) && quote.includes('> Is it bounded &lt;b>?') && !quote.includes('<b>'),
+    quote,
+  );
+  key($('dialog .annotate-form input[name=title]'), 'Tab');
+  await wait(50);
+  const annotated = $('dialog .annotate-form .cm-editor');
+  check('annotate: Tab goes to the end of the quote, ready to write under it', annotated.contains(document.activeElement) && EditorView.findFromDOM(annotated).state.selection.main.head === EditorView.findFromDOM(annotated).state.doc.length, document.activeElement.className);
+  const saveButton = [...$$('dialog .annotate-form button')].find((b) => b.textContent === 'Save');
+  saveButton.click();
+  await wait(50);
+  check('annotate: Save without a title says so and keeps the form', $('dialog .annotate-form') && $('dialog .annotate-form p[role=alert]').textContent !== '', $('dialog .annotate-form p[role=alert]')?.textContent);
+  const titleBox = $('dialog .annotate-form input[name=title]');
+  titleBox.value = 'My thoughts';
+  saveButton.click();
+  await wait(100);
+  const quoted = [...M().notes.values()].find((n) => n.title === 'My thoughts');
+  check(
+    'annotate: Save makes the note: tagged with the file, its path in coqui:captured-path, the quote as the text; the viewer stays open',
+    quoted && JSON.stringify(quoted.tags) === '["Read.md"]' && quoted.fields[0].name === 'coqui:captured-path' && quoted.fields[0].text === '/Read.md' && quoted.content.startsWith('> Spike') && !$('dialog .annotate-form') && $('dialog').open,
+    quoted,
+  );
+  // Esc closes the form and not the window
+  getSelection().setBaseAndExtent($('dialog .viewed p').firstChild, 0, $('dialog .viewed p').firstChild, 3);
+  await wait(300);
+  $('dialog .annotate-icon').click();
+  await wait(50);
+  $('dialog .annotate-form input[name=title]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await wait(50);
+  check('annotate: Esc closes the form and leaves the viewer open', !$('dialog .annotate-form') && $('dialog').open, null);
+  $('dialog button').click();
+  await wait(50);
+  M().notes.delete(quoted.id);
   window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2), '<p>The end</p>'] } };
   M().closed = [];
   fileRow('Read.md').click();

@@ -19,6 +19,7 @@ import { tagsEditor } from './tags.js';
 import { addImportButtons } from './import-button.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
+import { openAnnotate, watchSelection } from './annotate.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { DoubleEsc } from './double-esc.js';
 import { minimalChange } from './prettify.js';
@@ -448,11 +449,35 @@ export function showNote(root, status, onLock, notice = '') {
     decorate(page);
     const form = el('form', '', { method: 'dialog' });
     // Close comes first: the dialog focuses its first button, and one at the end of a long file would scroll there
+    form.className = 'viewer';
     form.append(el('h2', entry.name), el('button', 'Close', { type: 'submit' }), page);
     dialogEl.replaceChildren(form);
     dialogEl.classList.toggle('long-view', viewed.session !== null);
     if (viewed.session !== null) readOn(page, viewed.session);
+    if (viewed.quotable) quoteFrom(form, page, entry);
     dialogEl.showModal();
+  }
+
+  /** Selected text in a viewed file can be kept as a quote in a new note: an icon at the end of the selection opens the form. */
+  function quoteFrom(form, page, entry) {
+    const stop = new AbortController();
+    dialogEl.addEventListener('close', () => stop.abort(), { once: true });
+    watchSelection(page, form, {
+      signal: stop.signal,
+      onPick: (text, at, released) =>
+        openAnnotate(form, {
+          text,
+          path: entry.path,
+          name: entry.name,
+          at,
+          commit: (n) => call('save_note', { note: n }),
+          done: () => {
+            document.getSelection().removeAllRanges();
+            void refreshSidebar();
+          },
+          closed: released,
+        }),
+    });
   }
 
   /**

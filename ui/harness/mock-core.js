@@ -88,11 +88,11 @@ const handlers = {
   open_external: () => null,
   prettify: ({ content }) => content,
   view_file: ({ path }) => {
-    if (/\.png$/i.test(path)) return { html: render(`<image path="${path}" alt="${path.split('/').pop()}"/>`), session: null };
+    if (/\.png$/i.test(path)) return { html: render(`<image path="${path}" alt="${path.split('/').pop()}"/>`), session: null, quotable: false };
     if (/\.md$/i.test(path)) {
       const file = M.markdown?.[path];
       if (!file) return null;
-      return { html: file.pieces[0], session: file.pieces.length > 1 ? path : null };
+      return { html: file.pieces[0], session: file.pieces.length > 1 ? path : null, quotable: true };
     }
     return null;
   },
