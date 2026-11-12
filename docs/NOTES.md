@@ -204,6 +204,14 @@ itself: its own scripts, its own tags and styles. A note that includes itself, d
 through others, shows an error in that place. The same page used several times is built once.
 To make one from text you already have, select it and press Extract in the editor's toolbar.
 
+## Keeping an image in the vault
+
+An image shown from a file on your computer (`<image path="...">`) is only as permanent as the file. Point at it in
+View and press the button in its upper right corner: the image is copied into the vault as a note named after the
+file, with a field `coqui:original-path` recording where it came from, and the tag changes to
+`<image note="Title"/>`. The file is not touched. The same file twice makes one note. Images over 10 MB are refused.
+An image note has no text; in Edit you change its title, tags and fields.
+
 ## What to read next
 
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.

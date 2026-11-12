@@ -60,7 +60,7 @@ goes missing.
 | Tag | Attributes | Shows |
 |---|---|---|
 | `link` | `to` | a link to a note or a web address |
-| `image` | `src` or `path`, `alt` | an image |
+| `image` | `src`, `path` or `note`, `alt` | an image: from the web, a file on disk, or a note |
 | `audio` | `path` | an audio player |
 | `video` | `path` | a video player |
 | `code` | `lang`, `highlight`, `inline` | code, exactly as typed |
@@ -89,6 +89,12 @@ A link to a note that does not exist shows in italics and starts that note when 
 `<image src="https://example.org/diagram.png" alt="A diagram"/>`. `src` works for `http`, `https`
 and relative addresses. For a file on your computer use `path`:
 `<image path="~/Pictures/diagram.png" alt="A diagram"/>`. `width`, `height` and `title` work too.
+
+`<image note="diagram.png"/>` shows an image kept in the vault as a note, by its title. It is a link to that note, so
+renaming the note renames it here too. To make one from a file, point at the image in View: a button appears
+in its upper right corner (only for `path`, and only in a note's own text). Pressing it keeps a copy of the image in
+the vault as a note named after the file, with a field `coqui:original-path` recording where it came from (its
+`created` time is when), and changes the tag to `note=`. Images over 10 MB are refused.
 Give `path` or `src`, not both. The note keeps the path as written, so if the file moves or the
 note is opened on another computer, the image shows an error instead.
 

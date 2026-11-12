@@ -109,7 +109,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | Tag | Attributes | Renders |
 |---|---|---|
 | `link` | `to` (note title or `http`, `https`, `mailto` address) | A link. The body is the label (default: the target). A note target is a link when the note exists. When it does not, the link is italic with a tooltip, and clicking it starts that note as a draft |
-| `image` | `src` or `path`, `alt`, `width`, `height`, `title` | An image. `src` passes only `http`, `https`, `mailto` and relative URLs. `path` is a file on disk (absolute, or starting `~/`), shown as it is when the page is drawn; a file that cannot be read is an error where the tag stands. Give one of the two, not both |
+| `image` | `src`, `path` or `note`, `alt`, `width`, `height`, `title` | An image. `src` passes only `http`, `https`, `mailto` and relative URLs. `path` is a file on disk (absolute, or starting `~/`), shown as it is when the page is drawn; a file that cannot be read is an error where the tag stands. `note` is the exact title of an image kept in the vault (see Images in the vault); it is an edge like a link's, and a rename rewrites it. Give one of the three |
 | `audio` | `path`, `title`, `loop` (flag), `muted` (flag) | A player for an audio file on disk |
 | `video` | `path`, `width`, `height`, `title`, `loop` (flag), `muted` (flag) | A player for a video file on disk |
 | `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
@@ -192,6 +192,19 @@ Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rule
 
 - A missing note shows the italic "no note titled X yet". A missing or empty field shows nothing.
 - A view that shows itself, in any loop, or nests past 8, shows an error in its place. Naming a note is a reference like a link: an edge, rewritten on rename.
+
+## Images in the vault
+
+A note can be an image. Its type is the image's own (`image/png`, `image/jpeg`, ...), its bytes are kept in the row's `data` column (a BLOB, with `data_hash`, the SHA-256 of the bytes), and its text is empty. It is not a type one chooses: a text note cannot be made an image by saving, an image note cannot become text or another type, and saving one keeps its text empty and its bytes as they are. Its title, tags and fields can be edited. Its page is the picture, served by the `media` scheme at `/note/<id>`, from the open vault, with range requests; only a note whose type is an image is served.
+
+**Bringing an image in.** An `<image path="...">` written in a note's own text, and shown in View, has a button in its upper right corner (shown on hover, the Phosphor `box-arrow-down` icon). Pressing it, in one command (`import_image`, given the note and where the tag is):
+
+1. checks that the parser still finds an image of a file at that position (a note that changed since it was shown is refused, as for a task box);
+2. reads the file, refusing one that is not an image, cannot be read, or is over 10 MB (`MAX_IMAGE_BYTES`), with its size in the message;
+3. finds a note that already keeps exactly those bytes (by hash, then by comparing them) and uses it, or makes a note: titled with the file name (` (2)`, ` (3)` until no note has the title), with the field `coqui:original-path` holding the path the file was read from. Its `created` time is when it was imported, so the two say what was brought in and when;
+4. rewrites the tag in the note it is written in, from `path="..."` to `note="Title"`, as a save of that note.
+
+The file on disk is not touched, and the image is not resized or recoded. An image in an included note is changed in that note, not in the note that includes it. An image of a file in a field, one made by a script, and one shown in the Files tab viewer have no button.
 
 ## Links and renames
 
