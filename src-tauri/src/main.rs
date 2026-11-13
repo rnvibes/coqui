@@ -10,6 +10,7 @@ mod dialect;
 mod events;
 mod files;
 mod html;
+mod htmlview;
 mod image_meta;
 mod import;
 mod journal;
@@ -20,11 +21,13 @@ mod mdview;
 mod media;
 mod markup;
 mod node;
+mod org;
 mod script;
 mod note;
 mod pages;
 mod query;
 mod repl;
+mod tid;
 #[cfg(test)]
 mod roundtrip;
 #[cfg(test)]

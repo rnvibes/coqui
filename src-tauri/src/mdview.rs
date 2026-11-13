@@ -31,13 +31,23 @@ pub struct Piece {
     pub more: bool,
 }
 
+enum DocKind {
+    Markdown(Defs),
+    Org,
+    Tid {
+        title: Option<String>,
+        kind: crate::tid::TidBodyKind,
+    },
+    Html,
+}
+
 struct Doc {
     text: String,
     base: PathBuf,
     /// Where each piece starts, and the end of the text.
     cuts: Vec<usize>,
     next: usize,
-    defs: Defs,
+    kind: DocKind,
 }
 
 fn open_docs() -> &'static Mutex<(u64, BTreeMap<u64, Doc>)> {
@@ -49,6 +59,11 @@ fn open_docs() -> &'static Mutex<(u64, BTreeMap<u64, Doc>)> {
 pub fn is_markdown(path: &str) -> bool {
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     ext == "md" || ext == "markdown"
+}
+
+/// Whether the viewer reads the file as a paged text format (Markdown, Org, Tid, or HTML).
+pub fn is_viewed_text(path: &str) -> bool {
+    is_markdown(path) || crate::org::is_org(path) || crate::tid::is_tid(path) || crate::htmlview::is_html(path)
 }
 
 fn options() -> Options {
@@ -82,18 +97,48 @@ fn plan(text: &str, piece: usize) -> (Vec<usize>, Defs) {
 }
 
 fn draw(doc: &mut Doc) -> (String, bool) {
+    let first = doc.next == 0;
     let (from, to) = (doc.cuts[doc.next], doc.cuts[doc.next + 1]);
     doc.next += 1;
-    let tree = crate::markdown::to_node_with(&doc.text[from..to], Some(&doc.base), Some(&doc.defs));
+    let slice = &doc.text[from..to];
+    let tree = match &doc.kind {
+        DocKind::Markdown(defs) => crate::markdown::to_node_with(slice, Some(&doc.base), Some(defs)),
+        DocKind::Org => crate::org::to_node(slice, Some(&doc.base)),
+        DocKind::Tid { title, kind } => {
+            let body = crate::tid::body_to_node(slice, *kind, Some(&doc.base));
+            if first {
+                if let Some(t) = title {
+                    crate::node::Node::Fragment(vec![crate::node::Node::el("h1", vec![crate::node::Node::text(t)]), body])
+                } else {
+                    body
+                }
+            } else {
+                body
+            }
+        }
+        DocKind::Html => crate::htmlview::to_node(slice, Some(&doc.base)),
+    };
     (crate::node::to_html(&tree), doc.next + 1 < doc.cuts.len())
 }
 
 fn open_with(path: &str, piece: usize) -> Result<Piece, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    let (cuts, defs) = plan(&text, piece);
+    let (cuts, kind) = if crate::org::is_org(path) {
+        (crate::org::plan(&text, piece), DocKind::Org)
+    } else if crate::tid::is_tid(path) {
+        let offset = crate::tid::body_start_offset(&text);
+        let (meta, body) = crate::tid::parse_tid(&text);
+        let cuts = crate::tid::plan_body(body, offset, piece);
+        (cuts, DocKind::Tid { title: meta.title, kind: meta.kind })
+    } else if crate::htmlview::is_html(path) {
+        (crate::htmlview::plan(&text, piece), DocKind::Html)
+    } else {
+        let (cuts, defs) = plan(&text, piece);
+        (cuts, DocKind::Markdown(defs))
+    };
     let base = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut doc = Doc { text, base, cuts, next: 0, defs };
+    let mut doc = Doc { text, base, cuts, next: 0, kind };
     let (html, more) = draw(&mut doc);
     let mut docs = open_docs().lock().unwrap();
     docs.0 += 1;

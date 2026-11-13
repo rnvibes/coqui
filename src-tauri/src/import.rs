@@ -127,7 +127,7 @@ pub fn kept_of(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> 
     if !importable(path) {
         return Ok(None);
     }
-    let (kind, max) = if crate::mdview::is_markdown(path) { (Kept::Text, max_text) } else { (Kept::Image, max_image) };
+    let (kind, max) = if crate::mdview::is_viewed_text(path) { (Kept::Text, max_text) } else { (Kept::Image, max_image) };
     let small = std::fs::metadata(path).map(|m| m.is_file() && m.len() <= max).unwrap_or(false);
     if small {
         if let Ok(bytes) = std::fs::read(path) {
@@ -173,17 +173,18 @@ fn keep_image(conn: &Connection, file: &str, max: u64) -> Result<String, String>
     }
 }
 
-/// The kinds of file the Files tab viewer can bring into the vault: the images, and Markdown (which becomes a text note).
+/// The kinds of file the Files tab viewer can bring into the vault: the images, and viewed text formats (Markdown, Org, Tid, HTML).
 pub fn importable(path: &str) -> bool {
-    crate::content_type::is_media(crate::media::mime_of(path)) || crate::mdview::is_markdown(path)
+    crate::content_type::is_media(crate::media::mime_of(path)) || crate::mdview::is_viewed_text(path)
 }
 
 /// Bring the file `path` into the vault as a note and return it. An image is the same note as it would be from a tag
-/// (the same bytes are one note); a Markdown file is a new `text/markdown` note holding its text, tagged with its
-/// extension, with the path it came from. The file on disk is not touched.
+/// (the same bytes are one note); a Markdown file is a new `text/markdown` note holding its text, and `.org`, `.tid`,
+/// and `.html` files are converted to Rana (`text/vnd.coqui`, or native type for `.tid`) with extracted metadata.
+/// The file on disk is not touched.
 pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<NoteOut, String> {
     let name = file_name(path);
-    let id = if crate::mdview::is_markdown(path) {
+    let id = if crate::mdview::is_viewed_text(path) {
         let meta = std::fs::metadata(path).map_err(|e| format!("can't read {path}: {e}"))?;
         if !meta.is_file() {
             return Err(format!("{path} is not a file"));
@@ -197,18 +198,62 @@ pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u
         if let Some((id, _)) = note_with_field(conn, CAPTURED_SHA256, &hash, Kept::Text)? {
             return load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string());
         }
-        let content = String::from_utf8(bytes).map_err(|e| format!("can't read {path} as text: {e}"))?;
+        let raw_text = String::from_utf8(bytes).map_err(|e| format!("can't read {path} as text: {e}"))?;
         let id = uuid::Uuid::new_v4().to_string();
-        let extension = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase());
+        let base = std::path::Path::new(path).parent();
+        let mut tags: Vec<String> = std::path::Path::new(path)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .into_iter()
+            .collect();
+        let mut fields = vec![
+            FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() },
+            FieldIn { name: CAPTURED_SHA256.into(), text: hash },
+        ];
+
+        let (title_hint, content, content_type) = if crate::org::is_org(path) {
+            let imp = crate::org::to_rana(&raw_text, base);
+            for t in imp.tags {
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            for (k, v) in imp.fields {
+                if k != CAPTURED_PATH && k != CAPTURED_SHA256 && !fields.iter().any(|f| f.name == k) {
+                    fields.push(FieldIn { name: k, text: v });
+                }
+            }
+            (imp.title, imp.content, crate::content_type::NOTE.to_string())
+        } else if crate::tid::is_tid(path) {
+            let imp = crate::tid::to_import(&raw_text, base);
+            for t in imp.tags {
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            for (k, v) in imp.fields {
+                if k != CAPTURED_PATH && k != CAPTURED_SHA256 && !fields.iter().any(|f| f.name == k) {
+                    fields.push(FieldIn { name: k, text: v });
+                }
+            }
+            (imp.title, imp.content, imp.content_type)
+        } else if crate::htmlview::is_html(path) {
+            let imp = crate::htmlview::to_rana(&raw_text, base);
+            (imp.title, imp.content, crate::content_type::NOTE.to_string())
+        } else {
+            (None, raw_text, crate::content_type::MARKDOWN.to_string())
+        };
+
+        let preferred_title = title_hint.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&name);
         write_note(
             conn,
             &NoteIn {
                 id: id.clone(),
-                title: free_title(conn, &name)?,
+                title: free_title(conn, preferred_title)?,
                 content,
-                content_type: crate::content_type::MARKDOWN.into(),
-                tags: extension.into_iter().collect(),
-                fields: vec![FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() }, FieldIn { name: CAPTURED_SHA256.into(), text: hash }],
+                content_type,
+                tags,
+                fields,
             },
         )?;
         id
@@ -631,6 +676,45 @@ mod tests {
         assert!(write_note(&conn, &NoteIn { id: "s".into(), title: "S".into(), content: "x".into(), content_type: "image/png".into(), tags: vec![], fields: vec![] }).is_err());
         // renaming it rewrites the tags that name it, like a link
         assert_eq!(load_note(&conn, "s").unwrap().unwrap().content, "<image note=\"Renamed\"/> and <link to=\"Renamed\"/>");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn org_tid_and_html_files_import_as_expected() {
+        let dir = folder("multi");
+        let org_file = dir.join("doc.org");
+        let tid_file = dir.join("note.tid");
+        let html_file = dir.join("page.html");
+        std::fs::write(&org_file, "#+TITLE: Org Doc\n#+FILETAGS: :proj:\n:PROPERTIES:\n:STATUS: active\n:END:\n\n* Hello\n*bold* text\n").unwrap();
+        std::fs::write(&tid_file, "title: Tid Doc\ntags: alpha [[two words]]\ncaption: Cap\n\n! Hi\n''strong''\n").unwrap();
+        std::fs::write(&html_file, "<html><head><title>HTML Doc</title><script>bad()</script></head><body><h1>Head</h1><p><b>ok</b></p></body></html>").unwrap();
+
+        let conn = crate::db::open_scratch().unwrap();
+
+        let org_note = import_file_in(&conn, org_file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(org_note.title, "Org Doc");
+        assert_eq!(org_note.content_type, crate::content_type::NOTE);
+        assert!(org_note.tags.contains(&"org".to_string()) && org_note.tags.contains(&"proj".to_string()));
+        assert!(org_note.fields.iter().any(|f| f.name == "STATUS" && f.text == "active"));
+        assert!(org_note.content.contains("# Hello") && org_note.content.contains("**bold**"));
+        // dedup on re-import
+        let org_again = import_file_in(&conn, org_file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(org_note.id, org_again.id);
+
+        let tid_note = import_file_in(&conn, tid_file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(tid_note.title, "Tid Doc");
+        assert_eq!(tid_note.content_type, crate::content_type::NOTE);
+        assert!(tid_note.tags.contains(&"tid".to_string()) && tid_note.tags.contains(&"two words".to_string()));
+        assert!(tid_note.fields.iter().any(|f| f.name == "caption" && f.text == "Cap"));
+        assert!(tid_note.content.contains("# Hi") && tid_note.content.contains("**strong**"));
+
+        let html_note = import_file_in(&conn, html_file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(html_note.title, "HTML Doc");
+        assert_eq!(html_note.content_type, crate::content_type::NOTE);
+        assert!(html_note.tags.contains(&"html".to_string()));
+        assert!(html_note.content.contains("# Head") && html_note.content.contains("**ok**"));
+        assert!(!html_note.content.contains("bad()"));
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }

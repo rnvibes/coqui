@@ -31,7 +31,7 @@ struct Frame {
     kids: Vec<Node>,
 }
 
-fn scheme_ok(url: &str, schemes: &[&str]) -> bool {
+pub(crate) fn scheme_ok(url: &str, schemes: &[&str]) -> bool {
     let u = url.trim().to_ascii_lowercase();
     schemes.iter().any(|s| u.starts_with(s))
 }
@@ -83,6 +83,33 @@ fn picture(url: &str, base: Option<&Path>) -> Option<Pic> {
         return None;
     }
     Some(if Path::new(&full).is_file() { Pic::Src(crate::media::file_url(&full)) } else { Pic::Missing(url.to_string()) })
+}
+
+pub(crate) fn image_node(url: &str, alt: &str, base: Option<&Path>) -> Option<Node> {
+    match picture(url, base)? {
+        Pic::Missing(u) => Some(Node::el_attrs(
+            "span",
+            vec![("class", "image-missing".into()), ("title", u)],
+            vec![Node::el_attrs("span", vec![("class", "image-missing-text".into())], vec![Node::text("image not found")])],
+        )),
+        Pic::Src(src) => Some(Node::el_attrs("img", vec![("src", src), ("alt", alt.to_string())], vec![])),
+    }
+}
+
+pub(crate) fn resolve_disk_image(url: &str, base: Option<&Path>) -> Option<String> {
+    let base = base?;
+    let url = url.trim();
+    if url.is_empty() || has_scheme(url) {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(url).decode_utf8_lossy().to_string();
+    let path = Path::new(&decoded);
+    let full = if path.is_absolute() { path.to_path_buf() } else { base.join(path) };
+    let full_str = full.to_string_lossy().to_string();
+    if !crate::media::mime_of(&full_str).starts_with("image/") {
+        return None;
+    }
+    Some(full_str)
 }
 
 fn el(tag: &'static str) -> Kind {

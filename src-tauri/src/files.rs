@@ -119,7 +119,7 @@ pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> R
         let guard = state.session.lock().unwrap();
         guard.as_ref().and_then(|s| crate::import::kept_of(&s.conn, &path, crate::import::MAX_IMAGE_BYTES, crate::import::MAX_TEXT_BYTES).ok().flatten())
     };
-    if crate::mdview::is_markdown(&path) {
+    if crate::mdview::is_viewed_text(&path) {
         let piece = crate::mdview::open(&path)?;
         return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true, importable: true, kept: kept() }));
     }
