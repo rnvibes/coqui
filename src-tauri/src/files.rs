@@ -124,7 +124,7 @@ pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> R
         return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true, importable: true, kept: kept() }));
     }
     let Some(content) = viewer_note(&path)? else { return Ok(None) };
-    Ok(Some(Viewed { html: crate::note::render(state.clone(), content, None, None), session: None, quotable: false, importable: crate::import::importable(&path), kept: kept() }))
+    Ok(Some(Viewed { html: crate::note::render_sync(&state, &content, None, None), session: None, quotable: false, importable: crate::import::importable(&path), kept: kept() }))
 }
 
 /// The next piece of a long file being viewed, and whether another follows after it.

@@ -5,7 +5,7 @@
 //! and "Open file..." adds it back.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub struct Session {
 
 #[derive(Default)]
 pub struct AppState {
-    pub session: Mutex<Option<Session>>,
+    pub session: Arc<Mutex<Option<Session>>>,
 }
 
 #[derive(Serialize)]

@@ -530,10 +530,30 @@ pub fn write_note_refreshing(conn: &Connection, note: &NoteIn) -> Result<Saved, 
 }
 
 #[tauri::command]
-pub fn save_note(state: State<AppState>, note: NoteIn) -> Result<Saved, String> {
-    let guard = state.session.lock().unwrap();
-    let session = guard.as_ref().ok_or_else(no_vault)?;
-    write_note_refreshing(&session.conn, &note)
+pub async fn save_note(state: State<'_, AppState>, note: NoteIn) -> Result<Saved, String> {
+    let session = state.session.clone();
+    let refresh_session = session.clone();
+    let note_id = note.id.clone();
+    let (saved, before) = tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().unwrap();
+        let s = guard.as_ref().ok_or_else(no_vault)?;
+        let before = crate::deps::touch(&s.conn, &note.id).ok();
+        let saved = write_note(&s.conn, &note)?;
+        Ok::<_, String>((saved, before))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(before) = before {
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = refresh_session.lock().unwrap();
+            if let Some(s) = guard.as_ref() {
+                if let Err(e) = crate::deps::refresh_after_write(&s.conn, &note_id, before) {
+                    eprintln!("could not refresh what depends on a note: {e}");
+                }
+            }
+        });
+    }
+    Ok(saved)
 }
 
 pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String> {
@@ -893,15 +913,30 @@ impl ConnVault<'_> {
 /// The fully rendered note, as HTML written by the renderer. A link to a note
 /// that exists is a link; one to a note that does not is italic with a tooltip.
 /// `note_id` is the note being shown, which is what `note` means to its inputs.
-#[tauri::command]
-pub fn render(state: State<AppState>, content: String, content_type: Option<String>, note_id: Option<String>) -> String {
-    let guard = state.session.lock().unwrap();
+pub fn render_sync(session: &AppState, content: &str, content_type: Option<&str>, note_id: Option<&str>) -> String {
+    let guard = session.session.lock().unwrap();
     render_page_with(
         guard.as_ref().map(|s| (&s.conn, &s.pages)),
-        &content,
-        content_type.as_deref().unwrap_or(crate::content_type::NOTE),
-        note_id.as_deref(),
+        content,
+        content_type.unwrap_or(crate::content_type::NOTE),
+        note_id,
     )
+}
+
+#[tauri::command]
+pub async fn render(state: State<'_, AppState>, content: String, content_type: Option<String>, note_id: Option<String>) -> Result<String, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().unwrap();
+        render_page_with(
+            guard.as_ref().map(|s| (&s.conn, &s.pages)),
+            &content,
+            content_type.as_deref().unwrap_or(crate::content_type::NOTE),
+            note_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// What one input of the RANA prompt came to: the value Steel sees, as Steel writes it; the app commands it asked for
@@ -920,32 +955,37 @@ pub struct RanaResult {
 /// it has written; what it writes is queued, all of the input or none of it, and applied by `:w`.
 /// Each input has an engine of its own, so a name defined in one is not there in the next.
 #[tauri::command]
-pub fn rana_eval(state: State<AppState>, source: String, note: Option<NoteIn>) -> Result<RanaResult, String> {
-    let mut guard = state.session.lock().unwrap();
-    let on_screen = note.as_ref().map(crate::repl::on_screen);
-    let Some(s) = guard.as_mut() else {
-        let vault = crate::repl::ReplVault::new(&crate::markup::NoVault, on_screen, None);
-        let scope = vault.scope();
-        let out = crate::script::inspect(&source, &vault, Some(&scope))?;
-        if !out.edits.is_empty() {
-            return Err(no_vault());
+pub async fn rana_eval(state: State<'_, AppState>, source: String, note: Option<NoteIn>) -> Result<RanaResult, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().unwrap();
+        let on_screen = note.as_ref().map(crate::repl::on_screen);
+        let Some(s) = guard.as_mut() else {
+            let vault = crate::repl::ReplVault::new(&crate::markup::NoVault, on_screen, None);
+            let scope = vault.scope();
+            let out = crate::script::inspect(&source, &vault, Some(&scope))?;
+            if !out.edits.is_empty() {
+                return Err(no_vault());
+            }
+            return Ok(RanaResult { value: out.value, commands: out.commands, pending: 0, output: false });
+        };
+        let out = {
+            let conn_vault = ConnVault::with_pages(&s.conn, &s.pages);
+            // with no note on screen, `*self*` is the scratch note as the session holds it
+            let vault = crate::repl::ReplVault::new(&conn_vault, on_screen, Some(&s.events)).with_tmp(&s.tmp, note.is_none());
+            let scope = vault.scope();
+            crate::script::inspect(&source, &vault, Some(&scope))?
+        };
+        let pending = s.events.enqueue_in(&s.conn, out.edits, note.as_ref(), &s.tmp)?;
+        // what the input came to goes to the end of the scratch note, which the page shows under the note on screen
+        let output = !out.note.is_empty() && crate::repl::append_output(&mut s.tmp, &out.note);
+        if output {
+            s.events.tmp_gained(&s.tmp, &out.note);
         }
-        return Ok(RanaResult { value: out.value, commands: out.commands, pending: 0, output: false });
-    };
-    let out = {
-        let conn_vault = ConnVault::with_pages(&s.conn, &s.pages);
-        // with no note on screen, `*self*` is the scratch note as the session holds it
-        let vault = crate::repl::ReplVault::new(&conn_vault, on_screen, Some(&s.events)).with_tmp(&s.tmp, note.is_none());
-        let scope = vault.scope();
-        crate::script::inspect(&source, &vault, Some(&scope))?
-    };
-    let pending = s.events.enqueue_in(&s.conn, out.edits, note.as_ref(), &s.tmp)?;
-    // what the input came to goes to the end of the scratch note, which the page shows under the note on screen
-    let output = crate::repl::is_output(&out.value) && crate::repl::append_output(&mut s.tmp, &out.value);
-    if output {
-        s.events.tmp_gained(&s.tmp, &out.value);
-    }
-    Ok(RanaResult { value: out.value, commands: out.commands, pending, output })
+        Ok(RanaResult { value: out.value, commands: out.commands, pending, output })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
