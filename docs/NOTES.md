@@ -251,6 +251,11 @@ file points at is looked for from the file's own folder; when it is not there yo
 at once, and text you select stays selected as more is added. Esc, a note in the sidebar, or the Notes tab puts the
 note back; the note you had open is untouched underneath.
 
+Images and Markdown files have a button in the upper right corner of the stage that keeps the file in the vault. An
+image becomes an image note (the same picture twice is one note); a Markdown file becomes a Markdown note holding its
+text, up to 2 MB, tagged `md`, with the path it came from in `coqui:captured-path`. The note it makes is then shown.
+The file on disk is not touched, and a Markdown file's relative pictures are not followed into the note.
+
 ## What to read next
 
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.

@@ -316,6 +316,41 @@ export async function runChecks() {
   check('stage: another file replaces what is on it', !$('#stage-view').hidden && $$('#stage-view h2').length === 1, null);
   esc();
   await wait(50);
+  // the button in the upper right of the stage keeps the file in the vault, and shows the note it made
+  window.__mock.markdown = { '/Read.md': { pieces: ['<p>Not for keeping</p>'], importable: false } };
+  fileRow('Read.md').click();
+  await wait(150);
+  check('import: a file that cannot be kept has no button', !$('#stage-view').hidden && !$('#stage-view .stage-import'), null);
+  esc();
+  await wait(50);
+  fileRow('Pic.PNG').click();
+  await wait(150);
+  const keepButton = $('#stage-view .stage-import');
+  const [headBox, buttonBox] = [$('#stage-view .stage-head').getBoundingClientRect(), keepButton?.getBoundingClientRect()];
+  check('import: an image on the stage has the button in the upper right corner', keepButton && buttonBox.right > headBox.right - 40 && buttonBox.top < headBox.top + 40, { headBox, buttonBox });
+  keepButton.click();
+  await wait(150);
+  const keptImage = [...M().notes.values()].find((n) => n.title === 'Pic.PNG');
+  check(
+    'import: pressing it makes the note, with the path it came from, and shows that note in place of the stage',
+    keptImage && keptImage.fields[0].name === 'coqui:captured-path' && keptImage.fields[0].text === '/Pic.PNG' && $('#stage-view').hidden && !$('#note-view').hidden && $('#note-view img'),
+    { keptImage, stage: $('#stage-view').hidden, view: $('#note-view').innerHTML.slice(0, 120) },
+  );
+  M().notes.delete(keptImage.id);
+  window.__mock.markdown = { '/Read.md': { pieces: ['<p>Read this</p>'] } };
+  button('Files').click();
+  await wait(50);
+  fileRow('Read.md').click();
+  await wait(150);
+  $('#stage-view .stage-import').click();
+  await wait(150);
+  const text = [...M().notes.values()].find((n) => n.title === 'Read.md');
+  check(
+    'import: a Markdown file becomes a Markdown note holding its text, and is shown',
+    text && text.content_type === 'text/markdown' && text.content.includes('imported text') && $('#stage-view').hidden && !$('#note-view').hidden,
+    text,
+  );
+  M().notes.delete(text.id);
 
   button('Notes').click();
   await wait(50);

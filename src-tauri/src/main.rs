@@ -66,6 +66,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             files::view_more,
             files::view_close,
             import::import_image,
+            import::import_file,
             links::open_external,
             vault::list_vaults,
             vault::add_vault,

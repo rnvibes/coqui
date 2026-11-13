@@ -14,7 +14,7 @@ import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
-import { el } from './dom.js';
+import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { addImportButtons } from './import-button.js';
 import { pathCompletion } from './path-complete.js';
@@ -459,6 +459,19 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
   }
 
+  /** The button on the stage: the file becomes a note in the vault, and that note is shown. */
+  async function importStaged(entry) {
+    syncFromEditor();
+    if (!(await save())) return;
+    let made;
+    try {
+      made = await call('import_file', { path: entry.path });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    await showLoaded(made); // lets the stage go
+  }
+
   /** A file from the Files tab on the stage; the backend says what it is. */
   async function viewFile(entry) {
     if (dialogEl.open) return;
@@ -478,7 +491,17 @@ export function showNote(root, status, onLock, notice = '') {
     decorate(page);
     // positioned, and not the one that scrolls: the Annotate icon and form scroll along with the text
     const sheet = el('div', '', { className: 'staged' });
-    sheet.append(el('h2', entry.name), page);
+    // the title, and in its upper right corner the button that keeps the file in the vault (for the kinds that can be)
+    const head = el('div', '', { className: 'stage-head' });
+    head.append(el('h2', entry.name));
+    if (viewed.importable) {
+      const keep = el('button', '', { type: 'button', className: 'stage-import', title: 'Keep this file in the vault as a note' });
+      keep.setAttribute('aria-label', 'Keep in vault');
+      keep.append(icon('box-arrow-down'));
+      keep.addEventListener('click', () => enqueue(() => importStaged(entry)));
+      head.append(keep);
+    }
+    sheet.append(head, page);
     stageEl.replaceChildren(sheet);
     stageEl.scrollTop = 0;
     const stop = new AbortController();

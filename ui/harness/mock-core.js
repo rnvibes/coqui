@@ -63,6 +63,15 @@ const handlers = {
     note.content = note.content.slice(0, at + '<image '.length) + `note="${media.title}"` + note.content.slice(at + m[0].length);
     return { ...note };
   },
+  import_file: ({ path }) => {
+    const name = path.split('/').pop();
+    const ext = name.split('.').pop().toLowerCase();
+    const made = /\.png$/i.test(path)
+      ? { id: `media-${M.notes.size}-${name}`, title: name, content: '', content_type: 'image/png', media: true, tags: [ext], fields: [{ name: 'coqui:captured-path', text: path }] }
+      : { id: `file-${M.notes.size}-${name}`, title: name, content: `# ${name}\n\nimported text`, content_type: 'text/markdown', tags: [ext], fields: [{ name: 'coqui:captured-path', text: path }] };
+    M.notes.set(made.id, made);
+    return { ...made };
+  },
   open_note: ({ title }) => {
     const exact = byTitle(title);
     const prefixed = [...M.notes.values()].filter((n) => title && n.title.startsWith(title));
@@ -88,11 +97,11 @@ const handlers = {
   open_external: () => null,
   prettify: ({ content }) => content,
   view_file: ({ path }) => {
-    if (/\.png$/i.test(path)) return { html: render(`<image path="${path}" alt="${path.split('/').pop()}"/>`), session: null, quotable: false };
+    if (/\.png$/i.test(path)) return { html: render(`<image path="${path}" alt="${path.split('/').pop()}"/>`), session: null, quotable: false, importable: true };
     if (/\.md$/i.test(path)) {
       const file = M.markdown?.[path];
       if (!file) return null;
-      return { html: file.pieces[0], session: file.pieces.length > 1 ? path : null, quotable: true };
+      return { html: file.pieces[0], session: file.pieces.length > 1 ? path : null, quotable: true, importable: file.importable !== false };
     }
     return null;
   },

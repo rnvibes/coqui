@@ -1,7 +1,8 @@
 //! Bringing an image into the vault. An `<image path="...">` shows a file on disk, which can change or go away.
 //! Importing it makes the picture a note of its own (its type is the image's, its bytes are kept in the note's
 //! `data`, and the note records where it came from), and the tag in the note it was written in becomes
-//! `<image note="Title">`, which shows the vault's copy. The file on disk is not touched.
+//! `<image note="Title">`, which shows the vault's copy. The file on disk is not touched. A file shown in the Files tab
+//! viewer can be brought in too (an image, or a Markdown file, which becomes a text note).
 
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -12,6 +13,9 @@ use crate::vault::AppState;
 
 /// The largest image kept in a vault. Bigger ones are refused, with their size.
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// The largest Markdown file made into a note. A bigger one can be read in the viewer, but is not a sensible note.
+pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Where the content was captured from (a file on disk), on the note made for it. With the note's `created`, it says what
 /// was captured and when. An image brought into the vault and a quote taken from a viewed file both carry it.
@@ -75,6 +79,80 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
     Ok(title)
 }
 
+fn file_name(file: &str) -> String {
+    std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string())
+}
+
+/// The title of the note that keeps the image `file`: the one that already has these bytes, or a new one.
+fn keep_image(conn: &Connection, file: &str, max: u64) -> Result<String, String> {
+    let name = file_name(file);
+    let mime = crate::media::mime_of(file);
+    if !crate::content_type::is_media(mime) {
+        return Err(format!("{name} is not an image this app keeps"));
+    }
+    let meta = std::fs::metadata(file).map_err(|e| format!("can't read {file}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{file} is not a file"));
+    }
+    if meta.len() > max {
+        return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(meta.len()), megabytes(max)));
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("can't read {file}: {e}"))?;
+    let hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    match existing(conn, &hash, &bytes)? {
+        Some(title) => Ok(title),
+        None => make_note(conn, file, mime, &bytes, &hash),
+    }
+}
+
+/// The kinds of file the Files tab viewer can bring into the vault: the images, and Markdown (which becomes a text note).
+pub fn importable(path: &str) -> bool {
+    crate::content_type::is_media(crate::media::mime_of(path)) || crate::mdview::is_markdown(path)
+}
+
+/// Bring the file `path` into the vault as a note and return it. An image is the same note as it would be from a tag
+/// (the same bytes are one note); a Markdown file is a new `text/markdown` note holding its text, tagged with its
+/// extension, with the path it came from. The file on disk is not touched.
+pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<NoteOut, String> {
+    let name = file_name(path);
+    let id = if crate::mdview::is_markdown(path) {
+        let meta = std::fs::metadata(path).map_err(|e| format!("can't read {path}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{path} is not a file"));
+        }
+        if meta.len() > max_text {
+            return Err(format!("{name} is {}, over the {} a note may be", megabytes(meta.len()), megabytes(max_text)));
+        }
+        let content = std::fs::read_to_string(path).map_err(|e| format!("can't read {path} as text: {e}"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let extension = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase());
+        write_note(
+            conn,
+            &NoteIn {
+                id: id.clone(),
+                title: free_title(conn, &name)?,
+                content,
+                content_type: crate::content_type::MARKDOWN.into(),
+                tags: extension.into_iter().collect(),
+                fields: vec![FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() }],
+            },
+        )?;
+        id
+    } else {
+        let title = keep_image(conn, path, max_image)?;
+        crate::note::find_note_id(conn, &title)?
+    };
+    load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+/// The button on a file in the viewer: bring it into the vault.
+#[tauri::command]
+pub fn import_file(state: State<AppState>, path: String) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    import_file_in(&session.conn, &path, MAX_IMAGE_BYTES, MAX_TEXT_BYTES)
+}
+
 /// Bring the image at `at` in the note `note_id` into the vault, and make the tag show it from there. `at` comes from
 /// the page the reader was looking at, so it is checked: the parser must find an image of a file there now.
 pub fn import_image_in(conn: &Connection, note_id: &str, at: usize, max: u64) -> Result<NoteOut, String> {
@@ -85,25 +163,7 @@ pub fn import_image_in(conn: &Connection, note_id: &str, at: usize, max: u64) ->
     let Some(image) = crate::markup::image_path_at(&note.content, at) else {
         return Err("that image is no longer there: the note has changed since it was shown".into());
     };
-    let file = crate::markup::expand_path(&image.path);
-    let name = std::path::Path::new(&file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.clone());
-    let mime = crate::media::mime_of(&file);
-    if !crate::content_type::is_media(mime) {
-        return Err(format!("{name} is not an image this app keeps"));
-    }
-    let meta = std::fs::metadata(&file).map_err(|e| format!("can't read {file}: {e}"))?;
-    if !meta.is_file() {
-        return Err(format!("{file} is not a file"));
-    }
-    if meta.len() > max {
-        return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(meta.len()), megabytes(max)));
-    }
-    let bytes = std::fs::read(&file).map_err(|e| format!("can't read {file}: {e}"))?;
-    let hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let title = match existing(conn, &hash, &bytes)? {
-        Some(title) => title,
-        None => make_note(conn, &file, mime, &bytes, &hash)?,
-    };
+    let title = keep_image(conn, &crate::markup::expand_path(&image.path), max)?;
     let mut content = note.content.clone();
     content.replace_range(image.attr, &format!("note=\"{title}\""));
     write_note_refreshing(
@@ -320,6 +380,71 @@ mod tests {
         for (id, content) in [("s", tag.as_str()), ("t", text.as_str())] {
             assert_eq!(load_note(&conn, id).unwrap().unwrap().content, content);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn images_and_markdown_are_importable_and_nothing_else() {
+        for yes in ["/a/pic.png", "/a/PIC.JPG", "/a/notes.md", "/a/notes.markdown"] {
+            assert!(importable(yes), "{yes}");
+        }
+        for no in ["/a/a.txt", "/a/song.mp3", "/a/movie.mp4", "/a/noextension"] {
+            assert!(!importable(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_viewed_image_becomes_a_note_and_the_same_bytes_are_one_note() {
+        let dir = folder("file-image");
+        let file = dir.join("pic.png");
+        std::fs::write(&file, PNG).unwrap();
+        std::fs::write(dir.join("copy.png"), PNG).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let first = import_file_in(&conn, file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(first.title, "pic.png");
+        assert_eq!(first.content_type, "image/png");
+        assert!(first.fields.iter().any(|f| f.name == CAPTURED_PATH && f.text == file.to_str().unwrap()));
+        let again = import_file_in(&conn, dir.join("copy.png").to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(again.id, first.id, "the same bytes are the note already there");
+        assert_eq!(media_notes(&conn).len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_viewed_markdown_file_becomes_a_markdown_note_with_its_text_and_its_path() {
+        let dir = folder("file-md");
+        let file = dir.join("Read.MD");
+        std::fs::write(&file, "# Spike\n\nA [link](https://example.org).\n").unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let note = import_file_in(&conn, file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(note.title, "Read.MD");
+        assert_eq!(note.content, "# Spike\n\nA [link](https://example.org).\n");
+        assert_eq!(note.content_type, crate::content_type::MARKDOWN);
+        assert_eq!(note.tags, ["md"], "tagged with the extension, in lower case");
+        assert!(note.fields.iter().any(|f| f.name == CAPTURED_PATH && f.text == file.to_str().unwrap()));
+        // a second time is another note, with a title of its own
+        let second = import_file_in(&conn, file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_ne!(second.id, note.id);
+        assert_eq!(second.title, "Read.MD (2)");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_that_is_too_big_or_not_text_or_not_importable_is_refused_and_nothing_is_made() {
+        let dir = folder("file-refused");
+        let big = dir.join("big.md");
+        std::fs::write(&big, vec![b'x'; 3000]).unwrap();
+        let binary = dir.join("bin.md");
+        std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        std::fs::write(dir.join("a.txt"), b"x").unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let err = import_file_in(&conn, big.to_str().unwrap(), MAX_IMAGE_BYTES, 2048).unwrap_err();
+        assert!(err.contains("big.md is 0.0 MB, over the 0.0 MB"), "{err}");
+        assert!(import_file_in(&conn, binary.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap_err().contains("as text"));
+        assert!(import_file_in(&conn, dir.join("a.txt").to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap_err().contains("not an image"));
+        assert!(import_file_in(&conn, dir.join("gone.md").to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).is_err());
+        let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

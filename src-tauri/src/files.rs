@@ -104,6 +104,8 @@ pub struct Viewed {
     pub session: Option<u64>,
     /// Whether a selection in it can be kept as a quote in a note of its own: the text files, not the pictures.
     pub quotable: bool,
+    /// Whether the file can be brought into the vault from the viewer: `import_file` takes it.
+    pub importable: bool,
 }
 
 /// A file as a temporary page: an image as a note, drawn like any note, a Markdown file as Markdown, a piece at a
@@ -112,9 +114,9 @@ pub struct Viewed {
 pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> Result<Option<Viewed>, String> {
     if crate::mdview::is_markdown(&path) {
         let piece = crate::mdview::open(&path)?;
-        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true }));
+        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true, importable: crate::import::importable(&path) }));
     }
-    Ok(viewer_note(&path)?.map(|content| Viewed { html: crate::note::render(state, content, None, None), session: None, quotable: false }))
+    Ok(viewer_note(&path)?.map(|content| Viewed { html: crate::note::render(state, content, None, None), session: None, quotable: false, importable: crate::import::importable(&path) }))
 }
 
 /// The next piece of a long file being viewed, and whether another follows after it.

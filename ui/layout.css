@@ -120,6 +120,20 @@ td.formula.error {
 .staged {
   position: relative;
 }
+/* the file's name, with the button to keep it in the vault in the upper right corner; it stays in view while the file scrolls */
+.stage-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: Canvas;
+}
+.stage-head h2 {
+  margin: 0.3rem 0;
+}
 .annotate-icon {
   position: absolute;
   display: inline-flex;
