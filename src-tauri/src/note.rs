@@ -16,8 +16,12 @@ pub enum FieldValue {
     Text(String),
     Number(f64),
     Boolean(bool),
-    /// A span [start, end) in UTC. A bare date is the whole day it names.
-    Time { start: String, end: String },
+    /// A span [start, end). `start` and `end` are UTC, and are what queries compare.
+    /// What was written is the wall-clock span `wall_start`..`wall_end` (`2026-11-17T15:00:00`):
+    /// with a `zone` (an IANA name) it is one moment, anchored there; with none it is
+    /// floating, meaning that reading wherever the reader is, and its UTC is only what that
+    /// reading is in this computer's zone now. A bare date is the whole day it names, floating.
+    Time { start: String, end: String, zone: Option<String>, wall_start: String, wall_end: String },
 }
 
 fn number_text(n: f64) -> String {
@@ -53,30 +57,78 @@ fn parse_date(s: &str) -> Option<civil::Date> {
     civil::Date::new(p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?).ok()
 }
 
-fn instant(date: civil::Date, time: civil::Time, precision: SignedDuration) -> Option<FieldValue> {
-    let zoned = date.to_datetime(time).to_zoned(TimeZone::system()).ok()?;
-    let start = zoned.timestamp();
-    let end = start.checked_add(precision).ok()?;
-    Some(FieldValue::Time { start: start.to_string(), end: end.to_string() })
+/// What was written as a time, before it is put on any zone.
+struct Wall {
+    start: civil::DateTime,
+    end: civil::DateTime,
+}
+
+impl Wall {
+    fn at(date: civil::Date, time: civil::Time, precision: SignedDuration) -> Option<Wall> {
+        let start = date.to_datetime(time);
+        Some(Wall { start, end: start.checked_add(precision).ok()? })
+    }
+
+    /// A date is the whole of the day it names.
+    fn whole_day(&self) -> bool {
+        self.start.time() == civil::Time::midnight() && self.start.date().tomorrow().ok().map(|d| d.to_datetime(civil::Time::midnight())) == Some(self.end)
+    }
 }
 
 /// A time as typed: `2026-11-09` (the whole day), `2026-11-09T14:30`,
-/// `2026-11-09 14:30:15`, or `T14:30` (today). Local time, stored as UTC.
-fn parse_time(s: &str) -> Option<FieldValue> {
+/// `2026-11-09 14:30:15`, or `T14:30` (on `today`).
+fn parse_wall(s: &str, today: civil::Date) -> Option<Wall> {
     if let Some(rest) = s.strip_prefix('T') {
         let (time, precision) = parse_clock(rest)?;
-        return instant(Zoned::now().date(), time, precision);
+        return Wall::at(today, time, precision);
     }
     if let Some(date) = parse_date(s) {
-        let tz = TimeZone::system();
-        let start = date.to_zoned(tz.clone()).ok()?.timestamp();
-        let end = date.tomorrow().ok()?.to_zoned(tz).ok()?.timestamp();
-        return Some(FieldValue::Time { start: start.to_string(), end: end.to_string() });
+        let midnight = civil::Time::midnight();
+        return Some(Wall { start: date.to_datetime(midnight), end: date.tomorrow().ok()?.to_datetime(midnight) });
     }
     let (d, t) = s.split_once(['T', ' '])?;
     let date = parse_date(d)?;
     let (time, precision) = parse_clock(t)?;
-    instant(date, time, precision)
+    Wall::at(date, time, precision)
+}
+
+/// The value a written span is, on `zone` (this computer's zone when it has none).
+fn place(wall: &Wall, zone: Option<(&TimeZone, &str)>) -> Option<FieldValue> {
+    let tz = zone.map(|(z, _)| z.clone()).unwrap_or_else(TimeZone::system);
+    let start = wall.start.to_zoned(tz.clone()).ok()?.timestamp();
+    let end = wall.end.to_zoned(tz).ok()?.timestamp();
+    Some(FieldValue::Time {
+        start: start.to_string(),
+        end: end.to_string(),
+        zone: zone.map(|(_, name)| name.to_string()),
+        wall_start: wall.start.to_string(),
+        wall_end: wall.end.to_string(),
+    })
+}
+
+fn parse_time(s: &str) -> Option<FieldValue> {
+    if let Some((rest, zone, name)) = crate::zones::split_zone(s) {
+        // a zone goes with a time of day; a date has none, because it is a day, not a moment
+        let today = Timestamp::now().to_zoned(zone.clone()).date();
+        let wall = parse_wall(rest, today).filter(|w| !w.whole_day())?;
+        return place(&wall, Some((&zone, &name)));
+    }
+    place(&parse_wall(s, Zoned::now().date())?, None)
+}
+
+/// Where a time field is, for the field editor: `floating` or its zone's name. A date, and
+/// anything that is not a time, has none.
+pub fn when_of(text: &str) -> Option<String> {
+    let FieldValue::Time { zone, wall_start, wall_end, .. } = infer(text) else { return None };
+    let whole_day = {
+        let (s, e): (civil::DateTime, civil::DateTime) = (wall_start.parse().ok()?, wall_end.parse().ok()?);
+        Wall { start: s, end: e }.whole_day()
+    };
+    match zone {
+        Some(z) => Some(z),
+        None if whole_day => None,
+        None => Some("floating".to_string()),
+    }
 }
 
 /// The value a typed text means: quotes force text; `true`/`false`, a number
@@ -138,6 +190,15 @@ pub struct NoteOut {
 pub struct FieldOut {
     pub name: String,
     pub text: String,
+    /// For a time of day: `floating`, or the name of the zone it is anchored to.
+    pub when: Option<String>,
+}
+
+impl FieldOut {
+    pub fn new(name: impl Into<String>, text: String) -> FieldOut {
+        let when = when_of(&text);
+        FieldOut { name: name.into(), text, when }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -301,22 +362,26 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
             Some(old) => rename_target(&f.text, old, title),
             None => f.text.clone(),
         };
-        let (kind, num, boolean, start, end) = match infer(&text) {
-            FieldValue::Text(_) => ("text", None, None, None, None),
-            FieldValue::Number(n) => ("number", Some(n), None, None, None),
-            FieldValue::Boolean(b) => ("boolean", None, Some(b as i64), None, None),
-            FieldValue::Time { start, end } => ("time", None, None, Some(start), Some(end)),
+        let (kind, num, boolean, time) = match infer(&text) {
+            FieldValue::Text(_) => ("text", None, None, None),
+            FieldValue::Number(n) => ("number", Some(n), None, None),
+            FieldValue::Boolean(b) => ("boolean", None, Some(b as i64), None),
+            FieldValue::Time { start, end, zone, wall_start, wall_end } => ("time", None, None, Some((start, end, zone, wall_start, wall_end))),
+        };
+        let (start, end, zone, wall_start, wall_end) = match time {
+            Some((a, b, c, d, e)) => (Some(a), Some(b), c, Some(d), Some(e)),
+            None => (None, None, None, None, None),
         };
         tx.execute(
             "INSERT OR REPLACE INTO note_field
-             (note_id, name, ord, value_type, value_text, value_num, value_bool, value_time_start, value_time_end)
-             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8)",
-            rusqlite::params![note.id, name, kind, text, num, boolean, start, end],
+             (note_id, name, ord, value_type, value_text, value_num, value_bool, value_time_start, value_time_end, value_zone, value_wall_start, value_wall_end)
+             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            rusqlite::params![note.id, name, kind, text, num, boolean, start, end, zone, wall_start, wall_end],
         )
         .map_err(|e| e.to_string())?;
         match saved_fields.iter_mut().find(|x| x.name == name) {
-            Some(existing) => existing.text = text,
-            None => saved_fields.push(FieldOut { name: name.to_string(), text }),
+            Some(existing) => *existing = FieldOut::new(name, text),
+            None => saved_fields.push(FieldOut::new(name, text)),
         }
     }
 
@@ -451,7 +516,7 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
         .prepare("SELECT name, value_text FROM note_field WHERE note_id = ?1 ORDER BY name")
         .map_err(|e| e.to_string())?;
     let fields = stmt
-        .query_map([id], |r| Ok(FieldOut { name: r.get(0)?, text: r.get::<_, Option<String>>(1)?.unwrap_or_default() }))
+        .query_map([id], |r| Ok(FieldOut::new(r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
@@ -821,9 +886,19 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
                     if !f.text.trim().is_empty() && !value.trim().is_empty() && std::mem::discriminant(&old) != std::mem::discriminant(&new) {
                         return Err(format!("`{name}` holds {}, and \"{value}\" is {}", kind_name(&old), kind_name(&new)));
                     }
-                    f.text = value.to_string();
+                    // a time kept on a zone stays on it when a control changes it: the control shows
+                    // and sets the reading in that zone, and cannot say which zone it is
+                    let zoned = match (&old, &new) {
+                        (FieldValue::Time { zone: Some(z), .. }, FieldValue::Time { zone: None, .. }) if value.contains(':') => Some(z.clone()),
+                        _ => None,
+                    };
+                    f.text = match zoned {
+                        Some(z) => format!("{} {z}", value.trim_end()),
+                        None => value.to_string(),
+                    };
+                    f.when = when_of(&f.text);
                 }
-                None => note.fields.push(FieldOut { name: name.to_string(), text: value.to_string() }),
+                None => note.fields.push(FieldOut::new(name, value.to_string())),
             }
         }
     }
@@ -984,7 +1059,7 @@ mod tests {
 
     #[test]
     fn a_date_is_the_whole_day() {
-        let FieldValue::Time { start, end } = infer("2026-11-09") else { panic!("not a time") };
+        let FieldValue::Time { start, end, .. } = infer("2026-11-09") else { panic!("not a time") };
         let (s, e) = (start.parse::<Timestamp>().unwrap(), end.parse::<Timestamp>().unwrap());
         let hours = e.duration_since(s).as_secs() / 3600;
         assert!((23..=25).contains(&hours), "{hours} hours");
@@ -993,7 +1068,7 @@ mod tests {
     #[test]
     fn a_datetime_is_a_span_of_its_precision() {
         for (text, secs) in [("2026-11-09T14:30", 60), ("2026-11-09 14:30", 60), ("2026-11-09T14:30:15", 1)] {
-            let FieldValue::Time { start, end } = infer(text) else { panic!("{text} is not a time") };
+            let FieldValue::Time { start, end, .. } = infer(text) else { panic!("{text} is not a time") };
             let d = end.parse::<Timestamp>().unwrap().duration_since(start.parse::<Timestamp>().unwrap());
             assert_eq!(d.as_secs(), secs, "{text}");
         }
@@ -1012,6 +1087,86 @@ mod tests {
         for s in ["2026-13-09", "2026-11-31", "2026-11-09T25:00", "2026-1-9", "T9:30"] {
             assert_eq!(infer(s), FieldValue::Text(s.into()), "{s:?}");
         }
+    }
+
+    fn time_of(text: &str) -> (String, String, Option<String>, String, String) {
+        let FieldValue::Time { start, end, zone, wall_start, wall_end } = infer(text) else { panic!("{text:?} is not a time") };
+        (start, end, zone, wall_start, wall_end)
+    }
+
+    #[test]
+    fn a_time_with_a_zone_is_one_moment_there_and_one_without_is_floating() {
+        let (start, end, zone, ws, we) = time_of("2026-11-17T15:00 America/New_York");
+        assert_eq!(zone.as_deref(), Some("America/New_York"));
+        assert_eq!((ws.as_str(), we.as_str()), ("2026-11-17T15:00:00", "2026-11-17T15:01:00"));
+        // 15:00 in New York in November is 20:00 UTC (EST, UTC-5)
+        assert_eq!((start.as_str(), end.as_str()), ("2026-11-17T20:00:00Z", "2026-11-17T20:01:00Z"));
+        // the short names are the same zone, with its daylight saving time: in July it is UTC-4
+        let (july, _, zone, ..) = time_of("2026-07-17 15:00 ET");
+        assert_eq!(zone.as_deref(), Some("America/New_York"));
+        assert_eq!(july, "2026-07-17T19:00:00Z");
+        // no zone: floating, with the reading kept as written
+        let (_, _, zone, ws, _) = time_of("2026-11-17T09:00");
+        assert_eq!(zone, None);
+        assert_eq!(ws, "2026-11-17T09:00:00");
+    }
+
+    #[test]
+    fn a_date_is_a_floating_whole_day_and_takes_no_zone() {
+        let (_, _, zone, ws, we) = time_of("2026-11-17");
+        assert_eq!((zone, ws.as_str(), we.as_str()), (None, "2026-11-17T00:00:00", "2026-11-18T00:00:00"));
+        // a zone on a bare date means nothing, so it stays text
+        assert_eq!(infer("2026-11-17 ET"), FieldValue::Text("2026-11-17 ET".into()));
+        assert_eq!(infer("2026-11-17T15:00 Monday"), FieldValue::Text("2026-11-17T15:00 Monday".into()));
+    }
+
+    #[test]
+    fn a_clock_with_a_zone_is_today_there() {
+        let (_, _, zone, ws, _) = time_of("T15:00 America/Los_Angeles");
+        assert_eq!(zone.as_deref(), Some("America/Los_Angeles"));
+        let today = Timestamp::now().to_zoned(TimeZone::get("America/Los_Angeles").unwrap()).date();
+        assert_eq!(ws, format!("{today}T15:00:00"));
+    }
+
+    #[test]
+    fn the_field_editor_is_told_floating_zoned_or_neither() {
+        assert_eq!(when_of("09:00"), None, "a bare clock is text; a time of day is T09:00");
+        assert_eq!(when_of("T09:00").as_deref(), Some("floating"));
+        assert_eq!(when_of("2026-11-17T09:00").as_deref(), Some("floating"));
+        assert_eq!(when_of("2026-11-17T15:00 ET").as_deref(), Some("America/New_York"));
+        assert_eq!(when_of("2026-11-17"), None, "a date has no zone to add");
+        assert_eq!(when_of("five"), None);
+        assert_eq!(when_of("5"), None);
+    }
+
+    #[test]
+    fn a_time_is_stored_with_what_was_written_and_a_control_keeps_its_zone() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut n = note_in("a", "Call");
+        n.fields = vec![
+            FieldIn { name: "scheduled".into(), text: "2026-11-17T15:00 ET".into() },
+            FieldIn { name: "routine".into(), text: "2026-11-17T09:00".into() },
+        ];
+        write_note(&conn, &n).unwrap();
+        let row = |name: &str| -> (Option<String>, String, String, String) {
+            conn.query_row(
+                "SELECT value_zone, value_wall_start, value_time_start, value_text FROM note_field WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        let (zone, wall, utc, text) = row("scheduled");
+        assert_eq!((zone.as_deref(), wall.as_str(), utc.as_str(), text.as_str()), (Some("America/New_York"), "2026-11-17T15:00:00", "2026-11-17T20:00:00Z", "2026-11-17T15:00 ET"));
+        assert_eq!(row("routine").0, None);
+        // a datetime control gives a reading with no zone: the zone stays
+        let out = bind_set(&conn, "a", "fields.scheduled", "2026-11-17T16:30").unwrap();
+        let field = out.fields.iter().find(|f| f.name == "scheduled").unwrap();
+        assert_eq!(field.text, "2026-11-17T16:30 America/New_York");
+        assert_eq!(field.when.as_deref(), Some("America/New_York"));
+        // a floating one stays floating
+        let out = bind_set(&conn, "a", "fields.routine", "2026-11-17T10:00").unwrap();
+        assert_eq!(out.fields.iter().find(|f| f.name == "routine").unwrap().text, "2026-11-17T10:00");
     }
 
     fn note_in(id: &str, title: &str) -> NoteIn {

@@ -53,10 +53,20 @@ A field is a named value on a note, like `dose` = `5`. Type a name and a value a
 | `2026-11-09` | a date: the whole day |
 | `2026-11-09 14:30`, `2026-11-09T14:30:15` | a moment, to the minute or the second |
 | `T14:30` | that time today |
+| `2026-11-17 15:00 America/New_York`, `T15:00 ET` | a time on a zone: one moment in the world |
 | anything else | text |
 | `"5"` (in quotes) | text, even though it looks like a number |
 
-Times are read in your local time. A field can hold several values: add the same name
+A time written without a zone is *floating*: it means that reading wherever you are, so a routine at
+`09:00` is 9:00 in whatever zone your computer is in, and follows you when you travel. A time written with a zone
+after it is one moment, anchored there: a call at `15:00 ET` is 12:00 on a Pacific computer, and stays that moment
+as you move. `ET`, `CT`, `MT`, `PT` (also `EST`, `Eastern` and the like) and `UTC` are understood, and any zone by
+its IANA name (`Europe/Paris`); the short names are the real zone with its daylight saving time, since a fixed
+offset is never what is meant. A date has no zone, because it is a day and not a moment, and so a zone after a
+date makes the value text. What you wrote is kept as written, and a date-time control on the page edits it in its own
+zone and keeps the zone. A field that is a floating time of day or a zoned one is labelled so in the field editor,
+with a note in red for what is not built yet (a button to add a zone, which will show after hovering 3 seconds).
+A field can hold several values: add the same name
 again. Once a field has a kind, a value of another kind is refused, so a number field stays
 a number. Fields can be shown on the page and edited from it; see `input` and `view` in
 [XML.md](XML.md).

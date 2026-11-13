@@ -324,3 +324,13 @@ table.event-log td.event-now {
     animation: none;
   }
 }
+
+/* what is not built yet, in red, with the decision it waits for */
+.not-implemented {
+  color: red;
+  font-size: 0.85em;
+}
+.field-when {
+  opacity: 0.7;
+  font-size: 0.85em;
+}

@@ -28,6 +28,7 @@ mod roundtrip;
 mod wiring;
 mod temporal;
 mod vault;
+mod zones;
 
 /// The standard menu plus File ▸ New Note (Cmd+N), which tells the page to start a note.
 fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {

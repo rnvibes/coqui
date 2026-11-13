@@ -83,6 +83,12 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     add_column(conn, "notes", "data_hash", "TEXT")?;
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_data_hash ON notes(data_hash) WHERE data_hash IS NOT NULL", [])
         .map_err(|e| e.to_string())?;
+    // a time field keeps what was written (its wall-clock span, and the zone if it named one);
+    // the UTC columns are what queries compare
+    add_column(conn, "note_field", "value_zone", "TEXT")?;
+    add_column(conn, "note_field", "value_wall_start", "TEXT")?;
+    add_column(conn, "note_field", "value_wall_end", "TEXT")?;
+    settle_times(conn)?;
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')", [])
         .map_err(|e| e.to_string())?;
     register_functions(conn)?;
@@ -96,6 +102,60 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
         crate::note::reindex_all(conn)?;
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('edges_indexed', '1')", [])
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Bring the stored times in line with the zone this computer is in.
+///
+/// A time field written without a zone is floating: it means its wall-clock reading wherever
+/// the reader is, so what is stored for it is that reading (`value_wall_*`), and its UTC
+/// columns are only that reading in the zone now in force. They are made again when the zone
+/// differs from the one they were made for (kept in `meta`). A time written with a zone is
+/// one moment, and is never touched. Times from before the wall-clock columns existed were
+/// all written in this computer's zone, so their readings come from that.
+fn settle_times(conn: &Connection) -> Result<(), String> {
+    use jiff::{tz::TimeZone, Timestamp};
+    let err = |e: rusqlite::Error| e.to_string();
+    let zone = TimeZone::system();
+
+    let old: Vec<(i64, String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT rowid, value_time_start, value_time_end FROM note_field WHERE value_type = 'time' AND value_wall_start IS NULL")
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), r.get::<_, Option<String>>(2)?.unwrap_or_default())))
+            .map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    for (rowid, start, end) in old {
+        let wall = |t: &str| t.parse::<Timestamp>().ok().map(|t| t.to_zoned(zone.clone()).datetime().to_string());
+        if let (Some(ws), Some(we)) = (wall(&start), wall(&end)) {
+            conn.execute("UPDATE note_field SET value_wall_start = ?1, value_wall_end = ?2, value_zone = NULL WHERE rowid = ?3", rusqlite::params![ws, we, rowid])
+                .map_err(err)?;
+        }
+    }
+
+    let name = zone.iana_name().unwrap_or("").to_string();
+    let made_for: Option<String> = conn.query_row("SELECT value FROM meta WHERE key = 'time_zone'", [], |r| r.get(0)).ok();
+    if name.is_empty() || made_for.as_deref() != Some(name.as_str()) {
+        let floating: Vec<(i64, String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT rowid, value_wall_start, value_wall_end FROM note_field WHERE value_type = 'time' AND value_zone IS NULL AND value_wall_start IS NOT NULL")
+                .map_err(err)?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+            rows.collect::<Result<_, _>>().map_err(err)?
+        };
+        for (rowid, ws, we) in floating {
+            let utc = |t: &str| {
+                t.parse::<jiff::civil::DateTime>().ok().and_then(|d| d.to_zoned(zone.clone()).ok()).map(|z| z.timestamp().to_string())
+            };
+            if let (Some(s), Some(e)) = (utc(&ws), utc(&we)) {
+                conn.execute("UPDATE note_field SET value_time_start = ?1, value_time_end = ?2 WHERE rowid = ?3", rusqlite::params![s, e, rowid])
+                    .map_err(err)?;
+            }
+        }
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('time_zone', ?1)", [&name]).map_err(err)?;
     }
     Ok(())
 }
@@ -178,6 +238,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("v.vault.db")
+    }
+
+    fn put_time(conn: &Connection, id: &str, name: &str, columns: (&str, &str, Option<&str>, Option<(&str, &str)>)) {
+        let (start, end, zone, wall) = columns;
+        conn.execute("INSERT OR IGNORE INTO notes (id, title, content, created, modified) VALUES (?1, ?1, '', 'x', 'x')", [id]).unwrap();
+        conn.execute(
+            "INSERT INTO note_field (note_id, name, ord, value_type, value_text, value_time_start, value_time_end, value_zone, value_wall_start, value_wall_end)
+             VALUES (?1, ?2, 0, 'time', 'x', ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![id, name, start, end, zone, wall.map(|w| w.0), wall.map(|w| w.1)],
+        )
+        .unwrap();
+    }
+
+    fn time_row(conn: &Connection, name: &str) -> (String, Option<String>, Option<String>) {
+        conn.query_row("SELECT value_time_start, value_wall_start, value_zone FROM note_field WHERE name = ?1", [name], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn times_from_before_the_wall_clock_columns_get_their_reading_from_this_zone() {
+        let conn = open_scratch().unwrap();
+        let zone = jiff::tz::TimeZone::system();
+        let start: jiff::Timestamp = "2026-11-17T20:00:00Z".parse().unwrap();
+        let end = start.checked_add(jiff::SignedDuration::from_secs(60)).unwrap();
+        put_time(&conn, "a", "old", (&start.to_string(), &end.to_string(), None, None));
+        settle_times(&conn).unwrap();
+        let (utc, wall, zone_col) = time_row(&conn, "old");
+        assert_eq!(wall.unwrap(), start.to_zoned(zone).datetime().to_string());
+        assert_eq!((utc.as_str(), zone_col), ("2026-11-17T20:00:00Z", None));
+    }
+
+    #[test]
+    fn a_floating_time_follows_a_change_of_zone_and_a_zoned_one_does_not() {
+        let conn = open_scratch().unwrap();
+        // made for another zone: the UTC is stale for this one
+        put_time(&conn, "a", "routine", ("1999-01-01T00:00:00Z", "1999-01-01T00:01:00Z", None, Some(("2026-11-17T09:00:00", "2026-11-17T09:01:00"))));
+        put_time(&conn, "b", "call", ("2026-11-17T20:00:00Z", "2026-11-17T20:01:00Z", Some("America/New_York"), Some(("2026-11-17T15:00:00", "2026-11-17T15:01:00"))));
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('time_zone', 'Pacific/Somewhere')", []).unwrap();
+        settle_times(&conn).unwrap();
+        let expect = "2026-11-17T09:00:00".parse::<jiff::civil::DateTime>().unwrap().to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp().to_string();
+        assert_eq!(time_row(&conn, "routine").0, expect, "the reading is 9:00 here, wherever here is");
+        assert_eq!(time_row(&conn, "call").0, "2026-11-17T20:00:00Z", "a moment in New York stays that moment");
+        // and with the zone unchanged nothing is made again
+        conn.execute("UPDATE note_field SET value_time_start = 'kept' WHERE name = 'routine'", []).unwrap();
+        settle_times(&conn).unwrap();
+        assert_eq!(time_row(&conn, "routine").0, "kept");
     }
 
     #[test]

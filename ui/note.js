@@ -190,7 +190,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.content_type = saved.content_type;
     note.media = Boolean(saved.media);
     note.tags = saved.tags;
-    note.fields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
+    note.fields = saved.fields.map(fieldShape);
     everSaved = true;
     promise = null;
     titleInput.value = note.title;
@@ -285,6 +285,17 @@ export function showNote(root, status, onLock, notice = '') {
   });
 
   // ---- fields -------------------------------------------------------------
+  // a field as the page keeps it: `when` is what the backend says of a time of day, `floating` or its zone
+  const fieldShape = (f) => ({ name: f.name, text: f.text, when: f.when ?? null });
+
+  // What is not built yet, said in red where it would be, with the decision it waits for.
+  const FLOATING_TODO =
+    'not implemented: the zone button (it shows after hovering 3 seconds) and its zone picker. ' +
+    'Decision required: adding a zone keeps the reading (15:00 here becomes 15:00 there) rather than converting the moment (15:00 here becomes 18:00 there). ' +
+    "Also not implemented: a change of this computer's zone while the app is open is noticed only when the vault is next opened.";
+  const ZONED_TODO =
+    'not implemented: decision required: a date-time control cannot show this time in your own zone; it edits the reading in the time’s zone and keeps the zone.';
+
   function paintFields() {
     fieldsEl.replaceChildren();
     note.fields.forEach((f, index) => {
@@ -301,6 +312,10 @@ export function showNote(root, status, onLock, notice = '') {
       });
       const row = el('div');
       row.append(label, ' ', remove);
+      if (f.when) {
+        row.append(' ', el('span', f.when, { className: 'field-when' }));
+        row.append(el('div', f.when === 'floating' ? FLOATING_TODO : ZONED_TODO, { className: 'not-implemented' }));
+      }
       fieldsEl.append(row);
     });
 
@@ -408,8 +423,8 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage('');
       void refreshSidebar(); // a new note, or a new title, changes the list
       // a rename can rewrite links inside this note's own fields
-      const savedFields = saved.fields.map((f) => ({ name: f.name, text: f.text }));
-      if (JSON.stringify(savedFields) !== JSON.stringify(note.fields.filter((f) => f.name.trim()))) {
+      const savedFields = saved.fields.map(fieldShape);
+      if (JSON.stringify(savedFields) !== JSON.stringify(note.fields.filter((f) => f.name.trim()).map(fieldShape))) {
         note.fields = savedFields;
         if (mode === 'edit') paintFields();
       }
@@ -1041,7 +1056,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.media = Boolean(n.media);
     note.content = n.content;
     note.tags = n.tags;
-    note.fields = n.fields.map((f) => ({ name: f.name, text: f.text }));
+    note.fields = n.fields.map(fieldShape);
     everSaved = true;
     promise = null;
     mode = 'view';

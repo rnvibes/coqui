@@ -48,7 +48,7 @@ fn span_of(prop: &str, text: &str) -> Option<(Timestamp, i64)> {
         return Some((text.parse().ok()?, 1));
     }
     match infer(text) {
-        FieldValue::Time { start, end } => {
+        FieldValue::Time { start, end, .. } => {
             let (s, e): (Timestamp, Timestamp) = (start.parse().ok()?, end.parse().ok()?);
             Some((s, e.as_second() - s.as_second()))
         }

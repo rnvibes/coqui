@@ -189,6 +189,40 @@ export async function runChecks() {
   M().notes.delete('MID');
   M().notes.delete('MID2');
 
+  // a time of day says whether it is floating or on a zone, and says in red what is not built yet
+  M().notes.set('W', {
+    id: 'W',
+    title: 'When',
+    content: 'x',
+    content_type: 'text/vnd.coqui',
+    tags: [],
+    fields: [
+      { name: 'routine', text: 'T09:00', when: 'floating' },
+      { name: 'call', text: '2026-11-17T15:00 ET', when: 'America/New_York' },
+      { name: 'day', text: '2026-11-17', when: null },
+      { name: 'plain', text: 'hello', when: null },
+    ],
+  });
+  await command('open When');
+  await wait(200);
+  key(document.body, 'i');
+  await wait(150);
+  const todo = $$('#note-edit .not-implemented');
+  const whens = $$('#note-edit .field-when').map((e) => e.textContent);
+  check(
+    'time zones: a floating time and a zoned one are labelled, each with red "not implemented" text; a date and plain text are not',
+    editing() &&
+      JSON.stringify(whens) === '["floating","America/New_York"]' &&
+      todo.length === 2 &&
+      todo.every((e) => e.textContent.startsWith('not implemented') && getComputedStyle(e).color === 'rgb(255, 0, 0)') &&
+      todo[0].textContent.includes('zone button') &&
+      /decision required/i.test(todo[1].textContent),
+    { whens, todo: todo.map((e) => e.textContent), editing: editing() },
+  );
+  await escEsc();
+  await wait(150);
+  M().notes.delete('W');
+
   // the button over an image of a file: brings it into the vault, and the tag shows the vault's copy
   seed('P', 'Pics', 'see <image path="/pics/pic.png" alt="a pic"/> there');
   await command('open Pics');
