@@ -1072,3 +1072,42 @@ fn hr_is_a_horizontal_rule_between_blocks() {
     // a line of equals signs or dashes is still text
     assert!(!html("a\n\n===\n\nb").contains("<hr"));
 }
+
+#[test]
+fn transcluding_list_items_into_a_list_merges_into_one_list() {
+    let vault = TestVault(vec![
+        ("Mid", "* 2\n* 3\n* 4"),
+        ("Ord", "+ 2\n+ 3"),
+        ("Mixed", "* 2\n\nAside"),
+    ]);
+    let mut tree = parse_full("* 1\n<transclude note=\"Mid\"/>\n* 5\n* 6").tree;
+    resolve(&mut tree, &vault, None, &mut Vec::new());
+    assert_eq!(crate::node::to_html(&tree), "<ul><li>1</li><li>2</li><li>3</li><li>4</li><li>5</li><li>6</li></ul>");
+
+    let mut ord = parse_full("+ 1\n<transclude note=\"Ord\"/>\n+ 4").tree;
+    resolve(&mut ord, &vault, None, &mut Vec::new());
+    assert_eq!(crate::node::to_html(&ord), "<ol><li>1</li><li>2</li><li>3</li><li>4</li></ol>");
+
+    // a transclusion that includes non-list content does not merge
+    let mut mixed = parse_full("* 1\n<transclude note=\"Mixed\"/>\n* 3").tree;
+    resolve(&mut mixed, &vault, None, &mut Vec::new());
+    assert_eq!(
+        crate::node::to_html(&mixed),
+        "<ul><li>1</li></ul><ul><li>2</li></ul><p>Aside</p><ul><li>3</li></ul>"
+    );
+
+    // mismatched list types do not merge
+    let mut mismatch = parse_full("+ 1\n<transclude note=\"Mid\"/>\n+ 5").tree;
+    resolve(&mut mismatch, &vault, None, &mut Vec::new());
+    assert_eq!(
+        crate::node::to_html(&mismatch),
+        "<ol><li>1</li></ol><ul><li>2</li><li>3</li><li>4</li></ul><ol><li>5</li></ol>"
+    );
+
+    // hand-written separate lists stay separate
+    assert_eq!(resolved("* 1\n\n* 2"), "<ul><li>1</li></ul><ul><li>2</li></ul>");
+
+    // a script returning a list or li elements merges too
+    let scripted = resolved("* 1\n<script>\n(ul (li \"2\") (li \"3\"))\n</script>\n* 4");
+    assert_eq!(scripted, "<ul><li>1</li><li>2</li><li>3</li><li>4</li></ul>");
+}

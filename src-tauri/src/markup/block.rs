@@ -129,6 +129,7 @@ pub(super) fn is_block(n: &Node) -> bool {
     match n {
         Node::Text(_) => false,
         Node::Fragment(c) => c.iter().any(is_block),
+        Node::Element { tag, children, .. } if tag == "note-splice" => children.iter().any(is_block),
         // a view told to be a block will become blocks once it is resolved
         // a script is a block unless it is written `inline`
         Node::Element { tag, .. } if tag == "note-event-log" => true,

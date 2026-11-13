@@ -150,6 +150,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session);
     split_paragraphs(node);
+    merge_lists(node);
     stamp_tasks(node, scope);
     stamp_imports(node, scope);
     scope_styles(node, scope, &session);
@@ -182,6 +183,107 @@ fn split_paragraphs(node: &mut Node) {
                 let kids = std::mem::take(children);
                 *node = Node::Fragment(super::block::split_blocks(kids));
             }
+        }
+    }
+}
+
+/// Merge adjacent lists of the same kind across resolved transclusions and scripts,
+/// when the spliced result consists solely of list elements (`ul`/`ol`/`li`) of that kind.
+/// Unwraps all `note-splice` markers.
+fn merge_lists(node: &mut Node) {
+    fn flatten(node: Node, out: &mut Vec<Node>) {
+        match node {
+            Node::Fragment(kids) => kids.into_iter().for_each(|k| flatten(k, out)),
+            Node::Text(ref t) if t.trim().is_empty() => {}
+            other => out.push(other),
+        }
+    }
+
+    fn can_merge_attrs(prev_tag: &str, prev_attrs: &[(String, String)], cur_attrs: &[(String, String)]) -> bool {
+        if prev_tag == "ol" && cur_attrs.iter().any(|(k, _)| k == "start") {
+            return false;
+        }
+        prev_attrs == cur_attrs
+    }
+
+    fn is_pure_list(nodes: &[Node], list_tag: &str, list_attrs: &[(String, String)]) -> bool {
+        !nodes.is_empty()
+            && nodes.iter().all(|n| match n {
+                Node::Element { tag, attrs, .. } if tag == list_tag => can_merge_attrs(list_tag, list_attrs, attrs),
+                Node::Element { tag, .. } if tag == "li" => true,
+                _ => false,
+            })
+    }
+
+    fn append_list_items(target: &mut Vec<Node>, nodes: Vec<Node>) {
+        for n in nodes {
+            match n {
+                Node::Element { tag, children, .. } if tag == "ul" || tag == "ol" => target.extend(children),
+                other => target.push(other),
+            }
+        }
+    }
+
+    fn merge_children(children: Vec<Node>) -> Vec<Node> {
+        let mut flat_top = Vec::new();
+        for c in children {
+            match c {
+                Node::Fragment(kids) => kids.into_iter().for_each(|k| flat_top.push(k)),
+                other => flat_top.push(other),
+            }
+        }
+        let mut out: Vec<Node> = Vec::new();
+        let mut prev_from_splice = false;
+        for child in flat_top {
+            match child {
+                Node::Element { tag, children: splice_kids, .. } if tag == "note-splice" => {
+                    let mut spliced = Vec::new();
+                    for k in splice_kids {
+                        flatten(k, &mut spliced);
+                    }
+                    if let Some(Node::Element { tag: lt, attrs: la, children: lc }) = out.last_mut() {
+                        if (lt == "ul" || lt == "ol") && is_pure_list(&spliced, lt, la) {
+                            append_list_items(lc, spliced);
+                            prev_from_splice = true;
+                            continue;
+                        }
+                    }
+                    let single_list = spliced.len() == 1
+                        && matches!(&spliced[0], Node::Element { tag, .. } if tag == "ul" || tag == "ol");
+                    out.extend(spliced);
+                    prev_from_splice = single_list;
+                }
+                Node::Element { tag, attrs, children } if (tag == "ul" || tag == "ol") && prev_from_splice => {
+                    if let Some(Node::Element { tag: lt, attrs: la, children: lc }) = out.last_mut() {
+                        if lt == &tag && can_merge_attrs(lt, la, &attrs) {
+                            lc.extend(children);
+                            prev_from_splice = false;
+                            continue;
+                        }
+                    }
+                    out.push(Node::Element { tag, attrs, children });
+                    prev_from_splice = false;
+                }
+                other => {
+                    out.push(other);
+                    prev_from_splice = false;
+                }
+            }
+        }
+        out
+    }
+
+    match node {
+        Node::Text(_) => {}
+        Node::Fragment(children) => {
+            children.iter_mut().for_each(merge_lists);
+            let taken = std::mem::take(children);
+            *children = merge_children(taken);
+        }
+        Node::Element { children, .. } => {
+            children.iter_mut().for_each(merge_lists);
+            let taken = std::mem::take(children);
+            *children = merge_children(taken);
         }
     }
 }
@@ -420,7 +522,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 let inline = attrs.iter().any(|(k, v)| k == "inline" && v == "1");
                 let result_class = |class: &str| vec![("class", class.to_string())];
                 *node = match result {
-                    Ok(crate::script::Shown::Page(page)) => page,
+                    Ok(crate::script::Shown::Page(page)) => Node::el("note-splice", vec![page]),
                     Ok(crate::script::Shown::Text(value)) if value.is_empty() => Node::Fragment(vec![]),
                     Ok(crate::script::Shown::Text(value)) if inline => Node::el_attrs("span", result_class("result"), vec![Node::text(value)]),
                     Ok(crate::script::Shown::Text(value)) => Node::el_attrs("pre", result_class("result"), vec![Node::text(value)]),
@@ -460,7 +562,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                         vec![Node::text(format!("no note titled \"{title}\" yet"))],
                     ),
                     Some(loaded) => match vault.kept_page(&loaded.id, &loaded.content) {
-                        Some(page) => page,
+                        Some(page) => Node::el("note-splice", vec![page]),
                         None => {
                             // the included note is its own note: its own scope, its own scripts and tags
                             let mut tree = crate::content_type::tree(&loaded.content, &loaded.content_type);
@@ -472,7 +574,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                             if LOOPS.with(|n| n.get()) == loops_before {
                                 vault.keep_page(&loaded.id, &loaded.content, &tree, reads);
                             }
-                            tree
+                            Node::el("note-splice", vec![tree])
                         }
                     },
                 }
