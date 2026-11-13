@@ -911,6 +911,8 @@ pub struct RanaResult {
     pub value: String,
     pub commands: Vec<(String, Vec<String>)>,
     pub pending: usize,
+    /// The value was put at the end of the scratch note.
+    pub output: bool,
 }
 
 /// One input of the RANA prompt, run by Steel in the dialect. `*self*` is `note`, the note on screen as it is shown
@@ -928,16 +930,22 @@ pub fn rana_eval(state: State<AppState>, source: String, note: Option<NoteIn>) -
         if !out.edits.is_empty() {
             return Err(no_vault());
         }
-        return Ok(RanaResult { value: out.value, commands: out.commands, pending: 0 });
+        return Ok(RanaResult { value: out.value, commands: out.commands, pending: 0, output: false });
     };
     let out = {
         let conn_vault = ConnVault::with_pages(&s.conn, &s.pages);
-        let vault = crate::repl::ReplVault::new(&conn_vault, on_screen, Some(&s.events));
+        // with no note on screen, `*self*` is the scratch note as the session holds it
+        let vault = crate::repl::ReplVault::new(&conn_vault, on_screen, Some(&s.events)).with_tmp(&s.tmp, note.is_none());
         let scope = vault.scope();
         crate::script::inspect(&source, &vault, Some(&scope))?
     };
-    let pending = s.events.enqueue(&s.conn, out.edits, note.as_ref())?;
-    Ok(RanaResult { value: out.value, commands: out.commands, pending })
+    let pending = s.events.enqueue_in(&s.conn, out.edits, note.as_ref(), &s.tmp)?;
+    // what the input came to goes to the end of the scratch note, which the page shows under the note on screen
+    let output = crate::repl::is_output(&out.value) && crate::repl::append_output(&mut s.tmp, &out.value);
+    if output {
+        s.events.tmp_gained(&s.tmp, &out.value);
+    }
+    Ok(RanaResult { value: out.value, commands: out.commands, pending, output })
 }
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
@@ -1168,6 +1176,38 @@ mod tests {
         assert!(clone_note(&conn, "a", "  ").is_err());
         assert!(clone_note(&conn, "missing", "X").is_err());
         assert!(clone_note(&conn, "a", "@:/tmp/x").is_err(), "a reserved title");
+    }
+
+    /// HTML's formatting tags written in a note are the elements a script builds with `(tag ...)`: the same page.
+    #[test]
+    fn a_formatting_tag_in_a_note_is_what_the_script_constructor_builds() {
+        let page = |content: &str| render_page(None, content, crate::content_type::NOTE, None);
+        let same = |markup: &str, script: &str| {
+            assert_eq!(page(markup), page(&format!("<script>{script}</script>")), "{markup}  vs  {script}");
+        };
+        for tag in ["h1", "h2", "h3", "h4", "h5", "h6", "p", "summary", "figcaption"] {
+            same(&format!("<{tag}>hi</{tag}>"), &format!("({tag} \"hi\")"));
+            same(&format!("<{tag} class=\"x\" id=\"y\">hi</{tag}>"), &format!("({tag} \"hi\" :class \"x\" :id \"y\")"));
+        }
+        for tag in ["div", "section", "article", "aside", "header", "footer", "main", "blockquote", "details", "figure"] {
+            same(&format!("<{tag}>hi</{tag}>"), &format!("({tag} \"hi\")"));
+            same(&format!("<{tag}>\n<h1>t</h1>\n<p>b</p>\n</{tag}>"), &format!("({tag} (h1 \"t\") (p \"b\"))"));
+        }
+        for tag in ["ul", "ol"] {
+            same(&format!("<{tag}>\n<li>a</li>\n<li>b</li>\n</{tag}>"), &format!("({tag} (li \"a\") (li \"b\"))"));
+            same(&format!("<{tag}><li>a</li><li>b</li></{tag}>"), &format!("({tag} (li \"a\") (li \"b\"))"));
+        }
+        same("<ul>\n<li>a <em>b</em></li>\n</ul>", "(ul (li \"a \" (em \"b\")))");
+        same("<ul>\n<li>x\n<ol>\n<li>y</li>\n</ol>\n</li>\n</ul>", "(ul (li \"x\" (ol (li \"y\"))))");
+        same("<pre>x  y &lt;z</pre>", "(pre \"x  y &lt;z\")");
+        same("<pre>\nline 1\nline 2\n</pre>", "(pre \"line 1\\nline 2\")");
+        same("<hr/>", "(hr)");
+        same("<hr class=\"x\"/>", "(hr :class \"x\")");
+        // inline tags flow in a paragraph, as a script's do when they are put in one
+        same("<p>a<br/>b</p>", "(p \"a\" (br) \"b\")");
+        same("<p>x <span class=\"x\">hi</span> y</p>", "(p \"x \" (span \"hi\" :class \"x\") \" y\")");
+        // an attribute a page may not have is dropped, as for a script's node
+        assert!(!page("<h1 onclick=\"x()\">hi</h1>").contains("onclick"));
     }
 
     #[test]

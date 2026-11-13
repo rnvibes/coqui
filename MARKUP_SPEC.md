@@ -94,7 +94,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 - Same-name tags nest. A close tag may have spaces before `>`.
 - `inline`, `block` and `whitespace` are reserved: as a tag name they are an error. As attributes they are flags.
 
-**Layout.** A tag is a block by default: a paragraph break before and after. With the `inline` flag it flows in the paragraph, and with `block` it stands apart. `link`, `image`, `input`, `view`, `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del` and `ins` are inline by default. A block tag at the start of a line is a block; mid-line it splits the paragraph.
+**Layout.** A tag is a block by default: a paragraph break before and after. With the `inline` flag it flows in the paragraph, and with `block` it stands apart. `link`, `image`, `input`, `view`, `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del`, `ins`, `span` and `br` are inline by default. A block tag at the start of a line is a block; mid-line it splits the paragraph.
 
 **Whitespace.** By default one newline after the opening tag and one before the closing tag are dropped. With the `whitespace` flag the body is kept verbatim, including every space and newline, and is not split into blocks (marks still apply).
 
@@ -117,7 +117,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `script` | `inline` (flag) | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value is shown as a block: nodes as they are, with no wrapper, and text in `<pre class="result">`. With `inline` it flows in the paragraph: nodes as they are, text in `<span class="result">`. A script that gives nothing shows nothing. An error shows in place (a `div`, or a `span` when inline) and the page goes on. A result that holds blocks (a list, a table) cannot sit in a paragraph, so the paragraph is split where it is |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
-| `hr` | none | A horizontal rule between blocks: `<hr />`. It has no body, and no attributes are read |
+| `hr` | `class`, `style`, `title`, ... | A horizontal rule between blocks: `<hr />`. It has no body |
 | `event-log` | none | `sort="ascending"` (the default) or `sort="descending"` orders the entries by their time and by nothing else; any other value, or none, is an error and the log is ascending. `date="YYYY-MM-DD"` is the day it is for (anything else is an error and is ignored), and `disabled` takes away the box row (a bare `disabled` is `disabled="true"`; any value but `true` and `false` is an error and counts as true). With `disabled` said, it decides; without it, a `date` that is not today by the local clock disables the log by itself (checked when the page is drawn, so a page left open past midnight keeps its box until it is drawn again); with neither, the box is shown. A disabled log shows its entries only, and nothing at all when it has none. The note's log: its fields named like a time of day (`HH:MM`, two digits each, hours 00-23) as a table of the time (read without the leading zero) and the field's text read as markup, in the order of the names, and as the first row of the table a text box (`input[data-log-note]`) beside a clock cell (`td.event-now`) that the window fills in with the current time and keeps up to date (the colon blinks; `prefers-reduced-motion` stops it). Read only with a note in scope; elsewhere it is nothing |
 | `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
 | `em` | `class`, `style`, `title`, ... | `<em>`, from the body read as inline text. Flows in the paragraph |
@@ -128,6 +128,31 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `sup` | `class`, `style`, `title`, ... | `<sup>`, the same |
 | `del` | `class`, `style`, `title`, ... | `<del>`, the same |
 | `ins` | `class`, `style`, `title`, ... | `<ins>`, the same |
+| `h1` | `class`, `style`, `title`, ... | `<h1>`, from the body read as inline text. A block |
+| `h2` | `class`, `style`, `title`, ... | `<h2>`, from the body read as inline text. A block |
+| `h3` | `class`, `style`, `title`, ... | `<h3>`, from the body read as inline text. A block |
+| `h4` | `class`, `style`, `title`, ... | `<h4>`, from the body read as inline text. A block |
+| `h5` | `class`, `style`, `title`, ... | `<h5>`, from the body read as inline text. A block |
+| `h6` | `class`, `style`, `title`, ... | `<h6>`, from the body read as inline text. A block |
+| `p` | `class`, `style`, `title`, ... | `<p>`, from the body read as inline text. A block |
+| `summary` | `class`, `style`, `title`, ... | `<summary>`, from the body read as inline text. A block |
+| `figcaption` | `class`, `style`, `title`, ... | `<figcaption>`, from the body read as inline text. A block |
+| `span` | `class`, `style`, `title`, ... | `<span>`, from the body read as inline text. Flows in the paragraph |
+| `div` | `class`, `style`, `title`, ... | `<div>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<div>hi</div>` is `(div "hi")`. A `<p>` written in the body stays one |
+| `section` | `class`, `style`, `title`, ... | `<section>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<section>hi</section>` is `(section "hi")`. A `<p>` written in the body stays one |
+| `article` | `class`, `style`, `title`, ... | `<article>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<article>hi</article>` is `(article "hi")`. A `<p>` written in the body stays one |
+| `aside` | `class`, `style`, `title`, ... | `<aside>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<aside>hi</aside>` is `(aside "hi")`. A `<p>` written in the body stays one |
+| `header` | `class`, `style`, `title`, ... | `<header>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<header>hi</header>` is `(header "hi")`. A `<p>` written in the body stays one |
+| `footer` | `class`, `style`, `title`, ... | `<footer>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<footer>hi</footer>` is `(footer "hi")`. A `<p>` written in the body stays one |
+| `main` | `class`, `style`, `title`, ... | `<main>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<main>hi</main>` is `(main "hi")`. A `<p>` written in the body stays one |
+| `blockquote` | `class`, `style`, `title`, ... | `<blockquote>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<blockquote>hi</blockquote>` is `(blockquote "hi")`. A `<p>` written in the body stays one |
+| `figure` | `class`, `style`, `title`, ... | `<figure>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<figure>hi</figure>` is `(figure "hi")`. A `<p>` written in the body stays one |
+| `details` | `class`, `style`, `title`, ... | `<details>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<details>hi</details>` is `(details "hi")`. A `<p>` written in the body stays one |
+| `ul` | `class`, `style`, `title`, ... | `<ul>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<ul>hi</ul>` is `(ul "hi")`. A `<p>` written in the body stays one |
+| `ol` | `class`, `style`, `title`, ... | `<ol>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<ol>hi</ol>` is `(ol "hi")`. A `<p>` written in the body stays one |
+| `li` | `class`, `style`, `title`, ... | `<li>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<li>hi</li>` is `(li "hi")`. A `<p>` written in the body stays one |
+| `pre` | `class`, `style`, `title`, ... | `<pre>`, the body verbatim (one newline after the open tag and one before the close are dropped) |
+| `br` | `class`, `style`, `title`, ... | `<br>`. No body: `<br/>`. Flows in the paragraph |
 
 ## Inputs
 
@@ -534,3 +559,8 @@ Not built. Measured on the dev profile with dependencies optimized; measure agai
 
 - **One cloned engine for a whole refresh.** Saving a note refreshes every page that depends on it (`deps.rs`, up to 100), and each refresh clones its own engine: about 5 ms a page, so about 0.5 s to refresh 100 pages, inside the save (B-019). One engine cloned once for the whole refresh, with each page's scripts run in turn, should cut most of that. Each page would still need its own session, so that definitions stay within a note.
 - **Build the engines for different notes in parallel.** A page that includes several notes that define something (`def`, `def-xml`, `def-css`) needs an engine for each, and only one is kept ready, so they are built one after another on demand: about 37 ms a note (5 notes in a chain took 185 ms). The notes a page includes are known from its text before its scripts run, so their engines could be started together. The page cache already makes the second view of each note free; this is for the first.
+
+**HTML's formatting tags.** `h1` to `h6`, `p`, `span`, `div`, `section`, `article`, `aside`, `header`, `footer`, `main`, `blockquote`, `figure`, `figcaption`,
+`details`, `summary`, `ul`, `ol`, `li`, `pre`, `br` and `hr` are built in, and each is the element a script builds with `(tag ...)`: `<h1 class="x">hi</h1>` and `(h1 "hi" :class "x")` give the
+same page (a test checks this for each). A note cannot define one of them with `def-xml`. Not included: `a` and `img` (use `link` and `image`), the table tags (a table is
+written with pipes), and the form controls.

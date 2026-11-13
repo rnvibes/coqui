@@ -137,7 +137,7 @@ pub(super) fn is_block(n: &Node) -> bool {
         Node::Element { tag, .. } => matches!(
             tag.as_str(),
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "pre" | "table" | "blockquote" | "ul" | "ol"
-                | "section" | "article" | "figure" | "details" | "transclude" | "hr"
+                | "section" | "article" | "aside" | "header" | "footer" | "main" | "figure" | "details" | "transclude" | "hr" | "li" | "summary" | "figcaption"
         ),
     }
 }

@@ -17,6 +17,11 @@ pub fn is_reserved(title: &str) -> bool {
     title.starts_with(RESERVED_PREFIX)
 }
 
+/// The scratch note as a session starts with it: no text, no fields.
+pub fn fresh_tmp() -> crate::note::NoteIn {
+    crate::note::NoteIn { id: ID.into(), title: TITLE.into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }
+}
+
 /// The scratch note: empty, and as old as now.
 pub fn scratch() -> NoteData {
     let now = jiff::Timestamp::now().to_string();
@@ -39,11 +44,32 @@ pub struct ReplVault<'a> {
     me: NoteData,
     /// What the prompt has written and not applied: a note it wrote to reads as the draft has it.
     drafts: Option<&'a crate::events::Queue>,
+    /// The scratch note as the session holds it, when it is not the note on screen.
+    tmp: Option<NoteData>,
 }
 
 impl<'a> ReplVault<'a> {
     pub fn new(inner: &'a dyn Vault, on_screen: Option<NoteData>, drafts: Option<&'a crate::events::Queue>) -> Self {
-        ReplVault { inner, me: on_screen.unwrap_or_else(scratch), drafts }
+        ReplVault { inner, me: on_screen.unwrap_or_else(scratch), drafts, tmp: None }
+    }
+
+    /// The scratch note as the session holds it: with no note on screen it is `*self*`, and otherwise `(note "@:/tmp/repl")`.
+    pub fn with_tmp(mut self, tmp: &crate::note::NoteIn, on_screen_is_tmp: bool) -> Self {
+        let held = on_screen(tmp);
+        if on_screen_is_tmp {
+            self.me = held.clone();
+        }
+        self.tmp = Some(held);
+        self
+    }
+
+    /// The note on screen, or the scratch note, by id.
+    fn held(&self, id: &str) -> Option<&NoteData> {
+        if id == self.me.id {
+            Some(&self.me)
+        } else {
+            self.tmp.as_ref().filter(|t| t.id == id)
+        }
     }
 
     /// A drafted note as scripts read it: the draft's text and fields, with the times the saved note has.
@@ -98,6 +124,9 @@ impl Vault for ReplVault<'_> {
         if let Some(d) = self.drafts.and_then(|q| q.view_titled(title)) {
             return Some(Loaded { id: d.id.clone(), content: d.content.clone(), content_type: d.content_type.clone() });
         }
+        if let Some(t) = self.tmp.as_ref().filter(|t| t.title == title) {
+            return Some(Loaded { id: t.id.clone(), content: t.content.clone(), content_type: t.content_type.clone() });
+        }
         if !self.me.title.is_empty() && title == self.me.title {
             return Some(Loaded { id: self.me.id.clone(), content: self.me.content.clone(), content_type: self.me.content_type.clone() });
         }
@@ -115,21 +144,19 @@ impl Vault for ReplVault<'_> {
                 _ => self.inner.value(note_id, prop),
             };
         }
-        if note_id != self.me.id {
-            return self.inner.value(note_id, prop);
-        }
+        let Some(note) = self.held(note_id) else { return self.inner.value(note_id, prop) };
         match prop {
-            "id" => Some(self.me.id.clone()),
-            "title" => Some(self.me.title.clone()),
-            "content" => Some(self.me.content.clone()),
-            "content_type" => Some(self.me.content_type.clone()),
-            "created" => Some(self.me.created.clone()),
-            "modified" => Some(self.me.modified.clone()),
+            "id" => Some(note.id.clone()),
+            "title" => Some(note.title.clone()),
+            "content" => Some(note.content.clone()),
+            "content_type" => Some(note.content_type.clone()),
+            "created" => Some(note.created.clone()),
+            "modified" => Some(note.modified.clone()),
             _ => None,
         }
     }
     fn visible(&self, id: &str) -> bool {
-        id == self.me.id || self.drafts.is_some_and(|q| q.view(id).is_some()) || self.inner.visible(id)
+        self.held(id).is_some() || self.drafts.is_some_and(|q| q.view(id).is_some()) || self.inner.visible(id)
     }
     /// Links are as saved: the vault has none for a note it does not hold, and a draft's new text has none yet.
     fn edges(&self, note_id: &str, back: bool) -> Vec<crate::markup::Edge> {
@@ -154,11 +181,56 @@ impl Vault for ReplVault<'_> {
         if let Some(d) = self.drafted(note_id) {
             return Some(d);
         }
-        if note_id == self.me.id {
-            return Some(self.me.clone());
+        if let Some(note) = self.held(note_id) {
+            return Some(note.clone());
         }
         self.inner.note_data(note_id)
     }
+}
+
+/// Whether an input's value is worth putting in the scratch note: Steel's own "nothing" and an empty one are not.
+pub fn is_output(value: &str) -> bool {
+    !value.trim().is_empty() && value != "#<void>"
+}
+
+/// Put an input's value at the end of the scratch note: each value its own paragraph. Refused (false) when the note would
+/// hold more than the cap, so a runaway loop cannot fill memory; the prompt's log still shows the value.
+pub fn append_output(tmp: &mut crate::note::NoteIn, value: &str) -> bool {
+    let kept = tmp.content.trim_end();
+    let extra = if kept.is_empty() { value.len() } else { kept.len() + 2 + value.len() };
+    if extra > crate::events::MAX_BYTES {
+        return false;
+    }
+    tmp.content = if kept.is_empty() { value.to_string() } else { format!("{kept}\n\n{value}") };
+    true
+}
+
+/// The scratch note as the session holds it, for the page to show when no note is open.
+#[tauri::command]
+pub fn tmp_get(state: tauri::State<crate::vault::AppState>) -> Result<crate::note::NoteIn, String> {
+    let guard = state.session.lock().unwrap();
+    Ok(guard.as_ref().ok_or_else(crate::note::no_vault)?.tmp.clone())
+}
+
+/// Keep what is typed in the scratch note (its text and fields; its id and title are not changed).
+#[tauri::command]
+pub fn tmp_set(state: tauri::State<crate::vault::AppState>, note: crate::note::NoteIn) -> Result<(), String> {
+    if note.content.len() > crate::events::MAX_BYTES {
+        return Err(format!("the scratch note holds at most {} MB", crate::events::MAX_BYTES / (1024 * 1024)));
+    }
+    let mut guard = state.session.lock().unwrap();
+    let s = guard.as_mut().ok_or_else(crate::note::no_vault)?;
+    s.tmp.content = note.content;
+    s.tmp.fields = note.fields;
+    Ok(())
+}
+
+/// Empty the scratch note.
+#[tauri::command]
+pub fn tmp_clear(state: tauri::State<crate::vault::AppState>) -> Result<(), String> {
+    let mut guard = state.session.lock().unwrap();
+    guard.as_mut().ok_or_else(crate::note::no_vault)?.tmp = fresh_tmp();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -308,7 +380,7 @@ mod tests {
         assert!(input(&conn, &mut q, "(coqui:write \"x\" :note \"A\") (error! \"boom\")").is_err());
         assert!(q.is_empty(), "an input that failed in Steel queued nothing either");
         input(&conn, &mut q, "(coqui:write \"x\" :note \"A\")").unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &fresh_tmp()).unwrap();
         assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "x");
     }
 
@@ -334,26 +406,26 @@ mod tests {
         input_on(&conn, &mut q, Some(&saved), "(coqui:write \"new\")").unwrap();
         assert_eq!(input_on(&conn, &mut q, Some(&saved), "(coqui:read)"), Ok("\"new\"".to_string()));
         assert_eq!(input_on(&conn, &mut q, Some(&saved), "(field :content)"), Ok("\"new\"".to_string()));
-        let report = q.commit(&conn).unwrap();
+        let report = q.commit(&conn, &fresh_tmp()).unwrap();
         assert_eq!((report.notes.len(), report.screen.len()), (1, 0));
         assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "new");
 
-        // the scratch note, which is not in the vault: nothing is saved; the page is told what it became
+        // a note not saved yet, which is not in the vault: nothing is saved; the page is told what it became
         let mut q = Queue::default();
-        let scratch_on_screen = on_screen_note("unsaved-1", TITLE, "typed");
+        let scratch_on_screen = on_screen_note("unsaved-1", "Unsaved", "typed");
         input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:append \"!\") (coqui:write-field 2 :book.n)").unwrap();
         assert_eq!(input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:read)"), Ok("\"typed!\"".to_string()), "it reads its own draft");
         // by its title too
-        input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:append \"?\" :note \"@:/tmp/repl\")").unwrap();
+        input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:append \"?\" :note \"Unsaved\")").unwrap();
         let s = q.summary();
         assert_eq!((s.count, s.notes.len(), s.screen.len()), (3, 1, 1));
         assert_eq!(s.screen[0].base.content, "typed");
-        let report = q.commit(&conn).unwrap();
+        let report = q.commit(&conn, &fresh_tmp()).unwrap();
         assert_eq!((report.batch, report.notes.len(), report.screen.len()), (0, 0, 1));
         assert_eq!(report.screen[0].work.content, "typed!?");
         assert_eq!(report.screen[0].work.fields[0].text, "2");
         let rows: i64 = conn.query_row("SELECT COUNT(*) FROM notes WHERE id = 'unsaved-1'", [], |r| r.get(0)).unwrap();
-        assert_eq!(rows, 0, "the scratch note is never put in the vault");
+        assert_eq!(rows, 0, "a note that is not saved is not put in the vault by a commit");
         let batches: i64 = conn.query_row("SELECT COUNT(*) FROM event_batch", [], |r| r.get(0)).unwrap();
         assert_eq!(batches, 1, "and it is not in the audit trail: only the first commit is");
     }
@@ -364,15 +436,16 @@ mod tests {
         let mut q = Queue::default();
         let screen = on_screen_note("unsaved-1", TITLE, "s");
         input_on(&conn, &mut q, Some(&screen), "(coqui:write \"stored\" :note \"A\") (coqui:write \"screen\")").unwrap();
-        let report = q.commit(&conn).unwrap();
+        let report = q.commit(&conn, &fresh_tmp()).unwrap();
         assert_eq!((report.events, report.notes.len(), report.screen.len()), (2, 1, 1));
         assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "stored");
         assert_eq!(report.screen[0].work.content, "screen");
         let logged: i64 = conn.query_row("SELECT COUNT(*) FROM event_log", [], |r| r.get(0)).unwrap();
         assert_eq!(logged, 1, "only what was applied to the vault is logged");
-        // with nothing on screen there is nothing to write to by default
+        // with nothing on screen the default note is the scratch note, which the session holds
         let mut q = Queue::default();
-        assert!(input(&conn, &mut q, "(coqui:write \"x\")").unwrap_err().contains("not on screen"));
+        input(&conn, &mut q, "(coqui:write \"x\")").unwrap();
+        assert_eq!(q.view(ID).unwrap().content, "x");
     }
 
     #[test]
@@ -383,7 +456,7 @@ mod tests {
         assert_eq!(input(&conn, &mut q, "(coqui:field-exists? :book.dose :note \"A\")"), Ok("#false".to_string()), "the prompt reads the draft");
         assert_eq!(input(&conn, &mut q, "(coqui:read-field :book.mg :note \"A\")"), Ok("3".to_string()), "the value comes with it");
         assert_eq!(load_note(&conn, "a").unwrap().unwrap().fields[0].name, "book.dose", "the note is untouched until :w");
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &fresh_tmp()).unwrap();
         let fields = load_note(&conn, "a").unwrap().unwrap().fields;
         assert_eq!((fields.len(), fields[0].name.as_str(), fields[0].text.as_str()), (1, "book.mg", "3"));
         crate::events::undo(&conn).unwrap();
@@ -399,6 +472,157 @@ mod tests {
         input(&conn, &mut q, "(coqui:write-field 1 :book.other :note \"A\")").unwrap();
         assert!(refused(&mut q, "(coqui:rename-field :book.dose :book.other :note \"A\")").contains("already has"));
         assert_eq!(q.len(), 1, "a refused rename queues nothing");
+    }
+
+    /// One input with the scratch note as the session holds it, and the note on screen if there is one.
+    fn input_tmp(conn: &rusqlite::Connection, q: &mut Queue, tmp: &NoteIn, screen: Option<&NoteIn>, src: &str) -> Result<String, String> {
+        let out = {
+            let cv = ConnVault::new(conn);
+            let vault = ReplVault::new(&cv, screen.map(on_screen), Some(q)).with_tmp(tmp, screen.is_none());
+            let scope = vault.scope();
+            crate::script::inspect(src, &vault, Some(&scope))?
+        };
+        q.enqueue_in(conn, out.edits, screen, tmp)?;
+        Ok(out.value)
+    }
+
+    fn tmp_with(content: &str) -> NoteIn {
+        NoteIn { content: content.into(), ..fresh_tmp() }
+    }
+
+    #[test]
+    fn the_scratch_note_is_held_and_read_from_any_note() {
+        let conn = vault_with_a();
+        let tmp = tmp_with("scratch text");
+        let a = on_screen_note("a", "A", "old");
+        let mut q = Queue::default();
+        // with a note on screen, the scratch note is still there by its title
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(coqui:read :note \"@:/tmp/repl\")"), Ok("\"scratch text\"".to_string()));
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(note-content (note \"@:/tmp/repl\"))"), Ok("\"scratch text\"".to_string()));
+        // and with none on screen it is *self*
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, None, "(coqui:read)"), Ok("\"scratch text\"".to_string()));
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, None, "(field :title)"), Ok("\"@:/tmp/repl\"".to_string()));
+    }
+
+    #[test]
+    fn concatenating_notes_gives_one_text_and_writes_nothing() {
+        let conn = vault_with_a();
+        let tmp = tmp_with("scratch text");
+        let a = on_screen_note("a", "A", "old");
+        let mut q = Queue::default();
+        let cat = |q: &mut Queue, src: &str| input_tmp(&conn, q, &tmp, Some(&a), src);
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"@:/tmp/repl\")"), Ok("\"old\\nscratch text\"".to_string()), "a newline between");
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes *self* \"@:/tmp/repl\")"), Ok("\"old\\nscratch text\"".to_string()));
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes)"), Ok("\"\"".to_string()));
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\")"), Ok("\"old\"".to_string()));
+        assert!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"Nobody\")").unwrap_err().contains("no such note"));
+        assert!(q.is_empty());
+        // a text that already ends a line gets no second newline
+        q.enqueue_in(&conn, vec![Request { target: Target::Title("A".into()), edit: Edit::Write("old\n".into()) }], Some(&a), &tmp).unwrap();
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"@:/tmp/repl\")"), Ok("\"old\\nscratch text\"".to_string()), "it reads the draft of A");
+    }
+
+    #[test]
+    fn merging_the_scratch_note_into_a_note_is_a_write_and_a_clear_in_one_commit() {
+        let conn = vault_with_a();
+        let mut tmp = tmp_with("scratch text");
+        tmp.fields.push(FieldIn { name: "book.x".into(), text: "1".into() });
+        let a = on_screen_note("a", "A", "old");
+        let mut q = Queue::default();
+        input_tmp(&conn, &mut q, &tmp, Some(&a), "(coqui:write (coqui:concatenate-notes *self* \"@:/tmp/repl\")) (coqui:clear-note \"@:/tmp/repl\")").unwrap();
+        assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "old", "nothing is applied yet");
+        let report = q.commit(&conn, &tmp).unwrap();
+        assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "old\nscratch text");
+        let cleared = report.tmp.unwrap();
+        assert_eq!((cleared.content.as_str(), cleared.fields.len()), ("", 0), "the scratch note is emptied, fields too");
+        assert_eq!(report.tmp_before.unwrap().content, "scratch text", "and what it was is handed back for undo");
+        // the size of the change is in the report
+        assert_eq!((report.notes[0].before, report.notes[0].after), (3, 16));
+        assert!(report.batch > 0 && report.notes.iter().all(|n| n.id != ID), "the scratch note is not in the vault's log");
+        let logged: i64 = conn.query_row("SELECT COUNT(*) FROM event_log", [], |r| r.get(0)).unwrap();
+        assert_eq!(logged, 1);
+    }
+
+    #[test]
+    fn only_the_scratch_note_can_be_cleared() {
+        let conn = vault_with_a();
+        let tmp = tmp_with("x");
+        let a = on_screen_note("a", "A", "old");
+        let mut q = Queue::default();
+        let e = input_tmp(&conn, &mut q, &tmp, Some(&a), "(coqui:clear-note \"A\")").unwrap_err();
+        assert!(e.contains("can be cleared"), "{e}");
+        assert!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(coqui:clear-note *self*)").is_err());
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn a_scratch_note_typed_in_since_it_was_written_to_is_not_overwritten() {
+        let conn = vault_with_a();
+        let tmp = tmp_with("first");
+        let mut q = Queue::default();
+        input_tmp(&conn, &mut q, &tmp, None, "(coqui:append \"!\")").unwrap();
+        assert_eq!(q.view(ID).unwrap().content, "first!");
+        let typed_since = tmp_with("first, and more typed after");
+        let e = q.commit(&conn, &typed_since).unwrap_err();
+        assert!(e.contains("not as it was") && e.contains("nothing was applied"), "{e}");
+        assert_eq!(q.len(), 1, "still pending");
+        let report = q.commit(&conn, &tmp).unwrap();
+        assert_eq!((report.batch, report.tmp.unwrap().content.as_str()), (0, "first!"), "no vault batch: the scratch note is not in the vault");
+    }
+
+    #[test]
+    fn a_value_goes_to_the_end_of_the_scratch_note_as_its_own_paragraph() {
+        let mut tmp = fresh_tmp();
+        assert!(append_output(&mut tmp, "6"));
+        assert!(append_output(&mut tmp, "\"hi\""));
+        assert_eq!(tmp.content, "6\n\n\"hi\"");
+        tmp.content = "typed by hand\n\n\n".into();
+        append_output(&mut tmp, "7");
+        assert_eq!(tmp.content, "typed by hand\n\n7");
+        assert!(is_output("6") && !is_output("#<void>") && !is_output("  "));
+        let mut full = NoteIn { content: "x".repeat(crate::events::MAX_BYTES), ..fresh_tmp() };
+        assert!(!append_output(&mut full, "6"), "a full scratch note takes no more");
+        assert_eq!(full.content.len(), crate::events::MAX_BYTES);
+    }
+
+    #[test]
+    fn a_value_put_in_the_scratch_note_while_a_write_to_it_is_pending_does_not_make_the_commit_stale() {
+        let conn = vault_with_a();
+        let mut tmp = tmp_with("first");
+        let mut q = Queue::default();
+        input_tmp(&conn, &mut q, &tmp, None, "(coqui:append \"!\")").unwrap();
+        // the next input's value lands in the scratch note
+        append_output(&mut tmp, "6");
+        q.tmp_gained(&tmp, "6");
+        assert_eq!(q.view(ID).unwrap().content, "first!\n\n6", "the draft has it too");
+        let report = q.commit(&conn, &tmp).unwrap();
+        assert_eq!(report.tmp.unwrap().content, "first!\n\n6");
+    }
+
+    #[test]
+    fn the_merge_puts_the_output_after_the_note_as_paragraphs_and_empties_the_scratch_note() {
+        // the expression the page runs for Merge and for :w with the output showing
+        let merge = "(coqui:write (string-append (coqui:read) (if (equal? (coqui:read) \"\") \"\" \"\\n\\n\") (coqui:read :note \"@:/tmp/repl\"))) (coqui:clear-note \"@:/tmp/repl\")";
+        let conn = vault_with_a();
+        let mut tmp = tmp_with("6");
+        append_output(&mut tmp, "\"hi\"");
+        let a = on_screen_note("a", "A", "old");
+        let mut q = Queue::default();
+        input_tmp(&conn, &mut q, &tmp, Some(&a), merge).unwrap();
+        let report = q.commit(&conn, &tmp).unwrap();
+        assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "old\n\n6\n\n\"hi\"", "no divider, and the output stays");
+        assert_eq!(report.tmp.unwrap().content, "");
+        // into a note with no text, there is no blank first
+        put_empty(&conn);
+        let empty = on_screen_note("e", "E", "");
+        let mut q = Queue::default();
+        input_tmp(&conn, &mut q, &tmp_with("6"), Some(&empty), merge).unwrap();
+        q.commit(&conn, &tmp_with("6")).unwrap();
+        assert_eq!(load_note(&conn, "e").unwrap().unwrap().content, "6");
+    }
+
+    fn put_empty(conn: &rusqlite::Connection) {
+        write_note(conn, &NoteIn { id: "e".into(), title: "E".into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
     }
 
     #[test]

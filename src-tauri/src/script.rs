@@ -113,6 +113,21 @@ const PRELUDE: &str = r##"
            (if (and (> (string-length s) 2) (equal? (substring s 0 2) "#:")) (substring s 2) s))]
         [else (error! "a field is a name in quotes, a keyword like :title, or a quoted symbol like 'title")]))
 (define (coqui:read #:note [n *self*]) (note-content (__as-note n)))
+(define (__ends-newline? a)
+  (let ([n (string-length a)]) (and (> n 0) (equal? (substring a (- n 1) n) "\n"))))
+(define (__join a b)
+  (cond [(equal? a "") b]
+        [(equal? b "") a]
+        [(__ends-newline? a) (string-append a b)]
+        [else (string-append a "\n" b)]))
+(define (coqui:concatenate-notes . ns)
+  (let loop ([rest ns] [text ""])
+    (if (null? rest)
+        text
+        (let ([n (__as-note (car rest))])
+          (if n
+              (loop (cdr rest) (__join text (note-content n)))
+              (error! "coqui:concatenate-notes: there is no such note"))))))
 (define (coqui:read-field k #:note [n0 *self*])
   (let ([n (__as-note n0)] [name (__field-name k)])
     (cond [(equal? name "id") (__note-id n)]
@@ -541,6 +556,8 @@ const PROMPT_PRELUDE: &str = r##"
 (define (coqui:rename-field from to #:note [n *self*])
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
+(define (coqui:clear-note n) (__edit "clear" (__target n) "" ""))
+(define (coqui:close) (coqui:command "close"))
 "##;
 
 /// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
@@ -570,6 +587,7 @@ fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: Steel
             Edit::WriteField { field, value: t }
         }
         "rename-field" => Edit::RenameField { from: field, to: text(&value) },
+        "clear" => Edit::Clear,
         other => return Err(fail(format!("unknown write: {other}"))),
     };
     if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
@@ -1673,8 +1691,9 @@ mod tests {
     #[test]
     fn def_xml_without_renders_uses_the_element_of_that_name_or_a_div_or_a_span() {
         let f = |src: &str| text(eval(src, &NoVault, None));
-        assert!(f("(def-xml a :tag \"section\")").is_ok(), "an element that exists");
+        assert!(f("(def-xml a :tag \"table\")").is_ok(), "an element that exists and is not built in");
         assert!(f("(def-xml a :tag \"small\")").unwrap_err().contains("built-in"), "a formatting tag is built in");
+        assert!(f("(def-xml a :tag \"section\")").unwrap_err().contains("built-in"), "so is each of HTML's");
         assert!(f("(def-xml a :tag \"mine\")").is_ok(), "a name that is no element");
         assert!(f("(def-xml a :tag \"mine\" :inline #t)").is_ok());
         assert!(f("(def-xml a :tag \"link\")").unwrap_err().contains("built-in"));

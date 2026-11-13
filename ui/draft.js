@@ -5,6 +5,8 @@
 /** The title of the note that is on screen when no note is open: the scratch note, which is never kept in the vault.
  *  Giving it another title and saving makes a real note. */
 export const SCRATCH_TITLE = '@:/tmp/repl';
+/** Its id: the same in every vault, and not an id a note in a vault can have. */
+export const TMP_ID = 'tmp-repl';
 
 /** True when the note has nothing worth a row. A title that is only the promised one does not count. */
 export function isBlankDraft(note, promise) {

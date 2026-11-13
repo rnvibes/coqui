@@ -43,6 +43,8 @@ pub enum Edit {
     WriteField { field: String, value: String },
     /// Give a field of the note's own another name, keeping its value and its place.
     RenameField { from: String, to: String },
+    /// Empty the note: no text, no fields. Only the scratch note `@:/tmp/repl` can be cleared.
+    Clear,
 }
 
 impl Edit {
@@ -59,11 +61,15 @@ impl Edit {
             Edit::Write(t) | Edit::Append(t) => t.len(),
             Edit::WriteField { field, value } => field.len() + value.len(),
             Edit::RenameField { from, to } => from.len() + to.len(),
+            Edit::Clear => 0,
         }
     }
 
     /// Whether it can be done to the note as the drafts have it now.
-    fn check(&self, work: &NoteIn) -> Result<(), String> {
+    fn check(&self, work: &NoteIn, is_tmp: bool) -> Result<(), String> {
+        if matches!(self, Edit::Clear) && !is_tmp {
+            return Err(format!("only the scratch note {} can be cleared", crate::repl::TITLE));
+        }
         let Edit::RenameField { from, to } = self else { return Ok(()) };
         let user_field = |n: &str| !n.trim().is_empty() && !RESERVED.contains(&n.trim()) && !n.trim().starts_with("coqui:");
         if !user_field(from) || !user_field(to) {
@@ -91,6 +97,10 @@ impl Edit {
                 if let Some(f) = work.fields.iter_mut().find(|f| f.name.trim() == from) {
                     f.name = to.clone();
                 }
+            }
+            Edit::Clear => {
+                work.content.clear();
+                work.fields.clear();
             }
         }
     }
@@ -128,6 +138,10 @@ struct Draft {
     /// For the note on screen when it is not in the vault (the scratch note, or a note not saved yet): the note as it was
     /// first written to. Such a note is not saved by a commit; the page is told what it has become.
     screen: Option<NoteIn>,
+    /// This is the scratch note, which the session holds: a commit hands what it became back to the session.
+    tmp: bool,
+    /// How many characters of text the note had when it was first written to.
+    base_chars: usize,
 }
 
 /// A write to the note on screen that is not in the vault, for the page to apply to its editor.
@@ -144,6 +158,9 @@ pub struct NoteChange {
     pub id: String,
     pub title: String,
     pub edits: usize,
+    /// Characters of text before and after, so a large change to a note stands out.
+    pub before: usize,
+    pub after: usize,
 }
 
 /// What is pending, for the page to show and to ask about.
@@ -165,6 +182,9 @@ pub struct Report {
     pub notes: Vec<NoteChange>,
     /// What the note on screen has become, if it was written to (see `ScreenDraft`).
     pub screen: Vec<ScreenDraft>,
+    /// The scratch note as it is now, if it was written to, and as it was: for the session to keep, and for undo to give back.
+    pub tmp: Option<NoteIn>,
+    pub tmp_before: Option<NoteIn>,
 }
 
 #[derive(Default)]
@@ -175,6 +195,12 @@ pub struct Queue {
     order: Vec<String>,
     bytes: usize,
     next_seq: u64,
+}
+
+/// Whether two notes have the same text and fields (as name and text).
+fn same_text(a: &NoteIn, b: &NoteIn) -> bool {
+    let fields = |n: &NoteIn| n.fields.iter().filter(|f| !f.name.trim().is_empty()).map(|f| (f.name.trim().to_string(), f.text.clone())).collect::<Vec<_>>();
+    a.content == b.content && fields(a) == fields(b)
 }
 
 fn err(e: rusqlite::Error) -> String {
@@ -258,6 +284,18 @@ impl Queue {
         self.drafts.values().map(|d| &d.work).find(|w| w.title == title)
     }
 
+    /// A value was put at the end of the scratch note (`now` is the note after it) while a write to it is pending: it is in
+    /// the note, so it is in what the write started from, and in the draft. (Otherwise the commit would find the note
+    /// changed.)
+    pub fn tmp_gained(&mut self, now: &NoteIn, value: &str) {
+        for d in self.drafts.values_mut().filter(|d| d.tmp) {
+            if let Some(base) = d.screen.as_mut() {
+                base.content = now.content.clone();
+            }
+            crate::repl::append_output(&mut d.work, value);
+        }
+    }
+
     pub fn discard(&mut self) -> usize {
         let n = self.events.len();
         *self = Queue { next_seq: self.next_seq, ..Queue::default() };
@@ -272,7 +310,11 @@ impl Queue {
         let notes = self
             .order
             .iter()
-            .map(|id| NoteChange { id: id.clone(), title: self.drafts[id].work.title.clone(), edits: counts.get(id.as_str()).copied().unwrap_or(0) })
+            .filter(|id| !self.drafts[*id].tmp)
+            .map(|id| {
+                let d = &self.drafts[id];
+                NoteChange { id: id.clone(), title: d.work.title.clone(), edits: counts.get(id.as_str()).copied().unwrap_or(0), before: d.base_chars, after: d.work.content.chars().count() }
+            })
             .collect();
         let mut permissions: Vec<String> = Vec::new();
         for e in self.events.iter().filter(|e| e.edit.field() == Some(PERMISSIONS_FIELD)) {
@@ -288,7 +330,7 @@ impl Queue {
             .iter()
             .filter_map(|id| {
                 let d = &self.drafts[id];
-                d.screen.as_ref().map(|base| ScreenDraft { id: id.clone(), title: d.work.title.clone(), base: base.clone(), work: d.work.clone() })
+                d.screen.as_ref().filter(|_| !d.tmp).map(|base| ScreenDraft { id: id.clone(), title: d.work.title.clone(), base: base.clone(), work: d.work.clone() })
             })
             .collect()
     }
@@ -296,9 +338,14 @@ impl Queue {
     /// Queue what one input of the prompt asked for: every request, or none of them. Each is checked here, so a bad one
     /// is an error at the prompt and not a surprise at `:w`. Returns how many events are pending now.
     pub fn enqueue(&mut self, conn: &Connection, requests: Vec<Request>, screen: Option<&NoteIn>) -> Result<usize, String> {
+        self.enqueue_in(conn, requests, screen, &crate::repl::fresh_tmp())
+    }
+
+    /// As `enqueue`, with the scratch note as the session holds it now.
+    pub fn enqueue_in(&mut self, conn: &Connection, requests: Vec<Request>, screen: Option<&NoteIn>, tmp: &NoteIn) -> Result<usize, String> {
         let (events, bytes, seq, order) = (self.events.len(), self.bytes, self.next_seq, self.order.len());
         let mut before: Vec<(String, Option<Draft>)> = Vec::new();
-        let result = self.try_enqueue(conn, requests, screen, &mut before);
+        let result = self.try_enqueue(conn, requests, screen, tmp, &mut before);
         if result.is_err() {
             // put back exactly what was there
             self.events.truncate(events);
@@ -319,18 +366,19 @@ impl Queue {
         result.map(|()| self.events.len())
     }
 
-    fn try_enqueue(&mut self, conn: &Connection, requests: Vec<Request>, screen: Option<&NoteIn>, before: &mut Vec<(String, Option<Draft>)>) -> Result<(), String> {
+    fn try_enqueue(&mut self, conn: &Connection, requests: Vec<Request>, screen: Option<&NoteIn>, tmp: &NoteIn, before: &mut Vec<(String, Option<Draft>)>) -> Result<(), String> {
         let mut seen: HashSet<String> = HashSet::new();
         for Request { target, edit } in requests {
             // the note: one in the vault, or else the note on screen that is not in it (the scratch note, or one not saved yet)
             let on_screen = |id: &str| screen.filter(|s| s.id == id);
             let id = match target {
                 Target::Id(id) => {
-                    if revision_of(conn, &id)?.is_none() && on_screen(&id).is_none() {
+                    if id != tmp.id && revision_of(conn, &id)?.is_none() && on_screen(&id).is_none() {
                         return Err("that note is not on screen or in the vault: open a note first".into());
                     }
                     id
                 }
+                Target::Title(t) if t == tmp.title => tmp.id.clone(),
                 Target::Title(t) => match conn.query_row("SELECT id FROM notes WHERE title = ?1", [&t], |r| r.get::<_, String>(0)).optional().map_err(err)? {
                     Some(id) => id,
                     None => screen.filter(|s| s.title.trim() == t).map(|s| s.id.clone()).ok_or_else(|| format!("there is no note titled \"{t}\""))?,
@@ -355,7 +403,7 @@ impl Queue {
                 before.push((id.clone(), self.drafts.get(&id).cloned()));
             }
             if !self.drafts.contains_key(&id) {
-                let draft = match revision_of(conn, &id)? {
+                let draft = match revision_of(conn, &id)?.filter(|_| id != tmp.id) {
                     Some(base_revision) => {
                         let note = load_note(conn, &id)?.ok_or("that note is gone")?;
                         if note.media {
@@ -369,18 +417,20 @@ impl Queue {
                             tags: note.tags,
                             fields: note.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect(),
                         };
-                        Draft { base_revision, work, screen: None }
+                        let base_chars = work.content.chars().count();
+                        Draft { base_revision, work, screen: None, tmp: false, base_chars }
                     }
+                    None if id == tmp.id => Draft { base_revision: 0, work: tmp.clone(), screen: Some(tmp.clone()), tmp: true, base_chars: tmp.content.chars().count() },
                     None => {
                         let shown = on_screen(&id).ok_or("that note is gone")?;
-                        Draft { base_revision: 0, work: shown.clone(), screen: Some(shown.clone()) }
+                        Draft { base_revision: 0, work: shown.clone(), screen: Some(shown.clone()), tmp: false, base_chars: shown.content.chars().count() }
                     }
                 };
                 self.drafts.insert(id.clone(), draft);
                 self.order.push(id.clone());
             }
             let draft = self.drafts.get_mut(&id).expect("just made");
-            edit.check(&draft.work)?;
+            edit.check(&draft.work, draft.tmp)?;
             edit.apply(&mut draft.work);
             self.bytes += edit.bytes();
             self.events.push(Event { seq: self.next_seq, at: jiff::Timestamp::now().to_string(), note_id: id, title: draft.work.title.clone(), edit });
@@ -392,14 +442,28 @@ impl Queue {
     /// Apply every pending write in one transaction, and keep the batch for the audit trail and for undo. Nothing is
     /// applied if any note changed since it was first written to, if a note cannot be saved, or if the batch could not be
     /// undone. The queue is emptied only when the batch is in.
-    pub fn commit(&mut self, conn: &Connection) -> Result<Report, String> {
+    ///
+    /// `tmp_now` is the scratch note as the session holds it: if the queue wrote to it, and it is not as it was when it
+    /// was first written to, nothing is applied (what was typed in it since would be overwritten).
+    pub fn commit(&mut self, conn: &Connection, tmp_now: &NoteIn) -> Result<Report, String> {
         if self.events.is_empty() {
             return Err("nothing is pending".into());
         }
-        // what is in the vault is applied here; the note on screen that is not in it is handed back to the page
+        let tmp_change: Option<(NoteIn, NoteIn)> = self.order.iter().map(|id| &self.drafts[id]).find(|d| d.tmp).and_then(|d| Some((d.work.clone(), d.screen.clone()?)));
+        if let Some((_, base)) = &tmp_change {
+            if !same_text(base, tmp_now) {
+                return Err(format!("{} is not as it was when it was first written to; nothing was applied. Discard the drafts, or write again", crate::repl::TITLE));
+            }
+        }
+        let (tmp, tmp_before) = match tmp_change {
+            Some((work, base)) => (Some(work), Some(base)),
+            None => (None, None),
+        };
+        // what is in the vault is applied here; the scratch note is handed back to the session, and the note on screen
+        // that is not in the vault to the page
         let stored: Vec<String> = self.order.iter().filter(|id| self.drafts[*id].screen.is_none()).cloned().collect();
         if stored.is_empty() {
-            let report = Report { batch: 0, events: self.events.len(), notes: vec![], screen: self.screen_drafts() };
+            let report = Report { batch: 0, events: self.events.len(), notes: vec![], screen: self.screen_drafts(), tmp, tmp_before };
             self.discard();
             return Ok(report);
         }
@@ -449,7 +513,7 @@ impl Queue {
         }
         let mut summary = self.summary();
         summary.notes.retain(|n| stored.contains(&n.id));
-        let report = Report { batch, events: self.events.len(), notes: summary.notes, screen: summary.screen };
+        let report = Report { batch, events: self.events.len(), notes: summary.notes, screen: summary.screen, tmp, tmp_before };
         self.discard();
         Ok(report)
     }
@@ -510,6 +574,9 @@ pub fn undo(conn: &Connection) -> Result<Report, String> {
     for (id, json, base, _) in rows {
         let image: Image = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         let note = image.note(&id);
+        let restored_chars = note.content.chars().count();
+        let current_chars: i64 = conn.query_row("SELECT LENGTH(content) FROM notes WHERE id = ?1", [&id], |r| r.get(0)).map_err(err)?;
+        let current_chars = current_chars as usize;
         write_note(conn, &note)?;
         // The note is as the batch before this one left it, if nothing was done to it in between (that batch's
         // after-revision is this one's base). Then that batch can be undone next, at the revision it has now; otherwise
@@ -521,7 +588,7 @@ pub fn undo(conn: &Connection) -> Result<Report, String> {
             rusqlite::params![now, id, base, batch],
         )
         .map_err(err)?;
-        notes.push(NoteChange { id, title: note.title, edits: 0 });
+        notes.push(NoteChange { id, title: note.title, edits: 0, before: current_chars, after: restored_chars });
     }
     conn.execute("UPDATE event_batch SET undone = 1 WHERE id = ?1", [batch]).map_err(err)?;
     conn.execute("DELETE FROM event_image WHERE batch_id = ?1", [batch]).map_err(err)?;
@@ -533,7 +600,21 @@ pub fn undo(conn: &Connection) -> Result<Report, String> {
             }
         }
     }
-    Ok(Report { batch, events: events as usize, notes, screen: vec![] })
+    Ok(Report { batch, events: events as usize, notes, screen: vec![], tmp: None, tmp_before: None })
+}
+
+/// An undo of `batch`: if that `:w` changed the scratch note, give it back as it was (and return it).
+pub fn restore_tmp(undo: &mut Option<(i64, NoteIn)>, tmp: &mut NoteIn, batch: i64) -> Option<NoteIn> {
+    match undo.take() {
+        Some((b, before)) if b == batch => {
+            *tmp = before.clone();
+            Some(before)
+        }
+        other => {
+            *undo = other;
+            None
+        }
+    }
 }
 
 /// What is pending, for `:w` to show and ask about.
@@ -548,7 +629,13 @@ pub fn events_summary(state: tauri::State<crate::vault::AppState>) -> Result<Sum
 pub fn events_commit(state: tauri::State<crate::vault::AppState>) -> Result<Report, String> {
     let mut guard = state.session.lock().unwrap();
     let s = guard.as_mut().ok_or_else(crate::note::no_vault)?;
-    s.events.commit(&s.conn)
+    let report = s.events.commit(&s.conn, &s.tmp)?;
+    if let Some(tmp) = &report.tmp {
+        s.tmp = tmp.clone();
+        // give the scratch note back with the batch, if there is one to undo
+        s.tmp_undo = report.tmp_before.clone().filter(|_| report.batch > 0).map(|before| (report.batch, before));
+    }
+    Ok(report)
 }
 
 /// Drop what is pending; returns how many writes it was.
@@ -561,8 +648,11 @@ pub fn events_discard(state: tauri::State<crate::vault::AppState>) -> Result<usi
 /// Put back what the last applied batch changed.
 #[tauri::command]
 pub fn events_undo(state: tauri::State<crate::vault::AppState>) -> Result<Report, String> {
-    let guard = state.session.lock().unwrap();
-    undo(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn)
+    let mut guard = state.session.lock().unwrap();
+    let s = guard.as_mut().ok_or_else(crate::note::no_vault)?;
+    let mut report = undo(&s.conn)?;
+    report.tmp = restore_tmp(&mut s.tmp_undo, &mut s.tmp, report.batch);
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -617,10 +707,21 @@ mod tests {
         assert_eq!(draft.content, "new more");
         assert_eq!(draft.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), vec![("book.dose", "5"), ("book.tag", "x")]);
         assert_eq!(q.view_titled("Aspirin").unwrap().id, "a");
-        let report = q.commit(&conn).unwrap();
+        let report = q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         assert_eq!((report.events, report.notes.len()), (4, 1));
         assert_eq!(body(&conn, "a"), "new more");
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn undoing_a_write_that_emptied_the_scratch_note_fills_it_again() {
+        let before = NoteIn { content: "was here".into(), ..crate::repl::fresh_tmp() };
+        let mut tmp = crate::repl::fresh_tmp();
+        let mut undo = Some((7, before.clone()));
+        assert!(restore_tmp(&mut undo, &mut tmp, 6).is_none(), "another batch leaves it alone");
+        assert_eq!((tmp.content.as_str(), undo.is_some()), ("", true));
+        assert_eq!(restore_tmp(&mut undo, &mut tmp, 7).unwrap().content, "was here");
+        assert_eq!((tmp.content.as_str(), undo.is_none()), ("was here", true));
     }
 
     #[test]
@@ -636,7 +737,7 @@ mod tests {
         assert!(bad.unwrap_err().contains("no note titled"));
         assert_eq!((q.len(), q.summary().notes.len(), q.view("a").unwrap().content.clone()), before);
         assert!(q.view("b").is_none());
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         assert_eq!((body(&conn, "a"), body(&conn, "b")), ("1".to_string(), "b".to_string()));
     }
 
@@ -647,7 +748,7 @@ mod tests {
         let mut q = Queue::default();
         assert!(q.enqueue(&conn, vec![req("A", wf("title", "x"))], None).unwrap_err().contains("built-in"));
         assert!(q.enqueue(&conn, vec![req("A", wf("  ", "x"))], None).unwrap_err().contains("needs a name"));
-        assert!(q.enqueue(&conn, vec![Request { target: Target::Id("tmp-repl".into()), edit: w("x") }], None).unwrap_err().contains("not on screen"));
+        assert!(q.enqueue(&conn, vec![Request { target: Target::Id("no-such-note".into()), edit: w("x") }], None).unwrap_err().contains("not on screen"));
         assert!(q.is_empty());
     }
 
@@ -676,14 +777,14 @@ mod tests {
         q.enqueue(&conn, vec![req("A", w("1")), req("B", w("2"))], None).unwrap();
         // the second note cannot be saved: the first must not stay written
         conn.execute_batch("CREATE TRIGGER boom BEFORE UPDATE ON notes WHEN NEW.id = 'b' BEGIN SELECT RAISE(ABORT, 'boom'); END;").unwrap();
-        assert!(q.commit(&conn).is_err());
+        assert!(q.commit(&conn, &crate::repl::fresh_tmp()).is_err());
         assert_eq!((body(&conn, "a"), body(&conn, "b")), ("a".to_string(), "b".to_string()));
         assert!(conn.is_autocommit(), "the transaction was rolled back");
         assert_eq!(q.len(), 2, "the drafts are still pending");
         let batches: i64 = conn.query_row("SELECT COUNT(*) FROM event_batch", [], |r| r.get(0)).unwrap();
         assert_eq!(batches, 0);
         conn.execute_batch("DROP TRIGGER boom").unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         assert_eq!((body(&conn, "a"), body(&conn, "b")), ("1".to_string(), "2".to_string()));
     }
 
@@ -695,11 +796,11 @@ mod tests {
         let mut q = Queue::default();
         q.enqueue(&conn, vec![req("A", w("mine")), req("B", w("mine"))], None).unwrap();
         note(&conn, "b", "B", "someone else", &[]);
-        let e = q.commit(&conn).unwrap_err();
+        let e = q.commit(&conn, &crate::repl::fresh_tmp()).unwrap_err();
         assert!(e.contains("\"B\"") && e.contains("nothing was applied"), "{e}");
         assert_eq!((body(&conn, "a"), body(&conn, "b")), ("a".to_string(), "someone else".to_string()));
         assert_eq!(q.discard(), 2);
-        assert!(q.commit(&conn).unwrap_err().contains("nothing is pending"));
+        assert!(q.commit(&conn, &crate::repl::fresh_tmp()).unwrap_err().contains("nothing is pending"));
     }
 
     #[test]
@@ -709,7 +810,7 @@ mod tests {
         let before = (body(&conn, "a"), fields(&conn, "a"));
         let mut q = Queue::default();
         q.enqueue(&conn, vec![req("A", w("new")), req("A", wf("book.dose", "9")), req("A", wf("book.more", "1"))], None).unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         assert_ne!((body(&conn, "a"), fields(&conn, "a")), before);
         let undone = undo(&conn).unwrap();
         assert_eq!((undone.events, undone.notes.len()), (3, 1));
@@ -717,7 +818,7 @@ mod tests {
         assert!(undo(&conn).unwrap_err().contains("nothing to undo"), "the same batch is not undone twice");
 
         q.enqueue(&conn, vec![req("A", w("again"))], None).unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         note(&conn, "a", "A", "edited by hand", &[]);
         assert!(undo(&conn).unwrap_err().contains("changed after that write"));
         assert_eq!(body(&conn, "a"), "edited by hand");
@@ -730,7 +831,7 @@ mod tests {
         let mut q = Queue::default();
         for text in ["1", "2", "3"] {
             q.enqueue(&conn, vec![req("A", w(text))], None).unwrap();
-            q.commit(&conn).unwrap();
+            q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         }
         undo(&conn).unwrap();
         assert_eq!(body(&conn, "a"), "2");
@@ -746,10 +847,10 @@ mod tests {
         note(&conn, "a", "A", "0", &[]);
         let mut q = Queue::default();
         q.enqueue(&conn, vec![req("A", w("1"))], None).unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         note(&conn, "a", "A", "1 and a hand edit", &[]);
         q.enqueue(&conn, vec![req("A", w("2"))], None).unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         undo(&conn).unwrap();
         assert_eq!(body(&conn, "a"), "1 and a hand edit");
         assert!(undo(&conn).unwrap_err().contains("changed after that write"), "undoing the first would lose the hand edit");
@@ -765,14 +866,14 @@ mod tests {
         let mut q = Queue::default();
         // two notes of this size together are more than one undo can hold
         q.enqueue(&conn, vec![req("A", a("1")), req("B", a("1"))], None).unwrap();
-        assert!(q.commit(&conn).unwrap_err().contains("more than can be undone"));
+        assert!(q.commit(&conn, &crate::repl::fresh_tmp()).unwrap_err().contains("more than can be undone"));
         assert_eq!(body(&conn, "a"), big);
         q.discard();
         // one at a time they fit, but only the newest image stays when both together would not
         q.enqueue(&conn, vec![req("A", a("1"))], None).unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         q.enqueue(&conn, vec![req("B", a("1"))], None).unwrap();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         let images: i64 = conn.query_row("SELECT COUNT(*) FROM event_image", [], |r| r.get(0)).unwrap();
         assert_eq!(images, 1);
         undo(&conn).unwrap();
@@ -828,7 +929,7 @@ mod tests {
                         Some(f) => f.1 = value,
                         None => fs.push((field, value)),
                     },
-                    Edit::RenameField { .. } => unreachable!("not made here"),
+                    Edit::RenameField { .. } | Edit::Clear => unreachable!("not made here"),
                 }
             }
             for i in 0..3 {
@@ -836,7 +937,7 @@ mod tests {
                     assert_eq!(d.content, model[i].0, "round {round}");
                 }
             }
-            q.commit(&conn).unwrap();
+            q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
             for i in 0..3 {
                 let id = format!("id{i}");
                 assert_eq!(body(&conn, &id), model[i].0, "round {round}");
@@ -870,7 +971,7 @@ mod tests {
         }
         let queued = t.elapsed();
         let t = std::time::Instant::now();
-        q.commit(&conn).unwrap();
+        q.commit(&conn, &crate::repl::fresh_tmp()).unwrap();
         let committed = t.elapsed();
         let t = std::time::Instant::now();
         undo(&conn).unwrap();

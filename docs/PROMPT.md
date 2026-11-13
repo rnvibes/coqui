@@ -19,6 +19,7 @@ The data comes first, and the note and the field are keywords.
 | `(coqui:write "text")` | replace the text of this note |
 | `(coqui:append "text")` | add to the end of this note's text |
 | `(coqui:write-field 5 :book.dose)` | set a field of this note (one value for each field name) |
+| `(coqui:clear-note "@:/tmp/repl")` | empty the scratch note (only that note) |
 | `(coqui:rename-field :book.dose :book.mg)` | give a field of your own another name, keeping its value |
 
 Each takes `:note` for another note: `(coqui:write "text" :note "Gohan")`. A field is named by a keyword, a string or a
@@ -58,6 +59,30 @@ Only the prompt can write. A note's own scripts have the read functions only.
 Every applied `:w` is kept in the vault (`event_batch`, `event_log`): what was written, to which note, when. The newest 1,000
 are kept.
 
+## The scratch note
+
+`@:/tmp/repl` is held for as long as the vault is open and is never in it: not in the sidebar, a query, a search or MCP. It
+is what you see when no note is open, and what you type in it is kept when you open another note (`:c`, `:close` or
+`(coqui:close)` saves the note on show and goes back to it). Locking the vault, or quitting, discards it. Give it a title of its own and save
+it, and a new note is made from it and the scratch note is emptied.
+
+**What the prompt answers goes to the scratch note.** `(+ 1 2 3)` prints `=> 6` in the prompt's log, and `6` is put at the end of
+the scratch note, each answer a paragraph of its own (what Steel sees, so a string keeps its quotes; an input that gives
+nothing, or that fails, adds nothing; a scratch note over 10 MB takes no more).
+
+With the prompt open and the scratch note not empty, it is shown at the end of the note on show, under a dashed rule with
+`REPL-OUTPUT` in it. The rule and what is under it are drawn, not saved: they are not part of the note's text. **Merge** on
+the rule, `:merge`, or `:w` while the rule is showing removes the rule and appends what was under it to the note, as paragraphs
+after the note's own text, and empties the scratch note (text and fields), in one `:w`. In the scratch note itself `:w` does
+nothing: it is not saved, it just exists.
+
+The merge is a write like any other: it is queued, applied by `:w`, and undone by `undo`. `(coqui:concatenate-notes n1 n2 ...)`, which it
+need not use, gives the notes' texts as one string, in order, with a newline between them unless one
+already ends in a line. It writes nothing and leaves the notes alone. `coqui:clear-note` works on the scratch note only. Writes
+to the scratch note are drafts like any other, and `:w` refuses if what is in it was changed after the prompt first wrote to
+it. `undo` of a `:w` that emptied it fills it again. The report of a `:w` gives each note's size before and after, so a large
+change to a note stands out.
+
 ## Asking about notes
 
 These work in the prompt and in a page, and all take the note as a title in quotes or a note (this note when left out, where
@@ -83,4 +108,4 @@ you have written to and not applied shows its old links.
 ## Commands
 
 `(coqui:command "open" "Gohan")` runs what `:open Gohan` does; each command takes the arguments it needs and ignores the
-rest. They run in order after the input has finished.
+rest. They run in order after the input has finished. `close` (also `:c`) closes the note on show and goes back to the scratch note.

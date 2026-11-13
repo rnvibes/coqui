@@ -48,7 +48,7 @@ export function unimplementedText(id) {
  * element, `print(text)` to add a line to the RANA log, `toggle()` to show or hide the
  * panel, and `focus()` to open it on RANA with the cursor in the prompt.
  */
-export function buildPanel(run, focus = () => '') {
+export function buildPanel(run, focus = () => '', onToggle = () => {}) {
   const root = el('div', '', { id: 'command-panel', hidden: true });
   const bodies = el('div', '', { className: 'panel-bodies' });
   const strip = el('nav', '', { role: 'tablist', className: 'panel-tabs' });
@@ -110,6 +110,7 @@ export function buildPanel(run, focus = () => '') {
               run: () => {
                 root.hidden = true;
                 input.contentDOM.blur();
+                onToggle();
                 return true;
               },
             },
@@ -148,10 +149,13 @@ export function buildPanel(run, focus = () => '') {
       root.hidden = !root.hidden;
       refresh();
       if (!root.hidden) input.focus();
+      onToggle();
       return !root.hidden;
     },
+    isOpen: () => !root.hidden,
     focus() {
       root.hidden = false;
+      onToggle();
       refresh();
       show('rana');
       input.focus();

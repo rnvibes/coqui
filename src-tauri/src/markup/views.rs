@@ -51,6 +51,32 @@ pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "input", inline: true, raw: false, void: true, view: input },
     TagDef { name: "view", inline: true, raw: false, void: true, view: view },
     TagDef { name: "hr", inline: false, raw: false, void: true, view: rule },
+    // HTML's formatting tags: each reads as the element a script builds with `(tag ...)`, attributes and all
+    TagDef { name: "h1", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "h2", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "h3", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "h4", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "h5", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "h6", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "p", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "summary", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "figcaption", inline: false, raw: false, void: false, view: formatted },
+    TagDef { name: "span", inline: true, raw: false, void: false, view: formatted },
+    TagDef { name: "div", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "section", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "article", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "aside", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "header", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "footer", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "main", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "blockquote", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "details", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "figure", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "ul", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "ol", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "li", inline: false, raw: false, void: false, view: container },
+    TagDef { name: "pre", inline: false, raw: true, void: false, view: preformatted },
+    TagDef { name: "br", inline: true, raw: false, void: true, view: line_break },
     TagDef { name: "em", inline: true, raw: false, void: false, view: formatted },
     TagDef { name: "strong", inline: true, raw: false, void: false, view: formatted },
     TagDef { name: "small", inline: true, raw: false, void: false, view: formatted },
@@ -194,8 +220,40 @@ fn video(v: View) -> Node {
 }
 
 /// `<hr/>`: a horizontal rule, between blocks.
-fn rule(_: View) -> Node {
-    Node::el("hr", vec![])
+fn rule(v: View) -> Node {
+    Node::Element { tag: "hr".into(), attrs: plain_attrs(&v), children: vec![] }
+}
+
+/// The attributes written on a tag, as they are: the node writer keeps the ones an element may have, and `style` cleaned.
+fn plain_attrs(v: &View) -> Vec<(String, String)> {
+    v.tag.attrs.iter().filter(|a| !matches!(a.name.as_str(), "inline" | "block" | "whitespace")).map(|a| (a.name.clone(), a.value.clone().unwrap_or_default())).collect()
+}
+
+/// A tag whose body is blocks, like `div` and `ul`. Loose text at the start of the body is not wrapped in a paragraph, so that
+/// `<div>hi</div>` is `(div "hi")` and `<li>x <ol>...</ol></li>` is `(li "x" (ol ...))`. A `<p>` the note wrote itself stays one.
+fn container(v: View) -> Node {
+    let (text, skipped) = trim_newlines(v.body);
+    let mut kids = blocks(text, v.body_abs + skipped, v.ctx, v.depth);
+    let wrote_p = text.trim_start().strip_prefix("<p").is_some_and(|rest| rest.starts_with(['>', ' ', '/', '\n', '\t']));
+    if !wrote_p {
+        if let Some(Node::Element { tag, attrs, children }) = kids.first_mut() {
+            if tag == "p" && attrs.is_empty() {
+                let lead = std::mem::take(children);
+                kids.splice(0..1, lead);
+            }
+        }
+    }
+    Node::Element { tag: v.tag.name.clone(), attrs: plain_attrs(&v), children: kids }
+}
+
+/// `<pre>`: the body exactly as written, one newline after the open tag and one before the close dropped.
+fn preformatted(v: View) -> Node {
+    let (text, _) = trim_newlines(v.body);
+    Node::Element { tag: "pre".into(), attrs: plain_attrs(&v), children: vec![Node::text(text)] }
+}
+
+fn line_break(v: View) -> Node {
+    Node::Element { tag: "br".into(), attrs: plain_attrs(&v), children: vec![] }
 }
 
 fn transclude(mut v: View) -> Node {

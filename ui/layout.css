@@ -390,3 +390,19 @@ table.event-log td.event-now {
   opacity: 0.7;
   font-size: 0.85em;
 }
+
+/* the prompt's output, shown at the end of the note on show: a dashed rule across the note with REPL-OUTPUT in it, then the output */
+.tmp-preview {
+  margin-top: 1rem;
+}
+.tmp-preview > .repl-rule {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.tmp-preview > .repl-rule::before,
+.tmp-preview > .repl-rule::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed gray;
+}

@@ -48,6 +48,28 @@ Tags give the same kind of styling, and a few more. They flow inside a sentence 
 
 They take `class`, `style` and `title` too, like `<mark style="color: red">text</mark>`.
 
+HTML's own formatting tags work the same way, and `<h1>hi</h1>` is exactly what `(h1 "hi")` builds in a script.
+
+| Tag | What it is |
+|---|---|
+| `<h1>` `<h2>` `<h3>` `<h4>` `<h5>` `<h6>` | headings |
+| `<p>` | a paragraph |
+| `<span>` | flows in a sentence, to give it a `class` or `style` |
+| `<br/>` | a line break |
+| `<pre>` | the body exactly as written |
+| `<ul>` `<ol>` `<li>` | lists, with an `<li>` for each item |
+| `<div>` `<section>` `<article>` `<aside>` `<header>` `<footer>` `<main>` | containers that hold paragraphs and other tags |
+| `<blockquote>` | a quotation |
+| `<figure>` `<figcaption>` | a figure and its caption |
+| `<details>` `<summary>` | something that opens, and what shows when it is closed |
+
+```
+<ul>
+<li>one</li>
+<li>two <em>and</em> more</li>
+</ul>
+```
+
 ## Escaping
 
 A backslash before a mark makes it plain text.

@@ -672,16 +672,16 @@ fn def_xml_style_writes_the_rule_for_its_own_class() {
 
 #[test]
 fn def_xml_without_renders_makes_the_element_of_its_name_or_a_div_or_a_span() {
-    let defs = "<script>\n(def-xml s :tag \"aside\" :inline #t :renders %(span _))\n(def-xml q :tag \"quoted\")\n(def-xml c :tag \"callout\")\n(def-xml m :tag \"mark-up\" :inline #t)\n</script>";
+    let defs = "<script>\n(def-xml s :tag \"sidebar\" :inline #t :renders %(span _))\n(def-xml q :tag \"quoted\")\n(def-xml c :tag \"callout\")\n(def-xml m :tag \"mark-up\" :inline #t)\n</script>";
     assert!(resolved(&format!("{defs}\n\n<quoted>\nhi\n</quoted>")).contains("<div class=\"quoted\"><p>hi</p></div>"), "a name that is no element: a div");
     assert!(resolved(&format!("{defs}\n\n<callout>\nhi\n</callout>")).contains("<div class=\"callout\"><p>hi</p></div>"));
     assert!(resolved(&format!("{defs}\n\na <mark-up>x</mark-up> b")).contains("<p>a <span class=\"mark-up\">x</span> b</p>"));
-    // an element of its own name: the tag is that element, so `section` here
-    let el = "<script>\n(def-xml s :tag \"section\")\n</script>";
-    assert!(resolved(&format!("{el}\n\n<section>\nhi\n</section>")).contains("<section class=\"section\"><p>hi</p></section>"));
+    // an element of its own name: the tag is that element, so `table` here
+    let el = "<script>\n(def-xml s :tag \"table\")\n</script>";
+    assert!(resolved(&format!("{el}\n\n<table>\nhi\n</table>")).contains("<table class=\"table\"><p>hi</p></table>"));
     // an attribute the element has passes through, and one it has not is an error in place
-    assert!(resolved(&format!("{el}\n\n<section title=\"t\">\nx\n</section>")).contains("<section title=\"t\" class=\"section\">"));
-    assert!(resolved(&format!("{el}\n\n<section bogus=\"t\">\nx\n</section>")).contains("class=\"error\""));
+    assert!(resolved(&format!("{el}\n\n<table title=\"t\">\nx\n</table>")).contains("<table title=\"t\" class=\"table\">"));
+    assert!(resolved(&format!("{el}\n\n<table bogus=\"t\">\nx\n</table>")).contains("class=\"error\""));
 }
 
 #[test]

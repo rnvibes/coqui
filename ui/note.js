@@ -1,4 +1,4 @@
-import { isBlankDraft, SCRATCH_TITLE } from './draft.js';
+import { isBlankDraft, SCRATCH_TITLE, TMP_ID } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { buildPanel } from './panel.js';
@@ -53,7 +53,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  const note = { id: crypto.randomUUID(), title: SCRATCH_TITLE, content_type: noteType(), media: false, tags: [], fields: [], content: '' };
+  const note = { id: TMP_ID, title: SCRATCH_TITLE, content_type: noteType(), media: false, tags: [], fields: [], content: '' };
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -103,9 +103,16 @@ export function showNote(root, status, onLock, notice = '') {
   pages.notes.firstChild.append(noteList);
   // the note `*self*` is for the prompt: the one on screen, as it is shown (unsaved text and all), and with a file on the
   // stage, which is no note, the empty scratch note `@:/tmp/repl`
-  const focusedNote = () => {
+  const isScratch = () => note.id === TMP_ID && note.title === SCRATCH_TITLE;
+  /** The note the prompt reads as `*self*`. With the scratch note on screen, or a file on the stage, it is none: the backend
+   *  holds the scratch note, so what is typed in it is first given to the backend. */
+  const focusedNote = async () => {
     if (staged) return null;
     syncFromEditor();
+    if (isScratch()) {
+      await keepScratch();
+      return null;
+    }
     return { id: note.id, title: note.title, content: note.media ? '' : note.content, content_type: note.content_type, tags: note.tags, fields: note.fields };
   };
   // the prompt says RANA while `*self*` is the scratch note, and `@Title` while it is a note
@@ -114,17 +121,20 @@ export function showNote(root, status, onLock, notice = '') {
   const panel = buildPanel(async (text) => {
     // the prompt is Steel's: the value it sees, or why it could not
     try {
-      const { value, commands, pending } = await invoke('rana_eval', { source: text, note: focusedNote() });
+      const { value, commands, pending, output } = await invoke('rana_eval', { source: text, note: await focusedNote() });
       // the commands it asked for run, in order, once Steel is done
       for (const [name, args] of commands) enqueue(() => runCommandWith(name, args));
       const lines = [commands.length && value === '#<void>' ? '' : `=> ${value}`];
       if (pending !== lastPending) lines.push(pending ? `(${plural(pending, 'write')} pending: w applies them, discard drops them)` : '');
       lastPending = pending;
+      if (output) await afterOutput();
       return lines.filter(Boolean).join('\n');
     } catch (e) {
       return String(e);
     }
-  }, () => focusedTitle());
+  }, () => focusedTitle(), () => {
+    if (mode === 'view') void paintPreview();
+  });
   root.append(aside, viewEl, editEl, stageEl, cmdForm, message, panel.el, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
@@ -438,12 +448,19 @@ export function showNote(root, status, onLock, notice = '') {
   /** Save the note; a blank note that was never saved is not worth a row. */
   async function save() {
     syncFromEditor();
-    if (!everSaved && isBlank()) return true;
-    if (!everSaved && note.title === SCRATCH_TITLE) {
-      // the scratch note is never kept: it becomes a note when it is given a title of its own
-      setMessage(`${SCRATCH_TITLE} is not kept. Give it a title to save it.`);
-      return true;
+    if (isScratch()) {
+      // the scratch note is held for the session, never kept in the vault: it becomes a note when it is given a title of its own
+      try {
+        await keepScratch();
+      } catch (e) {
+        setMessage(String(e));
+        return false;
+      }
+      return true; // there is nothing to save: the scratch note just exists
     }
+    // a scratch note that has been given a title is a new note: it has an id of its own, and the scratch note is emptied once it is saved
+    const scratchId = note.id === TMP_ID ? note.id : null;
+    if (scratchId) note.id = crypto.randomUUID();
     try {
       const saved = await call('save_note', {
         note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
@@ -452,6 +469,7 @@ export function showNote(root, status, onLock, notice = '') {
       promise = null;
       prefab = null;
       setMessage('');
+      if (scratchId) await call('tmp_clear');
       void refreshSidebar(); // a new note, or a new title, changes the list
       // a rename can rewrite links inside this note's own fields
       const savedFields = saved.fields.map(fieldShape);
@@ -466,9 +484,27 @@ export function showNote(root, status, onLock, notice = '') {
       }
       return true;
     } catch (e) {
+      if (scratchId) note.id = scratchId;
       setMessage(String(e));
       return false;
     }
+  }
+
+  /** Hand what is typed in the scratch note to the backend, which holds it. */
+  const keepScratch = () => call('tmp_set', { note: { id: TMP_ID, title: SCRATCH_TITLE, content: note.content, content_type: note.content_type, tags: [], fields: note.fields.map(({ name, text }) => ({ name, text })) } });
+
+  /** Show the scratch note as the backend holds it. */
+  async function loadScratch() {
+    const held = await call('tmp_get');
+    note.id = TMP_ID;
+    note.title = SCRATCH_TITLE;
+    note.content_type = held.content_type;
+    note.media = false;
+    note.content = held.content;
+    note.tags = [];
+    note.fields = held.fields.map(fieldShape);
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
+    titleInput.value = SCRATCH_TITLE;
   }
 
   // ---- view and edit ------------------------------------------------------
@@ -696,6 +732,83 @@ export function showNote(root, status, onLock, notice = '') {
       viewEl.textContent = '';
       setMessage(String(e));
     }
+    await paintPreview();
+  }
+
+  /**
+   * While the prompt is open, the scratch note is shown at the end of the note on show, fenced, with the button that merges it
+   * in. It is drawn here and kept nowhere: it is not part of the note's text, so it cannot be saved, searched or shared.
+   */
+  async function paintPreview() {
+    viewEl.querySelector('.tmp-preview')?.remove();
+    if (mode !== 'view' || staged || isScratch() || note.media || !panel.isOpen()) return;
+    let held;
+    let html;
+    try {
+      held = await call('tmp_get');
+      if (!held.content.trim()) return;
+      html = await call('render', { content: held.content, contentType: held.content_type, noteId: null });
+    } catch {
+      return; // the preview is a convenience: it never gets in the way
+    }
+    if (mode !== 'view' || staged || isScratch() || !panel.isOpen() || viewEl.querySelector('.tmp-preview')) return;
+    const box = el('div', '', { className: 'tmp-preview' });
+    const rule = el('div', '', { className: 'repl-rule' });
+    const merge = el('button', 'Merge', { type: 'button', title: `Append this to the note and empty ${SCRATCH_TITLE} (or :w)` });
+    merge.addEventListener('click', () => enqueue(mergeScratch));
+    rule.append(el('span', 'REPL-OUTPUT'), merge);
+    const body = el('div');
+    body.innerHTML = html;
+    box.append(rule, body);
+    viewEl.append(box);
+  }
+
+  /** The prompt put a value at the end of the scratch note: show it, in the scratch note or under the note on show. */
+  async function afterOutput() {
+    if (isScratch()) {
+      await loadScratch();
+      if (mode === 'edit') paintFields();
+      else await paintView();
+      paintModeline();
+    } else {
+      await paintPreview();
+    }
+  }
+
+  const previewShown = () => Boolean(viewEl.querySelector('.tmp-preview'));
+
+  /** The scratch note, appended to the note on show and emptied, in one `:w`. */
+  async function mergeScratch() {
+    if (isScratch() || staged) {
+      report('There is nothing to merge into: open a note first.');
+      return;
+    }
+    if (mode !== 'view') {
+      report('Leave the editor (Esc Esc) first.');
+      return;
+    }
+    try {
+      await invoke('rana_eval', {
+        // the output goes after the note's text as paragraphs of its own, and the divider is not part of it
+        source: `(coqui:write (string-append (coqui:read) (if (equal? (coqui:read) "") "" "\\n\\n") (coqui:read :note "${SCRATCH_TITLE}"))) (coqui:clear-note "${SCRATCH_TITLE}")`,
+        note: await focusedNote(),
+      });
+    } catch (e) {
+      report(String(e));
+      return;
+    }
+    await applyPending();
+  }
+
+  /** The note on screen has been closed: save it, and show the scratch note. */
+  async function closeNote() {
+    if (isScratch()) {
+      report('This is the scratch note already.');
+      return;
+    }
+    syncFromEditor();
+    if (!(await save())) return;
+    await showBlank();
   }
 
   // the highlighting follows the note's content type
@@ -947,17 +1060,13 @@ export function showNote(root, status, onLock, notice = '') {
   async function showBlank() {
     prefab = null;
     closeStage();
-    note.id = crypto.randomUUID();
-    note.title = SCRATCH_TITLE;
-    note.content_type = noteType();
-    note.media = false;
-    note.content = '';
-    note.tags = [];
-    note.fields = [];
     everSaved = false;
     promise = null;
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
-    titleInput.value = SCRATCH_TITLE;
+    try {
+      await loadScratch();
+    } catch (e) {
+      setMessage(String(e));
+    }
     mode = 'view';
     editEl.hidden = true;
     viewEl.hidden = false;
@@ -1189,6 +1298,13 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
   }
 
+  /** The backend's scratch note was changed (by a `:w` or an undo): show it if it is on screen, else redraw the preview of it. */
+  async function afterScratchChanged(held) {
+    if (!held) return;
+    if (isScratch()) await applyScreenDraft(held);
+    else await paintPreview();
+  }
+
   /** `:w` with writes pending applies them. Returns whether there were any, in which case `:w` has done all it does. */
   async function applyPending() {
     let s;
@@ -1222,7 +1338,8 @@ export function showNote(root, status, onLock, notice = '') {
       const r = await invoke('events_commit');
       await reloadIfTouched(r.notes);
       for (const d of r.screen) await applyScreenDraft(d.work);
-      const names = [...r.notes, ...r.screen].map((n) => n.title);
+      await afterScratchChanged(r.tmp);
+      const names = [...r.notes.map((n) => `${n.title} (${n.before} → ${n.after} characters)`), ...r.screen.map((n) => n.title)];
       report(`Applied ${plural(r.events, 'write')} to ${plural(names.length, 'note')}: ${names.join(', ')}.${r.notes.length ? ' undo puts them back.' : ''}`);
     } catch (e) {
       report(String(e));
@@ -1242,6 +1359,7 @@ export function showNote(root, status, onLock, notice = '') {
     try {
       const r = await invoke('events_undo');
       await reloadIfTouched(r.notes);
+      await afterScratchChanged(r.tmp);
       report(`Undid ${plural(r.events, 'write')} to ${plural(r.notes.length, 'note')}: ${r.notes.map((n) => n.title).join(', ')}.`);
     } catch (e) {
       report(String(e));
@@ -1251,8 +1369,12 @@ export function showNote(root, status, onLock, notice = '') {
   /** Run a command with the arguments it was given. Each command takes what it needs and ignores the rest. */
   async function runCommandWith(name, args = []) {
     if (name === 'w' || name === 'write') {
-      if (!(await applyPending())) await save();
-    } else if (name === 'discard') await discardPending();
+      // with the scratch note showing at the end of this note, `:w` is the merge
+      if (previewShown()) await mergeScratch();
+      else if (!(await applyPending())) await save();
+    } else if (name === 'c' || name === 'close') await closeNote();
+    else if (name === 'merge') await mergeScratch();
+    else if (name === 'discard') await discardPending();
     else if (name === 'undo') await undoWrites();
     else if (name === 'saveas' || name === 'sav') openSaveAs();
     else if (name === 'lock') await lockVault();
@@ -1274,6 +1396,8 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('lock', 'lock', () => enqueue(() => runCommand('lock')));
   Vim.defineEx('open', 'o', (cm, params) => enqueue(() => runCommand(`open ${params.argString || ''}`)));
   Vim.defineEx('mcp', 'mcp', (cm, params) => enqueue(() => runCommand(`mcp ${params.argString || ''}`)));
+  Vim.defineEx('close', 'c', () => enqueue(() => runCommand('close')));
+  Vim.defineEx('merge', 'merge', () => enqueue(() => runCommand('merge')));
   Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
 
   // `:` in view mode opens a small command line with the same commands.
@@ -1366,7 +1490,10 @@ export function showNote(root, status, onLock, notice = '') {
     teardown = null;
   };
 
-  paintView().then(paintModeline);
+  loadScratch()
+    .catch((e) => setMessage(String(e)))
+    .then(() => paintView())
+    .then(paintModeline);
   refreshSidebar();
   if (notice) setMessage(notice);
 }

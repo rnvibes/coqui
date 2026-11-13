@@ -29,7 +29,7 @@ impl Node {
 }
 
 pub const TAGS: &[&str] = &[
-    "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "ul", "ol", "li", "table", "thead",
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "aside", "header", "footer", "main", "ul", "ol", "li", "table", "thead",
     "tbody", "tr", "th", "td", "a", "img", "strong", "em", "code", "pre", "blockquote", "sub", "sup", "small", "mark",
     "del", "ins", "br", "hr", "details", "summary", "figure", "figcaption", "input", "select", "option", "textarea", "label",
     "audio", "video",
