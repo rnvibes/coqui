@@ -101,6 +101,15 @@ aside > section[hidden] {
 
 .math-error { color: #b00; }
 
+/* a table cell that is a formula: its source is the tooltip */
+td.formula {
+  cursor: help;
+}
+td.formula.error {
+  color: #b00020;
+  font-size: 0.85em;
+}
+
 /* a selection in a viewed file: the icon at the end of it, and the form for the quote it becomes */
 dialog form.viewer {
   position: relative;

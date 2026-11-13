@@ -134,6 +134,9 @@ note, and is the default.
 
 ## Tables
 
+(A table you write with pipes can also work out its own totals: see Formulas in a table in NOTES.md.)
+
+
 `(notes->table notes :fields '(:title "Title" :created))` makes a table with a header and a
 row per note. Each key is a property (`:title`, `:content`, `:created`, `:modified`, `:id`,
 `:tags`, `:content-type`) or a field name, with an optional label in quotes. Without a label,

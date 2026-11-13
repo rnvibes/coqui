@@ -178,6 +178,32 @@ is `\|`.
 | Kidney | beta1 | less renin |
 ```
 
+#### Formulas in a table
+
+A cell that starts with `=` is a formula. The page shows its answer (hover to see the formula), and Edit shows what
+you wrote. Cells are named as in a spreadsheet: a column's letter and a row's number, with the header as row 1.
+
+```coqui
+| Name | Power | Age |
+|---|---:|---:|
+| Goku | 132999 | 24 |
+| Krillin | 33,671 | 25 |
+| Frieza | 11212311 | 431 |
+| Total | = (SUM B) | = (AVG C) |
+| Goku and Krillin | = (SUM B2:B3) | = (* C2 2) |
+```
+
+- `B2` is one cell, `B2:C3` a block of cells, and a capital letter alone, `B`, is every number below the header in that column.
+- `(COL "Power")` is a column by the name in its header (case, spaces and a leading `:` do not matter), and
+  `(COL "Power" :begin 2 :end 3)` only those rows. Leave `:end` out for the last row.
+- `SUM`, `AVG`, `MIN`, `MAX` and `COUNT` take numbers and lists of numbers, in capitals or not. Anything else is the
+  Scheme of a `<script>`: `(* B2 C2)`, `(/ (SUM B) (COUNT B))`, `(fold + 0 (COL "Power"))`.
+- A number can have commas (`33,671`). An empty cell is 0 on its own and left out of a list. A cell of text where a
+  number is needed makes the formula say so, and so does a formula that needs its own answer (`circular reference`).
+- A formula can use another formula's answer by naming its cell, but a column (`B`, `COL`) leaves the formulas out, so a
+  total at the foot of a column is not part of its own sum.
+- To write a cell that starts with `=` and is not a formula, put a backslash before it: `\= 5`.
+
 ## Links
 
 A link names a note by its exact title:

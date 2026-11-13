@@ -109,6 +109,14 @@ Rows are lines of cells between pipes. A row of dashes under the first row makes
 | AV node | beta1 | slower conduction |
 | Kidney | beta1 | less renin |
 
+A cell that starts with `=` is a formula, worked out when the note is shown. Name cells as a spreadsheet does (`B2`, `B2:B4`; a capital letter alone is a whole column below the header) and use `SUM`, `AVG`, `MIN`, `MAX` and `COUNT`, or any Scheme: `(* B2 C2)`. Hover over the answer to see the formula.
+
+| Item | Price | Count | Cost |
+|---|---:|---:|---:|
+| Pens | 1.5 | 10 | = (* B2 C2) |
+| Paper | 4 | 3 | = (* B3 C3) |
+| Total | = (SUM B) | = (SUM C) | = (SUM D2:D3) |
+
 ## Tags
 
 Everything beyond prose is a tag: a name, attributes, a body, and a closing tag with the same name.

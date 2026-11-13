@@ -43,7 +43,7 @@ A block starts at the start of a line. A blank line separates paragraphs. A para
 | Paragraph | Lines joined with `\n` (rendered as a space) |
 | Heading | `#` to `######`, then a space |
 | Quote | Lines starting `>` (one optional space after). A bare `>` separates paragraphs. A line without `>` ends the quote. Blocks nest inside |
-| Table | Rows of cells between `\|`. Outer pipes optional. A row of `---` cells under the first row makes it the header; colons align (`:---` left, `:---:` centre, `---:` right). A pipe in a cell is `\|` or inside backticks. A table starts at a line beginning `\|`, or at a line with a pipe followed by a separator row |
+| Table | (a body cell starting with `=` is a formula: see Table formulas) Rows of cells between `\|`. Outer pipes optional. A row of `---` cells under the first row makes it the header; colons align (`:---` left, `:---:` centre, `---:` right). A pipe in a cell is `\|` or inside backticks. A table starts at a line beginning `\|`, or at a line with a pipe followed by a separator row |
 | List | See below |
 | Block tag | See Tags |
 
@@ -354,6 +354,28 @@ Nothing in a script can call JavaScript: Steel runs in Rust, and the only host f
 ### Global definitions (idea, not built)
 
 A note with the field `coqui:global-script-decl` set to `true` would share its definitions: its `def-xml` tags and its `def`s become available to other notes' prose and scripts. Until then every definition stays in its own note.
+
+### Table formulas
+
+A body cell (not a header cell) whose text starts with `=` holds a Scheme expression, worked out in the resolve pass
+(`markup/sheet.rs`) in the note's script engine and shown in the cell as its answer, with the formula as the `title` and the
+classes `formula` (and `error` when it failed, the message being the cell's text). The parser marks such cells with
+`data-formula` and the table with `data-sheet`; the pass removes both. One closing `=` after the expression is allowed
+(`= (fold + 0 B) =`). A cell that begins `\=` is text.
+
+Names: `A1` is a column's letters (one or two) and a row's number, the header being row 1 (a table with no header starts
+at row 1); `A1:B3` is a block; a single capital letter, `B`, is every number below the header in that column. Only upper
+case names a cell or column, and a name in a string or a comment is left alone. These are rewritten to calls of
+`__ref`, `__range` and `__column` on the table, which is given to the expression as data (`__t`), so a formula is a
+pure expression: one that defines a name is refused. `COL` takes a header's name (compared by its letters and digits,
+lower-cased) and `:begin` / `:end` rows. `SUM`, `AVG`, `MIN`, `MAX`, `COUNT` take numbers and lists of numbers and are
+case-insensitive.
+
+Values: a cell's text is a number when it is only digits, a sign, a point, an exponent and commas (`1,234.5`); an empty
+cell is 0 as a single cell and nothing in a list; text where a number is needed is an error naming the cell (`A3 is
+text, not a number: n/a`). A column (`B`, `COL`) leaves formula cells out; a cell or block that names one uses its answer,
+working out first what it needs, and a formula that comes back to itself is `circular reference`. Answers that are
+numbers are shown without a `.0` and to ten places at most. An answer that is neither a number nor text is an error.
 
 ### Tables from notes
 
