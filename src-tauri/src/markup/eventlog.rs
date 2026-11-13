@@ -1,5 +1,5 @@
 //! `<event-log/>`: the fields of the note that are named for a time of the day (`09:31`) as a table of the time and what
-//! happened then, in time order, with a box under it to log the next entry. What happened is the field's text read as
+//! happened then, in time order, under a first row with the box to log the next entry and the time it will have. What happened is the field's text read as
 //! markup, so a checklist in it can be ticked: its boxes say which field they are in.
 
 use super::passes::{resolve, Vault};
@@ -34,10 +34,13 @@ fn stamp(node: &mut Node, note: &str, field: &str) {
 }
 
 /// The log of the note in scope. With no note in scope (a field, say) there is nothing to log into.
-pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) -> Node {
+pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, descending: bool) -> Node {
     let Some(id) = scope else { return Node::Fragment(vec![]) };
     let mut keys: Vec<String> = vault.note_data(id).map(|d| d.fields.into_iter().map(|(name, _)| name).filter(|n| is_time_key(n)).collect()).unwrap_or_default();
     keys.sort();
+    if descending {
+        keys.reverse();
+    }
 
     let mut rows = Vec::new();
     for key in keys {
@@ -62,6 +65,7 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
         ));
     }
 
+    // the box is the first row, under a clock the window keeps (`event-now`): the time an entry made now will have
     let entry_box = Node::el_attrs(
         "input",
         vec![
@@ -73,10 +77,14 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
         ],
         vec![],
     );
-    let mut parts = Vec::new();
-    if !rows.is_empty() {
-        parts.push(Node::el_attrs("table", vec![("class", "event-log".into())], vec![Node::el("tbody", rows)]));
-    }
-    parts.push(entry_box);
+    rows.insert(
+        0,
+        Node::el_attrs(
+            "tr",
+            vec![("class", "event-entry".into())],
+            vec![Node::el_attrs("td", vec![("class", "event-time event-now".into())], vec![]), Node::el_attrs("td", vec![("class", "event-text".into())], vec![entry_box])],
+        ),
+    );
+    let parts = vec![Node::el_attrs("table", vec![("class", "event-log".into())], vec![Node::el("tbody", rows)])];
     Node::el_attrs("div", vec![("class", "event-log-box".into())], parts)
 }

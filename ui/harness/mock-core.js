@@ -22,21 +22,22 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  */
 function render(content, contentType, noteId) {
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
-  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log\/>/g;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log(?: sort="(ascending|descending)")?\/>/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = re.exec(content))) {
     out += esc(content.slice(last, m.index));
-    if (m[0] === '<event-log/>') {
+    if (m[0].startsWith('<event-log')) {
       // the log of the note's time fields, as a table, with the box to log the next entry
-      const fields = ((noteId && M.notes.get(noteId)?.fields) || []).filter((f) => /^\d\d:\d\d$/.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
+      const fields = ((noteId && M.notes.get(noteId)?.fields) || []).filter((f) => /^\d\d:\d\d$/.test(f.name)).sort((a, b) => (m[10] === 'descending' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)));
       const cell = (f) => {
         const task = /^\* \[( |x)\] (.*)$/.exec(f.text);
         return task ? `<input type="checkbox"${task[1] === 'x' ? ' checked' : ''} data-task-at="2" data-task-note="${noteId}" data-task-field="${f.name}"> ${esc(task[2])}` : esc(f.text);
       };
       const rows = fields.map((f) => `<tr><td class="event-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="event-text">${cell(f)}</td></tr>`).join('');
-      out += `<div class="event-log-box">${rows ? `<table class="event-log"><tbody>${rows}</tbody></table>` : ''}<input type="text" class="event-log-input" data-log-note="${noteId}"></div>`;
+      const entry = `<tr class="event-entry"><td class="event-time event-now"></td><td class="event-text"><input type="text" class="event-log-input" data-log-note="${noteId}"></td></tr>`;
+      out += `<div class="event-log-box"><table class="event-log"><tbody>${entry}${rows}</tbody></table></div>`;
     } else if (m[9] !== undefined) {
       // a draft script: its body stands for the text it makes; a disabled one shows nothing
       if (m[7] && !m[8]) {

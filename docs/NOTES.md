@@ -269,8 +269,11 @@ there again with a hint naming the earlier note, and pressing it makes a new not
 an ordinary note: write about your day in its text as you like. The note is not saved until something is written in
 it, so looking at a day leaves nothing behind.
 
-The `<event-log/>` shows a table of the time of each entry and what happened then, with a box under it. Type in the
-box and press Enter: the entry goes in under the current minute (`9:31`), and the box is ready for the next one. A
+The `<event-log/>` (or `<event-log sort="descending"/>` to list the latest entry first; `ascending` is the default, and
+sorting is by time alone) shows a table of the time of each entry and what happened then. Its first row is the box to log
+the next entry, with the time that entry will have beside it, as a clock that keeps up to date (its colon blinks, the
+times of the entries below do not). Type in the box and press Enter: the entry goes in under the current minute
+(`9:31`), and the box is ready for the next one. A
 second entry in the same minute is added to that minute, as a paragraph of its own. Each entry is a field of the note
 named for the time (`09:31`, with the zero, so the entries stay in order), and its text is markup, so a checklist
 (`* [ ] call back`) can be written in it and ticked in the log. You can add and change entries in the field editor too,

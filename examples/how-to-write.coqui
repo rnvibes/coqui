@@ -272,7 +272,7 @@ A script builds a page with a function for each tag: `(ul (li "one") (li "two"))
 
 To stop typing out a table of rows, write a `<script draft>` that builds it (see the draft scripts in the scripts guide): the box shows the text it makes, and the button "Keep in the note" writes it under the script and switches the script off.
 
-For a journal, type `:journal` for today's note (or `:journal 2026-11-13` for a day). It holds an event log, written `<event-log/>`: a table of the time of each entry and what happened, with a box under it. Type in the box and press Enter to log something at the current minute; an entry is a field of the note named like `09:31`, and its text can be a checklist you tick in the log.
+For a journal, type `:journal` for today's note (or `:journal 2026-11-13` for a day). It holds an event log, written `<event-log/>`: a table of the time of each entry and what happened, with the box to log the next one as its first row. Type in the box and press Enter to log something at the current minute; an entry is a field of the note named like `09:31`, and its text can be a checklist you tick in the log.
 
 You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` in a script, then write `<red>some text</red>` in the note. Leave out `:tag` and the tag is the name itself: `(def-xml red-text ...)` is `<red-text>`. The tag belongs to that note.
 

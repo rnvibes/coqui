@@ -118,7 +118,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
 | `hr` | none | A horizontal rule between blocks: `<hr />`. It has no body, and no attributes are read |
-| `event-log` | none | The note's log: its fields named like a time of day (`HH:MM`, two digits each, hours 00-23) as a table of the time (read without the leading zero) and the field's text read as markup, in the order of the names, and under it a text box (`input[data-log-note]`). Read only with a note in scope; elsewhere it is nothing |
+| `event-log` | none | `sort="ascending"` (the default) or `sort="descending"` orders the entries by their time and by nothing else; any other value, or none, is an error and the log is ascending. The note's log: its fields named like a time of day (`HH:MM`, two digits each, hours 00-23) as a table of the time (read without the leading zero) and the field's text read as markup, in the order of the names, and as the first row of the table a text box (`input[data-log-note]`) beside a clock cell (`td.event-now`) that the window fills in with the current time and keeps up to date (the colon blinks; `prefers-reduced-motion` stops it). Read only with a note in scope; elsewhere it is nothing |
 | `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
 | `em` | `class`, `style`, `title`, ... | `<em>`, from the body read as inline text. Flows in the paragraph |
 | `strong` | `class`, `style`, `title`, ... | `<strong>`, the same |

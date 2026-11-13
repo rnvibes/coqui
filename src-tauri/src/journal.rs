@@ -201,6 +201,33 @@ mod tests {
     }
 
     #[test]
+    fn the_log_runs_from_the_start_of_the_day_or_from_the_end_by_sort_and_by_time_alone() {
+        let conn = crate::db::open_scratch().unwrap();
+        let fields = |names: &[&str]| names.iter().map(|n| FieldIn { name: n.to_string(), text: format!("at {n}") }).collect::<Vec<_>>();
+        let make = |id: &str, content: &str| {
+            crate::note::write_note(
+                &conn,
+                &NoteIn { id: id.into(), title: id.into(), content: content.into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: fields(&["13:46", "09:05", "19:51", "book.mood"]) },
+            )
+            .unwrap();
+            let html = render(&conn, id);
+            // the times in the page, in the order they are shown (the entry row has no time of its own)
+            let marker = "class=\"event-time\">";
+            html.match_indices(marker).map(|(i, _)| html[i + marker.len()..].split('<').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(make("a", "<event-log/>"), ["9:05", "13:46", "19:51"], "ascending by default");
+        assert_eq!(make("b", "<event-log sort=\"ascending\"/>"), ["9:05", "13:46", "19:51"]);
+        assert_eq!(make("c", "<event-log sort=\"descending\"/>"), ["19:51", "13:46", "9:05"]);
+        // the box stays at the top either way, and what is not a time is not in the log
+        let html = render(&conn, "c");
+        assert!(html.find("data-log-note").unwrap() < html.find(">19:51<").unwrap() && !html.contains("at book.mood"), "{html}");
+        // another word is an error that says what is allowed, and the log is as it is by default
+        let bad = crate::markup::parse_full("<event-log sort=\"newest\"/>");
+        assert!(bad.errors[0].msg.contains("\"ascending\" or \"descending\", not \"newest\""), "{:?}", bad.errors);
+        assert!(crate::markup::parse_full("<event-log sort/>").errors[0].msg.contains("not nothing"));
+    }
+
+    #[test]
     fn a_box_ticked_in_an_entry_changes_that_fields_text() {
         let conn = crate::db::open_scratch().unwrap();
         let note = open_in(&conn, None, date(2026, 11, 18)).unwrap().note;

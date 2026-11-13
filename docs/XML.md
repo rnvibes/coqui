@@ -67,7 +67,7 @@ goes missing.
 | `math` | `block` | a formula, typeset |
 | `script` | | runs a program: see [SCRIPTS.md](SCRIPTS.md) |
 | `hr` | none | a horizontal rule: `<hr />` |
-| `event-log` | none | the log of the note's `hh:mm` fields, as a table with a box to log the next entry: `<event-log/>` (see the journal in NOTES.md) |
+| `event-log` | none | the log of the note's `hh:mm` fields, as a table with a box to log the next entry: `<event-log/>`, or `<event-log sort="descending"/>` for the latest first (see the journal in NOTES.md) |
 | `transclude` | `note` | another note's page, here |
 | `input` | `bind`, `type`, … | a control for a field of a note |
 | `view` | `note`, `field`, `format` | a value, read-only |

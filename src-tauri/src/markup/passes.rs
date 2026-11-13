@@ -410,7 +410,8 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 return;
             }
             if tag == "note-event-log" {
-                *node = super::eventlog::build(vault, scope, stack);
+                let descending = attrs.iter().any(|(k, v)| k == "sort" && v == "descending");
+                *node = super::eventlog::build(vault, scope, stack, descending);
                 return;
             }
             if tag == "note-input" {

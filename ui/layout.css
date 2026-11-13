@@ -304,5 +304,23 @@ table.event-log td.event-text > :last-child {
 }
 input.event-log-input {
   width: 100%;
-  margin-top: 0.5rem;
+}
+/* the clock of the entry row: it is the one time that is live, and its colon blinks */
+table.event-log td.event-now {
+  font-weight: bold;
+  color: gray;
+  vertical-align: middle;
+}
+.event-now .clock-colon {
+  animation: clock-blink 1s steps(1) infinite;
+}
+@keyframes clock-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .event-now .clock-colon {
+    animation: none;
+  }
 }

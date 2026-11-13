@@ -242,9 +242,20 @@ fn math(mut v: View) -> Node {
     Node::el_attrs(if v.block { "div" } else { "span" }, attrs, vec![Node::text(tex)])
 }
 
-/// `<event-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note.
-fn event_log(_: View) -> Node {
-    Node::el("note-event-log", vec![])
+/// `<event-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note. `sort` says
+/// whether the entries run from the start of the day (`ascending`, the default) or from the end (`descending`): by time,
+/// and by nothing else.
+fn event_log(v: View) -> Node {
+    let descending = match v.tag.attrs.iter().find(|a| a.name == "sort").map(|a| a.value.as_deref().map(str::trim)) {
+        None | Some(Some("ascending")) => false,
+        Some(Some("descending")) => true,
+        Some(other) => {
+            let said = other.map_or("nothing".to_string(), |s| format!("\"{s}\""));
+            v.ctx.err(v.tag_abs, format!("<event-log> sort is \"ascending\" or \"descending\", not {said}"));
+            false
+        }
+    };
+    Node::el_attrs("note-event-log", vec![("sort", if descending { "descending" } else { "ascending" }.to_string())], vec![])
 }
 
 /// The source, kept as a `note-script` node for the resolve pass to run. The

@@ -90,7 +90,7 @@ export async function runChecks() {
   await wait(200);
   check(
     'journal: :journal shows today as an unsaved note with the title and a log with its box',
-    title() === '@:/journal/2026/11/18' && !byTitleIn('@:/journal/2026/11/18') && $('#note-view input[data-log-note]') && !$('#note-view table.event-log'),
+    title() === '@:/journal/2026/11/18' && !byTitleIn('@:/journal/2026/11/18') && $('#note-view table.event-log tr.event-entry input[data-log-note]') && $$('#note-view table.event-log tr').length === 1,
     { title: title(), view: $('#note-view').innerHTML },
   );
   await command('open Elsewhere');
@@ -105,14 +105,21 @@ export async function runChecks() {
   const day = byTitleIn('@:/journal/2026/11/18');
   check(
     'journal: Enter logs the entry under the minute, the note is saved with its tag, and the log shows it with the box ready',
-    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields[0].name === '09:31' && day.fields[0].text === 'stand-up ran long' && $('#note-view td.event-time')?.textContent === '9:31' && $('#note-view td.event-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
+    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields[0].name === '09:31' && day.fields[0].text === 'stand-up ran long' && $('#note-view td.event-time:not(.event-now)')?.textContent === '9:31' && $('#note-view tr:not(.event-entry) td.event-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
     { day, view: $('#note-view').innerHTML },
+  );
+  const entryRow = $('#note-view table.event-log tr:first-child');
+  const clock = $('td.event-now', entryRow);
+  check(
+    'journal: the box is the first row, above the entries, under a live clock with a colon of its own; the other times are plain',
+    entryRow && entryRow.classList.contains('event-entry') && $('input[data-log-note]', entryRow) && /^\d{1,2}:\d\d$/.test(clock.textContent) && clock.querySelector('.clock-colon') && getComputedStyle(clock.querySelector('.clock-colon')).animationName === 'clock-blink' && !$('td.event-time:not(.event-now) .clock-colon', $('#note-view')) && $$('#note-view table.event-log tr')[1].querySelector('td.event-time').textContent === '9:31',
+    $('#note-view table.event-log')?.outerHTML,
   );
   const again = $('#note-view input[data-log-note]');
   again.value = 'and another';
   key(again, 'Enter');
   await wait(300);
-  check('journal: a second entry in the same minute is added to that minute', byTitleIn('@:/journal/2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.event-time').length === 1, byTitleIn('@:/journal/2026/11/18').fields);
+  check('journal: a second entry in the same minute is added to that minute', byTitleIn('@:/journal/2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.event-time:not(.event-now)').length === 1, byTitleIn('@:/journal/2026/11/18').fields);
   M().clock = '10:05';
   const withList = $('#note-view input[data-log-note]');
   withList.value = '* [ ] call back';
@@ -131,8 +138,17 @@ export async function runChecks() {
   check('journal: a bad date says how to write one', message().includes('YYYY-MM-DD') && title() === '@:/journal/2026/11/20', message());
   await command('journal');
   await wait(200);
-  check('journal: and today again is the note that was made', title() === '@:/journal/2026/11/18' && $$('#note-view td.event-time').length === 2, title());
-  for (const n of [...M().notes.values()].filter((n) => n.title.startsWith('@:/journal/') || n.id === 'Z')) M().notes.delete(n.id);
+  check('journal: and today again is the note that was made', title() === '@:/journal/2026/11/18' && $$('#note-view td.event-time:not(.event-now)').length === 2, title());
+  // sort="descending" puts the latest entry first, and the box stays at the top
+  M().notes.set('S', { id: 'S', title: 'Sorted', content: '<event-log sort="descending"/>', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }, { name: '12:00', text: 'later' }] });
+  await command('open Sorted');
+  await wait(200);
+  check(
+    'journal: sort="descending" lists the entries from the end of the day, the box still first',
+    JSON.stringify($$('#note-view td.event-time:not(.event-now)').map((c) => c.textContent)) === '["12:00","8:00"]' && $('#note-view table.event-log tr:first-child input[data-log-note]'),
+    $('#note-view').innerHTML,
+  );
+  for (const n of [...M().notes.values()].filter((n) => n.title.startsWith('@:/journal/') || n.id === 'Z' || n.id === 'S')) M().notes.delete(n.id);
 
   // an image note's caption is the alt text (else its title) and its description the aria-label
   M().notes.set('MID', { id: 'MID', title: 'cap.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [{ name: 'caption', text: 'A caption' }, { name: 'description', text: 'A longer description' }] });
