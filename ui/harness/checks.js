@@ -183,22 +183,23 @@ export async function runChecks() {
   fileRow('.').click();
   await wait(80);
   check('files: . reads the folder again', listed(['.']), rows());
-  // clicking a file: a text file does nothing; an image opens in the modal as a temporary note
+  const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  // clicking a file: a text file does nothing; an image is put on the stage, in the place of the note
   fileRow('a.txt').click();
   await wait(50);
-  check('files: a text file opens nothing', !$('dialog').open, null);
+  check('files: a text file opens nothing', $('#stage-view').hidden, null);
   fileRow('Pic.PNG').click();
   await wait(100);
-  const shown = $('dialog img');
+  const shown = $('#stage-view img');
   check(
-    'files: an image opens in the modal, from the media scheme, with no import button',
-    $('dialog').open && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG') /* the top is now / */ && !$('dialog .importable'),
+    'files: an image opens on the stage, from the media scheme, with no import button',
+    !$('#stage-view').hidden && shown && shown.getAttribute('src') === 'media://localhost/file/' + encodeURIComponent('/Pic.PNG') /* the top is now / */ && !$('#stage-view .importable'),
     shown && shown.outerHTML,
   );
-  $('dialog button').click();
+  esc();
   await wait(50);
-  check('files: Close closes it', !$('dialog').open, null);
-  // a Markdown file opens as a page of its own; the rest of a long one is read as it is scrolled to, and let go on Close
+  check('files: Esc lets the stage go', $('#stage-view').hidden, null);
+  // a Markdown file opens on the stage; the rest of a long one is read as it is scrolled to, and let go on Esc
   const tall = (n) => `<h1>Part ${n}</h1><p style="height:6000px">text ${n}</p>`;
   // a link in it opens in the browser, and the window itself never follows it (the click is cancelled)
   window.__mock.markdown = { '/Read.md': { pieces: ['<p><a href="https://example.org/x">web</a></p>', '<p>more</p>'] } };
@@ -206,27 +207,27 @@ export async function runChecks() {
   await wait(150);
   M().calls.length = 0;
   const webLink = new MouseEvent('click', { bubbles: true, cancelable: true });
-  $('dialog .viewed a').dispatchEvent(webLink);
+  $('#stage-view .viewed a').dispatchEvent(webLink);
   const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
-  $('dialog .viewed a').dispatchEvent(middle);
+  $('#stage-view .viewed a').dispatchEvent(middle);
   await wait(50);
   check(
     'markdown: a web link asks the backend to open the browser, and the click and middle click are both cancelled',
     webLink.defaultPrevented && middle.defaultPrevented && JSON.stringify(M().calls.filter((c) => c[0] === 'open_external')) === '[["open_external",{"url":"https://example.org/x"}]]',
     M().calls.map((c) => c[0]),
   );
-  $('dialog button').click();
+  esc();
   await wait(50);
   // a selection in it gets an icon at its end; the icon opens a form with an empty title and the quote, quoted as a note
   window.__mock.markdown = { '/Read.md': { pieces: ['<h2>Spike</h2><ol><li>Speed on a load.</li><li>Is it <b>bounded</b> &lt;b&gt;?</li></ol><p>after</p>'] } };
   fileRow('Read.md').click();
   await wait(150);
-  check('annotate: with nothing selected there is no icon', $('dialog .annotate-icon')?.hidden === true, $('dialog .annotate-icon')?.outerHTML);
-  getSelection().setBaseAndExtent($('dialog .viewed h2').firstChild, 0, $('dialog .viewed ol li:last-child'), 3);
+  check('annotate: with nothing selected there is no icon', $('#stage-view .annotate-icon')?.hidden === true, $('#stage-view .annotate-icon')?.outerHTML);
+  getSelection().setBaseAndExtent($('#stage-view .viewed h2').firstChild, 0, $('#stage-view .viewed ol li:last-child'), 3);
   await wait(300);
-  const quoteIcon = $('dialog .annotate-icon');
+  const quoteIcon = $('#stage-view .annotate-icon');
   const iconBox = quoteIcon.getBoundingClientRect();
-  const lastLine = $('dialog .viewed ol li:last-child').getBoundingClientRect();
+  const lastLine = $('#stage-view .viewed ol li:last-child').getBoundingClientRect();
   check(
     'annotate: selecting text shows the quotes icon at the end of the selection',
     !quoteIcon.hidden && quoteIcon.querySelector('i.ph-quotes') && iconBox.left >= lastLine.left && iconBox.top >= lastLine.top - 4 && iconBox.top <= lastLine.bottom + 4,
@@ -234,72 +235,88 @@ export async function runChecks() {
   );
   quoteIcon.click();
   await wait(100);
-  const quote = $('dialog .annotate-form .cm-content').innerText;
+  const quote = $('#stage-view .annotate-form .cm-content').innerText;
   check(
     'annotate: the icon opens a form with the title empty and focused, the folder of the file, and the selection quoted',
-    $('dialog .annotate-form') && $('dialog .annotate-form input[name=title]').value === '' && document.activeElement === $('dialog .annotate-form input[name=title]') && $('dialog .annotate-path').textContent === 'Path: /' && /^> Spike/m.test(quote) && quote.includes('> Is it bounded &lt;b>?') && !quote.includes('<b>'),
+    $('#stage-view .annotate-form') && $('#stage-view .annotate-form input[name=title]').value === '' && document.activeElement === $('#stage-view .annotate-form input[name=title]') && $('#stage-view .annotate-path').textContent === 'Path: /' && /^> Spike/m.test(quote) && quote.includes('> Is it bounded &lt;b>?') && !quote.includes('<b>'),
     quote,
   );
-  key($('dialog .annotate-form input[name=title]'), 'Tab');
+  key($('#stage-view .annotate-form input[name=title]'), 'Tab');
   await wait(50);
-  const annotated = $('dialog .annotate-form .cm-editor');
+  const annotated = $('#stage-view .annotate-form .cm-editor');
   check('annotate: Tab goes to the end of the quote, ready to write under it', annotated.contains(document.activeElement) && EditorView.findFromDOM(annotated).state.selection.main.head === EditorView.findFromDOM(annotated).state.doc.length, document.activeElement.className);
-  const saveButton = [...$$('dialog .annotate-form button')].find((b) => b.textContent === 'Save');
+  const saveButton = [...$$('#stage-view .annotate-form button')].find((b) => b.textContent === 'Save');
   saveButton.click();
   await wait(50);
-  check('annotate: Save without a title says so and keeps the form', $('dialog .annotate-form') && $('dialog .annotate-form p[role=alert]').textContent !== '', $('dialog .annotate-form p[role=alert]')?.textContent);
-  const titleBox = $('dialog .annotate-form input[name=title]');
+  check('annotate: Save without a title says so and keeps the form', $('#stage-view .annotate-form') && $('#stage-view .annotate-form p[role=alert]').textContent !== '', $('#stage-view .annotate-form p[role=alert]')?.textContent);
+  const titleBox = $('#stage-view .annotate-form input[name=title]');
   titleBox.value = 'My thoughts';
   saveButton.click();
   await wait(100);
   const quoted = [...M().notes.values()].find((n) => n.title === 'My thoughts');
   check(
-    'annotate: Save makes the note: tagged with the file, its path in coqui:captured-path, the quote as the text; the viewer stays open',
-    quoted && JSON.stringify(quoted.tags) === '["Read.md"]' && quoted.fields[0].name === 'coqui:captured-path' && quoted.fields[0].text === '/Read.md' && quoted.content.startsWith('> Spike') && !$('dialog .annotate-form') && $('dialog').open,
+    'annotate: Save makes the note: tagged with the file, its path in coqui:captured-path, the quote as the text; the stage stays on the file',
+    quoted && JSON.stringify(quoted.tags) === '["Read.md"]' && quoted.fields[0].name === 'coqui:captured-path' && quoted.fields[0].text === '/Read.md' && quoted.content.startsWith('> Spike') && !$('#stage-view .annotate-form') && !$('#stage-view').hidden,
     quoted,
   );
   // Esc closes the form and not the window
-  getSelection().setBaseAndExtent($('dialog .viewed p').firstChild, 0, $('dialog .viewed p').firstChild, 3);
+  getSelection().setBaseAndExtent($('#stage-view .viewed p').firstChild, 0, $('#stage-view .viewed p').firstChild, 3);
   await wait(300);
-  $('dialog .annotate-icon').click();
+  $('#stage-view .annotate-icon').click();
   await wait(50);
-  $('dialog .annotate-form input[name=title]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  $('#stage-view .annotate-form input[name=title]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await wait(50);
-  check('annotate: Esc closes the form and leaves the viewer open', !$('dialog .annotate-form') && $('dialog').open, null);
-  $('dialog button').click();
+  check('annotate: Esc closes the form and leaves the stage on the file', !$('#stage-view .annotate-form') && !$('#stage-view').hidden, null);
+  esc();
   await wait(50);
   M().notes.delete(quoted.id);
   window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2), '<p>The end</p>'] } };
   M().closed = [];
   fileRow('Read.md').click();
   await wait(150);
-  const viewing = () => $('dialog .viewed');
+  const viewing = () => $('#stage-view .viewed');
   check(
-    'markdown: it opens in a modal with only its first piece, and more is not asked for yet',
-    $('dialog').open && $('dialog').classList.contains('long-view') && $('dialog h2').textContent === 'Read.md' && viewing().textContent.includes('Part 1') && !viewing().textContent.includes('Part 2') && !M().calls.some((c) => c[0] === 'view_more'),
-    { open: $('dialog').open, text: viewing()?.textContent.slice(0, 40), calls: M().calls.map((c) => c[0]).slice(-4) },
+    'markdown: it opens on the stage with only its first piece, and more is not asked for yet',
+    !$('#stage-view').hidden && $('#stage-view h2').textContent === 'Read.md' && viewing().textContent.includes('Part 1') && !viewing().textContent.includes('Part 2') && !M().calls.some((c) => c[0] === 'view_more'),
+    { open: !$('#stage-view').hidden, text: viewing()?.textContent.slice(0, 40), calls: M().calls.map((c) => c[0]).slice(-4) },
   );
   const trace = [];
-  $('dialog').scrollTop = $('dialog').scrollHeight;
+  $('#stage-view').scrollTop = $('#stage-view').scrollHeight;
   for (let i = 0; i < 6; i++) {
     await wait(50);
-    trace.push([M().calls.filter((c) => c[0] === 'view_more').length, $('dialog').scrollTop, $('dialog').scrollHeight]);
+    trace.push([M().calls.filter((c) => c[0] === 'view_more').length, $('#stage-view').scrollTop, $('#stage-view').scrollHeight]);
   }
-  check('markdown: scrolling to the end of it brings the next piece after it, and keeps the first', viewing().textContent.includes('Part 1') && viewing().textContent.includes('Part 2') && !viewing().textContent.includes('The end'), { trace, text: viewing().textContent.slice(0, 80), top: $('dialog').scrollTop, scrollHeight: $('dialog').scrollHeight, client: $('dialog').clientHeight, overflow: getComputedStyle($('dialog')).overflow, calls: M().calls.map((c) => c[0]).slice(-3) });
-  $('dialog').scrollTop = $('dialog').scrollHeight;
+  check('markdown: scrolling to the end of it brings the next piece after it, and keeps the first', viewing().textContent.includes('Part 1') && viewing().textContent.includes('Part 2') && !viewing().textContent.includes('The end'), { trace, text: viewing().textContent.slice(0, 80), top: $('#stage-view').scrollTop, scrollHeight: $('#stage-view').scrollHeight, client: $('#stage-view').clientHeight, overflow: getComputedStyle($('#stage-view')).overflow, calls: M().calls.map((c) => c[0]).slice(-3) });
+  $('#stage-view').scrollTop = $('#stage-view').scrollHeight;
   await wait(300);
-  check('markdown: the last piece ends the reading, and no more is asked for', viewing().textContent.includes('The end') && !$('dialog .view-end') && M().calls.filter((c) => c[0] === 'view_more').length === 2, M().calls.filter((c) => c[0] === 'view_more').length);
-  $('dialog button').click();
+  check('markdown: the last piece ends the reading, and no more is asked for', viewing().textContent.includes('The end') && !$('#stage-view .view-end') && M().calls.filter((c) => c[0] === 'view_more').length === 2, M().calls.filter((c) => c[0] === 'view_more').length);
+  esc();
   await wait(100);
-  check('markdown: Close lets the file go', !$('dialog').open && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
+  check('markdown: Esc lets the file go, and the note is back', $('#stage-view').hidden && !$('#note-view').hidden && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
   // a short one has no more to read
   window.__mock.markdown = { '/Read.md': { pieces: ['<p>Short</p>'] } };
   M().calls.length = 0;
   fileRow('Read.md').click();
   await wait(150);
-  check('markdown: a short file is one piece with nothing to read on', $('dialog').open && !$('dialog').classList.contains('long-view') && !$('dialog .view-end') && viewing().textContent === 'Short', null);
-  $('dialog button').click();
+  check('markdown: a short file is one piece with nothing to read on', !$('#stage-view').hidden && !$('#stage-view .view-end') && viewing().textContent === 'Short', null);
+  window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2)] } };
+  M().closed = [];
+  // switching to the Notes tab gives the stage up too
+  fileRow('Read.md').click();
+  await wait(150);
+  button('Notes').click();
   await wait(50);
+  check('stage: the Notes tab lets the stage go, with the note back in its place', $('#stage-view').hidden && !$('#note-view').hidden && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
+  button('Files').click();
+  await wait(50);
+  fileRow('Read.md').click();
+  await wait(150);
+  fileRow('Read.md').click();
+  await wait(150);
+  check('stage: another file replaces what is on it', !$('#stage-view').hidden && $$('#stage-view h2').length === 1, null);
+  esc();
+  await wait(50);
+
   button('Notes').click();
   await wait(50);
   check('aside: Notes again', JSON.stringify(pages()) === '[true,false]', pages());

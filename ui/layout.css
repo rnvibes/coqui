@@ -75,7 +75,8 @@ aside > section[hidden] {
   padding: 0;
 }
 #app:has(> #modeline) > #note-view,
-#app:has(> #modeline) > #note-edit {
+#app:has(> #modeline) > #note-edit,
+#app:has(> #modeline) > #stage-view {
   grid-column: 2;
   grid-row: 1;
   min-height: 0;
@@ -111,7 +112,12 @@ td.formula.error {
 }
 
 /* a selection in a viewed file: the icon at the end of it, and the form for the quote it becomes */
-dialog form.viewer {
+/* what is on the stage: positioned, so the icon and form lie in the text and scroll with it */
+#stage-view {
+  /* what is added at the end must not move what is being read */
+  overflow-anchor: none;
+}
+.staged {
   position: relative;
 }
 .annotate-icon {
@@ -158,15 +164,8 @@ dialog form.viewer {
   border: 1px solid rgba(128, 128, 128, 0.5);
 }
 
-/* a long file in the viewer: a page of its own to scroll in */
-dialog.long-view {
-  width: min(60rem, 90vw);
-  height: 85vh;
-  /* what is added at the end must not move what is being read */
-  overflow-anchor: none;
-}
-dialog .viewed table,
-dialog .viewed pre {
+.viewed table,
+.viewed pre {
   max-width: 100%;
   overflow-x: auto;
 }
@@ -196,8 +195,8 @@ dialog .viewed pre {
   height: 1px;
 }
 
-/* the file viewer: an image never outgrows the dialog */
-dialog img {
+/* the file viewer: an image never outgrows the stage */
+.viewed img {
   max-width: 100%;
   max-height: 70vh;
 }

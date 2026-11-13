@@ -64,6 +64,7 @@ export function showNote(root, status, onLock, notice = '') {
   // ---- elements -----------------------------------------------------------
   const viewEl = el('div', '', { id: 'note-view' });
   const editEl = el('div', '', { id: 'note-edit', hidden: true });
+  const stageEl = el('div', '', { id: 'stage-view', hidden: true }); // a file being looked at, in place of the note
   const message = el('p', '', { role: 'alert' });
   const modeline = el('div', '', { id: 'modeline' });
   const cmdForm = el('form', '', { hidden: true });
@@ -86,12 +87,17 @@ export function showNote(root, status, onLock, notice = '') {
   const fieldsEl = el('div');
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
   editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, mediaEl, fieldsEl);
-  const { aside, pages } = buildAside((entry) => enqueue(() => viewFile(entry)));
+  const { aside, pages } = buildAside(
+    (entry) => enqueue(() => viewFile(entry)),
+    (tab) => {
+      if (tab === 'notes') closeStage(); // back to the notes: the stage gives way
+    },
+  );
   // the Notes page holds one box, `.notes-list-aside`, around the whole list
   const noteList = el('ul');
   pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
   pages.notes.firstChild.append(noteList);
-  root.append(aside, viewEl, editEl, cmdForm, message, modeline);
+  root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
   // grid follows. The 4px slack makes the thin border easy to catch.
@@ -239,6 +245,10 @@ export function showNote(root, status, onLock, notice = '') {
 
   // ---- modeline -----------------------------------------------------------
   function paintModeline() {
+    if (staged) {
+      modeline.textContent = `${staged.entry.name}  ‖  file  ‖  ${scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight)}`;
+      return;
+    }
     let info;
     if (mode === 'edit' && view) {
       const sel = view.state.selection.main;
@@ -431,7 +441,25 @@ export function showNote(root, status, onLock, notice = '') {
     void refreshSidebar();
   }
 
-  /** A file from the Files tab shown as a temporary note in the modal; the backend says what it is. */
+  // The stage: a file picked in the Files tab, shown where the note is. It is not a note (nothing of `note` is touched);
+  // the note stays as it was underneath, and comes back when the stage is let go.
+  let staged = null; // { stop: AbortController, session, entry }
+
+  /** Let the stage go: end its reading, show again what was under it. */
+  function closeStage() {
+    if (!staged) return;
+    const { stop, session } = staged;
+    staged = null;
+    stop.abort();
+    if (session !== null) call('view_close', { session }).catch(() => {});
+    stageEl.hidden = true;
+    stageEl.replaceChildren();
+    viewEl.hidden = mode === 'edit';
+    editEl.hidden = mode !== 'edit';
+    paintModeline();
+  }
+
+  /** A file from the Files tab on the stage; the backend says what it is. */
   async function viewFile(entry) {
     if (dialogEl.open) return;
     let viewed;
@@ -441,31 +469,36 @@ export function showNote(root, status, onLock, notice = '') {
       return setMessage(String(e));
     }
     if (viewed === null) return; // not a kind of file the viewer opens
+    closeStage(); // another file was on it
     const page = el('div', '', { className: 'viewed' });
     // a link in a viewed file opens in the browser like any other: the window never follows one itself
     page.addEventListener('click', onLinkClick);
     page.addEventListener('auxclick', onLinkClick);
     page.innerHTML = viewed.html;
     decorate(page);
-    const form = el('form', '', { method: 'dialog' });
-    // Close comes first: the dialog focuses its first button, and one at the end of a long file would scroll there
-    form.className = 'viewer';
-    form.append(el('h2', entry.name), el('button', 'Close', { type: 'submit' }), page);
-    dialogEl.replaceChildren(form);
-    dialogEl.classList.toggle('long-view', viewed.session !== null);
-    if (viewed.session !== null) readOn(page, viewed.session);
-    if (viewed.quotable) quoteFrom(form, page, entry);
-    dialogEl.showModal();
+    // positioned, and not the one that scrolls: the Annotate icon and form scroll along with the text
+    const sheet = el('div', '', { className: 'staged' });
+    sheet.append(el('h2', entry.name), page);
+    stageEl.replaceChildren(sheet);
+    stageEl.scrollTop = 0;
+    const stop = new AbortController();
+    staged = { stop, session: viewed.session, entry };
+    setMessage('');
+    if (document.activeElement) document.activeElement.blur();
+    viewEl.hidden = true;
+    editEl.hidden = true;
+    stageEl.hidden = false;
+    if (viewed.session !== null) readOn(page, viewed.session, stop.signal);
+    if (viewed.quotable) quoteFrom(sheet, page, entry, stop.signal);
+    paintModeline();
   }
 
   /** Selected text in a viewed file can be kept as a quote in a new note: an icon at the end of the selection opens the form. */
-  function quoteFrom(form, page, entry) {
-    const stop = new AbortController();
-    dialogEl.addEventListener('close', () => stop.abort(), { once: true });
-    watchSelection(page, form, {
-      signal: stop.signal,
+  function quoteFrom(sheet, page, entry, signal) {
+    watchSelection(page, sheet, {
+      signal,
       onPick: (text, at, released) =>
-        openAnnotate(form, {
+        openAnnotate(sheet, {
           text,
           path: entry.path,
           name: entry.name,
@@ -482,9 +515,9 @@ export function showNote(root, status, onLock, notice = '') {
 
   /**
    * A long file is read as it is scrolled: when the end of what is shown comes near, the next piece is asked for and
-   * added after it. What is added stays, so text can be selected across pieces. `session` is let go when the dialog closes.
+   * added after it. What is added stays, so text can be selected across pieces. Ends with `signal`.
    */
-  function readOn(page, session) {
+  function readOn(page, session, signal) {
     const end = el('div', '', { className: 'view-end' });
     page.append(end);
     let loading = false;
@@ -494,12 +527,14 @@ export function showNote(root, status, onLock, notice = '') {
         loading = true;
         try {
           const [html, more] = await call('view_more', { session });
+          if (signal.aborted) return; // the stage was let go while this was on its way
           const piece = el('div');
           piece.innerHTML = html;
           decorate(piece);
           end.before(...piece.childNodes);
           if (!more) return finish();
         } catch (e) {
+          if (signal.aborted) return;
           setMessage(String(e));
           return finish();
         }
@@ -508,20 +543,13 @@ export function showNote(root, status, onLock, notice = '') {
         watch.unobserve(end);
         watch.observe(end);
       },
-      { root: dialogEl, rootMargin: '0px 0px 1500px 0px' },
+      { root: stageEl, rootMargin: '0px 0px 1500px 0px' },
     );
     function finish() {
       watch.disconnect();
       end.remove();
     }
-    dialogEl.addEventListener(
-      'close',
-      () => {
-        watch.disconnect();
-        call('view_close', { session }).catch(() => {});
-      },
-      { once: true },
-    );
+    signal.addEventListener('abort', () => watch.disconnect(), { once: true });
     watch.observe(end);
   }
 
@@ -787,6 +815,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Show a blank note, in view mode, with nothing saved behind it. */
   async function showBlank() {
+    closeStage();
     note.id = crypto.randomUUID();
     note.title = '';
     note.content_type = noteType();
@@ -881,6 +910,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
+    closeStage();
     note.id = n.id;
     note.title = n.title;
     note.content_type = n.content_type || noteType();
@@ -907,6 +937,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Start the note a missing link promises: a blank draft with that title, in the editor. */
   async function promiseNote(title) {
+    closeStage();
     syncFromEditor();
     if (!(await save())) return;
     note.id = crypto.randomUUID();
@@ -925,6 +956,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
   async function newNote() {
+    closeStage();
     syncFromEditor();
     if (!(await save())) return;
     note.id = crypto.randomUUID();
@@ -981,6 +1013,14 @@ export function showNote(root, status, onLock, notice = '') {
 
   // ---- keys in view mode --------------------------------------------------
   const onKey = (e) => {
+    if (staged) {
+      // Esc gives the stage up (an open Annotate form takes its own Esc first)
+      if (e.key === 'Escape' && !dialogEl.open) {
+        e.preventDefault();
+        closeStage();
+      }
+      return;
+    }
     if (mode !== 'view') return;
     if (e.target.closest && e.target.closest('input, textarea, dialog, .cm-editor')) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -993,9 +1033,10 @@ export function showNote(root, status, onLock, notice = '') {
     }
   };
   const onScroll = () => {
-    if (mode === 'view') paintModeline();
+    if (mode === 'view' || staged) paintModeline();
   };
   document.addEventListener('keydown', onKey);
+  stageEl.addEventListener('scroll', onScroll);
   viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
   // A menu item pressed while a dialog is open is ignored; otherwise it takes its place in the queue.
   const fromMenu = (action) => () => {
@@ -1020,6 +1061,7 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenSave.then((off) => off());
     document.removeEventListener('keydown', onKey);
     viewEl.removeEventListener('scroll', onScroll);
+    closeStage();
     root.removeEventListener('mousemove', hintEdge);
     root.removeEventListener('mousedown', startResize);
     root.style.cursor = '';

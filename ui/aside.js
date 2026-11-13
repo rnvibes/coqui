@@ -12,10 +12,10 @@ export const ASIDE_TABS = [
 ];
 
 /**
- * Build the aside. `onFile(entry)` is called when a file in the Files tab is clicked. `pages` has one `<section>` for each tab id, for the caller to fill; `show(id)`
+ * Build the aside. `onFile(entry)` is called when a file in the Files tab is clicked, `onTab(id)` when a tab is. `pages` has one `<section>` for each tab id, for the caller to fill; `show(id)`
  * selects a tab. The Notes tab is shown first.
  */
-export function buildAside(onFile = () => {}) {
+export function buildAside(onFile = () => {}, onTab = () => {}) {
   const aside = el('aside');
   const bar = el('nav', '', { role: 'tablist' });
   const tabs = {};
@@ -28,7 +28,10 @@ export function buildAside(onFile = () => {}) {
   };
   for (const [id, label] of ASIDE_TABS) {
     tabs[id] = el('button', label, { type: 'button', role: 'tab' });
-    tabs[id].addEventListener('click', () => show(id));
+    tabs[id].addEventListener('click', () => {
+      show(id);
+      onTab(id);
+    });
     pages[id] = el('section', '', { role: 'tabpanel' });
     bar.append(tabs[id]);
   }
