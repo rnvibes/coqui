@@ -152,13 +152,13 @@ pub fn infer(raw: &str) -> FieldValue {
     parse_time(t).unwrap_or_else(|| FieldValue::Text(raw.to_string()))
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldIn {
     pub name: String,
     pub text: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoteIn {
     pub id: String,
     pub title: String,
@@ -211,7 +211,7 @@ pub struct Saved {
     pub fields: Vec<FieldOut>,
 }
 
-fn no_vault() -> String {
+pub fn no_vault() -> String {
     "no vault is open".to_string()
 }
 
@@ -276,7 +276,46 @@ pub fn reindex_all(conn: &Connection) -> Result<(), String> {
 /// tags, and link tags in other notes' text. Those notes get a new revision but
 /// keep their `modified` time. Links to a title nobody has yet are kept and start
 /// resolving when a note takes that title.
+/// One unit of work in the vault: a transaction, or a savepoint when a transaction is already open (so that a commit of
+/// several notes can be one all-or-nothing change). Dropped without `commit`, it rolls back.
+pub struct Scope<'a> {
+    conn: &'a Connection,
+    nested: bool,
+    done: bool,
+}
+
+impl<'a> Scope<'a> {
+    pub fn begin(conn: &'a Connection) -> Result<Self, String> {
+        let nested = !conn.is_autocommit();
+        conn.execute_batch(if nested { "SAVEPOINT scope" } else { "BEGIN" }).map_err(|e| e.to_string())?;
+        Ok(Scope { conn, nested, done: false })
+    }
+
+    pub fn commit(mut self) -> Result<(), String> {
+        self.done = true;
+        self.conn.execute_batch(if self.nested { "RELEASE scope" } else { "COMMIT" }).map_err(|e| e.to_string())
+    }
+}
+
+impl std::ops::Deref for Scope<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn
+    }
+}
+
+impl Drop for Scope<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.conn.execute_batch(if self.nested { "ROLLBACK TO scope; RELEASE scope" } else { "ROLLBACK" });
+        }
+    }
+}
+
 pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
+    if crate::repl::is_reserved(note.title.trim()) {
+        return Err(format!("titles that start with {} are kept for the app", crate::repl::RESERVED_PREFIX));
+    }
     for f in &note.fields {
         let name = f.name.trim();
         if RESERVED.contains(&name) {
@@ -313,7 +352,7 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
             return Err(format!("a note titled \"{title}\" already exists"));
         }
     }
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let tx = Scope::begin(conn)?;
     let now = Timestamp::now().to_string();
     let old_title: Option<String> = tx
         .query_row("SELECT title FROM notes WHERE id = ?1", [&note.id], |r| r.get(0))
@@ -524,6 +563,37 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
     Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields }))
 }
 
+/// `note.clone`: a new note with the content, type, tags and fields of `src`, every field included, so that a note's
+/// `coqui:permissions` are the clone's too. It has an id of its own and the title it is given, which no other note may
+/// have. The source is not touched, and nothing of the new note is linked to it.
+pub fn clone_note(conn: &Connection, src: &str, title: &str) -> Result<String, String> {
+    let from = load_note(conn, src)?.ok_or_else(|| "there is no note to clone".to_string())?;
+    if from.media {
+        return Err("an image note cannot be cloned".into());
+    }
+    if title.trim().is_empty() {
+        return Err("a clone needs a title".into());
+    }
+    let note = NoteIn {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: title.to_string(),
+        content: from.content,
+        content_type: from.content_type,
+        tags: from.tags,
+        fields: from.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect(),
+    };
+    write_note_refreshing(conn, &note)?;
+    Ok(note.id)
+}
+
+#[tauri::command]
+/// The id of the clone.
+pub fn clone_note_command(state: State<AppState>, id: String, title: String) -> Result<String, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    clone_note(&session.conn, &id, &title)
+}
+
 #[tauri::command]
 pub fn get_note(state: State<AppState>, id: String) -> Result<Option<NoteOut>, String> {
     let guard = state.session.lock().unwrap();
@@ -690,6 +760,25 @@ impl crate::markup::Vault for ConnVault<'_> {
         deps.links.extend(links.iter().cloned());
     }
 
+    fn edges(&self, note_id: &str, back: bool) -> Vec<crate::markup::Edge> {
+        let sql = if back {
+            "SELECT DISTINCT e.src_id, n.title FROM note_edge e JOIN notes n ON n.id = e.src_id
+             WHERE e.dst_id = ?1 AND e.src_id <> ?1 ORDER BY n.title"
+        } else {
+            "SELECT e.dst_id, COALESCE(n.title, e.written) FROM note_edge e LEFT JOIN notes n ON n.id = e.dst_id
+             WHERE e.src_id = ?1 AND COALESCE(e.dst_id, '') <> ?1 ORDER BY e.kind, e.ord"
+        };
+        let Ok(mut stmt) = self.conn.prepare(sql) else { return vec![] };
+        let rows = stmt.query_map([note_id], |r| Ok(crate::markup::Edge { id: r.get(0)?, title: r.get(1)? }));
+        let mut out: Vec<crate::markup::Edge> = Vec::new();
+        for edge in rows.into_iter().flatten().flatten() {
+            if !out.contains(&edge) {
+                out.push(edge);
+            }
+        }
+        out
+    }
+
     fn select(&self, q: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
         self.deps.borrow_mut().query(q);
         let (sql, params) = crate::query::compile(q);
@@ -815,24 +904,40 @@ pub fn render(state: State<AppState>, content: String, content_type: Option<Stri
     )
 }
 
-/// What one input of the RANA prompt came to: the value Steel sees, as Steel writes it, and the app
-/// commands it asked for with `(coqui:command "name" args...)`, for the page to run in order.
+/// What one input of the RANA prompt came to: the value Steel sees, as Steel writes it; the app commands it asked for
+/// with `(coqui:command "name" args...)`, for the page to run in order; and how many writes are pending now.
 #[derive(serde::Serialize)]
 pub struct RanaResult {
     pub value: String,
     pub commands: Vec<(String, Vec<String>)>,
+    pub pending: usize,
 }
 
-/// One input of the RANA prompt, run by Steel in the dialect.
+/// One input of the RANA prompt, run by Steel in the dialect. `*self*` is `note`, the note on screen as it is shown
+/// (unsaved text and all), or the empty scratch note `@:/tmp/repl` when no note is on screen. The prompt reads the drafts
+/// it has written; what it writes is queued, all of the input or none of it, and applied by `:w`.
 /// Each input has an engine of its own, so a name defined in one is not there in the next.
 #[tauri::command]
-pub fn rana_eval(state: State<AppState>, source: String) -> Result<RanaResult, String> {
-    let guard = state.session.lock().unwrap();
-    let (value, commands) = match guard.as_ref() {
-        Some(s) => crate::script::inspect(&source, &ConnVault::with_pages(&s.conn, &s.pages), None),
-        None => crate::script::inspect(&source, &crate::markup::NoVault, None),
-    }?;
-    Ok(RanaResult { value, commands })
+pub fn rana_eval(state: State<AppState>, source: String, note: Option<NoteIn>) -> Result<RanaResult, String> {
+    let mut guard = state.session.lock().unwrap();
+    let on_screen = note.as_ref().map(crate::repl::on_screen);
+    let Some(s) = guard.as_mut() else {
+        let vault = crate::repl::ReplVault::new(&crate::markup::NoVault, on_screen, None);
+        let scope = vault.scope();
+        let out = crate::script::inspect(&source, &vault, Some(&scope))?;
+        if !out.edits.is_empty() {
+            return Err(no_vault());
+        }
+        return Ok(RanaResult { value: out.value, commands: out.commands, pending: 0 });
+    };
+    let out = {
+        let conn_vault = ConnVault::with_pages(&s.conn, &s.pages);
+        let vault = crate::repl::ReplVault::new(&conn_vault, on_screen, Some(&s.events));
+        let scope = vault.scope();
+        crate::script::inspect(&source, &vault, Some(&scope))?
+    };
+    let pending = s.events.enqueue(&s.conn, out.edits, note.as_ref())?;
+    Ok(RanaResult { value: out.value, commands: out.commands, pending })
 }
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
@@ -1035,6 +1140,35 @@ pub fn set_bound(state: State<AppState>, note_id: String, prop: String, control:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clone_has_everything_of_the_note_including_its_permissions_and_an_id_of_its_own() {
+        let conn = crate::db::open_scratch().unwrap();
+        let field = |n: &str, t: &str| FieldIn { name: n.into(), text: t.into() };
+        let src = NoteIn {
+            id: "a".into(),
+            title: "Gohan".into(),
+            content: "body".into(),
+            content_type: default_type(),
+            tags: vec![],
+            fields: vec![field("coqui:permissions", "mcp, index"), field("book.dose", "5")],
+        };
+        write_note(&conn, &src).unwrap();
+        let id = clone_note(&conn, "a", "Gohan copy").unwrap();
+        let copy = load_note(&conn, &id).unwrap().unwrap();
+        assert_ne!(id, "a");
+        assert_eq!(copy.title, "Gohan copy");
+        assert_eq!(copy.content, "body");
+        let texts: Vec<_> = copy.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect();
+        assert!(texts.contains(&("coqui:permissions", "mcp, index")), "{texts:?}");
+        assert!(texts.contains(&("book.dose", "5")));
+        // the source is as it was, and the title is not shared
+        assert_eq!(load_note(&conn, "a").unwrap().unwrap().title, "Gohan");
+        assert!(clone_note(&conn, "a", "Gohan").is_err());
+        assert!(clone_note(&conn, "a", "  ").is_err());
+        assert!(clone_note(&conn, "missing", "X").is_err());
+        assert!(clone_note(&conn, "a", "@:/tmp/x").is_err(), "a reserved title");
+    }
 
     #[test]
     fn a_note_is_labelled_by_its_title_or_a_stand_in() {

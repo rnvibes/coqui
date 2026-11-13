@@ -135,10 +135,10 @@ aside > section[hidden] {
   margin: 0;
   white-space: pre-wrap;
 }
-#command-panel .panel-prompt {
+#command-panel .panel-line {
   display: flex;
 }
-#command-panel .panel-prompt .cm-editor {
+#command-panel .panel-line .cm-editor {
   flex: 1;
   min-width: 0;
 }

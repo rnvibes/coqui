@@ -214,3 +214,11 @@ test('the prompt names a folder and the one above it, and ~ for what is before t
   assert.equal(shortPath('/'), '/');
   assert.equal(shortPath('/var/log/nginx/old'), '~/nginx/old/');
 });
+
+test('the scratch note is blank until it is given a title of its own', async () => {
+  const { isBlankDraft, SCRATCH_TITLE } = await import('../draft.js');
+  const note = (title, content = '') => ({ title, content, tags: [], fields: [] });
+  assert.equal(isBlankDraft(note(SCRATCH_TITLE), null), true);
+  assert.equal(isBlankDraft(note(SCRATCH_TITLE, 'draft'), null), false);
+  assert.equal(isBlankDraft(note('Gohan'), null), false);
+});

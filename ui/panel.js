@@ -44,11 +44,11 @@ export function unimplementedText(id) {
 }
 
 /**
- * Build the panel. `run(text)` evaluates one input of the prompt and returns what to print. Returns the
+ * Build the panel. `run(text)` evaluates one input of the prompt and returns what to print; `focus()` is the title of the note `*self*` is. Returns the
  * element, `print(text)` to add a line to the RANA log, `toggle()` to show or hide the
  * panel, and `focus()` to open it on RANA with the cursor in the prompt.
  */
-export function buildPanel(run) {
+export function buildPanel(run, focus = () => '') {
   const root = el('div', '', { id: 'command-panel', hidden: true });
   const bodies = el('div', '', { className: 'panel-bodies' });
   const strip = el('nav', '', { role: 'tablist', className: 'panel-tabs' });
@@ -57,19 +57,30 @@ export function buildPanel(run) {
 
   // RANA: the prompt line, with what the commands said above it
   const log = el('pre', '', { className: 'panel-log' });
+  // the prompt is two lines: where you are, and the line you type on
   const form = el('div', '', { className: 'panel-prompt' });
-  const label = el('span', '', { className: 'panel-label' });
+  const label = el('div', '', { className: 'panel-label' });
+  const line = el('div', '', { className: 'panel-line' });
+  line.append('>');
+  form.append(label, line);
   const rana = el('section', '', { role: 'tabpanel' });
   rana.append(log, form);
 
+  // the label names the folder and the note `*self*` is, so a fallback to the scratch note is never a surprise
+  let dir = '';
+  const refresh = () => {
+    // RANA while `*self*` is the scratch note, `@Title` while it is a note
+    const title = focus();
+    const who = title ? (title.startsWith('@:/') ? title : `@${title}`) : 'RANA';
+    label.textContent = `[${[who, dir ? shortPath(dir) : ''].filter(Boolean).join(' ')}]`;
+  };
   const setCwd = async () => {
-    let dir = '';
     try {
       dir = (await invoke('list_dir', { path: null })).path;
     } catch {
       // no folder to name: the label is bare
     }
-    label.textContent = dir ? `[RANA ${shortPath(dir)}]>` : '[RANA]>';
+    refresh();
   };
   setCwd();
 
@@ -83,11 +94,12 @@ export function buildPanel(run) {
     const text = input.state.doc.toString();
     input.dispatch({ changes: { from: 0, to: input.state.doc.length, insert: '' } });
     if (!text.trim()) return;
-    print(`${label.textContent} ${text}`);
+    print(`${label.textContent}\n> ${text}`);
     print(await run(text));
+    refresh();
   };
   const input = new EditorView({
-    parent: form,
+    parent: line,
     state: EditorState.create({
       extensions: [
         Prec.highest(
@@ -109,7 +121,6 @@ export function buildPanel(run) {
       ],
     }),
   });
-  form.prepend(label);
 
   const show = (selected) => {
     for (const [id] of PANEL_TABS) {
@@ -132,13 +143,16 @@ export function buildPanel(run) {
   return {
     el: root,
     print,
+    refresh,
     toggle() {
       root.hidden = !root.hidden;
+      refresh();
       if (!root.hidden) input.focus();
       return !root.hidden;
     },
     focus() {
       root.hidden = false;
+      refresh();
       show('rana');
       input.focus();
     },

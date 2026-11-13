@@ -1,0 +1,86 @@
+# The RANA prompt
+
+`~` in view mode opens the command panel on its prompt. What you type is Scheme (Steel, in the RANA dialect), run
+with the note on screen as `*self*` (or the empty `@:/tmp/repl` when none is), and the answer is the value Steel sees.
+Each input has an engine of its own: a name defined in one input is not there in the next.
+
+## Reading
+
+`(coqui:read-field :dose)` is what `(field :dose)` is short for, and `(coqui:read)` is the text of the note. Both take
+`:note` (a note, or a title in quotes) and read this note when it is left out: `(field :dose :note "Gohan")`. The prompt
+reads its own drafts (below); a page never does.
+
+## Writing
+
+The data comes first, and the note and the field are keywords.
+
+| Call | Does |
+|---|---|
+| `(coqui:write "text")` | replace the text of this note |
+| `(coqui:append "text")` | add to the end of this note's text |
+| `(coqui:write-field 5 :book.dose)` | set a field of this note (one value for each field name) |
+| `(coqui:rename-field :book.dose :book.mg)` | give a field of your own another name, keeping its value |
+
+Each takes `:note` for another note: `(coqui:write "text" :note "Gohan")`. A field is named by a keyword, a string or a
+quoted symbol: `:book.dose`, `"book.dose"`, `'book.dose`. `(coqui:write x)` is `(coqui:write-field x :content)`. Because the data is first, a partial application reads either way:
+
+```
+(def write-blah %(coqui:write "blah" :note _))
+(write-blah "Gohan")
+(def write-to-gohan %(coqui:write _ :note "Gohan"))
+(write-to-gohan "Goku is gone again.")
+```
+
+Left out, the note is the one on screen: the note you are looking at, or the scratch note `@:/tmp/repl`. Text is written
+as given, anything else as the prompt prints it. A field keeps its type: `5` is a number, `#t` a boolean, and the string
+`"5"` stays text. A note in the vault must not be an image. Writing the field `:title` is refused for now (a rename rewrites links in
+other notes, which `undo` could not put back exactly), as are `created` and the other built-in properties. `rename-field` works only on fields of your own: not a built-in property, and not a `coqui:` field, which the app relies on.
+
+**The note on screen when it is not in the vault** (the scratch note, or a note not saved yet) can be written to too. It
+is never put in the vault: `:w` puts what you wrote in its editor. If its text or fields are not what they were when the
+prompt first wrote to it, `:w` refuses and says so, so what you typed is not overwritten. That part of a `:w` is not
+undone by `undo`, nor kept in the log.
+
+**A write changes nothing yet.** It is queued, and the prompt reads it back at once. `:w` (or
+`(coqui:command "write")`) applies everything queued, in order, in one transaction: all of it or none. It stops, and
+says which note, if a note changed after the prompt first wrote to it, so nothing is overwritten. A change to
+`coqui:permissions` is shown and asked about first.
+
+- An input is queued whole or not at all: if one write in it is wrong, none of its writes are queued.
+- `discard` (as `(coqui:command "discard")`) drops what is pending. Locking the vault or quitting does too.
+- `undo` puts back what the last `:w` changed, one `:w` at a time, as long as the notes have not been changed since. The
+  vault keeps the notes as they were for 10 MB of history; a `:w` that could not be undone is refused.
+- At most 10,000 writes and 10 MB of text can be pending.
+- With the note being edited among the pending writes, `:w` asks you to leave the editor first.
+
+Only the prompt can write. A note's own scripts have the read functions only.
+
+Every applied `:w` is kept in the vault (`event_batch`, `event_log`): what was written, to which note, when. The newest 1,000
+are kept.
+
+## Asking about notes
+
+These work in the prompt and in a page, and all take the note as a title in quotes or a note (this note when left out, where
+it says so):
+
+| Call | Gives |
+|---|---|
+| `(coqui:note-exists? note)` | whether the note exists |
+| `(coqui:field-exists? field :note n)` | whether it has the field (a built-in property always counts) |
+| `(coqui:tag-exists? tag :note n)` | whether it has the tag |
+| `(coqui:note-tags [note])` | its tags |
+| `(coqui:note-links [note])` | the titles it links to, computed links included |
+| `(coqui:note-backlinks [note])` | the titles that link to it |
+| `(coqui:note-age [note])` | seconds since it was made |
+
+The prompt and your pages see every note. Code run for a narrower audience (a chat, an MCP client; none runs scripts yet)
+sees only the notes whose `coqui:permissions` names that audience, and to it the others do not exist: `note-exists?` is
+`#false` for one it may not see, exactly as for a title that is not there, and no link, backlink, tag or query names one.
+Because a tag is the title of a note, a tag shows only when its note may be seen. A link to a title with no note is left out too:
+if it were shown, a hidden note's link being left out would tell that audience the note exists. Links are as saved: a note
+you have written to and not applied shows its old links.
+
+## Commands
+
+`(coqui:command "open" "Gohan")` runs what `:open Gohan` does; each command takes the arguments it needs and ignores the
+rest. They run in order after the input has finished.

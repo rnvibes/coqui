@@ -19,6 +19,8 @@ pub struct Session {
     pub path: Option<PathBuf>,
     /// The pages of included notes kept while nothing changes.
     pub pages: crate::pages::PageCache,
+    /// What the RANA prompt has written and `:w` has not applied. Lost when the vault is locked.
+    pub events: crate::events::Queue,
 }
 
 #[derive(Default)]
@@ -124,7 +126,7 @@ pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: None, pages: Default::default() });
+    *session = Some(Session { conn, path: None, pages: Default::default(), events: Default::default() });
     Ok(status_of(&session))
 }
 
@@ -134,7 +136,7 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String) ->
     let conn = db::open_vault(&p, &passphrase)?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: Some(p), pages: Default::default() });
+    *session = Some(Session { conn, path: Some(p), pages: Default::default(), events: Default::default() });
     Ok(status_of(&session))
 }
 
@@ -151,7 +153,9 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
         _ => return Err("only a scratch vault can be saved this way".into()),
     }
     let conn = db::open_vault(&p, &passphrase)?;
-    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default() });
+    // the file is a copy of the same notes, so what is pending still applies
+    let events = session.as_mut().map(|s| std::mem::take(&mut s.events)).unwrap_or_default();
+    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), events });
     remember(&app, &p)?;
     Ok(status_of(&session))
 }

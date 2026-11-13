@@ -58,6 +58,22 @@ pub trait Vault {
     fn select(&self, _query: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
         Ok(vec![])
     }
+    /// Whether code running now may know this note exists. The app's own prompt and pages see every note; code run for a
+    /// narrower audience (see `audience::Restricted`) sees only the notes whose `coqui:permissions` names that audience.
+    /// Every way a script learns of a note (its title, its links, its tags, a query) goes through this.
+    fn visible(&self, _note_id: &str) -> bool {
+        true
+    }
+    /// Whether a tag may be named. A tag is the title of a note, so to a narrow audience a tag shows only when that note
+    /// is one it may see: otherwise "this tag is left out" would tell it that a hidden note by that name exists.
+    fn tag_visible(&self, _tag: &str) -> bool {
+        true
+    }
+    /// The notes a note links to (`back` false) or is linked from (`back` true), as links, computed links and all. A link
+    /// to a note that does not exist is the title as written, with no id.
+    fn edges(&self, _note_id: &str, _back: bool) -> Vec<Edge> {
+        vec![]
+    }
     /// The whole note, for scripts. The default knows the properties but no fields.
     fn note_data(&self, note_id: &str) -> Option<crate::script::NoteData> {
         let get = |p: &str| self.value(note_id, p).unwrap_or_default();
@@ -73,6 +89,14 @@ pub trait Vault {
             fields: vec![],
         })
     }
+}
+
+/// One end of a link, as a script is told of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    /// The note it is, if there is one.
+    pub id: Option<String>,
+    pub title: String,
 }
 
 /// No vault open: nothing to include, and every value is empty.

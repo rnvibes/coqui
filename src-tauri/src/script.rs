@@ -53,6 +53,12 @@ enum Msg {
     Load(Option<String>, Sender<Option<NoteData>>),
     /// The notes a query finds.
     Select(Query, Sender<Result<Vec<NoteData>, String>>),
+    /// The notes a note links to (or, with `true`, is linked from), as titles the asker may see.
+    Edges(String, bool, Sender<Vec<String>>),
+    /// Of these tags (each the title of a note, if there is one), the ones the asker may see.
+    VisibleTags(Vec<String>, Sender<Vec<String>>),
+    /// The RANA prompt asked for a write: it is queued, with the input's others, once the input has run.
+    Edit(crate::events::Request),
     /// The RANA prompt asked for an app command: its name, and every argument it was given.
     Command(String, Vec<String>),
     /// A script defined a tag: the tag, and the name of the function that renders it.
@@ -99,8 +105,16 @@ const PRELUDE: &str = r##"
 (define (note-modified [n *self*]) (__note-modified n))
 (define (note-tags [n *self*]) (__note-tags n))
 (define (note-fields [n *self*]) (__note-fields n))
-(define (field k #:note [n *self*])
-  (let ([name (substring (symbol->string k) 2)])
+(define (__as-note n) (if (string? n) (note n) n))
+(define (__field-name k)
+  (cond [(string? k) k]
+        [(symbol? k)
+         (let ([s (symbol->string k)])
+           (if (and (> (string-length s) 2) (equal? (substring s 0 2) "#:")) (substring s 2) s))]
+        [else (error! "a field is a name in quotes, a keyword like :title, or a quoted symbol like 'title")]))
+(define (coqui:read #:note [n *self*]) (note-content (__as-note n)))
+(define (coqui:read-field k #:note [n0 *self*])
+  (let ([n (__as-note n0)] [name (__field-name k)])
     (cond [(equal? name "id") (__note-id n)]
           [(equal? name "title") (__note-title n)]
           [(equal? name "content") (__note-content n)]
@@ -109,6 +123,23 @@ const PRELUDE: &str = r##"
           [(equal? name "modified") (__note-modified n)]
           [(equal? name "tags") (__note-tags n)]
           [else (hash-try-get (__note-fields n) name)])))
+(define (field k #:note [n *self*]) (coqui:read-field k #:note n))
+(define (coqui:note-exists? n) (if (string? n) (if (note n) #t #f) (__note? n)))
+(define (coqui:field-exists? f #:note [n0 *self*])
+  (let ([n (__as-note n0)] [name (__field-name f)])
+    (cond [(not n) #f]
+          [(member name '("id" "title" "content" "content-type" "created" "modified" "tags")) #t]
+          [else (hash-contains? (__note-fields n) name)])))
+(define (coqui:note-tags [n0 *self*])
+  (let ([n (__as-note n0)]) (if n (__visible-tags (__note-tags n)) '())))
+(define (coqui:tag-exists? tag #:note [n *self*])
+  (if (member (__field-name tag) (coqui:note-tags n)) #t #f))
+(define (coqui:note-links [n0 *self*])
+  (let ([n (__as-note n0)]) (if n (__edges (__note-id n) #f) '())))
+(define (coqui:note-backlinks [n0 *self*])
+  (let ([n (__as-note n0)]) (if n (__edges (__note-id n) #t) '())))
+(define (coqui:note-age [n0 *self*])
+  (let ([n (__as-note n0)]) (if n (__age (__note-created n)) #f)))
 (define (__note-id-of n)
   (if (__note? n) (__note-id n) (error! "select-notes: the source must be a list of notes")))
 (struct __all-notes ())
@@ -491,6 +522,89 @@ enum Job {
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
     Expand { func: String, attrs: Vec<(String, String)>, children: Vec<Node>, reply: Sender<Msg> },
     End,
+}
+
+/// What only the prompt's engine has: the commands, and the writes, which are queued and applied by `:w`.
+const PROMPT_PRELUDE: &str = r##"
+(define (coqui:command name . args) (__command name args))
+(define (__target n)
+  (cond [(string? n) (list "title" n)]
+        [(__note? n) (list "id" (__note-id n))]
+        [else (error! "coqui:write: :note is a title in quotes, or a note, like *self* or (note \"Title\")")]))
+(define (coqui:write-field content f #:note [n *self*])
+  (let ([name (__field-name f)])
+    (cond [(equal? name "content") (__edit "write" (__target n) "" content)]
+          [(equal? name "title")
+           (error! "coqui:write-field: a title is changed by renaming the note, which rewrites links in other notes; that is not a prompt write yet")]
+          [else (__edit "write-field" (__target n) name content)])))
+(define (coqui:write content #:note [n *self*]) (coqui:write-field content "content" #:note n))
+(define (coqui:rename-field from to #:note [n *self*])
+  (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
+(define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
+"##;
+
+/// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
+/// field's number or boolean keeps its type, and a string that reads as one is kept as text.
+fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: SteelVal) -> steel::rvals::Result<SteelVal> {
+    use crate::events::{Edit, Request, Target};
+    use crate::note::{infer, FieldValue};
+    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
+    let text = |v: &SteelVal| match v {
+        SteelVal::StringV(s) => s.to_string(),
+        SteelVal::BoolV(b) => b.to_string(),
+        other => other.to_string(),
+    };
+    let word = |i: usize| target.get(i).map(text).unwrap_or_default();
+    let target = match word(0).as_str() {
+        "id" => Target::Id(word(1)),
+        _ => Target::Title(word(1)),
+    };
+    let edit = match kind.as_str() {
+        "write" => Edit::Write(text(&value)),
+        "append" => Edit::Append(text(&value)),
+        "write-field" => {
+            let mut t = text(&value);
+            if matches!(value, SteelVal::StringV(_)) && matches!(infer(&t), FieldValue::Number(_) | FieldValue::Boolean(_)) {
+                t = format!("\"{t}\""); // a string that looks like a number is still text
+            }
+            Edit::WriteField { field, value: t }
+        }
+        "rename-field" => Edit::RenameField { from: field, to: text(&value) },
+        other => return Err(fail(format!("unknown write: {other}"))),
+    };
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Edit(Request { target, edit }));
+    }
+    Ok(SteelVal::Void)
+}
+
+/// `(__edges id back)`: the titles a note links to, or is linked from.
+fn edges_of(id: String, back: bool) -> Vec<String> {
+    let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return vec![] };
+    let (reply, answer) = channel();
+    if tx.send(Msg::Edges(id, back, reply)).is_err() {
+        return vec![];
+    }
+    answer.recv().unwrap_or_default()
+}
+
+/// `(__visible-tags tags)`: of these tags, the ones whose note (if there is one) may be seen.
+fn visible_tags(tags: Vec<String>) -> Vec<String> {
+    let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return vec![] };
+    let (reply, answer) = channel();
+    if tx.send(Msg::VisibleTags(tags, reply)).is_err() {
+        return vec![];
+    }
+    answer.recv().unwrap_or_default()
+}
+
+/// `(__age created)`: seconds from the time a note was made to now.
+fn age_seconds(created: String) -> steel::rvals::Result<f64> {
+    let made: jiff::Timestamp = created
+        .parse()
+        .map_err(|_| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, format!("coqui:note-age: `{created}` is not a time")))?;
+    let now = jiff::Timestamp::now();
+    Ok((now.as_millisecond() - made.as_millisecond()) as f64 / 1000.0)
 }
 
 /// `(coqui:command "open" "Gohan")`: ask the app to run a command. The name and every argument are
@@ -881,6 +995,9 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__def-css", define_css);
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
     built.register_fn("__label", label);
+    built.register_fn("__edges", edges_of);
+    built.register_fn("__visible-tags", visible_tags);
+    built.register_fn("__age", age_seconds);
     built.register_fn("__norm", crate::markup::column_key);
     built.register_fn("__time-format", format_time);
     built.register_fn("__format-string", format_string);
@@ -924,7 +1041,8 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 Some(e) => {
                     // only this engine, which is used once and then let go, can ask for app commands
                     e.register_fn("__command", command_request);
-                    run(e, "(define (coqui:command name . args) (__command name args))")
+                    e.register_fn("__edit", edit_request);
+                    run(e, PROMPT_PRELUDE)
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
                         .map(|v| Shown::Text(v.to_string()))
                 }
@@ -1040,6 +1158,8 @@ pub struct Session<'v> {
     styles: Vec<(String, String)>,
     /// What the RANA prompt asked the app to run.
     commands: Vec<(String, Vec<String>)>,
+    /// The writes the prompt asked for.
+    edits: Vec<crate::events::Request>,
     limit: Duration,
 }
 
@@ -1058,6 +1178,7 @@ impl<'v> Session<'v> {
             defining: Vec::new(),
             styles: Vec::new(),
             commands: Vec::new(),
+            edits: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1102,6 +1223,7 @@ impl<'v> Session<'v> {
     /// Run `source` and give back the value Steel sees, as Steel writes it (`"hi"` keeps its quotes, a node is not drawn).
     pub fn inspect(&mut self, source: &str) -> Result<String, String> {
         self.commands.clear();
+        self.edits.clear();
         let worker = self.engine()?;
         let source = source.to_string();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { source, reply });
@@ -1160,8 +1282,17 @@ impl<'v> Session<'v> {
                 Ok(Msg::Defined(tag, func)) => self.defining.push((tag, func)),
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Command(name, args)) => self.commands.push((name, args)),
+                Ok(Msg::Edit(request)) => self.edits.push(request),
                 Ok(Msg::Select(q, reply)) => {
-                    let _ = reply.send(self.vault.select(&q));
+                    let found = self.vault.select(&q).map(|notes| notes.into_iter().filter(|n| self.vault.visible(&n.id)).collect());
+                    let _ = reply.send(found);
+                }
+                Ok(Msg::Edges(id, back, reply)) => {
+                    let _ = reply.send(self.edge_titles(&id, back));
+                }
+                Ok(Msg::VisibleTags(tags, reply)) => {
+                    let shown = tags.into_iter().filter(|t| self.vault.tag_visible(t)).collect();
+                    let _ = reply.send(shown);
                 }
                 Ok(Msg::Cell(id, key, reply)) => {
                     let _ = reply.send(crate::markup::cell(self.vault, &id, &key));
@@ -1171,11 +1302,26 @@ impl<'v> Session<'v> {
                         None => self.scope.clone(),
                         Some(t) => self.vault.load(&t).map(|l| l.id),
                     };
-                    let _ = reply.send(id.and_then(|id| self.vault.note_data(&id)));
+                    // a note the asker may not see is not there
+                    let _ = reply.send(id.filter(|id| self.vault.visible(id)).and_then(|id| self.vault.note_data(&id)));
                 }
                 Err(_) => return (Err(self.stop(&rx)), true),
             }
         }
+    }
+
+    /// The titles of the notes a note is linked to or from, as the asker may see them.
+    fn edge_titles(&self, id: &str, back: bool) -> Vec<String> {
+        if !self.vault.visible(id) {
+            return vec![];
+        }
+        let mut titles: Vec<String> = Vec::new();
+        for e in self.vault.edges(id, back) {
+            if e.id.as_deref().is_none_or(|n| self.vault.visible(n)) && !titles.contains(&e.title) {
+                titles.push(e.title);
+            }
+        }
+        titles
     }
 
     /// Stop the engine whose script outran the limit, and say whether it did stop. A script waiting
@@ -1216,12 +1362,22 @@ pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Show
 }
 
 /// Run one input of the RANA prompt: the value Steel sees, as Steel writes it.
-/// With the commands it asked the app to run, in order, each a name and its arguments. The engine is
-/// never a shared one, so `coqui:command` exists here and in no note's scripts.
-pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<(String, Vec<String>)>), String> {
+/// What one input of the prompt gave.
+#[derive(Debug, PartialEq)]
+pub struct Inspected {
+    /// The value Steel sees, as Steel writes it.
+    pub value: String,
+    /// The commands it asked the app to run, in order: a name and its arguments.
+    pub commands: Vec<(String, Vec<String>)>,
+    /// The writes it asked for, in order.
+    pub edits: Vec<crate::events::Request>,
+}
+
+/// The engine is never a shared one, so `coqui:command` and the writes exist here and in no note's scripts.
+pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(source)?;
-    Ok((value, std::mem::take(&mut session.commands)))
+    Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits) })
 }
 
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
@@ -1267,7 +1423,7 @@ mod tests {
 
     #[test]
     fn inspect_gives_the_value_steel_sees() {
-        let seen = |src: &str| inspect(src, &NoVault, None).map(|(v, _)| v);
+        let seen = |src: &str| inspect(src, &NoVault, None).map(|i| i.value);
         assert_eq!(seen("(+ 1 2 3)"), Ok("6".to_string()));
         assert_eq!(seen("\"hi\""), Ok("\"hi\"".to_string()));
         assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));
@@ -1276,7 +1432,7 @@ mod tests {
 
     #[test]
     fn the_prompt_can_ask_for_commands_with_any_arguments() {
-        let asked = |src: &str| inspect(src, &NoVault, None).map(|(_, c)| c);
+        let asked = |src: &str| inspect(src, &NoVault, None).map(|i| i.commands);
         let v = |n: &str, a: &[&str]| (n.to_string(), a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(asked("(coqui:command \"w\")"), Ok(vec![v("w", &[])]));
         assert_eq!(asked("(coqui:command \"open Gohan\")"), Ok(vec![v("open", &["Gohan"])]));

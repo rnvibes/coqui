@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audience;
 mod bake;
 mod builtin;
 mod content_type;
 mod db;
 mod deps;
 mod dialect;
+mod events;
 mod files;
 mod html;
 mod image_meta;
@@ -22,6 +24,7 @@ mod script;
 mod note;
 mod pages;
 mod query;
+mod repl;
 #[cfg(test)]
 mod roundtrip;
 #[cfg(test)]
@@ -91,6 +94,11 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             note::get_note,
             note::render,
             note::rana_eval,
+            events::events_summary,
+            events::events_commit,
+            events::events_discard,
+            events::events_undo,
+            note::clone_note_command,
             note::set_bound,
             note::set_task,
             note::delete_note,

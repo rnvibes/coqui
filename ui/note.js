@@ -1,4 +1,4 @@
-import { isBlankDraft } from './draft.js';
+import { isBlankDraft, SCRATCH_TITLE } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { buildPanel } from './panel.js';
@@ -53,7 +53,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' };
+  const note = { id: crypto.randomUUID(), title: SCRATCH_TITLE, content_type: noteType(), media: false, tags: [], fields: [], content: '' };
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -101,17 +101,30 @@ export function showNote(root, status, onLock, notice = '') {
   const noteList = el('ul');
   pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
   pages.notes.firstChild.append(noteList);
+  // the note `*self*` is for the prompt: the one on screen, as it is shown (unsaved text and all), and with a file on the
+  // stage, which is no note, the empty scratch note `@:/tmp/repl`
+  const focusedNote = () => {
+    if (staged) return null;
+    syncFromEditor();
+    return { id: note.id, title: note.title, content: note.media ? '' : note.content, content_type: note.content_type, tags: note.tags, fields: note.fields };
+  };
+  // the prompt says RANA while `*self*` is the scratch note, and `@Title` while it is a note
+  const focusedTitle = () => (staged || note.title.trim() === '' || note.title === SCRATCH_TITLE ? '' : note.title);
+  let lastPending = 0; // what the prompt last said was pending, so it says so when that changes
   const panel = buildPanel(async (text) => {
     // the prompt is Steel's: the value it sees, or why it could not
     try {
-      const { value, commands } = await invoke('rana_eval', { source: text });
+      const { value, commands, pending } = await invoke('rana_eval', { source: text, note: focusedNote() });
       // the commands it asked for run, in order, once Steel is done
       for (const [name, args] of commands) enqueue(() => runCommandWith(name, args));
-      return commands.length && value === '#<void>' ? '' : `=> ${value}`;
+      const lines = [commands.length && value === '#<void>' ? '' : `=> ${value}`];
+      if (pending !== lastPending) lines.push(pending ? `(${plural(pending, 'write')} pending: w applies them, discard drops them)` : '');
+      lastPending = pending;
+      return lines.filter(Boolean).join('\n');
     } catch (e) {
       return String(e);
     }
-  });
+  }, () => focusedTitle());
   root.append(aside, viewEl, editEl, stageEl, cmdForm, message, panel.el, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
@@ -262,6 +275,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   // ---- modeline -----------------------------------------------------------
   function paintModeline() {
+    panel.refresh();
     if (staged) {
       modeline.textContent = `${staged.entry.name}  ‖  file  ‖  ${scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight)}`;
       return;
@@ -425,6 +439,11 @@ export function showNote(root, status, onLock, notice = '') {
   async function save() {
     syncFromEditor();
     if (!everSaved && isBlank()) return true;
+    if (!everSaved && note.title === SCRATCH_TITLE) {
+      // the scratch note is never kept: it becomes a note when it is given a title of its own
+      setMessage(`${SCRATCH_TITLE} is not kept. Give it a title to save it.`);
+      return true;
+    }
     try {
       const saved = await call('save_note', {
         note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
@@ -929,7 +948,7 @@ export function showNote(root, status, onLock, notice = '') {
     prefab = null;
     closeStage();
     note.id = crypto.randomUUID();
-    note.title = '';
+    note.title = SCRATCH_TITLE;
     note.content_type = noteType();
     note.media = false;
     note.content = '';
@@ -938,7 +957,7 @@ export function showNote(root, status, onLock, notice = '') {
     everSaved = false;
     promise = null;
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
-    titleInput.value = '';
+    titleInput.value = SCRATCH_TITLE;
     mode = 'view';
     editEl.hidden = true;
     viewEl.hidden = false;
@@ -1139,9 +1158,102 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage(s.enabled ? `MCP on: ${s.url} token ${s.token}` : 'MCP off (:mcp on starts it)');
   }
 
+  // ---- what the prompt wrote -----------------------------------------------
+  // The prompt's writes (`coqui:write` and the rest) are queued by the backend and applied together by `:w`.
+  const report = (text) => {
+    setMessage(text);
+    panel.print(text);
+  };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  /** After the vault changed under the page: show the note on screen again, as it is now (only when it is not being edited). */
+  async function reloadIfTouched(notes) {
+    if (mode === 'view' && !staged && notes.some((n) => n.id === note.id)) await openById(note.id);
+  }
+
+  /** The fields of a note as plain name and text, to compare a note with what a draft started from. */
+  const plainFields = (fields) => JSON.stringify(fields.filter((f) => f.name.trim()).map((f) => [f.name.trim(), f.text]));
+
+  /** Whether the note on screen is still the one (and as it was) when the prompt first wrote to it. */
+  function screenDraftIsCurrent(d) {
+    syncFromEditor();
+    return note.id === d.id && note.content === d.base.content && plainFields(note.fields) === plainFields(d.base.fields);
+  }
+
+  /** The note on screen is not in the vault (the scratch note, or one not saved yet): what the prompt wrote is put in its editor. */
+  async function applyScreenDraft(work) {
+    note.content = work.content;
+    note.fields = work.fields.map(fieldShape);
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+    if (mode === 'edit') paintFields();
+    else await paintView();
+    paintModeline();
+  }
+
+  /** `:w` with writes pending applies them. Returns whether there were any, in which case `:w` has done all it does. */
+  async function applyPending() {
+    let s;
+    try {
+      s = await invoke('events_summary');
+    } catch {
+      return false; // no vault: nothing can be pending
+    }
+    if (s.count === 0) return false;
+    if (mode === 'edit' && s.notes.some((n) => n.id === note.id)) {
+      report('The pending writes include this note. Leave the editor (Esc Esc) first.');
+      return true;
+    }
+    const stale = s.screen.find((d) => !screenDraftIsCurrent(d));
+    if (stale) {
+      report(`"${stale.title}" is not as it was when the prompt first wrote to it, so nothing was applied. discard the writes, or write again.`);
+      return true;
+    }
+    if (s.permissions.length) {
+      const ok = await confirmDialog(
+        'Change who can see these notes?',
+        `The pending writes change coqui:permissions of: ${s.permissions.join(', ')}. That decides what MCP clients can read.`,
+        'Apply',
+      );
+      if (!ok) {
+        report('Nothing was applied. The writes are still pending.');
+        return true;
+      }
+    }
+    try {
+      const r = await invoke('events_commit');
+      await reloadIfTouched(r.notes);
+      for (const d of r.screen) await applyScreenDraft(d.work);
+      const names = [...r.notes, ...r.screen].map((n) => n.title);
+      report(`Applied ${plural(r.events, 'write')} to ${plural(names.length, 'note')}: ${names.join(', ')}.${r.notes.length ? ' undo puts them back.' : ''}`);
+    } catch (e) {
+      report(String(e));
+    }
+    return true;
+  }
+
+  async function discardPending() {
+    try {
+      report(`Discarded ${plural(await invoke('events_discard'), 'pending write')}.`);
+    } catch (e) {
+      report(String(e));
+    }
+  }
+
+  async function undoWrites() {
+    try {
+      const r = await invoke('events_undo');
+      await reloadIfTouched(r.notes);
+      report(`Undid ${plural(r.events, 'write')} to ${plural(r.notes.length, 'note')}: ${r.notes.map((n) => n.title).join(', ')}.`);
+    } catch (e) {
+      report(String(e));
+    }
+  }
+
   /** Run a command with the arguments it was given. Each command takes what it needs and ignores the rest. */
   async function runCommandWith(name, args = []) {
-    if (name === 'w' || name === 'write') await save();
+    if (name === 'w' || name === 'write') {
+      if (!(await applyPending())) await save();
+    } else if (name === 'discard') await discardPending();
+    else if (name === 'undo') await undoWrites();
     else if (name === 'saveas' || name === 'sav') openSaveAs();
     else if (name === 'lock') await lockVault();
     else if (name === 'o' || name === 'open') await openNote(args.join(' '));

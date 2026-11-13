@@ -73,6 +73,33 @@ CREATE TABLE IF NOT EXISTS note_field (
 );
 CREATE INDEX IF NOT EXISTS idx_note_field_name_text ON note_field(name, value_text);
 CREATE INDEX IF NOT EXISTS idx_note_field_name_num  ON note_field(name, value_num);
+
+-- What the RANA prompt changed, once its drafts were applied with :w. A batch is one :w. `event_log` is the audit trail
+-- (what was asked, in order); `event_image` is each touched note as it was before, so the batch can be undone, and is kept
+-- only while the images of all batches together fit the undo budget. Note ids are not foreign keys: the log outlives a note.
+CREATE TABLE IF NOT EXISTS event_batch (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    committed TEXT NOT NULL,
+    actor     TEXT NOT NULL,
+    undone    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS event_log (
+    batch_id  INTEGER NOT NULL REFERENCES event_batch(id) ON DELETE CASCADE,
+    seq       INTEGER NOT NULL,
+    at        TEXT NOT NULL,
+    note_id   TEXT NOT NULL,
+    title     TEXT NOT NULL,
+    edit_json TEXT NOT NULL,
+    PRIMARY KEY (batch_id, seq)
+);
+CREATE TABLE IF NOT EXISTS event_image (
+    batch_id       INTEGER NOT NULL REFERENCES event_batch(id) ON DELETE CASCADE,
+    note_id        TEXT NOT NULL,
+    image_json     TEXT NOT NULL,
+    base_revision  INTEGER NOT NULL,
+    after_revision INTEGER NOT NULL,
+    PRIMARY KEY (batch_id, note_id)
+);
 "#;
 
 pub(crate) fn init(conn: &Connection) -> Result<(), String> {

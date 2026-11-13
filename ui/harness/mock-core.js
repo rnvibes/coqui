@@ -147,7 +147,11 @@ const handlers = {
     return { revision: 1, modified: 'now', content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
-  rana_eval: () => ({ value: '(mock)', commands: [] }),
+  rana_eval: () => ({ value: '(mock)', commands: [], pending: 0 }),
+  events_summary: () => ({ count: 0, notes: [], permissions: [], screen: [] }),
+  events_commit: () => { throw 'nothing is pending'; },
+  events_discard: () => 0,
+  events_undo: () => { throw 'nothing to undo'; },
   delete_note: ({ noteId }) => {
     if (!M.notes.delete(noteId)) throw 'that note is gone';
   },

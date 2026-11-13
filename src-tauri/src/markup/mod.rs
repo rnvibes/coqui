@@ -135,7 +135,7 @@ pub use show::cell;
 pub use sheet::column_key;
 pub(crate) use views::expand_path;
 pub use tag::tag_name_problem;
-pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
+pub use passes::{mark_links, resolve, Edge, Loaded, NoVault, Vault};
 
 // ---------------------------------------------------------------- entry points
 
