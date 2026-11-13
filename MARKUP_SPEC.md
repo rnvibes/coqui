@@ -117,6 +117,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `script` | `inline` (flag) | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value is shown as a block: nodes as they are, with no wrapper, and text in `<pre class="result">`. With `inline` it flows in the paragraph: nodes as they are, text in `<span class="result">`. A script that gives nothing shows nothing. An error shows in place (a `div`, or a `span` when inline) and the page goes on. A result that holds blocks (a list, a table) cannot sit in a paragraph, so the paragraph is split where it is |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
+| `hr` | none | A horizontal rule between blocks: `<hr />`. It has no body, and no attributes are read |
 | `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
 | `em` | `class`, `style`, `title`, ... | `<em>`, from the body read as inline text. Flows in the paragraph |
 | `strong` | `class`, `style`, `title`, ... | `<strong>`, the same |

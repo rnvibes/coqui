@@ -49,6 +49,7 @@ pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "transclude", inline: false, raw: false, void: true, view: transclude },
     TagDef { name: "input", inline: true, raw: false, void: true, view: input },
     TagDef { name: "view", inline: true, raw: false, void: true, view: view },
+    TagDef { name: "hr", inline: false, raw: false, void: true, view: rule },
     TagDef { name: "em", inline: true, raw: false, void: false, view: formatted },
     TagDef { name: "strong", inline: true, raw: false, void: false, view: formatted },
     TagDef { name: "small", inline: true, raw: false, void: false, view: formatted },
@@ -189,6 +190,11 @@ fn audio(v: View) -> Node {
 
 fn video(v: View) -> Node {
     media(v, "video", false)
+}
+
+/// `<hr/>`: a horizontal rule, between blocks.
+fn rule(_: View) -> Node {
+    Node::el("hr", vec![])
 }
 
 fn transclude(mut v: View) -> Node {

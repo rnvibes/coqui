@@ -1043,3 +1043,13 @@ fn an_escaped_equals_sign_is_text_and_a_header_cell_is_never_a_formula() {
     let page = resolved("| a |\n|---|\n| 1 |\n| = (SUM A) |\n\ntext\n\n| a |\n|---|\n| 5 |\n| = (SUM A) |\n");
     assert!(page.contains(">1<") && page.contains(">5<"), "{page}");
 }
+
+#[test]
+fn hr_is_a_horizontal_rule_between_blocks() {
+    assert_eq!(html("a\n\n<hr />\n\nb"), "<p>a</p><hr><p>b</p>");
+    assert_eq!(html("a\n\n<hr/>\n\nb"), "<p>a</p><hr><p>b</p>");
+    assert_eq!(html("> q\n>\n> <hr />\n>\n> r"), "<blockquote><p>q</p><hr><p>r</p></blockquote>");
+    assert!(errors("<hr />").is_empty());
+    // a line of equals signs or dashes is still text
+    assert!(!html("a\n\n===\n\nb").contains("<hr"));
+}

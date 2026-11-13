@@ -66,6 +66,7 @@ goes missing.
 | `code` | `lang`, `highlight`, `inline` | code, exactly as typed |
 | `math` | `block` | a formula, typeset |
 | `script` | | runs a program: see [SCRIPTS.md](SCRIPTS.md) |
+| `hr` | none | a horizontal rule: `<hr />` |
 | `transclude` | `note` | another note's page, here |
 | `input` | `bind`, `type`, … | a control for a field of a note |
 | `view` | `note`, `field`, `format` | a value, read-only |
