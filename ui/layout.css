@@ -5,6 +5,12 @@
    scrolls; the note scrolls inside its own area and the sidebar inside its own,
    so neither moves the other. Each part has a 1px black boundary so what is
    where can be seen. No colours, fonts or spacing. */
+/* a width or height is the whole box, padding and border included: the sizes add up, and a box of 100% fits its parent */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
 html,
 body {
   margin: 0;
@@ -16,7 +22,6 @@ body {
 }
 #app > * {
   border: 1px solid black;
-  box-sizing: border-box;
 }
 
 /* the note page, recognised by its modeline (the login page has none) */
@@ -170,7 +175,6 @@ td.formula.error {
 }
 .annotate-form input[name='title'] {
   width: 100%;
-  box-sizing: border-box;
 }
 .annotate-path {
   margin: 0.3rem 0;
