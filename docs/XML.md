@@ -220,7 +220,7 @@ In a script, `def-xml` defines a tag for **that note**:
 
 ```coqui
 <script>
-(def-xml callout :tag "callout")
+(def-xml callout)
 </script>
 
 <callout>
@@ -236,7 +236,7 @@ and the note that includes it cannot use them.
 
 | Option | Does |
 |---|---|
-| `:tag "name"` | Required. Lowercase letters, digits, hyphens. Not a built-in tag, and not `inline`, `block` or `whitespace` |
+| `:tag "name"` | Optional: the tag is the name you gave the definition (`(def-xml callout)` is `<callout>`, `(def-xml callout-tag)` is `<callout-tag>`), and `:tag` says another. Lowercase letters, digits, hyphens. Not a built-in tag, and not `inline`, `block` or `whitespace` |
 | `:inline #t` | the tag flows in a sentence. Without it, it is a block |
 | `:renders f` | what the tag looks like. Optional: see below |
 | `:style '(...)` | a style for the tag. See Styling |

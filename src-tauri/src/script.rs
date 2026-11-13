@@ -637,7 +637,8 @@ fn cell(id: String, key: String) -> crate::html::NodeVal {
     crate::html::NodeVal(answer.recv().unwrap_or(Node::Fragment(vec![])))
 }
 
-/// `(__def-xml 'name (list :tag "red" :renders f))`: say that the tag is defined, and give back `f`.
+/// `(__def-xml 'name (list :tag "red" :renders f))`: say that the tag is defined, and give back `f`. With no `:tag` the tag
+/// is written as the name is: `(def-xml callout ...)` is `<callout>`.
 fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
     use steel::rerrs::{ErrorKind, SteelErr};
     let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
@@ -669,7 +670,7 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         }
         i += 2;
     }
-    let Some(tag) = tag else { return Err(fail("def-xml needs :tag \"name\"".into())) };
+    let tag = tag.unwrap_or_else(|| name.clone());
     if let Some(problem) = crate::markup::tag_name_problem(&tag) {
         return Err(fail(format!("def-xml: {problem}")));
     }

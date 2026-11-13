@@ -539,7 +539,8 @@ fn a_bad_definition_is_an_error_in_place_and_the_page_goes_on() {
         ("(def-xml a :tag \"link\" :renders %(span _))", "built-in"),
         ("(def-xml a :tag \"Red\" :renders %(span _))", "not a tag name"),
         ("(def-xml a :tag \"block\" :renders %(span _))", "reserved"),
-        ("(def-xml a :renders %(span _))", "needs :tag"),
+        ("(def-xml A :renders %(span _))", "not a tag name"),
+        ("(def-xml link :renders %(span _))", "built-in"),
         ("(def-xml a :tag \"x\" :renders %(span _) :colour 1)", "no keyword"),
     ] {
         let h = resolved(&format!("before\n\n<script>\n{def}\n</script>\n\nafter"));
@@ -588,6 +589,24 @@ fn math_needs_tex_and_is_never_a_link_or_a_script() {
 }
 
 const CALLOUT_CSS: &str = "<script>\n(def-css callout-css :selector \".callout\" :padding \"1rem\" :border \"1px solid blue\" :font-weight 300)\n</script>";
+#[test]
+fn def_xml_without_tag_is_the_tag_of_its_own_name() {
+    // the name as written is the tag; `:tag` says another
+    let plain = resolved("<script>\n(def-xml callout-tag :renders %(div _))\n</script>\n\n<callout-tag>\nhi\n</callout-tag>");
+    assert!(plain.contains("<div class=\"callout-tag\"><p>hi</p></div>"), "{plain}");
+    let named = resolved("<script>\n(def-xml callout-tag :tag \"callout\" :renders %(div _))\n</script>\n\n<callout>\nhi\n</callout>\n\n<callout-tag>\nno\n</callout-tag>");
+    assert!(named.contains("<div class=\"callout\"><p>hi</p></div>"), "{named}");
+    assert!(!named.contains("callout-tag"), "the name is no longer the tag: {named}");
+    // a block, and an element of that name when there is one, without any `:renders`
+    assert!(resolved("<script>(def-xml section)</script>\n\n<section>\nx\n</section>").contains("<section"));
+    assert!(resolved("<script>(def-xml chip :inline #t)</script>\n\nA <chip>b</chip> c").contains("<span class=\"chip\">b</span>"));
+    // the page is laid out before the scripts run: a form with no `:tag` is not given the tag of a later query's `:tag`
+    let src = "<script>\n(def-xml callout :renders %(div _))\n(select-notes :tag \"anime\")\n</script>";
+    let tags = super::tag::prescan_for_tests(src);
+    assert_eq!(tags.get("callout"), Some(&true));
+    assert!(!tags.contains_key("anime"), "{tags:?}");
+}
+
 const CALLOUT: &str = "<script>\n(def-xml callout :tag \"callout\" :renders %(div _))\n</script>";
 
 #[test]

@@ -135,28 +135,70 @@ impl Drop for CustomTags {
 }
 
 /// Which tags a note defines, found in its text without running anything: the
-/// layout of the page is decided before its scripts run. This reads the `:tag "name"`
-/// and `:inline #t` that follow each `(def-xml`. A tag it finds in a script that is
-/// not really one (shown in a code block) only makes that tag a block.
+/// layout of the page is decided before its scripts run. This reads, in each
+/// `(def-xml name ...)` form, the `:tag "name"` (the form's own name when there is none) and
+/// `:inline #t`. A tag it finds in a script that is not really one (shown in a code block)
+/// only makes that tag a block.
 fn prescan(src: &str) -> std::collections::HashMap<String, bool> {
     let mut out = std::collections::HashMap::new();
     if !src.contains("def-xml") {
         return out;
     }
-    for form in src.split("(def-xml").skip(1) {
-        let form = form.split("</script>").next().unwrap_or(form);
-        let Some(at) = form.find(":tag") else { continue };
-        let rest = form[at + 4..].trim_start();
-        let Some(rest) = rest.strip_prefix('"') else { continue };
-        let Some(end) = rest.find('"') else { continue };
-        let name = &rest[..end];
+    for rest in src.split("(def-xml").skip(1) {
+        let rest = rest.split("</script>").next().unwrap_or(rest);
+        let form = form_body(rest);
+        let word = form.trim_start();
+        let symbol: String = word.chars().take_while(|c| !c.is_whitespace() && !matches!(c, '(' | ')' | '[' | ']' | '"' | '\'')).collect();
+        // `:tag "name"` inside this form (not a later one's)
+        let tagged = form.find(":tag").and_then(|at| {
+            let after = form[at + 4..].trim_start().strip_prefix('"')?;
+            after.find('"').map(|end| after[..end].to_string())
+        });
+        let Some(name) = tagged.or_else(|| (!symbol.is_empty() && !symbol.starts_with(':')).then_some(symbol)) else { continue };
         let squeezed: String = form.split_whitespace().collect::<Vec<_>>().join(" ");
         let block = !squeezed.contains(":inline #t");
-        if tag_name_problem(name).is_none() {
-            out.insert(name.to_string(), block);
+        if tag_name_problem(&name).is_none() {
+            out.insert(name, block);
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(super) fn prescan_for_tests(src: &str) -> std::collections::HashMap<String, bool> {
+    prescan(src)
+}
+
+/// The text of a form after its first word, up to the parenthesis that closes it (all of `s` if it never closes): what
+/// is in strings and comments does not count.
+fn form_body(s: &str) -> &str {
+    let (mut depth, mut in_string, mut escaped, mut comment) = (1, false, false, false);
+    for (i, c) in s.char_indices() {
+        if comment {
+            comment = c != '\n';
+        } else if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+        } else {
+            match c {
+                '"' => in_string = true,
+                ';' => comment = true,
+                '(' | '[' => depth += 1,
+                ')' | ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &s[..i];
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    s
 }
 
 /// Why `name` cannot be the name of a tag a note defines, if it cannot.

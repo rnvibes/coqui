@@ -312,11 +312,11 @@ A note can make its own tags with `def-xml`, and use them in its prose and in it
 Red is <red>the text</red> now.
 ```
 
-- `red-text` is the function: `(red-text "some text")` in a script gives the same nodes. The tag is `:tag "red"`, which is what `<red>` in prose looks for. They are separate names
+- `red-text` is the function: `(red-text "some text")` in a script gives the same nodes. The tag is `:tag "red"`, which is what `<red>` in prose looks for. They are separate names when `:tag` is given; without it the tag is `red-text`
 - `:renders` is a function of the body: a list of the nodes between the tags, already read as markup (`**bold**` and nested tags included). Constructors take that list as content, so `%(span ... _)` is enough. What it gives must be built with the constructors, so the node writer's allowlist still applies
 - Attributes written on the tag come after the body, as keywords: `<sized size="3">` calls the function with the body and `:size "3"`, so it needs `(lambda (kids . attrs) ...)`. A function of the body alone, given attributes, shows an error in place
 - A tag name is lowercase letters, digits and hyphens, starting with a letter, and not a built-in tag or `inline`, `block`, `whitespace`
-- A defined tag is a block by default, like the built-in ones: its body may hold blank lines and blocks. `:inline #t` makes it flow in the paragraph, for a tag used inside a sentence. The layout of a page is decided before its scripts run, so this is read from the `:tag` and `:inline` written after each `(def-xml` in the note's text, not from running it
+- A defined tag is a block by default, like the built-in ones: its body may hold blank lines and blocks. `:inline #t` makes it flow in the paragraph, for a tag used inside a sentence. The layout of a page is decided before its scripts run, so this is read from the name, the `:tag` and the `:inline` written in each `(def-xml` form in the note's text, not from running it
 - The scripts of a note share one engine, made when the first runs and kept until the page is done: a `def` in one script is there in the scripts after it, and so is the function `def-xml` made (`red-text` above). A tag is expanded wherever the note's prose uses it. A script that outruns the limit (2 seconds) is stopped: Steel makes it fail at its next safepoint, the engine is let go, and the note's later scripts say they were stopped; the next page is not affected. A note whose scripts all define nothing runs them on a cheap shared engine
 - Definitions belong to the note they are written in, including a note shown through `<transclude>`: its tags are its own, and the note that includes it cannot use them. A tag with no definition in the note is stripped and its body kept, as any unknown tag is
 - Tags are expanded after all the note's scripts have run, so a tag may be used above its definition. Inside, innermost first
@@ -324,7 +324,7 @@ Red is <red>the text</red> now.
 - The element a defined tag makes gets the tag's name as a class (`<callout>` gives `<div class="callout">`), added to any class the function sets. A function that returns several nodes, or text, has nowhere to put it
 - The definition itself shows nothing
 - `:style '(:padding "1rem" :color "gray")` is optional: it writes the rule for the class the tag leaves, `.callout` for `:tag "callout"`, so `(def-xml callout :tag "callout" :renders %(div _) :style '(...))` and a separate `(def-css c :selector ".callout" :style '(...))` are the same. It is checked as `def-css` is, and the rule belongs to the note
-- `def-xml` needs `:tag`; a mistake is an error where the script stands, and the page goes on
+- `:tag` is optional: without it the tag is the name as written, so `(def-xml callout ...)` is `<callout>` and `(def-xml callout-tag ...)` is `<callout-tag>`; `:tag "callout"` makes it `<callout>` again. The name must then be a tag name (lowercase letters, digits, hyphens). A mistake is an error where the script stands, and the page goes on
 - `:renders` is optional. Without it the tag is the HTML element of its own name, if scripts can build one (`section`, `blockquote`, `figure`, ...; the formatting tags `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del` and `ins` are built in, so they cannot be defined), and otherwise a `div`, or a `span` with `:inline #t`. Attributes on the tag go to that element, and one it does not have is an error in place. `(def-xml note-box :tag "section")` is the same as `:renders %(section _)`
 
 ### Styling a note's tags
