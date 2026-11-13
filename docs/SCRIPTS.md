@@ -58,9 +58,14 @@ start:
 
 Available as usual: `+ - * /`, `max`, `abs`, `round`, `expt`, comparisons, `and or not`,
 `cond`, `when`, `unless`, `let`, `lambda`, lists (`list`, `length`, `append`, `reverse`,
-`first`, `second`, `take`, `list-ref`, `sort`), higher-order functions (`map`, `filter`,
+`first`, `second`, `take`, `drop`, `list-ref`, `sort`, `repeat`, `cycle`, `contains`, `any`), higher-order functions (`map`, `filter`,
 `foldl`, `apply`, `range`), and strings (`string-append`, `string-join`, `substring`,
 `string-length`, `string-upcase`, `number->string`, `string->number`).
+
+`(take lst n)` and `(drop lst n)` keep or leave out the first `n` items, and a list shorter than `n` is not an
+error. `(repeat x n)` is a list of `n` copies of `x`, and `(cycle lst n)` is `n` items of `lst` going round and round, so
+`(string-join (repeat "| | |" 3) "\n")` is three rows. `n` is a whole number from 0 to 10000 for these two. `(contains lst x)`
+is whether `x` is in the list (compared as `equal?` does), and `(any pred lst)` is whether `pred` is true of any item.
 
 Coqui adds a few spellings:
 

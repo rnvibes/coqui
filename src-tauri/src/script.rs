@@ -225,6 +225,11 @@ const PRELUDE: &str = r##"
             ""
             (__time-format (__time-text (car rest)) fmt (__opt (cdr rest) #:zone "local"))))))
 (define (time-format v fmt . opts) (__format-time fmt (cons v opts)))
+(define (repeat x n) (__repeat x n))
+(define (cycle lst n) (__cycle lst n))
+(define (drop lst n) (__drop lst n))
+(define (contains lst x) (__contains lst x))
+(define (any pred lst) (contains? pred lst))
 (define (format kind fmt . rest)
   (cond [(not (string? fmt)) (error! "format: the second argument is the text to fill in, in quotes")]
         [(equal? kind #:string) (__format-string fmt rest)]
@@ -522,6 +527,63 @@ fn format_time(text: String, fmt: String, zone: String) -> steel::rvals::Result<
     jiff::fmt::strtime::format(&fmt, &zoned).map_err(|e| fail(format!("format :time: bad format `{fmt}`: {e}")))
 }
 
+/// The most items a list made by `repeat` or `cycle` may have: far more than a page shows, far less than a script
+/// could use up the memory with before it is stopped.
+const MAX_ITEMS: usize = 10_000;
+
+/// A count: a whole number from 0 up to `MAX_ITEMS`, or why not.
+fn count_of(who: &str, n: &SteelVal) -> steel::rvals::Result<usize> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    match n {
+        SteelVal::IntV(n) if (0..=MAX_ITEMS as isize).contains(n) => Ok(*n as usize),
+        other => Err(SteelErr::new(ErrorKind::Generic, format!("{who}: the count is a whole number from 0 to {MAX_ITEMS}, not {other}"))),
+    }
+}
+
+fn items_of(who: &str, list: &SteelVal) -> steel::rvals::Result<Vec<SteelVal>> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    match list {
+        SteelVal::ListV(items) => Ok(items.iter().cloned().collect()),
+        other => Err(SteelErr::new(ErrorKind::Generic, format!("{who}: expected a list, not {other}"))),
+    }
+}
+
+fn list_of(items: impl IntoIterator<Item = SteelVal>) -> SteelVal {
+    SteelVal::ListV(items.into_iter().collect())
+}
+
+/// `(repeat x n)`: a list of `n` copies of `x`.
+fn repeat(value: SteelVal, n: SteelVal) -> steel::rvals::Result<SteelVal> {
+    Ok(list_of(std::iter::repeat_n(value, count_of("repeat", &n)?)))
+}
+
+/// `(cycle lst n)`: the first `n` items of `lst` going round and round. A list of nothing has nothing to go round.
+fn cycle(list: SteelVal, n: SteelVal) -> steel::rvals::Result<SteelVal> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let items = items_of("cycle", &list)?;
+    let n = count_of("cycle", &n)?;
+    if items.is_empty() && n > 0 {
+        return Err(SteelErr::new(ErrorKind::Generic, "cycle: there is nothing in the list to go round".into()));
+    }
+    Ok(list_of(items.into_iter().cycle().take(n)))
+}
+
+/// `(drop lst n)`: `lst` without its first `n` items; a list shorter than `n` leaves nothing.
+fn drop_items(list: SteelVal, n: SteelVal) -> steel::rvals::Result<SteelVal> {
+    let items = items_of("drop", &list)?;
+    // the count is of the list's own length, not the cap on lists made: a long list can be dropped from
+    let n = match &n {
+        SteelVal::IntV(n) if *n >= 0 => *n as usize,
+        other => return Err(steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, format!("drop: the count is a whole number, 0 or more, not {other}"))),
+    };
+    Ok(list_of(items.into_iter().skip(n)))
+}
+
+/// `(contains lst x)`: whether `x` is in `lst`, compared as `equal?` does.
+fn contains(list: SteelVal, value: SteelVal) -> steel::rvals::Result<bool> {
+    Ok(items_of("contains", &list)?.iter().any(|item| *item == value))
+}
+
 /// `(__format-string "%d items, %.2f" args)`: printf's `%d %f %s %%`, with the flags `-` `0` `+` and space,
 /// a width and a precision. A mistake in the text or the values is an error, never a guess.
 fn format_string(fmt: String, args: Vec<SteelVal>) -> steel::rvals::Result<String> {
@@ -798,6 +860,10 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__norm", crate::markup::column_key);
     built.register_fn("__time-format", format_time);
     built.register_fn("__format-string", format_string);
+    built.register_fn("__repeat", repeat);
+    built.register_fn("__cycle", cycle);
+    built.register_fn("__drop", drop_items);
+    built.register_fn("__contains", contains);
     let mut template = Some(built);
     let mut engine: Option<Engine> = None;
     for job in jobs {
@@ -1319,6 +1385,52 @@ mod tests {
         assert_eq!(f("(time-format \"2026-11-09T14:30\" \"%H:%M\" :zone \"UTC\")").unwrap(), "14:30");
         // a missing value, as an :on-cell sees for a field a note lacks, is blank
         assert_eq!(f("(time-format #f \"%Y\")").unwrap(), "");
+    }
+
+    #[test]
+    fn repeat_cycle_take_drop_contains_and_any_work_on_lists() {
+        let f = |src: &str| text(eval(src, &NoVault, None));
+        assert_eq!(f("(repeat \"| |\" 3)").unwrap(), "(\"| |\" \"| |\" \"| |\")");
+        assert_eq!(f("(string-join (repeat \"| | |\" 3) \"\\n\")").unwrap(), "| | |\n| | |\n| | |");
+        assert_eq!(f("(repeat 1 0)").unwrap(), "()");
+        assert_eq!(f("(cycle '(1 2) 5)").unwrap(), "(1 2 1 2 1)");
+        assert_eq!(f("(cycle '(1 2 3) 2)").unwrap(), "(1 2)");
+        assert_eq!(f("(cycle '() 0)").unwrap(), "()");
+        assert_eq!(f("(take '(1 2 3) 2)").unwrap(), "(1 2)");
+        assert_eq!(f("(take '(1 2) 5)").unwrap(), "(1 2)");
+        assert_eq!(f("(drop '(1 2 3) 1)").unwrap(), "(2 3)");
+        assert_eq!(f("(drop '(1 2) 5)").unwrap(), "()");
+        assert_eq!(f("(drop '(1 2) 0)").unwrap(), "(1 2)");
+        assert_eq!(f("(contains '(1 2 3) 2)").unwrap(), "#true");
+        assert_eq!(f("(contains '(1 2 3) 9)").unwrap(), "#false");
+        assert_eq!(f("(contains '(\"a\" \"b\") \"b\")").unwrap(), "#true");
+        assert_eq!(f("(contains '((1 2) (3 4)) '(3 4))").unwrap(), "#true");
+        assert_eq!(f("(any even? '(1 3 4))").unwrap(), "#true");
+        assert_eq!(f("(any even? '(1 3))").unwrap(), "#false");
+        assert_eq!(f("(any even? '())").unwrap(), "#false");
+        // a row of cells, built by repeating
+        assert_eq!(f("(string-append \"| \" (string-join (repeat \"0\" 3) \" | \") \" |\")").unwrap(), "| 0 | 0 | 0 |");
+    }
+
+    #[test]
+    fn the_list_primitives_say_what_is_wrong_and_cap_what_they_make() {
+        let f = |src: &str| text(eval(src, &NoVault, None));
+        for (src, says) in [
+            ("(repeat 1 -1)", "whole number from 0 to 10000"),
+            ("(repeat 1 2.5)", "whole number from 0 to 10000"),
+            ("(repeat 1 \"3\")", "whole number from 0 to 10000"),
+            ("(repeat 1 10001)", "whole number from 0 to 10000"),
+            ("(cycle '() 3)", "nothing in the list"),
+            ("(cycle 5 3)", "expected a list"),
+            ("(cycle '(1) 100000)", "whole number from 0 to 10000"),
+            ("(drop '(1 2) -1)", "0 or more"),
+            ("(drop 5 1)", "expected a list"),
+            ("(contains 5 1)", "expected a list"),
+        ] {
+            let why = f(src).unwrap_err();
+            assert!(why.contains(says), "{src}: {why}");
+        }
+        assert!(f("(repeat 1 10000)").is_ok(), "the cap itself is allowed");
     }
 
     #[test]
