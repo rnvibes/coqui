@@ -1,15 +1,16 @@
 //! A read-only Model Context Protocol server for the open vault.
 //!
-//! Any MCP client can connect and search the notes the user has opted in by giving
-//! them the field `coqui:mcp-visible` = true. Nothing else is reachable: the only way
-//! this module reads a note is through `visible_ids`, which always adds that
-//! condition, and every other function here takes the `VisibleId` it returns. There
-//! is deliberately no plain `get_note` here to reach for by accident.
+//! Any MCP client can connect and read the notes the user has opted in with the field
+//! `coqui:permissions`, a list of words: `mcp` lets a note be served here, `index` lets
+//! it be listed in a search (`chat` is for the LLM, not used yet). Nothing else is
+//! reachable: the only way this module reads a note is through `permitted_ids`, which
+//! always adds the scopes asked for, and every other function here takes the `NoteId`
+//! it returns. There is deliberately no plain `get_note` here to reach for by accident.
 //!
 //! Two tools. `mcp_search_notes` returns a light list (id, title, tags, modified and
 //! the names of the fields), never content, so a long list stays small.
 //! `mcp_get_note` returns one note in full. Content is the raw source, not a
-//! rendering, so an include cannot carry a note that is not visible into the answer.
+//! rendering, so an include cannot carry a note that is not shared into the answer.
 //!
 //! The server listens on 127.0.0.1 only, wants a bearer token, refuses requests that
 //! come from a web page, and is off until the user turns it on. The vault key never
@@ -28,10 +29,29 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::query::{Cond, Operand, Query, Sort};
+use crate::query::{Cond, Query, Sort};
 
-/// The field a note must hold, as true, to be seen by a client.
-pub const VISIBLE_FIELD: &str = "coqui:mcp-visible";
+/// The field that says where a note may appear: words from `mcp`, `chat` and `index`.
+/// A note with no field appears nowhere outside the app; `none` is the same, said out loud.
+pub const PERMISSIONS_FIELD: &str = "coqui:permissions";
+
+/// Where a note may appear, as a word of the permissions field.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// Served to MCP clients.
+    Mcp,
+    /// Listed in searches for outside clients.
+    Index,
+}
+
+impl Scope {
+    fn word(self) -> &'static str {
+        match self {
+            Scope::Mcp => "mcp",
+            Scope::Index => "index",
+        }
+    }
+}
 /// Where the server listens (127.0.0.1).
 pub const PORT: u16 = 47821;
 const SEARCH_DEFAULT: usize = 10;
@@ -43,14 +63,16 @@ const LOG_KEPT: usize = 50;
 
 // ---- what a client may read ------------------------------------------------------
 
-/// The id of a note that is visible to clients. Only `visible_ids` makes one.
-pub struct VisibleId(String);
+/// The id of a note a client may see. Only `permitted_ids` makes one.
+pub struct NoteId(String);
 
-/// The visible notes that meet `conds`, newest first, at most `limit`. `from`
-/// restricts the source to these ids. This is the one place that reads the note list for
-/// a client, and the visibility condition is added here, not by the caller.
-fn visible_ids(conn: &Connection, mut conds: Vec<Cond>, from: Option<Vec<String>>, limit: usize) -> Result<Vec<VisibleId>, String> {
-    conds.push(Cond::Field(VISIBLE_FIELD.to_string(), Operand::Bool(true)));
+/// The notes that allow every one of `scopes` and meet `conds`, newest first, at most
+/// `limit`. `from` restricts the source to these ids. This is the one place that reads
+/// the note list for a client, and the permission conditions are added here, not by the caller.
+fn permitted_ids(conn: &Connection, scopes: &[Scope], mut conds: Vec<Cond>, from: Option<Vec<String>>, limit: usize) -> Result<Vec<NoteId>, String> {
+    for scope in scopes {
+        conds.push(Cond::FieldWord(PERMISSIONS_FIELD.to_string(), scope.word().to_string()));
+    }
     let query = Query { from, conds, sort: Some(Sort::Modified), desc: true, limit: Some(limit) };
     let (sql, params) = crate::query::compile(&query);
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -59,17 +81,17 @@ fn visible_ids(conn: &Connection, mut conds: Vec<Cond>, from: Option<Vec<String>
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    Ok(ids.into_iter().map(VisibleId).collect())
+    Ok(ids.into_iter().map(NoteId).collect())
 }
 
-fn strings(conn: &Connection, sql: &str, id: &VisibleId) -> Result<Vec<String>, String> {
+fn strings(conn: &Connection, sql: &str, id: &NoteId) -> Result<Vec<String>, String> {
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([&id.0], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-/// id, title, tags, modified and the field names of a visible note.
-fn mcp_summary(conn: &Connection, id: &VisibleId) -> Result<Value, String> {
+/// id, title, tags, modified and the field names of a shared note.
+fn mcp_summary(conn: &Connection, id: &NoteId) -> Result<Value, String> {
     let (title, modified): (String, String) = conn
         .query_row("SELECT title, modified FROM notes WHERE id = ?1", [&id.0], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|e| e.to_string())?;
@@ -80,7 +102,7 @@ fn mcp_summary(conn: &Connection, id: &VisibleId) -> Result<Value, String> {
 
 /// Everything about one visible note: the summary's parts, the field values, and the
 /// source text (cut at `CONTENT_MAX`; an image has none).
-fn mcp_full(conn: &Connection, id: &VisibleId) -> Result<Value, String> {
+fn mcp_full(conn: &Connection, id: &NoteId) -> Result<Value, String> {
     let note = crate::note::load_note(conn, &id.0)?.ok_or("not found")?;
     let modified: String =
         conn.query_row("SELECT modified FROM notes WHERE id = ?1", [&id.0], |r| r.get(0)).map_err(|e| e.to_string())?;
@@ -116,7 +138,7 @@ fn cut_at(s: &str, max: usize) -> (&str, bool) {
     (&s[..end], true)
 }
 
-/// `mcp_search_notes`: the visible notes whose title or text holds every word of `query`.
+/// `mcp_search_notes`: the notes shared with `mcp` and `index` whose title or text holds every word of `query`.
 fn mcp_search_notes(conn: &Connection, args: &Value) -> Result<(Value, String), String> {
     let query = args.get("query").and_then(Value::as_str).unwrap_or("");
     let limit = match args.get("limit") {
@@ -125,7 +147,7 @@ fn mcp_search_notes(conn: &Connection, args: &Value) -> Result<(Value, String), 
     };
     let conds: Vec<Cond> = query.split_whitespace().map(|w| Cond::Search(w.to_string())).collect();
     // one more than asked for tells us whether the list was cut
-    let mut ids = visible_ids(conn, conds, None, limit + 1)?;
+    let mut ids = permitted_ids(conn, &[Scope::Mcp, Scope::Index], conds, None, limit + 1)?;
     let truncated = ids.len() > limit;
     ids.truncate(limit);
     let notes = ids.iter().map(|id| mcp_summary(conn, id)).collect::<Result<Vec<_>, _>>()?;
@@ -133,11 +155,11 @@ fn mcp_search_notes(conn: &Connection, args: &Value) -> Result<(Value, String), 
     Ok((json!({ "notes": notes, "truncated": truncated }), summary))
 }
 
-/// `mcp_get_note`: one visible note by id. A note that is not visible is "not found",
-/// the same as one that does not exist.
+/// `mcp_get_note`: one note shared with `mcp`, by id (it need not be in the index). A note
+/// that is not shared is "not found", the same as one that does not exist.
 fn mcp_get_note(conn: &Connection, args: &Value) -> Result<(Value, String), String> {
     let id = args.get("id").and_then(Value::as_str).ok_or("id is required")?;
-    let found = visible_ids(conn, vec![], Some(vec![id.to_string()]), 1)?;
+    let found = permitted_ids(conn, &[Scope::Mcp], vec![], Some(vec![id.to_string()]), 1)?;
     let Some(found) = found.first() else {
         return Err("not found".into());
     };
@@ -514,25 +536,43 @@ mod tests {
     }
 
     #[test]
-    fn only_notes_marked_visible_are_found_and_a_hidden_one_is_not_found() {
+    fn only_notes_that_allow_mcp_and_index_are_listed_and_a_private_one_is_not_found() {
         let conn = vault();
-        save(&conn, "a", "Shown", "tomato soup", &[(VISIBLE_FIELD, "true")]);
-        save(&conn, "b", "Hidden", "tomato salad", &[]);
-        save(&conn, "c", "Off", "tomato bread", &[(VISIBLE_FIELD, "false")]);
-        save(&conn, "d", "Text", "tomato pie", &[(VISIBLE_FIELD, "\"true\"")]);
+        save(&conn, "a", "Shown", "tomato soup", &[(PERMISSIONS_FIELD, "mcp index")]);
+        save(&conn, "b", "Private", "tomato salad", &[]);
+        save(&conn, "c", "None", "tomato bread", &[(PERMISSIONS_FIELD, "none")]);
+        save(&conn, "d", "Chat", "tomato pie", &[(PERMISSIONS_FIELD, "chat")]);
+        save(&conn, "e", "Longer word", "tomato stew", &[(PERMISSIONS_FIELD, "mcps indexed")]);
+        save(&conn, "f", "Commas", "tomato jam", &[(PERMISSIONS_FIELD, "Index,\nMCP")]);
         let found = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "tomato" })));
-        assert_eq!(titles(&found), vec!["Shown"]);
-        // by id a hidden note is the same as a missing one
-        let hidden = call(Some(&conn), "mcp_get_note", json!({ "id": "b" }));
+        let mut got = titles(&found);
+        got.sort();
+        assert_eq!(got, vec!["Commas", "Shown"]);
+        // by id a private note is the same as a missing one
+        let private = call(Some(&conn), "mcp_get_note", json!({ "id": "b" }));
         let missing = call(Some(&conn), "mcp_get_note", json!({ "id": "nope" }));
-        assert_eq!(hidden["result"]["isError"], true);
-        assert_eq!(hidden["result"]["content"], missing["result"]["content"]);
+        assert_eq!(private["result"]["isError"], true);
+        assert_eq!(private["result"]["content"], missing["result"]["content"]);
+        for id in ["c", "d", "e"] {
+            assert_eq!(call(Some(&conn), "mcp_get_note", json!({ "id": id }))["result"]["isError"], true, "{id}");
+        }
     }
 
     #[test]
-    fn a_visible_note_that_links_to_a_hidden_one_does_not_carry_it() {
+    fn mcp_alone_can_be_read_by_id_but_is_not_listed_and_index_alone_is_neither() {
         let conn = vault();
-        save(&conn, "a", "Shown", "see [[Hidden]] and <include>Hidden</include>", &[(VISIBLE_FIELD, "true")]);
+        save(&conn, "a", "Unlisted", "tomato soup", &[(PERMISSIONS_FIELD, "mcp")]);
+        save(&conn, "b", "Indexed", "tomato salad", &[(PERMISSIONS_FIELD, "index")]);
+        let found = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "tomato" })));
+        assert!(titles(&found).is_empty());
+        assert_eq!(payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })))["title"], "Unlisted");
+        assert_eq!(call(Some(&conn), "mcp_get_note", json!({ "id": "b" }))["result"]["isError"], true);
+    }
+
+    #[test]
+    fn a_shared_note_that_links_to_a_private_one_does_not_carry_it() {
+        let conn = vault();
+        save(&conn, "a", "Shown", "see [[Hidden]] and <include>Hidden</include>", &[(PERMISSIONS_FIELD, "mcp index")]);
         save(&conn, "b", "Hidden", "secret words", &[]);
         let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })));
         assert!(!note["content"].as_str().unwrap().contains("secret"));
@@ -542,7 +582,7 @@ mod tests {
     #[test]
     fn every_word_must_match_in_title_or_text() {
         let conn = vault();
-        let on = &[(VISIBLE_FIELD, "true")];
+        let on = &[(PERMISSIONS_FIELD, "mcp index")];
         save(&conn, "a", "Soup", "tomato and basil", on);
         save(&conn, "b", "Basil notes", "tomato", on);
         save(&conn, "c", "Other", "tomato only", on);
@@ -555,12 +595,12 @@ mod tests {
     #[test]
     fn a_search_answers_with_names_only_and_no_content() {
         let conn = vault();
-        save(&conn, "a", "Shown", "the body", &[(VISIBLE_FIELD, "true"), ("mood", "calm")]);
+        save(&conn, "a", "Shown", "the body", &[(PERMISSIONS_FIELD, "mcp index"), ("mood", "calm")]);
         let found = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "body" })));
         let n = &found["notes"][0];
         assert_eq!(n["id"], "a");
         assert_eq!(n["tags"], json!(["Garden"]));
-        assert_eq!(n["fields"], json!([VISIBLE_FIELD, "mood"]));
+        assert_eq!(n["fields"], json!([PERMISSIONS_FIELD, "mood"]));
         assert!(n.get("content").is_none());
         assert!(n["modified"].is_string());
         assert_eq!(found["truncated"], false);
@@ -569,7 +609,7 @@ mod tests {
     #[test]
     fn get_note_gives_the_fields_and_the_source() {
         let conn = vault();
-        save(&conn, "a", "Shown", "the *body*", &[(VISIBLE_FIELD, "true"), ("mood", "calm")]);
+        save(&conn, "a", "Shown", "the *body*", &[(PERMISSIONS_FIELD, "mcp index"), ("mood", "calm")]);
         let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })));
         assert_eq!(note["content"], "the *body*");
         assert_eq!(note["content_truncated"], false);
@@ -581,7 +621,7 @@ mod tests {
     fn the_list_is_cut_at_the_limit_and_says_so() {
         let conn = vault();
         for i in 0..5 {
-            save(&conn, &format!("n{i}"), &format!("Note {i}"), "word", &[(VISIBLE_FIELD, "true")]);
+            save(&conn, &format!("n{i}"), &format!("Note {i}"), "word", &[(PERMISSIONS_FIELD, "mcp index")]);
         }
         let cut = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "word", "limit": 3 })));
         assert_eq!(cut["notes"].as_array().unwrap().len(), 3);
@@ -597,7 +637,7 @@ mod tests {
     fn long_source_is_cut_on_a_character_boundary() {
         let conn = vault();
         let long = "é".repeat(CONTENT_MAX); // two bytes each
-        save(&conn, "a", "Long", &long, &[(VISIBLE_FIELD, "true")]);
+        save(&conn, "a", "Long", &long, &[(PERMISSIONS_FIELD, "mcp index")]);
         let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })));
         assert_eq!(note["content_truncated"], true);
         assert!(note["content"].as_str().unwrap().len() <= CONTENT_MAX);
@@ -706,14 +746,14 @@ mod tests {
 
     #[test]
     fn this_module_reads_notes_only_through_the_visible_list() {
-        // every SELECT on `notes` here is by a VisibleId, or is visible_ids itself (through compile)
+        // every SELECT on `notes` here is by a NoteId, or is permitted_ids itself (through compile)
         let source = include_str!("mcp.rs");
         let code = source.split("#[cfg(test)]").next().unwrap();
         for (i, line) in code.lines().enumerate() {
             if line.contains("FROM notes") {
                 assert!(
                     line.contains("&id.0") || line.contains("[&id.0]"),
-                    "line {} reads notes without a VisibleId: {line}",
+                    "line {} reads notes without a NoteId: {line}",
                     i + 1
                 );
             }

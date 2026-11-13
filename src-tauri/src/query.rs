@@ -31,6 +31,9 @@ pub enum Cond {
     Search(String),
     /// A field holds exactly this value, of this type.
     Field(String, Operand),
+    /// A text field holds this word, among words separated by spaces, commas or line
+    /// breaks (any case): `mcp` is in `mcp, index` and not in `mcps`.
+    FieldWord(String, String),
     /// A number field above / below this.
     Above(String, f64),
     Below(String, f64),
@@ -111,6 +114,14 @@ fn conditions(q: &Query, params: &mut Vec<Value>) -> Vec<String> {
                     Operand::Bool(b) => format!("f.value_type = 'boolean' AND f.value_bool = ?{}", add(Value::Integer(*b as i64))),
                 };
                 format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND {test})")
+            }
+            Cond::FieldWord(name, word) => {
+                let n = add(Value::Text(name.clone()));
+                let w = add(Value::Text(contains(&format!(" {} ", word.to_lowercase()))));
+                format!(
+                    "EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'text' \
+                     AND ' ' || replace(replace(replace(lower(f.value_text), ',', ' '), char(10), ' '), char(13), ' ') || ' ' LIKE ?{w} ESCAPE '\\')"
+                )
             }
             Cond::Above(name, x) | Cond::Below(name, x) => {
                 let n = add(Value::Text(name.clone()));
@@ -203,6 +214,14 @@ mod tests {
         let (sql, params) = compile(&Query::default());
         assert_eq!(sql, "SELECT n.id FROM notes n ORDER BY n.title ASC, n.id LIMIT ?1");
         assert_eq!(params, vec![Value::Integer(100)]);
+    }
+
+    #[test]
+    fn a_word_in_a_field_is_a_parameter_padded_with_spaces_and_made_literal() {
+        let q = Query { conds: vec![Cond::FieldWord("p".into(), "MC_P".into())], ..Query::default() };
+        let (sql, params) = compile(&q);
+        assert!(sql.contains("LIKE ?2 ESCAPE"));
+        assert_eq!(params[1], Value::Text("% mc\\_p %".into()));
     }
 
     #[test]

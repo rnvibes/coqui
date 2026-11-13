@@ -6,9 +6,19 @@ only the notes you have shared.
 
 ## Sharing a note
 
-Give the note the field `coqui:mcp-visible` with the value `true`. A note without it, or with `false` or `"true"` (text),
-does not exist as far as a client can tell: a search never finds it and asking for it by id answers "not found", the same
-as for an id that was never used. Sharing is checked by Coqui on every request, never by the client.
+Say where a note may appear with the field `coqui:permissions`, a list of words:
+
+| Word | The note may be |
+|---|---|
+| `mcp` | served to MCP clients: read by id with `mcp_get_note` |
+| `index` | listed in searches for outside clients: found by `mcp_search_notes` |
+| `chat` | given to the in-app LLM (reserved: nothing uses it yet) |
+
+For example `mcp index`. Separate the words with spaces, commas or line breaks. A search needs both `mcp` and `index`;
+a note with only `mcp` can be read by someone who has its id and is never listed, and one with only `index` is neither
+served nor listed. A note with no `coqui:permissions` field, or with `none`, appears nowhere outside the app: a search
+never finds it and asking for it by id answers "not found", the same as for an id that was never used. The words are
+checked by Coqui on every request, never by the client, and your own notes, lists and scripts are not affected.
 
 ## Turning it on
 
