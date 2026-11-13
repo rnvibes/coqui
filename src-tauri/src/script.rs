@@ -57,12 +57,14 @@ enum Msg {
     Edges(String, bool, Sender<Vec<String>>),
     /// Of these tags (each the title of a note, if there is one), the ones the asker may see.
     VisibleTags(Vec<String>, Sender<Vec<String>>),
+    /// What an input of the prompt gives, as it goes in the scratch note.
+    NoteText(String),
     /// The RANA prompt asked for a write: it is queued, with the input's others, once the input has run.
     Edit(crate::events::Request),
     /// The RANA prompt asked for an app command: its name, and every argument it was given.
     Command(String, Vec<String>),
     /// A script defined a tag: the tag, and the name of the function that renders it.
-    Defined(String, String),
+    Defined(String, String, bool),
     /// A script wrote a style rule: the class it selects, and its declarations.
     Styled(String, String),
     /// The way to stop the engine that took the job, sent when it starts.
@@ -596,6 +598,38 @@ fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: Steel
     Ok(SteelVal::Void)
 }
 
+/// How the value of an input shows in the prompt's log, and what goes in the scratch note. A page (a node, or a list of
+/// them) is written as note text: the marks of a note where it has them (`(h1 "hi")` is `# hi`), HTML's tags where not;
+/// one that has no spelling shows what is wrong with it and puts nothing in the note. A string is its text, not in quotes.
+/// Text that goes in the note is written so that it reads back as text, whatever is in it. Anything else is as Steel writes it.
+fn echo(v: &SteelVal) -> (String, String) {
+    if let Some(node) = crate::html::as_node(v) {
+        return match crate::markup::print(&node) {
+            Ok(text) => (text.clone(), text),
+            Err(why) => (format!("#<node: {why}>"), String::new()),
+        };
+    }
+    let shown = match v {
+        SteelVal::StringV(s) => s.to_string(),
+        other => other.to_string(),
+    };
+    let note = if matches!(v, SteelVal::Void) { String::new() } else { prose(&shown) };
+    (shown, note)
+}
+
+/// Text as paragraphs of a note, escaped: one paragraph for each run of lines, none for a blank text.
+fn prose(text: &str) -> String {
+    use crate::node::Node;
+    let mut paragraphs = Vec::new();
+    for chunk in text.split("\n\n").map(str::trim).filter(|c| !c.is_empty()) {
+        match crate::markup::print(&Node::el("p", vec![Node::text(chunk)])) {
+            Ok(written) => paragraphs.push(written),
+            Err(_) => return String::new(),
+        }
+    }
+    paragraphs.join("\n\n")
+}
+
 /// `(__edges id back)`: the titles a note links to, or is linked from.
 fn edges_of(id: String, back: bool) -> Vec<String> {
     let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return vec![] };
@@ -905,7 +939,7 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
             // the class every element a defined tag leaves carries
             let _ = tx.send(Msg::Styled(format!(".{tag}"), decls.join("; ")));
         }
-        let _ = tx.send(Msg::Defined(tag, name));
+        let _ = tx.send(Msg::Defined(tag, name, inline));
     }
     Ok(renders)
 }
@@ -1062,7 +1096,11 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                     e.register_fn("__edit", edit_request);
                     run(e, PROMPT_PRELUDE)
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
-                        .map(|v| Shown::Text(v.to_string()))
+                        .map(|v| {
+                            let (log, note) = echo(&v);
+                            let _ = reply.send(Msg::NoteText(note));
+                            Shown::Text(log)
+                        })
                 }
                 None => Err("the scripts of this page were stopped".into()),
             },
@@ -1169,15 +1207,17 @@ pub struct Session<'v> {
     /// How to stop the engine, if a script has to be stopped.
     controller: Option<steel::steel_vm::ThreadStateController>,
     /// Tags defined, and the function that renders each.
-    tags: std::collections::HashMap<String, String>,
+    tags: std::collections::HashMap<String, (String, bool)>,
     /// Tags the script now running is defining.
-    defining: Vec<(String, String)>,
+    defining: Vec<(String, String, bool)>,
     /// The style rules the note's scripts wrote: the class, and its declarations.
     styles: Vec<(String, String)>,
     /// What the RANA prompt asked the app to run.
     commands: Vec<(String, Vec<String>)>,
     /// The writes the prompt asked for.
     edits: Vec<crate::events::Request>,
+    /// What the last input of the prompt gives, as it goes in the scratch note.
+    note_text: String,
     limit: Duration,
 }
 
@@ -1197,6 +1237,7 @@ impl<'v> Session<'v> {
             styles: Vec::new(),
             commands: Vec::new(),
             edits: Vec::new(),
+            note_text: String::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1232,8 +1273,8 @@ impl<'v> Session<'v> {
         let source = source.to_string();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Eval { source, reply });
         self.worker_after(gave_up);
-        for (tag, func) in self.defining.drain(..) {
-            self.tags.insert(tag, func);
+        for (tag, func, inline) in self.defining.drain(..) {
+            self.tags.insert(tag, (func, inline));
         }
         out
     }
@@ -1242,6 +1283,7 @@ impl<'v> Session<'v> {
     pub fn inspect(&mut self, source: &str) -> Result<String, String> {
         self.commands.clear();
         self.edits.clear();
+        self.note_text.clear();
         let worker = self.engine()?;
         let source = source.to_string();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { source, reply });
@@ -1272,9 +1314,13 @@ impl<'v> Session<'v> {
         self.tags.contains_key(tag)
     }
 
+    pub fn is_inline(&self, tag: &str) -> bool {
+        self.tags.get(tag).is_some_and(|(_, inline)| *inline)
+    }
+
     /// The nodes a defined tag gives for this body and these attributes.
     pub fn expand(&mut self, tag: &str, attrs: Vec<(String, String)>, children: Vec<Node>) -> Result<Shown, String> {
-        let Some(func) = self.tags.get(tag).cloned() else { return Err(format!("no tag `{tag}` is defined")) };
+        let Some((func, _)) = self.tags.get(tag).cloned() else { return Err(format!("no tag `{tag}` is defined")) };
         let worker = self.engine()?;
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Expand { func, attrs, children, reply });
         self.worker_after(gave_up);
@@ -1297,10 +1343,11 @@ impl<'v> Session<'v> {
                 Ok(Msg::Started) => deadline = Some(Instant::now() + self.limit),
                 Ok(Msg::Done(r)) => return (r, false),
                 Ok(Msg::Controller(c)) => self.controller = Some(c),
-                Ok(Msg::Defined(tag, func)) => self.defining.push((tag, func)),
+                Ok(Msg::Defined(tag, func, inline)) => self.defining.push((tag, func, inline)),
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Command(name, args)) => self.commands.push((name, args)),
                 Ok(Msg::Edit(request)) => self.edits.push(request),
+                Ok(Msg::NoteText(text)) => self.note_text = text,
                 Ok(Msg::Select(q, reply)) => {
                     let found = self.vault.select(&q).map(|notes| notes.into_iter().filter(|n| self.vault.visible(&n.id)).collect());
                     let _ = reply.send(found);
@@ -1389,13 +1436,15 @@ pub struct Inspected {
     pub commands: Vec<(String, Vec<String>)>,
     /// The writes it asked for, in order.
     pub edits: Vec<crate::events::Request>,
+    /// What goes in the scratch note: the value as note text, or nothing.
+    pub note: String,
 }
 
 /// The engine is never a shared one, so `coqui:command` and the writes exist here and in no note's scripts.
 pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(source)?;
-    Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits) })
+    Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text) })
 }
 
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
@@ -1443,7 +1492,7 @@ mod tests {
     fn inspect_gives_the_value_steel_sees() {
         let seen = |src: &str| inspect(src, &NoVault, None).map(|i| i.value);
         assert_eq!(seen("(+ 1 2 3)"), Ok("6".to_string()));
-        assert_eq!(seen("\"hi\""), Ok("\"hi\"".to_string()));
+        assert_eq!(seen("\"hi\""), Ok("hi".to_string()), "a string is its text");
         assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));
         assert!(seen("(").is_err());
     }

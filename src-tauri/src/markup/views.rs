@@ -389,6 +389,12 @@ fn custom(v: View) -> Node {
     if v.block {
         attrs.push(("block".to_string(), "1".to_string()));
     }
+    if v.tag.flag("inline") {
+        attrs.push(("inline".to_string(), "1".to_string()));
+    }
+    if v.tag.flag("block") {
+        attrs.push(("force-block".to_string(), "1".to_string()));
+    }
     for a in &v.tag.attrs {
         if let Some(value) = &a.value {
             attrs.push((format!("x:{}", a.name), value.clone()));

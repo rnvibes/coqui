@@ -120,7 +120,7 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
                     i += 1;
                 }
                 Some(tag) => {
-                    let block = !is_inline(&tag);
+                    let block = tag.flag("block") || (super::views::def(&tag.name).is_some() && !is_inline(&tag));
                     let (bs, be, next) = tag_extent(s, i, &tag, ctx, base);
                     let node = build(&tag, base + i, &s[bs..be], base + bs, block, ctx, depth + 1);
                     flush(&mut buf, &mut toks);

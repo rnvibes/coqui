@@ -107,98 +107,20 @@ pub(super) fn is_inline(t: &OpenTag) -> bool {
     if t.flag("inline") {
         return true;
     }
-    match def(&t.name) {
-        Some(d) => d.inline,
-        // a tag the note's scripts define with `def-xml` is a block, unless defined `:inline #t`
-        None => CUSTOM.with(|c| c.borrow().get(&t.name).is_some_and(|block| !block)),
-    }
+    def(&t.name).is_some_and(|d| d.inline)
 }
 
-thread_local! {
-    /// The tags the note being parsed defines with `def-xml`, and whether each is a block.
-    static CUSTOM: std::cell::RefCell<std::collections::HashMap<String, bool>> = Default::default();
-}
-
-/// While parsing a note: the tags its scripts define. Put back as it was when dropped.
-pub(super) struct CustomTags(std::collections::HashMap<String, bool>);
-
-impl CustomTags {
-    pub(super) fn of(src: &str) -> CustomTags {
-        CustomTags(CUSTOM.with(|c| std::mem::replace(&mut *c.borrow_mut(), prescan(src))))
+/// For an unknown tag at the start of `t`, whether it sits inline with other text on the same line.
+pub(super) fn inline_on_line(t: &str, tag: &OpenTag) -> bool {
+    let line = t.split('\n').next().unwrap_or(t);
+    if tag.self_close {
+        return !line[tag.len..].trim().is_empty();
     }
-}
-
-impl Drop for CustomTags {
-    fn drop(&mut self) {
-        CUSTOM.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
+    let close = format!("</{}>", tag.name);
+    if let Some(at) = line[tag.len..].find(&close) {
+        return !line[tag.len + at + close.len()..].trim().is_empty();
     }
-}
-
-/// Which tags a note defines, found in its text without running anything: the
-/// layout of the page is decided before its scripts run. This reads, in each
-/// `(def-xml name ...)` form, the `:tag "name"` (the form's own name when there is none) and
-/// `:inline #t`. A tag it finds in a script that is not really one (shown in a code block)
-/// only makes that tag a block.
-fn prescan(src: &str) -> std::collections::HashMap<String, bool> {
-    let mut out = std::collections::HashMap::new();
-    if !src.contains("def-xml") {
-        return out;
-    }
-    for rest in src.split("(def-xml").skip(1) {
-        let rest = rest.split("</script>").next().unwrap_or(rest);
-        let form = form_body(rest);
-        let word = form.trim_start();
-        let symbol: String = word.chars().take_while(|c| !c.is_whitespace() && !matches!(c, '(' | ')' | '[' | ']' | '"' | '\'')).collect();
-        // `:tag "name"` inside this form (not a later one's)
-        let tagged = form.find(":tag").and_then(|at| {
-            let after = form[at + 4..].trim_start().strip_prefix('"')?;
-            after.find('"').map(|end| after[..end].to_string())
-        });
-        let Some(name) = tagged.or_else(|| (!symbol.is_empty() && !symbol.starts_with(':')).then_some(symbol)) else { continue };
-        let squeezed: String = form.split_whitespace().collect::<Vec<_>>().join(" ");
-        let block = !squeezed.contains(":inline #t");
-        if tag_name_problem(&name).is_none() {
-            out.insert(name, block);
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-pub(super) fn prescan_for_tests(src: &str) -> std::collections::HashMap<String, bool> {
-    prescan(src)
-}
-
-/// The text of a form after its first word, up to the parenthesis that closes it (all of `s` if it never closes): what
-/// is in strings and comments does not count.
-fn form_body(s: &str) -> &str {
-    let (mut depth, mut in_string, mut escaped, mut comment) = (1, false, false, false);
-    for (i, c) in s.char_indices() {
-        if comment {
-            comment = c != '\n';
-        } else if in_string {
-            match (escaped, c) {
-                (true, _) => escaped = false,
-                (false, '\\') => escaped = true,
-                (false, '"') => in_string = false,
-                _ => {}
-            }
-        } else {
-            match c {
-                '"' => in_string = true,
-                ';' => comment = true,
-                '(' | '[' => depth += 1,
-                ')' | ']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return &s[..i];
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    s
+    false
 }
 
 /// Why `name` cannot be the name of a tag a note defines, if it cannot.

@@ -600,11 +600,11 @@ fn def_xml_without_tag_is_the_tag_of_its_own_name() {
     // a block, and an element of that name when there is one, without any `:renders`
     assert!(resolved("<script>(def-xml section)</script>\n\n<section>\nx\n</section>").contains("<section"));
     assert!(resolved("<script>(def-xml chip :inline #t)</script>\n\nA <chip>b</chip> c").contains("<span class=\"chip\">b</span>"));
-    // the page is laid out before the scripts run: a form with no `:tag` is not given the tag of a later query's `:tag`
-    let src = "<script>\n(def-xml callout :renders %(div _))\n(select-notes :tag \"anime\")\n</script>";
-    let tags = super::tag::prescan_for_tests(src);
-    assert_eq!(tags.get("callout"), Some(&true));
-    assert!(!tags.contains_key("anime"), "{tags:?}");
+    // a form with no `:tag` is not given the tag of a later query's `:tag`, and an inline tag at the start of a line stays in the paragraph
+    let src = "<script>\n(def-xml callout :renders %(div _))\n(def-xml red :inline #t :renders %(span :style \"color: red\" _))\n(select-notes :tag \"anime\")\n</script>\n\n<callout>\nhi\n</callout>\n\n<red>This</red> is red.";
+    let h = resolved(src);
+    assert!(h.contains("<div class=\"callout\"><p>hi</p></div>"), "{h}");
+    assert!(h.contains("<p><span style=\"color: red\" class=\"red\">This</span> is red.</p>"), "{h}");
 }
 
 const CALLOUT: &str = "<script>\n(def-xml callout :tag \"callout\" :renders %(div _))\n</script>";

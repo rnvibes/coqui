@@ -392,18 +392,44 @@ fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
                 return;
             }
             let name = attrs.iter().find(|(k, _)| k == "tag").map(|(_, v)| v.clone()).unwrap_or_default();
-            let body = std::mem::take(children);
+            let has_flag = |f: &str| attrs.iter().any(|(k, v)| k == f && v == "1");
+            let was_block = has_flag("block");
+            let explicit_inline = has_flag("inline");
+            let force_block = has_flag("force-block");
+            let mut body = std::mem::take(children);
             *node = if session.defines(&name) {
+                let tag_inline = !force_block && (explicit_inline || session.is_inline(&name));
+                if tag_inline && was_block {
+                    // `block.rs` parsed the body as blocks; unwrap a single `<p>` so an inline tag stays inline
+                    if let [Node::Fragment(kids)] = body.as_mut_slice() {
+                        if kids.len() == 1 {
+                            if let Node::Element { tag: ptag, children: pkids, .. } = &mut kids[0] {
+                                if ptag == "p" {
+                                    *kids = std::mem::take(pkids);
+                                }
+                            }
+                        }
+                    }
+                }
                 let given: Vec<(String, String)> =
                     attrs.iter().filter_map(|(k, v)| k.strip_prefix("x:").map(|n| (n.to_string(), v.clone()))).collect();
                 match session.expand(&name, given, body) {
                     Ok(crate::script::Shown::Page(mut page)) => {
                         add_class(&mut page, &name);
-                        page
+                        if was_block && tag_inline && !super::block::is_block(&page) {
+                            Node::el("p", vec![page])
+                        } else {
+                            page
+                        }
                     }
-                    Ok(crate::script::Shown::Text(t)) => Node::text(t),
+                    Ok(crate::script::Shown::Text(t)) => {
+                        let t = Node::text(t);
+                        if was_block && tag_inline { Node::el("p", vec![t]) } else { t }
+                    }
                     Err(why) => error_node(format!("<{name}>: {why}")),
                 }
+            } else if !explicit_inline && !was_block && !body.iter().all(super::block::is_block) {
+                Node::el("p", body)
             } else {
                 Node::Fragment(body)
             };

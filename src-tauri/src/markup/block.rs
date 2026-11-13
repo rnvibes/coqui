@@ -3,8 +3,8 @@
 use super::inline::inline;
 use super::list::{list, list_marker};
 use super::table::{looks_like_table, table};
-use super::tag::{is_inline, open_tag, reserved, tag_extent};
-use super::views::build;
+use super::tag::{inline_on_line, is_inline, open_tag, reserved, tag_extent};
+use super::views::{build, def};
 use super::{Ctx, MAX_DEPTH};
 use crate::node::Node;
 
@@ -24,7 +24,12 @@ pub(super) fn heading(t: &str) -> Option<(usize, usize)> {
 }
 
 pub(super) fn has_block_tag(t: &str) -> bool {
-    t.starts_with('<') && open_tag(t).is_some_and(|tag| !reserved(&tag) && !is_inline(&tag))
+    t.starts_with('<')
+        && open_tag(t).is_some_and(|tag| {
+            !reserved(&tag)
+                && !is_inline(&tag)
+                && (def(&tag.name).is_some() || tag.flag("block") || !inline_on_line(t, &tag))
+        })
 }
 
 pub(super) fn starts_block(src: &str, pos: usize, line: &str) -> bool {
