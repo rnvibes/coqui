@@ -33,8 +33,30 @@ fn stamp(node: &mut Node, note: &str, field: &str) {
     }
 }
 
+/// What the tag says of itself.
+pub(super) struct Options {
+    /// The entries run from the end of the day.
+    pub descending: bool,
+    /// The day the log is for (`YYYY-MM-DD`).
+    pub date: Option<String>,
+    /// `disabled` or `disabled="false"` as written; none when the tag does not say.
+    pub disabled: Option<bool>,
+}
+
+impl Options {
+    /// Whether the box to log an entry is shown. What the tag says of `disabled` decides; with nothing said, a log for a day
+    /// that is not `today` is disabled by itself (its entries would be stamped with a time that is not of that day).
+    fn box_shown(&self, today: jiff::civil::Date) -> bool {
+        match self.disabled {
+            Some(disabled) => !disabled,
+            None => self.date.as_deref().is_none_or(|day| day == today.to_string()),
+        }
+    }
+}
+
 /// The log of the note in scope. With no note in scope (a field, say) there is nothing to log into.
-pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, descending: bool) -> Node {
+pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, options: &Options, today: jiff::civil::Date) -> Node {
+    let descending = options.descending;
     let Some(id) = scope else { return Node::Fragment(vec![]) };
     let mut keys: Vec<String> = vault.note_data(id).map(|d| d.fields.into_iter().map(|(name, _)| name).filter(|n| is_time_key(n)).collect()).unwrap_or_default();
     keys.sort();
@@ -63,6 +85,14 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
             "tr",
             vec![Node::el_attrs("td", vec![("class", "event-time".into())], vec![Node::text(label(&key))]), Node::el_attrs("td", vec![("class", "event-text".into())], vec![entry])],
         ));
+    }
+
+    // a disabled log shows its entries and has no box to add to them
+    if !options.box_shown(today) {
+        if rows.is_empty() {
+            return Node::Fragment(vec![]);
+        }
+        return Node::el_attrs("div", vec![("class", "event-log-box".into())], vec![Node::el_attrs("table", vec![("class", "event-log".into())], vec![Node::el("tbody", rows)])]);
     }
 
     // the box is the first row, under a clock the window keeps (`event-now`): the time an entry made now will have

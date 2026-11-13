@@ -22,22 +22,25 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  */
 function render(content, contentType, noteId) {
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
-  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log(?: sort="(ascending|descending)")?\/>/g;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log((?:\s+[a-z]+(?:="[^"]*")?)*)\s*\/>/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = re.exec(content))) {
     out += esc(content.slice(last, m.index));
     if (m[0].startsWith('<event-log')) {
+      // what the tag says: sort, the day it is for, and whether it is disabled (alone is true); with no word on disabled, a day that is not today is
+      const log = Object.fromEntries([...m[10].matchAll(/([a-z]+)(?:="([^"]*)")?/g)].map((a) => [a[1], a[2] ?? '']));
+      const boxShown = log.disabled !== undefined ? log.disabled === 'false' : log.date === undefined || log.date === (M.today || '2026-11-18');
       // the log of the note's time fields, as a table, with the box to log the next entry
-      const fields = ((noteId && M.notes.get(noteId)?.fields) || []).filter((f) => /^\d\d:\d\d$/.test(f.name)).sort((a, b) => (m[10] === 'descending' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)));
+      const fields = ((noteId && M.notes.get(noteId)?.fields) || []).filter((f) => /^\d\d:\d\d$/.test(f.name)).sort((a, b) => (log.sort === 'descending' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)));
       const cell = (f) => {
         const task = /^\* \[( |x)\] (.*)$/.exec(f.text);
         return task ? `<input type="checkbox"${task[1] === 'x' ? ' checked' : ''} data-task-at="2" data-task-note="${noteId}" data-task-field="${f.name}"> ${esc(task[2])}` : esc(f.text);
       };
       const rows = fields.map((f) => `<tr><td class="event-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="event-text">${cell(f)}</td></tr>`).join('');
       const entry = `<tr class="event-entry"><td class="event-time event-now"></td><td class="event-text"><input type="text" class="event-log-input" data-log-note="${noteId}"></td></tr>`;
-      out += `<div class="event-log-box"><table class="event-log"><tbody>${entry}${rows}</tbody></table></div>`;
+      out += boxShown || rows ? `<div class="event-log-box"><table class="event-log"><tbody>${boxShown ? entry : ''}${rows}</tbody></table></div>` : '';
     } else if (m[9] !== undefined) {
       // a draft script: its body stands for the text it makes; a disabled one shows nothing
       if (m[7] && !m[8]) {
@@ -103,7 +106,7 @@ const handlers = {
     const title = `@:/journal/${day[0]}/${day[1]}/${day[2]}`;
     const had = byTitle(title);
     if (had) return { note: { ...had }, saved: true };
-    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<event-log/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };
+    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<event-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };
   },
   log_entry: ({ noteId, text }) => {
     const note = M.notes.get(noteId);

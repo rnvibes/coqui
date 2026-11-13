@@ -245,17 +245,36 @@ fn math(mut v: View) -> Node {
 /// `<event-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note. `sort` says
 /// whether the entries run from the start of the day (`ascending`, the default) or from the end (`descending`): by time,
 /// and by nothing else.
+///
+/// `date="YYYY-MM-DD"` is the day the log is for, and `disabled` takes the box away (a bare `disabled` is `disabled="true"`):
+/// when there is a date and it is not today, the log is disabled by itself, unless `disabled="false"` says it is not.
 fn event_log(v: View) -> Node {
-    let descending = match v.tag.attrs.iter().find(|a| a.name == "sort").map(|a| a.value.as_deref().map(str::trim)) {
+    let said = |value: Option<&str>| value.map_or("nothing".to_string(), |s| format!("\"{s}\""));
+    let find = |name: &str| v.tag.attrs.iter().find(|a| a.name == name).map(|a| a.value.as_deref().map(str::trim));
+    let descending = match find("sort") {
         None | Some(Some("ascending")) => false,
         Some(Some("descending")) => true,
         Some(other) => {
-            let said = other.map_or("nothing".to_string(), |s| format!("\"{s}\""));
-            v.ctx.err(v.tag_abs, format!("<event-log> sort is \"ascending\" or \"descending\", not {said}"));
+            v.ctx.err(v.tag_abs, format!("<event-log> sort is \"ascending\" or \"descending\", not {}", said(other)));
             false
         }
     };
-    Node::el_attrs("note-event-log", vec![("sort", if descending { "descending" } else { "ascending" }.to_string())], vec![])
+    let mut attrs = vec![("sort", if descending { "descending" } else { "ascending" }.to_string())];
+    match find("date") {
+        None => {}
+        Some(Some(day)) if day.len() == 10 && day.parse::<jiff::civil::Date>().is_ok() => attrs.push(("date", day.to_string())),
+        Some(other) => v.ctx.err(v.tag_abs, format!("<event-log> date is a day written YYYY-MM-DD, not {}", said(other))),
+    }
+    match find("disabled") {
+        None => {}
+        Some(None | Some("" | "true")) => attrs.push(("disabled", "true".to_string())),
+        Some(Some("false")) => attrs.push(("disabled", "false".to_string())),
+        Some(other) => {
+            v.ctx.err(v.tag_abs, format!("<event-log> disabled is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
+            attrs.push(("disabled", "true".to_string()));
+        }
+    }
+    Node::el_attrs("note-event-log", attrs, vec![])
 }
 
 /// The source, kept as a `note-script` node for the resolve pass to run. The

@@ -265,7 +265,7 @@ there again with a hint naming the earlier note, and pressing it makes a new not
 ## The journal
 
 `:journal` opens today's journal, and `:journal 2026-11-13` opens that day's. A day is a note of its own, titled
-`@:/journal/2026/11/13` and tagged `Journal`, and it starts with the date as a heading and an `<event-log/>`. It is
+`@:/journal/2026/11/13` and tagged `Journal`, and it starts with the date as a heading and an `<event-log date="2026-11-13"/>`. It is
 an ordinary note: write about your day in its text as you like. The note is not saved until something is written in
 it, so looking at a day leaves nothing behind.
 
@@ -278,6 +278,14 @@ second entry in the same minute is added to that minute, as a paragraph of its o
 named for the time (`09:31`, with the zero, so the entries stay in order), and its text is markup, so a checklist
 (`* [ ] call back`) can be written in it and ticked in the log. You can add and change entries in the field editor too,
 which is how to log something at a time that has passed.
+
+A log can be switched off, which takes the box away and leaves the entries. `<event-log disabled/>` is off (`disabled` by
+itself means `disabled="true"`). `date="2026-11-13"` says which day the log is for: when that is not today, the log
+switches itself off, since an entry made now would be stamped with a time that is not of that day. That is why a day's
+journal is made with its date, and why yesterday's note shows its log without a box. `disabled="false"` ignores the
+date, so the box is there on any day, and what you log is stamped with the time you log it: those times are not the
+day's, and writing `disabled="false"` is how the note says so. With no date and no `disabled`, the box is always there.
+A log with no entries and no box shows nothing.
 
 ## What to read next
 

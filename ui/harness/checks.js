@@ -148,7 +148,31 @@ export async function runChecks() {
     JSON.stringify($$('#note-view td.event-time:not(.event-now)').map((c) => c.textContent)) === '["12:00","8:00"]' && $('#note-view table.event-log tr:first-child input[data-log-note]'),
     $('#note-view').innerHTML,
   );
-  for (const n of [...M().notes.values()].filter((n) => n.title.startsWith('@:/journal/') || n.id === 'Z' || n.id === 'S')) M().notes.delete(n.id);
+  // disabled, and a day that is not today, show the log without the box; disabled="false" brings the box back
+  let tagged = 0; // a note of its own for each, since opening one saves the note on show over it
+  const rowsOf = async (tag) => {
+    const n = ++tagged;
+    M().notes.set(`T${n}`, { id: `T${n}`, title: `Tagged ${n}`, content: tag, content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }] });
+    await command(`open Tagged ${n}`);
+    await wait(150);
+    return { entries: $$('#note-view td.event-time:not(.event-now)').length, box: Boolean($('#note-view tr.event-entry input[data-log-note]')) };
+  };
+  const rules = {};
+  for (const tag of ['<event-log/>', '<event-log disabled/>', '<event-log date="2026-11-18"/>', '<event-log date="2026-11-17"/>', '<event-log date="2026-11-17" disabled="false"/>', '<event-log date="2026-11-18" disabled/>']) rules[tag] = await rowsOf(tag);
+  const expected = {
+    '<event-log/>': true,
+    '<event-log disabled/>': false,
+    '<event-log date="2026-11-18"/>': true,
+    '<event-log date="2026-11-17"/>': false,
+    '<event-log date="2026-11-17" disabled="false"/>': true,
+    '<event-log date="2026-11-18" disabled/>': false,
+  };
+  check(
+    'journal: the log always shows its entries; the box only when it is not disabled and the day (if one is given) is today, or disabled="false"',
+    Object.entries(expected).every(([tag, box]) => rules[tag].entries === 1 && rules[tag].box === box),
+    rules,
+  );
+  for (const n of [...M().notes.values()].filter((n) => n.title.startsWith('@:/journal/') || ['Z', 'S'].includes(n.id) || /^T\d$/.test(n.id))) M().notes.delete(n.id);
 
   // an image note's caption is the alt text (else its title) and its description the aria-label
   M().notes.set('MID', { id: 'MID', title: 'cap.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [{ name: 'caption', text: 'A caption' }, { name: 'description', text: 'A longer description' }] });

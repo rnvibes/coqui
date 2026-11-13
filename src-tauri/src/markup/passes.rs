@@ -410,8 +410,9 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 return;
             }
             if tag == "note-event-log" {
-                let descending = attrs.iter().any(|(k, v)| k == "sort" && v == "descending");
-                *node = super::eventlog::build(vault, scope, stack, descending);
+                let get = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+                let options = super::eventlog::Options { descending: get("sort").as_deref() == Some("descending"), date: get("date"), disabled: get("disabled").map(|d| d == "true") };
+                *node = super::eventlog::build(vault, scope, stack, &options, jiff::Zoned::now().date());
                 return;
             }
             if tag == "note-input" {

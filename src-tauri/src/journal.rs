@@ -24,7 +24,7 @@ pub fn title_of(date: Date) -> String {
 
 /// What a new day's note holds: its date, and the log.
 pub fn prefab_content(date: Date) -> String {
-    format!("# {}\n\n<event-log/>\n", date.strftime("%B %-d %Y"))
+    format!("# {}\n\n<event-log date=\"{date}\"/>\n", date.strftime("%B %-d %Y"))
 }
 
 /// A day's note, and whether it is in the vault yet.
@@ -159,7 +159,7 @@ mod tests {
         assert!(!opened.saved);
         assert_eq!(opened.note.title, "@:/journal/2026/11/18");
         assert_eq!(opened.note.tags, ["Journal"]);
-        assert_eq!(opened.note.content, "# November 18 2026\n\n<event-log/>\n");
+        assert_eq!(opened.note.content, "# November 18 2026\n\n<event-log date=\"2026-11-18\"/>\n");
         let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0, "looking at a day makes nothing");
         // a day given by date
@@ -193,11 +193,48 @@ mod tests {
         let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} in {html}"));
         assert!(at(">9:05<") < at(">13:46<") && at(">13:46<") < at(">19:51<"), "{html}");
         assert!(html.contains("<table class=\"event-log\">") && html.contains("<p>slept in</p>") && html.contains("<p>second thing</p>"), "{html}");
-        assert!(html.contains(&format!("data-log-note=\"{}\"", note.id)) && html.contains("type=\"text\""), "{html}");
+        // the day is a past one, so its prefab has no box (its entries are shown)
+        assert!(!html.contains("data-log-note") && !html.contains("event-now"), "{html}");
         // a checklist keeps its boxes, which belong to the field
         assert!(html.contains("data-task-field=\"19:51\"") && html.contains(&format!("data-task-note=\"{}\"", note.id)), "{html}");
         // the heading is ordinary text
         assert!(html.contains("<h1>November 18 2026</h1>"), "{html}");
+    }
+
+    #[test]
+    fn the_box_is_shown_unless_the_log_is_disabled_or_is_for_another_day_and_disabled_false_overrides_the_day() {
+        let conn = crate::db::open_scratch().unwrap();
+        let today = jiff::Zoned::now().date().to_string();
+        let shown = |content: &str| {
+            crate::note::write_note(
+                &conn,
+                &NoteIn { id: "n".into(), title: "n".into(), content: content.into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![FieldIn { name: "09:05".into(), text: "an entry".into() }] },
+            )
+            .unwrap();
+            let html = render(&conn, "n");
+            assert!(html.contains("an entry"), "the log is always shown: {content}: {html}");
+            html.contains("data-log-note") && html.contains("event-now")
+        };
+        for (content, box_shown) in [
+            ("<event-log/>".to_string(), true),
+            ("<event-log disabled/>".to_string(), false),
+            ("<event-log disabled=\"true\"/>".to_string(), false),
+            ("<event-log disabled=\"false\"/>".to_string(), true),
+            (format!("<event-log date=\"{today}\"/>"), true),
+            ("<event-log date=\"2000-01-01\"/>".to_string(), false),
+            ("<event-log date=\"2000-01-01\" disabled=\"false\"/>".to_string(), true),
+            (format!("<event-log date=\"{today}\" disabled/>"), false),
+        ] {
+            assert_eq!(shown(&content), box_shown, "{content}");
+        }
+        // a disabled log with nothing in it is nothing
+        crate::note::write_note(&conn, &NoteIn { id: "e".into(), title: "e".into(), content: "<event-log disabled/>".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
+        assert!(!render(&conn, "e").contains("event-log"), "{}", render(&conn, "e"));
+        // what is not a day, or not true or false, is an error that says so
+        for (src, says) in [("<event-log date=\"yesterday\"/>", "YYYY-MM-DD"), ("<event-log date=\"2026-13-01\"/>", "YYYY-MM-DD"), ("<event-log date/>", "not nothing"), ("<event-log disabled=\"no\"/>", "\"true\" or \"false\"")] {
+            let errors = crate::markup::parse_full(src).errors;
+            assert!(errors.first().is_some_and(|e| e.msg.contains(says)), "{src}: {errors:?}");
+        }
     }
 
     #[test]
