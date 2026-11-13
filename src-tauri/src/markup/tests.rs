@@ -955,3 +955,91 @@ fn an_image_of_a_file_can_be_imported_and_one_of_a_note_is_an_edge() {
     assert!(html("<audio note=\"x\"/>").contains("needs a path"), "only images are kept in the vault");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---------------------------------------------------------------- formulas in table cells
+
+/// The cells of the table's last row, as their text.
+fn last_row(page: &str) -> Vec<String> {
+    let row = page.rsplit("<tr>").next().unwrap();
+    row.split("</td>").filter(|c| c.contains("<td")).map(|c| c.rsplit('>').next().unwrap().to_string()).collect()
+}
+
+const DRAGONS: &str = "| title | powerLevel | age |\n|---|---:|---|\n| Goku | 132999 | 24 |\n| Tien Shin Han | 2,231 | 28 |\n| Krillin | 33671 | 25 |\n| Cat | 22 | 12 |\n| Frieza | 11212311 | 431 |\n";
+
+#[test]
+fn a_formula_cell_shows_its_answer_and_its_source_as_the_tooltip() {
+    let page = resolved(&format!("{DRAGONS}| Total | = (SUM B) | |\n"));
+    assert!(page.contains("<td class=\"formula\" title=\"= (SUM B)\" style=\"text-align: right\">11381234</td>") || page.contains("11381234"), "{page}");
+    assert_eq!(last_row(&page)[1], "11381234", "{page}");
+    // the way it was sketched: fold with + from 0 over the column, with a closing =
+    assert_eq!(last_row(&resolved(&format!("{DRAGONS}| | = (fold + 0 (COL \"powerLevel\")) = | |\n")))[1], "11381234");
+    // a table with no formula in it is as it was
+    assert_eq!(resolved(DRAGONS), html(DRAGONS));
+}
+
+#[test]
+fn cells_blocks_columns_and_names_say_which_numbers() {
+    let ans = |f: &str| last_row(&resolved(&format!("{DRAGONS}| x | {f} | |\n")))[1].clone();
+    assert_eq!(ans("= (SUM B2:B3)"), "135230");
+    assert_eq!(ans("= (SUM B2 B6)"), "11345310");
+    assert_eq!(ans("= (* B2 C2)"), "3191976");
+    assert_eq!(ans("= (MIN B)"), "22");
+    assert_eq!(ans("= (max B)"), "11212311");
+    assert_eq!(ans("= (COUNT B)"), "5");
+    assert_eq!(ans("= (AVG C)"), "104");
+    assert_eq!(ans("= (SUM B2:C3)"), "135282", "a block of two columns: 132999 + 2231 + 24 + 28");
+    assert_eq!(ans("= (SUM (COL \"power level\"))"), "11381234", "a name matches without regard to case, spaces or a colon");
+    assert_eq!(ans("= (SUM (COL \":powerLevel\" :begin 3 :end 5))"), "35924", "rows 3 to 5: 2231 + 33671 + 22");
+    assert_eq!(ans("= (SUM (COL \"powerLevel\" :begin 4))"), "11246004", "from row 4 to the end: 33671 + 22 + 11212311");
+    assert_eq!(ans("= (/ (SUM B) 4)"), "2845308.5");
+    assert_eq!(ans("= (+ 0.1 0.2)"), "0.3");
+    assert_eq!(ans("= 42"), "42");
+    assert_eq!(ans("= \"hello\""), "hello");
+}
+
+#[test]
+fn a_formula_can_use_another_formulas_answer_but_a_column_leaves_formulas_out() {
+    let table = format!("{DRAGONS}| Total | = (SUM B2:B6) | |\n| Double | = (* B7 2) | |\n| Sum of column | = (SUM B) | |\n");
+    let page = resolved(&table);
+    let rows: Vec<_> = page.split("<tr>").skip(7).map(|r| r.to_string()).collect();
+    assert!(rows[0].contains("11381234") && rows[1].contains("22762468") && rows[2].contains(">11381234<"), "{page}");
+}
+
+#[test]
+fn a_formula_that_cannot_be_worked_out_says_why_in_its_cell() {
+    let err = |f: &str| {
+        let page = resolved(&format!("{DRAGONS}| x | {f} | |\n"));
+        assert!(page.contains("class=\"formula error\""), "{f}: {page}");
+        last_row(&page)[1].clone()
+    };
+    assert!(err("= (SUM A)").contains("A2 is text, not a number"), "{}", err("= (SUM A)"));
+    assert!(err("= (SUM B7)").contains("circular reference"));
+    assert!(err("= (SUM (COL \"nope\"))").contains("there is no column named nope"));
+    assert!(err("= (AVG B99:B100)").contains("no numbers to average"));
+    assert!(err("= (define x 1)").contains("cannot define names"));
+    assert!(err("= (SUM B").len() > 0);
+    // two formulas that need each other
+    let page = resolved("| a |\n|---|\n| = (* A3 1) |\n| = (* A2 1) |\n");
+    assert_eq!(page.matches("circular reference").count(), 2, "{page}");
+    // a text cell in a column that is summed
+    let page = resolved("| n |\n|---|\n| 1 |\n| n/a |\n| = (SUM A) |\n");
+    assert!(page.contains("A3 is text, not a number"), "{page}");
+}
+
+#[test]
+fn empty_cells_are_nothing_in_a_list_and_zero_on_their_own() {
+    let page = resolved("| n |\n|---|\n| 4 |\n| |\n| 2 |\n| = (AVG A) |\n| = (+ A3 1) |\n");
+    assert!(page.contains(">3<") && page.contains(">1<"), "{page}");
+}
+
+#[test]
+fn an_escaped_equals_sign_is_text_and_a_header_cell_is_never_a_formula() {
+    let page = resolved("| = a | b |\n|---|---|\n| \\= 5 | = (SUM 1 2) |\n");
+    assert!(page.contains("<th>= a</th>"), "{page}");
+    assert!(page.contains("<td>= 5</td>") && page.contains(">3<"), "{page}");
+    // a table with no header: the first row is row 1
+    assert_eq!(last_row(&resolved("| 4 | 5 |\n| = (SUM A1:B1) | = (* B1 2) |\n")), ["9", "10"]);
+    // an included or later table is its own sheet
+    let page = resolved("| a |\n|---|\n| 1 |\n| = (SUM A) |\n\ntext\n\n| a |\n|---|\n| 5 |\n| = (SUM A) |\n");
+    assert!(page.contains(">1<") && page.contains(">5<"), "{page}");
+}

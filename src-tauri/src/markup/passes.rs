@@ -370,6 +370,10 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 };
                 return;
             }
+            if tag == "table" && attrs.iter().any(|(k, _)| k == "data-sheet") {
+                super::sheet::evaluate(node, session);
+                return;
+            }
             if tag == "note-input" {
                 *node = super::bind::control(attrs, scope, vault);
                 return;

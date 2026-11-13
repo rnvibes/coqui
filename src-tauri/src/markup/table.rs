@@ -132,6 +132,7 @@ pub(super) fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: us
 
     let mut head = Vec::new();
     let mut body = Vec::new();
+    let mut sheet = false;
     for (n, &(ls, le)) in lines.iter().enumerate() {
         if header && n == 1 {
             continue;
@@ -144,14 +145,25 @@ pub(super) fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: us
             .map(|(col, (a, b))| {
                 let raw = &line[a..b];
                 let lead = raw.len() - raw.trim_start().len();
-                let kids = inline(raw.trim(), base + ls + a + lead, ctx, depth, false);
+                // a body cell that starts with `=` is a formula, worked out when the page is resolved
+                let formula = !is_head && super::sheet::formula_of(raw).is_some();
+                sheet |= formula;
+                // `\=` at the start is an equals sign that is not a formula
+                let (text, skip) = match raw.trim().strip_prefix("\\=") {
+                    Some(_) => (&raw.trim()[1..], 1),
+                    None => (raw.trim(), 0),
+                };
+                let kids = if formula { vec![Node::text(raw.trim())] } else { inline(text, base + ls + a + lead + skip, ctx, depth, false) };
                 let style = match aligns.get(col) {
                     Some(Align::Left) => Some("text-align: left"),
                     Some(Align::Center) => Some("text-align: center"),
                     Some(Align::Right) => Some("text-align: right"),
                     _ => None,
                 };
-                let attrs = style.map(|s| vec![("style", s.to_string())]).unwrap_or_default();
+                let mut attrs = style.map(|s| vec![("style", s.to_string())]).unwrap_or_default();
+                if formula {
+                    attrs.push(("data-formula", raw.trim().to_string()));
+                }
                 Node::el_attrs(if is_head { "th" } else { "td" }, attrs, kids)
             })
             .collect();
@@ -167,6 +179,7 @@ pub(super) fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: us
         parts.push(Node::el("thead", head));
     }
     parts.push(Node::el("tbody", body));
-    Some((Node::el("table", parts), p))
+    let attrs = if sheet { vec![("data-sheet", "1".to_string())] } else { Vec::new() };
+    Some((Node::el_attrs("table", attrs, parts), p))
 }
 

@@ -230,6 +230,76 @@ const PRELUDE: &str = r##"
         [(equal? kind #:string) (__format-string fmt rest)]
         [(equal? kind #:time) (__format-time fmt rest)]
         [else (error! "format: the first argument says what is formatted: :string or :time")]))
+(define (__letter c)
+  (if (< c 26)
+      (substring "ABCDEFGHIJKLMNOPQRSTUVWXYZ" c (+ c 1))
+      (string-append "column " (number->string (+ c 1)))))
+(define (__where c r) (string-append (__letter c) (number->string r)))
+(define (__header? t) (car t))
+(define (__first-row t) (if (__header? t) 2 1))
+(define (__cell-at t c r)
+  (let ([rows (cdr t)])
+    (if (or (< r 1) (> r (length rows)))
+        (error! (string-append "there is no row " (number->string r) " in this table"))
+        (let ([row (list-ref rows (- r 1))])
+          (if (< c (length row)) (list-ref row c) "")))))
+(define (__cell-number c r x)
+  (cond [(number? x) x]
+        [(pair? x)
+         (let ([v (car (cdr x))])
+           (cond [(number? v) v]
+                 [(not v) (error! (string-append (__where c r) " has no value: its formula failed"))]
+                 [else (error! (string-append (__where c r) " is text, not a number: " v))]))]
+        [(equal? x "") 0]
+        [else (error! (string-append (__where c r) " is text, not a number: " x))]))
+(define (__ref t c r) (__cell-number c r (__cell-at t c r)))
+(define (__collect t c from to formulas?)
+  (let ([last (if to (min to (length (cdr t))) (length (cdr t)))])
+    (let loop ([r from] [out '()])
+      (if (> r last)
+          (reverse out)
+          (let ([x (__cell-at t c r)])
+            (loop (+ r 1)
+                  (cond [(equal? x "") out]
+                        [(pair? x) (if formulas? (cons (__cell-number c r x) out) out)]
+                        [else (cons (__cell-number c r x) out)])))))))
+(define (__column t c) (__collect t c (__first-row t) #f #f))
+(define (__range t c1 r1 c2 r2)
+  (let loop ([c c1] [out '()])
+    (if (> c c2)
+        out
+        (loop (+ c 1) (append out (__collect t c (max r1 1) r2 #t))))))
+(define (__column-named t name opts)
+  (if (not (string? name)) (error! "COL: the first argument is the name of a column, in quotes") #t)
+  (if (not (__header? t)) (error! "COL: this table has no header row to find a column by") #t)
+  (__opt-check opts '(#:begin #:end) "COL")
+  (let* ([want (__norm name)]
+         [c (let loop ([hs (car (cdr t))] [i 0])
+              (cond [(null? hs) #f]
+                    [(equal? (__norm (car hs)) want) i]
+                    [else (loop (cdr hs) (+ i 1))]))])
+    (if c
+        (__collect t c (__opt opts #:begin (__first-row t)) (__opt opts #:end #f) #f)
+        (error! (string-append "COL: there is no column named " name)))))
+(define (__nums xs)
+  (cond [(null? xs) '()]
+        [(list? (car xs)) (append (__nums (car xs)) (__nums (cdr xs)))]
+        [(number? (car xs)) (cons (car xs) (__nums (cdr xs)))]
+        [else (error! "expected numbers, or lists of numbers")]))
+(define (SUM . xs) (apply + (__nums xs)))
+(define (COUNT . xs) (length (__nums xs)))
+(define (AVG . xs)
+  (let ([n (__nums xs)])
+    (if (null? n) (error! "AVG: there are no numbers to average") (/ (apply + n) (* 1.0 (length n))))))
+(define (MIN . xs)
+  (let ([n (__nums xs)]) (if (null? n) (error! "MIN: there are no numbers") (apply min n))))
+(define (MAX . xs)
+  (let ([n (__nums xs)]) (if (null? n) (error! "MAX: there are no numbers") (apply max n))))
+(define (__show-answer v)
+  (cond [(string? v) v]
+        [(number? v) (if (integer? v) v (* 1.0 v))]
+        [(boolean? v) (if v "true" "false")]
+        [else (error! "a formula gives a number or text")]))
 (define-syntax def-xml
   (syntax-rules ()
     ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
@@ -724,6 +794,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__def-css", define_css);
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
     built.register_fn("__label", label);
+    built.register_fn("__norm", crate::markup::column_key);
     built.register_fn("__time-format", format_time);
     built.register_fn("__format-string", format_string);
     let mut template = Some(built);
