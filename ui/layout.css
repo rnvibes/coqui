@@ -79,6 +79,14 @@ aside > section[hidden] {
   list-style: none;
   padding: 0;
 }
+.notes-list-aside .note-icon {
+  max-width: 16px;
+  max-height: 16px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  vertical-align: middle;
+}
 #app:has(> #modeline) > #note-view,
 #app:has(> #modeline) > #note-edit,
 #app:has(> #modeline) > #stage-view {
@@ -134,6 +142,11 @@ aside > section[hidden] {
   overflow-y: auto;
   margin: 0;
   white-space: pre-wrap;
+}
+/* what the app says about itself in the log, set apart from what the prompt answers */
+#command-panel .panel-log .log-note {
+  color: gray;
+  font-family: monospace;
 }
 #command-panel .panel-line {
   display: flex;

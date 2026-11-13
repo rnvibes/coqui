@@ -71,7 +71,24 @@ const handlers = {
     M.notes.clear();
     return { mode: 'scratch', path: null };
   },
-  list_notes: () => [...M.notes.values()].map((n) => ({ id: n.id, title: n.title, label: n.title.trim() || `Untitled (${n.id.slice(0, 8)})`, media: Boolean(n.media) })).sort((a, b) => a.title.localeCompare(b.title)),
+  list_notes: () => {
+    const all = [...M.notes.values()];
+    const iconOf = (n) => {
+      const f = n.fields?.find((x) => x.name === 'icon');
+      if (!f?.text) return null;
+      const target = all.find((t) => t.title === f.text && t.media);
+      return target ? target.id : null;
+    };
+    return all
+      .map((n) => ({
+        id: n.id,
+        title: n.title,
+        label: n.title.trim() || `Untitled (${n.id.slice(0, 8)})`,
+        media: Boolean(n.media),
+        icon: iconOf(n),
+      }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+  },
   note_label: ({ id, title }) => title.trim() || `Untitled (${id.slice(0, 8)})`,
   get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
   import_image: ({ noteId, at }) => {
@@ -151,8 +168,12 @@ const handlers = {
   tmp_get: () => M.tmp || { id: 'tmp-repl', title: '@:/tmp/repl', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [] },
   tmp_set: ({ note }) => { M.tmp = { ...note, id: 'tmp-repl', title: '@:/tmp/repl' }; },
   tmp_clear: () => { M.tmp = null; },
-  events_summary: () => ({ count: 0, notes: [], permissions: [], screen: [] }),
-  events_commit: () => { throw 'nothing is pending'; },
+  events_summary: () => M.summary || { count: 0, notes: [], permissions: [], screen: [] },
+  events_commit: () => {
+    if (!M.commitResult) throw 'nothing is pending';
+    M.commitResult.apply?.(); // a suite changes the vault here, as a commit would
+    return M.commitResult;
+  },
   events_discard: () => 0,
   events_undo: () => { throw 'nothing to undo'; },
   delete_note: ({ noteId }) => {

@@ -124,11 +124,11 @@ export function showNote(root, status, onLock, notice = '') {
       const { value, commands, pending, output } = await invoke('rana_eval', { source: text, note: await focusedNote() });
       // the commands it asked for run, in order, once Steel is done
       for (const [name, args] of commands) enqueue(() => runCommandWith(name, args));
-      const lines = [commands.length && value === '#<void>' ? '' : `=> ${value}`];
-      if (pending !== lastPending) lines.push(pending ? `(${plural(pending, 'write')} pending: w applies them, discard drops them)` : '');
+      const notes = [];
+      if (pending !== lastPending) notes.push(pending ? `${plural(pending, 'write')} pending: w applies them, discard drops them` : '');
       lastPending = pending;
       if (output) await afterOutput();
-      return lines.filter(Boolean).join('\n');
+      return { text: commands.length && value === '#<void>' ? '' : `=> ${value}`, notes: notes.filter(Boolean) };
     } catch (e) {
       return String(e);
     }
@@ -176,7 +176,19 @@ export function showNote(root, status, onLock, notice = '') {
     noteList.replaceChildren(
       ...notes.map((n) => {
         const item = el('li');
-        item.append(el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` }), ' ');
+        const fallback = () => el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` });
+        if (n.icon) {
+          const img = el('img', '', {
+            className: 'note-icon',
+            src: `media://localhost/note/${encodeURIComponent(n.icon)}`,
+            alt: '',
+            loading: 'lazy',
+          });
+          img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
+          item.append(img, ' ');
+        } else {
+          item.append(fallback(), ' ');
+        }
         if (n.id === note.id) {
           item.append(el('strong', n.label));
         } else {
@@ -803,7 +815,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** The note on screen has been closed: save it, and show the scratch note. */
   async function closeNote() {
     if (isScratch()) {
-      report('This is the scratch note already.');
+      panel.note('This is the scratch note already.');
       return;
     }
     syncFromEditor();
@@ -1269,14 +1281,24 @@ export function showNote(root, status, onLock, notice = '') {
 
   // ---- what the prompt wrote -----------------------------------------------
   // The prompt's writes (`coqui:write` and the rest) are queued by the backend and applied together by `:w`.
+  // What the app says about what it did goes in the prompt's log, set apart. With the prompt closed there is nowhere to
+  // read it, so it is shown on the message line instead: a refusal or an error must not be lost.
   const report = (text) => {
-    setMessage(text);
-    panel.print(text);
+    if (panel.isOpen()) panel.note(text);
+    else setMessage(text);
   };
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  /** After the vault changed under the page: show the note on screen again, as it is now (only when it is not being edited). */
+  /**
+   * After the vault changed under the page: show the note on screen again, as the vault has it now (only when it is not
+   * being edited). It is read back, not saved first: what the page holds is the note as it was, and saving that would put
+   * it back. Says whether it did.
+   */
   async function reloadIfTouched(notes) {
-    if (mode === 'view' && !staged && notes.some((n) => n.id === note.id)) await openById(note.id);
+    if (mode !== 'view' || staged || !notes.some((n) => n.id === note.id)) return false;
+    const fresh = await call('get_note', { id: note.id });
+    if (!fresh) return false;
+    await showLoaded(fresh);
+    return true;
   }
 
   /** The fields of a note as plain name and text, to compare a note with what a draft started from. */
@@ -1340,7 +1362,9 @@ export function showNote(root, status, onLock, notice = '') {
       for (const d of r.screen) await applyScreenDraft(d.work);
       await afterScratchChanged(r.tmp);
       const names = [...r.notes.map((n) => `${n.title} (${n.before} → ${n.after} characters)`), ...r.screen.map((n) => n.title)];
-      report(`Applied ${plural(r.events, 'write')} to ${plural(names.length, 'note')}: ${names.join(', ')}.${r.notes.length ? ' undo puts them back.' : ''}`);
+      const said = `Applied ${plural(r.events, 'write')} to ${plural(names.length, 'note')}: ${names.join(', ')}.${r.notes.length ? ' undo puts them back.' : ''}`;
+      // the note on screen shows what changed: that is the answer. The prompt's log keeps the record, and nothing else is said.
+      panel.note(said);
     } catch (e) {
       report(String(e));
     }
@@ -1349,7 +1373,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   async function discardPending() {
     try {
-      report(`Discarded ${plural(await invoke('events_discard'), 'pending write')}.`);
+      panel.note(`Discarded ${plural(await invoke('events_discard'), 'pending write')}.`);
     } catch (e) {
       report(String(e));
     }
@@ -1360,7 +1384,8 @@ export function showNote(root, status, onLock, notice = '') {
       const r = await invoke('events_undo');
       await reloadIfTouched(r.notes);
       await afterScratchChanged(r.tmp);
-      report(`Undid ${plural(r.events, 'write')} to ${plural(r.notes.length, 'note')}: ${r.notes.map((n) => n.title).join(', ')}.`);
+      const said = `Undid ${plural(r.events, 'write')} to ${plural(r.notes.length, 'note')}: ${r.notes.map((n) => n.title).join(', ')}.`;
+      panel.note(said);
     } catch (e) {
       report(String(e));
     }

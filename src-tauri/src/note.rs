@@ -463,6 +463,21 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
             }
             reindex_edges(&tx, &src, &rewritten)?;
         }
+        // referential update for `icon` fields naming the renamed note
+        let icon_notes: Vec<String> = tx
+            .prepare("SELECT DISTINCT note_id FROM note_field WHERE name = 'icon' AND value_text = ?1")
+            .map_err(|e| e.to_string())?
+            .query_map([old], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        if !icon_notes.is_empty() {
+            tx.execute("UPDATE note_field SET value_text = ?1 WHERE name = 'icon' AND value_text = ?2", [title, old])
+                .map_err(|e| e.to_string())?;
+            for id in icon_notes {
+                tx.execute("UPDATE notes SET revision = revision + 1 WHERE id = ?1", [&id]).map_err(|e| e.to_string())?;
+            }
+        }
     } else if renamed_from.is_some() {
         // the title was blanked: links to it keep their text and dangle
         tx.execute("UPDATE note_edge SET dst_id = NULL WHERE dst_id = ?1", [&note.id]).map_err(|e| e.to_string())?;
@@ -629,6 +644,8 @@ pub struct NoteRef {
     pub label: String,
     /// An image kept in the vault.
     pub media: bool,
+    /// The id of the image note named by this note's `icon` field, if it exists and is an image.
+    pub icon: Option<String>,
 }
 
 /// How a note is named where it has no title to show: used for the sidebar and for tags that point back.
@@ -648,15 +665,25 @@ fn label_of(id: &str, title: &str) -> String {
 
 /// Every note, titled ones first by title (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
-    conn.prepare("SELECT id, title, content_type FROM notes ORDER BY title = '', lower(title), title, id")
-        .map_err(|e| e.to_string())?
-        .query_map([], |r| {
-            let (id, title, ty): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            Ok(NoteRef { label: label_of(&id, &title), media: crate::content_type::is_media(&ty), id, title })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())
+    conn.prepare(
+        "SELECT n.id, n.title, n.content_type, t.id, t.content_type \
+         FROM notes n \
+         LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'icon' GROUP BY note_id) f ON f.note_id = n.id \
+         LEFT JOIN notes t ON t.title = f.value_text AND f.value_text != '' \
+         ORDER BY n.title = '', lower(n.title), n.title, n.id",
+    )
+    .map_err(|e| e.to_string())?
+    .query_map([], |r| {
+        let (id, title, ty): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let icon = match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
+            (Some(target_id), Some(target_ty)) if crate::content_type::is_media(&target_ty) => Some(target_id),
+            _ => None,
+        };
+        Ok(NoteRef { label: label_of(&id, &title), media: crate::content_type::is_media(&ty), id, title, icon })
+    })
+    .map_err(|e| e.to_string())?
+    .collect::<Result<_, _>>()
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3018,5 +3045,64 @@ mod tests {
         assert_eq!(list[3].id, "u");
         write_note(&conn, &with_content("a", "zebra", "x")).unwrap();
         assert_eq!(list_notes_in(&conn).unwrap().iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Banana", "cherry", "zebra", ""]);
+    }
+
+    #[test]
+    fn icon_field_resolves_to_an_image_note_and_follows_renames() {
+        let conn = crate::db::open_scratch().unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, content, content_type, data, created, modified) VALUES ('img1', 'pic.png', '', 'image/png', X'89504E47', '2026-01-01', '2026-01-01')",
+            [],
+        )
+        .unwrap();
+        write_note(&conn, &with_content("plain", "Plain", "text")).unwrap();
+        write_note(&conn, &NoteIn {
+            id: "n1".into(),
+            title: "WithIcon".into(),
+            content: "hi".into(),
+            content_type: crate::content_type::NOTE.into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: "icon".into(), text: "pic.png".into() }],
+        })
+        .unwrap();
+        write_note(&conn, &NoteIn {
+            id: "n2".into(),
+            title: "BadIcon".into(),
+            content: "hi".into(),
+            content_type: crate::content_type::NOTE.into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: "icon".into(), text: "Plain".into() }],
+        })
+        .unwrap();
+        write_note(&conn, &NoteIn {
+            id: "n3".into(),
+            title: "MissingIcon".into(),
+            content: "hi".into(),
+            content_type: crate::content_type::NOTE.into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: "icon".into(), text: "nope.png".into() }],
+        })
+        .unwrap();
+
+        let list = list_notes_in(&conn).unwrap();
+        let icon_of = |id: &str| list.iter().find(|n| n.id == id).unwrap().icon.clone();
+        assert_eq!(icon_of("n1"), Some("img1".into()));
+        assert_eq!(icon_of("n2"), None, "a non-image note falls back");
+        assert_eq!(icon_of("n3"), None, "a missing note falls back");
+
+        // renaming the image note updates `icon` fields referentially
+        write_note(&conn, &NoteIn {
+            id: "img1".into(),
+            title: "avatar.png".into(),
+            content: String::new(),
+            content_type: "image/png".into(),
+            tags: vec![],
+            fields: vec![],
+        })
+        .unwrap();
+        let reloaded = load_note(&conn, "n1").unwrap().unwrap();
+        assert_eq!(reloaded.fields.iter().find(|f| f.name == "icon").unwrap().text, "avatar.png");
+        let list = list_notes_in(&conn).unwrap();
+        assert_eq!(list.iter().find(|n| n.id == "n1").unwrap().icon, Some("img1".into()));
     }
 }
