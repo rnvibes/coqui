@@ -21,9 +21,17 @@ reason is shown.
   window has passed is just another first Esc.
 - The double press is consumed: the next Esc starts over.
 
-## Alt Alt: toggle symbols in scripts
+## Alt Alt: the formatter
 
-Press Alt twice quickly in the editor. In every `<script>` of the note, plain words
+Press Alt twice quickly in the editor. It does two things.
+
+**Tables.** The pipes of every table written in the note's own text are lined up: each column as wide as its
+widest cell, the text placed as its column is aligned (a `---:` column is padded on the left, so numbers end
+together), and the row of dashes redrawn to match. The cells say the same, so the page is the same, and formulas are
+unchanged. A table inside a quote or a list is left as written. Pressing it again changes nothing in a table that is
+already lined up.
+
+**Symbols.** In every `<script>` of the note, plain words
 become their symbols, or the reverse:
 
 | Word | Symbol |
@@ -37,11 +45,11 @@ become their symbols, or the reverse:
 
 - If any code in the scripts still has a plain word, every one becomes its symbol.
   When none is left, every symbol goes back to its word. Pressing it twice gives back
-  exactly what was written.
+  what was written, except that the tables stay lined up.
 - Only script code changes: prose, strings, comments, characters, and scripts shown in
   `<code>` or backticks are left alone. Whole words only: `string->symbol` is not touched.
 - Any other key between the two presses cancels it.
-- The change is one edit, so the cursor and undo history stay where they were.
+- Each line that changes is its own small edit, so the cursor and undo history stay where they were.
 - A script means the same either way: the reader takes symbols as the words they stand for.
 
 ## Also

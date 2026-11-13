@@ -44,6 +44,8 @@ pub struct Parsed {
     pub tasks: Vec<TaskMark>,
     /// The byte offset of each `<image path="...">` tag in the source: an image that is a file on disk, which can be brought into the vault.
     pub imports: Vec<usize>,
+    /// The lines of each table written at the top of the note, as byte ranges: where its pipes can be lined up.
+    pub tables: Vec<std::ops::Range<usize>>,
 }
 
 /// The `path` of the `<image>` tag at `at`, and where the attribute `path="..."` is in the source. None unless
@@ -82,6 +84,7 @@ struct Ctx<'a> {
     scripts: Vec<std::ops::Range<usize>>,
     tasks: Vec<TaskMark>,
     imports: Vec<usize>,
+    tables: Vec<std::ops::Range<usize>>,
 }
 
 impl Ctx<'_> {
@@ -93,6 +96,7 @@ impl Ctx<'_> {
 }
 
 
+mod align;
 mod bind;
 mod block;
 mod entities;
@@ -110,6 +114,7 @@ use block::blocks;
 #[cfg(test)]
 mod tests;
 
+pub use align::align_table;
 pub use show::cell;
 pub use sheet::column_key;
 pub(crate) use views::expand_path;
@@ -120,11 +125,11 @@ pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 
 pub fn parse_full(src: &str) -> Parsed {
     let _custom = tag::CustomTags::of(src);
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new() };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);
     ctx.links.dedup();
-    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks, imports: ctx.imports }
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks, imports: ctx.imports, tables: ctx.tables }
 }
 
 /// The page, with any errors listed above it.

@@ -355,6 +355,15 @@ Nothing in a script can call JavaScript: Steel runs in Rust, and the only host f
 
 A note with the field `coqui:global-script-decl` set to `true` would share its definitions: its `def-xml` tags and its `def`s become available to other notes' prose and scripts. Until then every definition stays in its own note.
 
+### Lining up a table
+
+`note::format_note` (the formatter, Alt Alt) rewrites each table of the note's own text (`Parsed.tables`, top-level only: a
+table in a quote or list was cut out of the source and has no exact place in it) so that every column is as wide as its
+widest cell (display width, wide characters counting two), cells are padded as the column is aligned (`---:` on the left,
+`:---:` both sides, otherwise on the right), and the separator row is redrawn with its colons. Cell text, the number of
+cells in a row, and so the page, do not change; running it again changes nothing. It does this in the same press that
+toggles the symbols of scripts.
+
 ### Table formulas
 
 A body cell (not a header cell) whose text starts with `=` holds a Scheme expression, worked out in the resolve pass

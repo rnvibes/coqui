@@ -628,6 +628,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "thiserror 2.0.21",
+ "unicode-width 0.2.3",
  "uuid",
 ]
 

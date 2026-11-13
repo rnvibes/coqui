@@ -179,6 +179,10 @@ pub(super) fn table(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: us
         parts.push(Node::el("thead", head));
     }
     parts.push(Node::el("tbody", body));
+    if depth == 0 {
+        // only a table of the note's own text has its place in the source: one in a quote or list was cut out of it
+        ctx.tables.push(base + pos..(base + p).min(ctx.full.len()));
+    }
     let attrs = if sheet { vec![("data-sheet", "1".to_string())] } else { Vec::new() };
     Some((Node::el_attrs("table", attrs, parts), p))
 }

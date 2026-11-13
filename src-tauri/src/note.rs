@@ -380,20 +380,27 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     Ok(Saved { revision, modified: now, content, fields: saved_fields })
 }
 
-/// Toggle the symbols (`lambda` and `λ`, `<=` and `≤`, ...) in the code of every
-/// `<script>` of a note: any plain word left makes them all symbols, and with none
-/// left they all go back to words. Prose, strings and comments are never touched, so
-/// the text a script shows, and what it means, stay as they were.
-pub fn prettify_scripts(content: &str, content_type: &str) -> String {
+/// The formatter: the pipes of the tables written at the top of the note are lined up, and the symbols (`lambda` and `λ`,
+/// `<=` and `≤`, ...) in the code of every `<script>` are toggled: any plain word left makes them all symbols, and with
+/// none left they all go back to words. Prose, strings and comments are never touched, so the text a script shows, and
+/// what it means, stay as they were.
+pub fn format_note(content: &str, content_type: &str) -> String {
     if !crate::content_type::is_markup(content_type) {
         return content.to_string();
     }
-    let bodies = crate::markup::parse_full(content).scripts;
-    let plain = bodies.iter().any(|r| crate::dialect::has_plain(&content[r.clone()]));
-    let mut out = content.to_string();
-    for r in bodies.into_iter().rev() {
+    let parsed = crate::markup::parse_full(content);
+    let plain = parsed.scripts.iter().any(|r| crate::dialect::has_plain(&content[r.clone()]));
+    let mut changes: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    for r in parsed.scripts {
         let body = &content[r.clone()];
-        let new = if plain { crate::dialect::prettify(body) } else { crate::dialect::unprettify(body) };
+        changes.push((r, if plain { crate::dialect::prettify(body) } else { crate::dialect::unprettify(body) }));
+    }
+    for r in parsed.tables {
+        changes.push((r.clone(), crate::markup::align_table(&content[r])));
+    }
+    changes.sort_by_key(|c| std::cmp::Reverse(c.0.start));
+    let mut out = content.to_string();
+    for (r, new) in changes {
         out.replace_range(r, &new);
     }
     out
@@ -401,7 +408,7 @@ pub fn prettify_scripts(content: &str, content_type: &str) -> String {
 
 #[tauri::command]
 pub fn prettify(content: String, content_type: String) -> String {
-    prettify_scripts(&content, &content_type)
+    format_note(&content, &content_type)
 }
 
 /// `write_note`, then bring up to date what is derived from scripts: this note's own,
@@ -2322,15 +2329,39 @@ mod tests {
     #[test]
     fn prettify_toggles_only_the_code_of_scripts() {
         let src = "lambda in prose <= here\n\n<script>\n(map (lambda (x) (sqrt x)) '(1 4)) ; lambda\n</script>\n\n`<script>(lambda)</script>`\n\n<code>\n<script>(lambda)</script>\n</code>\n\n<script>(display \"lambda\") (if (<= 1 2) 1 2)</script>";
-        let pretty = prettify_scripts(src, crate::content_type::NOTE);
+        let pretty = format_note(src, crate::content_type::NOTE);
         assert!(pretty.starts_with("lambda in prose <= here"), "prose is not code: {pretty}");
         assert!(pretty.contains("(map (λ (x) (√ x)) '(1 4)) ; lambda"), "{pretty}");
         assert!(pretty.contains("(display \"lambda\") (if (≤ 1 2) 1 2)"), "{pretty}");
         assert!(pretty.contains("`<script>(lambda)</script>`") && pretty.contains("<code>\n<script>(lambda)</script>\n</code>"), "not a script: {pretty}");
         // the same chord again goes back, to exactly what was written
-        assert_eq!(prettify_scripts(&pretty, crate::content_type::NOTE), src);
+        assert_eq!(format_note(&pretty, crate::content_type::NOTE), src);
         // plain text has no scripts
-        assert_eq!(prettify_scripts("<script>(lambda)</script>", "text/plain"), "<script>(lambda)</script>");
+        assert_eq!(format_note("<script>(lambda)</script>", "text/plain"), "<script>(lambda)</script>");
+    }
+
+    #[test]
+    fn the_formatter_lines_up_tables_of_the_note_and_leaves_the_rest_alone() {
+        let src = "intro\n\n| Item | Price | Total |\n|---|---:|---|\n| Pens | 1.5 | = (* B2 2) |\n| Paper | 4 | = (SUM B) |\n\n> | q | r |\n> |---|---|\n> | long cell | x |\n\n<code>\n| code | x |\n|---|---|\n</code>\n\n<script>(lambda (x) x)</script>\n\n| a | b |\n|---|---|\n| 1 | 22 |";
+        let out = format_note(src, crate::content_type::NOTE);
+        assert!(
+            out.contains("| Item  | Price | Total      |\n|-------|------:|------------|\n| Pens  |   1.5 | = (* B2 2) |\n| Paper |     4 | = (SUM B)  |"),
+            "{out}"
+        );
+        // a table in a quote, one in a `<code>` block, and the prose are as they were
+        assert!(out.starts_with("intro\n\n") && out.contains("> | q | r |\n> |---|---|\n> | long cell | x |") && out.contains("<code>\n| code | x |\n|---|---|\n</code>"), "{out}");
+        // the scripts are toggled in the same press, and the last table has no newline after it
+        assert!(out.contains("<script>(λ (x) x)</script>") && out.ends_with("| 1 | 22 |"), "{out}");
+        // lined up already: the second press only toggles the symbols back
+        assert_eq!(format_note(&out, crate::content_type::NOTE), out.replace("(λ (x) x)", "(lambda (x) x)"));
+        // the page is the same, with the formulas giving the same answers
+        let page = |t: &str| crate::node::to_html(&{
+            let mut tree = crate::markup::parse(t);
+            crate::markup::resolve(&mut tree, &crate::markup::NoVault, None, &mut Vec::new());
+            tree
+        });
+        assert_eq!(page(&out.replace("(λ (x) x)", "(lambda (x) x)")), page(src));
+        assert_eq!(format_note("| a | b |\n|---|---|\n| 1 | 22 |", "text/plain"), "| a | b |\n|---|---|\n| 1 | 22 |");
     }
 
     #[test]

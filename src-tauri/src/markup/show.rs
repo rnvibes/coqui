@@ -19,7 +19,7 @@ fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 /// Markup that flows in a paragraph: no blocks, just the formats and inline tags.
 pub(super) fn inline_fragment(src: &str) -> Vec<Node> {
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new() };
     let mut nodes = inline(src.trim(), src.len() - src.trim_start().len(), &mut ctx, 0, false);
     for e in &ctx.errors {
         let msg = format!("line {}: {}", e.line, e.msg);

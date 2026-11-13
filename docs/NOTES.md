@@ -178,6 +178,8 @@ is `\|`.
 | Kidney | beta1 | less renin |
 ```
 
+To line the pipes up, press Alt twice in the editor (the formatter, see [HOTKEYS.md](HOTKEYS.md)).
+
 #### Formulas in a table
 
 A cell that starts with `=` is a formula. The page shows its answer (hover to see the formula), and Edit shows what

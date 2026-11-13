@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { INLINE_FORMATS, formatTitle, isActive, toggleInline } from '../inline-format.js';
 import { modelineText, countWords, scrollPercent, scrollLabel } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
-import { minimalChange } from '../prettify.js';
+import { minimalChange, lineChanges } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
 import { renderMath, MATH_OPTIONS } from '../math.js';
 import { isBlankDraft } from '../draft.js';
@@ -127,6 +127,18 @@ test('prettify applies as the smallest single change', () => {
   for (const [a, b] of cases) assert.equal(apply(a, minimalChange(a, b)), b, `${a} -> ${b}`);
   // one change: from the first difference to the last
   assert.deepEqual(minimalChange('(lambda (x) x)', '(λ (x) x)'), { from: 1, to: 7, insert: 'λ' });
+});
+
+test('the formatter applies as one change for each line that differs', () => {
+  const apply = (text, changes) => [...changes].sort((x, y) => y.from - x.from).reduce((t, c) => t.slice(0, c.from) + c.insert + t.slice(c.to), text);
+  assert.deepEqual(lineChanges('same\ntext', 'same\ntext'), []);
+  const before = 'intro\n| a | b |\n|---|---|\n| 1 | 22 |\noutro (lambda)';
+  const after = 'intro\n| a | b  |\n|---|----|\n| 1 | 22 |\noutro (λ)';
+  const changes = lineChanges(before, after);
+  assert.equal(changes.length, 3, 'the lines that did not change are not touched');
+  assert.equal(apply(before, changes), after);
+  // a different number of lines is one change for all of it
+  assert.equal(apply('a\nb', lineChanges('a\nb', 'a\nb\nc')), 'a\nb\nc');
 });
 
 test('a task box says which note and where; a box with no note cannot be ticked', () => {

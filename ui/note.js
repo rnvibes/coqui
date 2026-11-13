@@ -22,7 +22,7 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { openAnnotate, watchSelection } from './annotate.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { DoubleEsc } from './double-esc.js';
-import { minimalChange } from './prettify.js';
+import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, formatTitle, toggleInline } from './inline-format.js';
 import { countWords, modelineText, scrollLabel } from './modeline.js';
@@ -601,7 +601,7 @@ export function showNote(root, status, onLock, notice = '') {
     );
   }
 
-  /** Alt, Alt: ask the backend to toggle the symbols in the scripts, and apply what comes back. */
+  /** Alt, Alt, the formatter: ask the backend to line up the tables and toggle the symbols in the scripts, and apply what comes back. */
   async function prettify() {
     syncFromEditor();
     const before = view.state.doc.toString();
@@ -612,8 +612,8 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage(String(e));
       return;
     }
-    const change = minimalChange(before, after);
-    if (change) view.dispatch({ changes: change });
+    const changes = lineChanges(before, after);
+    if (changes.length) view.dispatch({ changes });
   }
 
   function enterEdit(focusTitle = false) {

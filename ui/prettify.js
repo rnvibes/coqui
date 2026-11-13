@@ -16,3 +16,26 @@ export function minimalChange(before, after) {
   }
   return { from: start, to: endBefore, insert: after.slice(start, endAfter) };
 }
+
+/**
+ * The changes that turn `before` into `after`, one for each line that differs, so a cursor on a line that did not
+ * change does not move, and one on a line that did stays near where it was. Both texts must have the same lines
+ * (the formatter changes what a line says, never how many there are); when they do not, it is one change for all.
+ * The positions are in `before`, as CodeMirror takes them.
+ */
+export function lineChanges(before, after) {
+  if (before === after) return [];
+  const a = before.split('\n');
+  const b = after.split('\n');
+  if (a.length !== b.length) return [minimalChange(before, after)];
+  const changes = [];
+  let at = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      const c = minimalChange(a[i], b[i]);
+      changes.push({ from: at + c.from, to: at + c.to, insert: c.insert });
+    }
+    at += a[i].length + 1;
+  }
+  return changes;
+}
