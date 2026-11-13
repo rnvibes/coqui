@@ -1,0 +1,146 @@
+// The command panel: a band across the bottom of the window, above the modeline, with a
+// strip of tabs down its right edge. RANA is the command prompt (the same commands as `:`);
+// each other tab is a panel of its own, and one that is not built yet says so in red.
+
+import { invoke } from '@tauri-apps/api/core';
+import { EditorView } from 'codemirror';
+import { EditorState, Prec } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { schemeLanguage } from './lang/language.js';
+import { el, icon } from './dom.js';
+
+/** The tabs, top to bottom: an id, what the tab says, and its icon. */
+export const PANEL_TABS = [
+  ['rana', 'RANA', 'terminal'],
+  ['settings', 'SETTINGS', 'gear-six'],
+  ['note', 'NOTE', 'note'],
+  ['query', 'QUERY', 'list-magnifying-glass'],
+  ['vault', 'VAULT', 'database'],
+  ['about', 'ABOUT', 'info'],
+  ['export', 'EXPORT', 'export'],
+];
+
+/** The tab ids that have a panel of their own; every other one is "unimplemented". */
+const BUILT = new Set(['rana']);
+
+/**
+ * A folder as the prompt names it: the folder and the one above it, and `~/` for everything before
+ * them (a path inside a short enough path is written whole, from the home folder or the root).
+ */
+export function shortPath(dir) {
+  if (!dir) return '';
+  const home = dir.match(/^\/(?:Users|home)\/[^/]+(?=\/|$)/);
+  const inHome = home !== null;
+  const parts = (inHome ? dir.slice(home[0].length) : dir).split('/').filter(Boolean);
+  if (inHome && parts.length <= 2) return `~/${parts.join('/')}${parts.length ? '/' : ''}`;
+  if (!inHome && parts.length <= 2) return `/${parts.join('/')}${parts.length ? '/' : ''}`;
+  return `~/${parts.slice(-2).join('/')}/`;
+}
+
+/** What a panel without a body says. */
+export function unimplementedText(id) {
+  return `UNIMPLEMENTED: the ${id.toUpperCase()} panel is not built yet`;
+}
+
+/**
+ * Build the panel. `run(text)` evaluates one input of the prompt and returns what to print. Returns the
+ * element, `print(text)` to add a line to the RANA log, `toggle()` to show or hide the
+ * panel, and `focus()` to open it on RANA with the cursor in the prompt.
+ */
+export function buildPanel(run) {
+  const root = el('div', '', { id: 'command-panel', hidden: true });
+  const bodies = el('div', '', { className: 'panel-bodies' });
+  const strip = el('nav', '', { role: 'tablist', className: 'panel-tabs' });
+  const tabs = {};
+  const pages = {};
+
+  // RANA: the prompt line, with what the commands said above it
+  const log = el('pre', '', { className: 'panel-log' });
+  const form = el('div', '', { className: 'panel-prompt' });
+  const label = el('span', '', { className: 'panel-label' });
+  const rana = el('section', '', { role: 'tabpanel' });
+  rana.append(log, form);
+
+  const setCwd = async () => {
+    let dir = '';
+    try {
+      dir = (await invoke('list_dir', { path: null })).path;
+    } catch {
+      // no folder to name: the label is bare
+    }
+    label.textContent = dir ? `[RANA ${shortPath(dir)}]>` : '[RANA]>';
+  };
+  setCwd();
+
+  const print = (text) => {
+    if (!text) return;
+    log.append(`${text}\n`);
+    log.scrollTop = log.scrollHeight;
+  };
+  // The prompt is a one-line editor that reads Scheme: Enter runs what is in it, Esc puts the panel away
+  const submit = async () => {
+    const text = input.state.doc.toString();
+    input.dispatch({ changes: { from: 0, to: input.state.doc.length, insert: '' } });
+    if (!text.trim()) return;
+    print(`${label.textContent} ${text}`);
+    print(await run(text));
+  };
+  const input = new EditorView({
+    parent: form,
+    state: EditorState.create({
+      extensions: [
+        Prec.highest(
+          keymap.of([
+            { key: 'Enter', run: () => (submit(), true) },
+            {
+              key: 'Escape',
+              run: () => {
+                root.hidden = true;
+                input.contentDOM.blur();
+                return true;
+              },
+            },
+          ]),
+        ),
+        history(),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+        schemeLanguage(),
+      ],
+    }),
+  });
+  form.prepend(label);
+
+  const show = (selected) => {
+    for (const [id] of PANEL_TABS) {
+      tabs[id].setAttribute('aria-selected', String(id === selected));
+      pages[id].hidden = id !== selected;
+    }
+  };
+  for (const [id, text, glyph] of PANEL_TABS) {
+    tabs[id] = el('button', '', { type: 'button', role: 'tab', title: text });
+    tabs[id].append(icon(glyph), ' ', text);
+    tabs[id].addEventListener('click', () => show(id));
+    pages[id] = id === 'rana' ? rana : el('section', '', { role: 'tabpanel' });
+    if (!BUILT.has(id)) pages[id].append(el('p', unimplementedText(id), { className: 'not-implemented' }));
+    strip.append(tabs[id]);
+    bodies.append(pages[id]);
+  }
+  root.append(bodies, strip);
+  show('rana');
+
+  return {
+    el: root,
+    print,
+    toggle() {
+      root.hidden = !root.hidden;
+      if (!root.hidden) input.focus();
+      return !root.hidden;
+    },
+    focus() {
+      root.hidden = false;
+      show('rana');
+      input.focus();
+    },
+  };
+}

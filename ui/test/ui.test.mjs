@@ -203,3 +203,14 @@ test('a media path being typed is found at the end of the line, and nowhere else
   assert.equal(pathBeingTyped('<image src="/a'), null);
   assert.equal(pathBeingTyped('plain /Users/me'), null);
 });
+
+test('the prompt names a folder and the one above it, and ~ for what is before them', async () => {
+  const { shortPath } = await import('../panel.js');
+  assert.equal(shortPath('/Users/al/Projects/coqui/src-tauri'), '~/coqui/src-tauri/');
+  assert.equal(shortPath('/Users/al/Projects/coqui'), '~/Projects/coqui/');
+  assert.equal(shortPath('/Users/al/Projects'), '~/Projects/');
+  assert.equal(shortPath('/Users/al'), '~/');
+  assert.equal(shortPath('/usr/local'), '/usr/local/');
+  assert.equal(shortPath('/'), '/');
+  assert.equal(shortPath('/var/log/nginx/old'), '~/nginx/old/');
+});

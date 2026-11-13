@@ -90,6 +90,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             note::save_note,
             note::get_note,
             note::render,
+            note::rana_eval,
             note::set_bound,
             note::set_task,
             note::delete_note,

@@ -1,6 +1,7 @@
 import { isBlankDraft } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
+import { buildPanel } from './panel.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
 import katex from 'katex';
@@ -100,7 +101,18 @@ export function showNote(root, status, onLock, notice = '') {
   const noteList = el('ul');
   pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
   pages.notes.firstChild.append(noteList);
-  root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
+  const panel = buildPanel(async (text) => {
+    // the prompt is Steel's: the value it sees, or why it could not
+    try {
+      const { value, commands } = await invoke('rana_eval', { source: text });
+      // the commands it asked for run, in order, once Steel is done
+      for (const [name, args] of commands) enqueue(() => runCommandWith(name, args));
+      return commands.length && value === '#<void>' ? '' : `=> ${value}`;
+    } catch (e) {
+      return String(e);
+    }
+  });
+  root.append(aside, viewEl, editEl, stageEl, cmdForm, message, panel.el, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
   // grid follows. The 4px slack makes the thin border easy to catch.
@@ -1127,17 +1139,22 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage(s.enabled ? `MCP on: ${s.url} token ${s.token}` : 'MCP off (:mcp on starts it)');
   }
 
-  async function runCommand(text) {
-    const trimmed = text.trim();
-    const name = trimmed.split(/\s+/)[0];
-    const rest = trimmed.slice(name.length).trim();
+  /** Run a command with the arguments it was given. Each command takes what it needs and ignores the rest. */
+  async function runCommandWith(name, args = []) {
     if (name === 'w' || name === 'write') await save();
     else if (name === 'saveas' || name === 'sav') openSaveAs();
     else if (name === 'lock') await lockVault();
-    else if (name === 'o' || name === 'open') await openNote(rest);
-    else if (name === 'journal') await openJournal(rest);
-    else if (name === 'mcp') await mcpCommand(rest);
+    else if (name === 'o' || name === 'open') await openNote(args.join(' '));
+    else if (name === 'journal') await openJournal(args[0] || '');
+    else if (name === 'mcp') await mcpCommand(args[0] || '');
+    else if (name === 'panel') panel.toggle();
     else if (name) setMessage(`Not an editor command: ${name}`);
+  }
+
+  /** A command line, as typed after `:`: the first word is the command, the rest are its arguments. */
+  async function runCommand(text) {
+    const [name, ...args] = text.trim().split(/\s+/);
+    await runCommandWith(name, args);
   }
 
   Vim.defineEx('write', 'w', () => enqueue(() => runCommand('w')));
@@ -1186,8 +1203,19 @@ export function showNote(root, status, onLock, notice = '') {
     } else if (e.key === ':') {
       e.preventDefault();
       openCmd();
+    } else if (e.key === '~') {
+      e.preventDefault();
+      panel.focus();
     }
   };
+  // Ctrl+` shows or hides the command panel, from anywhere on the page
+  const onPanelKey = (e) => {
+    if (e.ctrlKey && e.key === '`') {
+      e.preventDefault();
+      panel.toggle();
+    }
+  };
+  document.addEventListener('keydown', onPanelKey);
   const onScroll = () => {
     if (mode === 'view' || staged) paintModeline();
   };
@@ -1216,6 +1244,7 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenDeleteVault.then((off) => off());
     unlistenSave.then((off) => off());
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('keydown', onPanelKey);
     viewEl.removeEventListener('scroll', onScroll);
     closeStage();
     root.removeEventListener('mousemove', hintEdge);

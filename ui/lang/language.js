@@ -120,3 +120,9 @@ export const coquiHighlight = HighlightStyle.define([
 export function languageFor(contentType) {
   return contentType === NOTE_TYPE ? [new LanguageSupport(coquiMarkup), syntaxHighlighting(coquiHighlight)] : [];
 }
+
+/** Scheme on its own, as the RANA prompt reads what is typed into it. */
+export function schemeLanguage() {
+  const lang = LRLanguage.define({ parser: scheme, name: 'rana-scheme' });
+  return [new LanguageSupport(lang), syntaxHighlighting(coquiHighlight)];
+}

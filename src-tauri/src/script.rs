@@ -53,6 +53,8 @@ enum Msg {
     Load(Option<String>, Sender<Option<NoteData>>),
     /// The notes a query finds.
     Select(Query, Sender<Result<Vec<NoteData>, String>>),
+    /// The RANA prompt asked for an app command: its name, and every argument it was given.
+    Command(String, Vec<String>),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String),
     /// A script wrote a style rule: the class it selects, and its declarations.
@@ -484,9 +486,31 @@ thread_local! {
 enum Job {
     Begin { reply: Sender<Msg> },
     Eval { source: String, reply: Sender<Msg> },
+    /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
+    Inspect { source: String, reply: Sender<Msg> },
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
     Expand { func: String, attrs: Vec<(String, String)>, children: Vec<Node>, reply: Sender<Msg> },
     End,
+}
+
+/// `(coqui:command "open" "Gohan")`: ask the app to run a command. The name and every argument are
+/// sent as text (a string as itself, anything else as Steel writes it); the command takes what it needs.
+fn command_request(name: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
+    let text = |v: &SteelVal| match v {
+        SteelVal::StringV(s) => s.to_string(),
+        other => other.to_string(),
+    };
+    // "open Gohan" is the name `open` and the argument `Gohan`, as after `:`
+    let mut words: Vec<String> = text(&name).split_whitespace().map(str::to_string).collect();
+    if words.is_empty() {
+        return Err(steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, "coqui:command: needs a command name".into()));
+    }
+    let command = words.remove(0);
+    words.extend(args.iter().map(text));
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Command(command, words));
+    }
+    Ok(SteelVal::Void)
 }
 
 /// A column's default label from its key: `#:doesnt-exist` is `Doesnt Exist`.
@@ -873,7 +897,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 continue;
             }
             Job::End => return,
-            Job::Begin { reply } | Job::Eval { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
+            Job::Begin { reply } | Job::Eval { reply, .. } | Job::Inspect { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
         };
         let _ = reply.send(Msg::Started);
         CURRENT.with(|c| *c.borrow_mut() = Some(reply.clone()));
@@ -894,6 +918,16 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
             }
             Job::Eval { source, .. } => match engine.as_mut() {
                 Some(e) => run(e, &crate::dialect::rewrite(&source)).map(shown),
+                None => Err("the scripts of this page were stopped".into()),
+            },
+            Job::Inspect { source, .. } => match engine.as_mut() {
+                Some(e) => {
+                    // only this engine, which is used once and then let go, can ask for app commands
+                    e.register_fn("__command", command_request);
+                    run(e, "(define (coqui:command name . args) (__command name args))")
+                        .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
+                        .map(|v| Shown::Text(v.to_string()))
+                }
                 None => Err("the scripts of this page were stopped".into()),
             },
             Job::Expand { func, attrs, children, .. } => match engine.as_mut() {
@@ -1004,6 +1038,8 @@ pub struct Session<'v> {
     defining: Vec<(String, String)>,
     /// The style rules the note's scripts wrote: the class, and its declarations.
     styles: Vec<(String, String)>,
+    /// What the RANA prompt asked the app to run.
+    commands: Vec<(String, Vec<String>)>,
     limit: Duration,
 }
 
@@ -1021,6 +1057,7 @@ impl<'v> Session<'v> {
             tags: Default::default(),
             defining: Vec::new(),
             styles: Vec::new(),
+            commands: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1060,6 +1097,19 @@ impl<'v> Session<'v> {
             self.tags.insert(tag, func);
         }
         out
+    }
+
+    /// Run `source` and give back the value Steel sees, as Steel writes it (`"hi"` keeps its quotes, a node is not drawn).
+    pub fn inspect(&mut self, source: &str) -> Result<String, String> {
+        self.commands.clear();
+        let worker = self.engine()?;
+        let source = source.to_string();
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { source, reply });
+        self.worker_after(gave_up);
+        out.map(|s| match s {
+            Shown::Text(t) => t,
+            Shown::Page(_) => unreachable!("inspect never builds a page"),
+        })
     }
 
     /// The engine is let go when a script outran the limit: it is stuck, and cannot be stopped.
@@ -1109,6 +1159,7 @@ impl<'v> Session<'v> {
                 Ok(Msg::Controller(c)) => self.controller = Some(c),
                 Ok(Msg::Defined(tag, func)) => self.defining.push((tag, func)),
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
+                Ok(Msg::Command(name, args)) => self.commands.push((name, args)),
                 Ok(Msg::Select(q, reply)) => {
                     let _ = reply.send(self.vault.select(&q));
                 }
@@ -1164,6 +1215,15 @@ pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Show
     Session::new(vault, scope, is_pure(source)).eval(source)
 }
 
+/// Run one input of the RANA prompt: the value Steel sees, as Steel writes it.
+/// With the commands it asked the app to run, in order, each a name and its arguments. The engine is
+/// never a shared one, so `coqui:command` exists here and in no note's scripts.
+pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<(String, Vec<String>)>), String> {
+    let mut session = Session::new(vault, scope, false);
+    let value = session.inspect(source)?;
+    Ok((value, std::mem::take(&mut session.commands)))
+}
+
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
 fn shown(v: SteelVal) -> Shown {
     if let Some(node) = crate::html::as_node(&v) {
@@ -1203,6 +1263,27 @@ mod tests {
             Shown::Text(t) => t,
             Shown::Page(n) => format!("PAGE {}", crate::node::to_html(&n)),
         })
+    }
+
+    #[test]
+    fn inspect_gives_the_value_steel_sees() {
+        let seen = |src: &str| inspect(src, &NoVault, None).map(|(v, _)| v);
+        assert_eq!(seen("(+ 1 2 3)"), Ok("6".to_string()));
+        assert_eq!(seen("\"hi\""), Ok("\"hi\"".to_string()));
+        assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));
+        assert!(seen("(").is_err());
+    }
+
+    #[test]
+    fn the_prompt_can_ask_for_commands_with_any_arguments() {
+        let asked = |src: &str| inspect(src, &NoVault, None).map(|(_, c)| c);
+        let v = |n: &str, a: &[&str]| (n.to_string(), a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(asked("(coqui:command \"w\")"), Ok(vec![v("w", &[])]));
+        assert_eq!(asked("(coqui:command \"open Gohan\")"), Ok(vec![v("open", &["Gohan"])]));
+        assert_eq!(asked("(coqui:command \"journal\" \"2026-11-13\" 7 'x)"), Ok(vec![v("journal", &["2026-11-13", "7", "x"])]));
+        assert_eq!(asked("(coqui:command \"w\") (coqui:command \"lock\")"), Ok(vec![v("w", &[]), v("lock", &[])]));
+        // a note's own script cannot ask
+        assert!(run_plain("(coqui:command \"lock\")").is_err());
     }
 
     fn run_plain(src: &str) -> Result<String, String> {

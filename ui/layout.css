@@ -28,7 +28,7 @@ body {
 #app:has(> #modeline) {
   display: grid;
   grid-template-columns: fit-content(20em) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  grid-template-rows: minmax(0, 1fr) auto auto auto auto;
   height: 100vh;
   min-height: 0;
 }
@@ -98,8 +98,64 @@ aside > section[hidden] {
 /* the modeline: the full width of the bottom edge */
 #modeline {
   grid-column: 1 / -1;
-  grid-row: 4;
+  grid-row: 5;
 }
+
+/* the command panel: the full width, above the modeline; its body on the left, its tab strip on the right */
+#command-panel {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  display: flex;
+  height: 11rem;
+  min-height: 0;
+}
+#command-panel[hidden] {
+  display: none;
+}
+#command-panel .panel-bodies {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#command-panel .panel-bodies > section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#command-panel .panel-bodies > section[hidden] {
+  display: none;
+}
+/* what the commands said, scrolling above the prompt; line breaks are kept */
+#command-panel .panel-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  white-space: pre-wrap;
+}
+#command-panel .panel-prompt {
+  display: flex;
+}
+#command-panel .panel-prompt .cm-editor {
+  flex: 1;
+  min-width: 0;
+}
+/* the tab strip: the tabs stacked, the selected one marked by its left edge */
+#command-panel .panel-tabs {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+#command-panel .panel-tabs > button {
+  flex: 1;
+  white-space: nowrap;
+}
+#command-panel .panel-tabs > button[aria-selected="true"] {
+  border-left: 3px solid black;
+}
+
 /* an empty message line is not a part worth drawing */
 #app > p:empty {
   display: none;

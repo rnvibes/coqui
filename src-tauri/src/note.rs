@@ -815,6 +815,26 @@ pub fn render(state: State<AppState>, content: String, content_type: Option<Stri
     )
 }
 
+/// What one input of the RANA prompt came to: the value Steel sees, as Steel writes it, and the app
+/// commands it asked for with `(coqui:command "name" args...)`, for the page to run in order.
+#[derive(serde::Serialize)]
+pub struct RanaResult {
+    pub value: String,
+    pub commands: Vec<(String, Vec<String>)>,
+}
+
+/// One input of the RANA prompt, run by Steel in the dialect.
+/// Each input has an engine of its own, so a name defined in one is not there in the next.
+#[tauri::command]
+pub fn rana_eval(state: State<AppState>, source: String) -> Result<RanaResult, String> {
+    let guard = state.session.lock().unwrap();
+    let (value, commands) = match guard.as_ref() {
+        Some(s) => crate::script::inspect(&source, &ConnVault::with_pages(&s.conn, &s.pages), None),
+        None => crate::script::inspect(&source, &crate::markup::NoVault, None),
+    }?;
+    Ok(RanaResult { value, commands })
+}
+
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
 pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
     // a cache of its own, so a page built once is not kept past the call
