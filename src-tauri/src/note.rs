@@ -666,7 +666,7 @@ fn label_of(id: &str, title: &str) -> String {
 /// Every note, titled ones first by title (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     conn.prepare(
-        "SELECT n.id, n.title, n.content_type, t.id, t.content_type \
+        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type \
          FROM notes n \
          LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'icon' GROUP BY note_id) f ON f.note_id = n.id \
          LEFT JOIN notes t ON t.title = f.value_text AND f.value_text != '' \
@@ -675,9 +675,19 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     .map_err(|e| e.to_string())?
     .query_map([], |r| {
         let (id, title, ty): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        let icon = match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
-            (Some(target_id), Some(target_ty)) if crate::content_type::is_media(&target_ty) => Some(target_id),
-            _ => None,
+        let raw_icon: Option<String> = r.get(3)?;
+        let icon = if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
+            let name = name.trim();
+            if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+                Some(format!("icon:{name}"))
+            } else {
+                None
+            }
+        } else {
+            match (r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?) {
+                (Some(target_id), Some(target_ty)) if crate::content_type::is_media(&target_ty) => Some(target_id),
+                _ => None,
+            }
         };
         Ok(NoteRef { label: label_of(&id, &title), media: crate::content_type::is_media(&ty), id, title, icon })
     })
@@ -3104,5 +3114,18 @@ mod tests {
         assert_eq!(reloaded.fields.iter().find(|f| f.name == "icon").unwrap().text, "avatar.png");
         let list = list_notes_in(&conn).unwrap();
         assert_eq!(list.iter().find(|n| n.id == "n1").unwrap().icon, Some("img1".into()));
+
+        // `icon:<name>` passes through when it is a valid icon name
+        write_note(&conn, &NoteIn {
+            id: "n4".into(),
+            title: "PhosphorIcon".into(),
+            content: "hi".into(),
+            content_type: crate::content_type::NOTE.into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: "icon".into(), text: "icon:book-open".into() }],
+        })
+        .unwrap();
+        let list = list_notes_in(&conn).unwrap();
+        assert_eq!(list.iter().find(|n| n.id == "n4").unwrap().icon, Some("icon:book-open".into()));
     }
 }

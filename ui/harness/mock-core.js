@@ -75,8 +75,13 @@ const handlers = {
     const all = [...M.notes.values()];
     const iconOf = (n) => {
       const f = n.fields?.find((x) => x.name === 'icon');
-      if (!f?.text) return null;
-      const target = all.find((t) => t.title === f.text && t.media);
+      const v = f?.text?.trim();
+      if (!v) return null;
+      if (v.startsWith('icon:')) {
+        const name = v.slice(5).trim();
+        return /^[a-z0-9-]+$/.test(name) ? `icon:${name}` : null;
+      }
+      const target = all.find((t) => t.title === v && t.media);
       return target ? target.id : null;
     };
     return all

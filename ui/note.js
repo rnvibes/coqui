@@ -28,6 +28,26 @@ import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, formatTitle, toggleInline } from './inline-format.js';
+
+let phosphorNames = null;
+function hasPhosphorIcon(name) {
+  if (!phosphorNames) {
+    phosphorNames = new Set();
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      for (const rule of rules || []) {
+        const m = rule.selectorText?.match(/^\.ph\.ph-([a-z0-9-]+)::?before$/);
+        if (m) phosphorNames.add(m[1]);
+      }
+    }
+  }
+  return phosphorNames.size === 0 || phosphorNames.has(name);
+}
 import { countWords, modelineText, scrollLabel } from './modeline.js';
 
 let teardown = null;
@@ -177,7 +197,10 @@ export function showNote(root, status, onLock, notice = '') {
       ...notes.map((n) => {
         const item = el('li');
         const fallback = () => el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` });
-        if (n.icon) {
+        if (n.icon?.startsWith('icon:')) {
+          const name = n.icon.slice(5);
+          item.append(hasPhosphorIcon(name) ? el('i', '', { className: `ph ph-${name}` }) : fallback(), ' ');
+        } else if (n.icon) {
           const img = el('img', '', {
             className: 'note-icon',
             src: `media://localhost/note/${encodeURIComponent(n.icon)}`,
