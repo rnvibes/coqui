@@ -21,6 +21,10 @@ pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// was captured and when. An image brought into the vault and a quote taken from a viewed file both carry it.
 pub const CAPTURED_PATH: &str = "coqui:captured-path";
 
+/// The SHA-256 of the file a Markdown note was made from, as it was then: the note may be edited, the file's checksum
+/// says whether the file is the one already kept. (An image note's bytes are kept, and hashed, in the row itself.)
+pub const CAPTURED_SHA256: &str = "coqui:captured-sha256";
+
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
@@ -79,6 +83,70 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
     Ok(title)
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What kind of note a file becomes: the kind decides which of the notes that name a path or a checksum count as a copy
+/// of it (an annotation of a file also names its path, and is not a copy).
+#[derive(Clone, Copy)]
+enum Kept {
+    Image,
+    Text,
+}
+
+/// The id and title of the oldest copy whose field `name` is `text`.
+fn note_with_field(conn: &Connection, name: &str, text: &str, kind: Kept) -> Result<Option<(String, String)>, String> {
+    let copy = match kind {
+        Kept::Image => "n.data IS NOT NULL".to_string(),
+        Kept::Text => format!("EXISTS (SELECT 1 FROM note_field s WHERE s.note_id = n.id AND s.name = '{CAPTURED_SHA256}')"),
+    };
+    conn.query_row(
+        &format!("SELECT n.id, n.title FROM note_field f JOIN notes n ON n.id = f.note_id WHERE f.name = ?1 AND f.value_text = ?2 AND {copy} ORDER BY n.created LIMIT 1"),
+        [name, text],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+/// Whether a file is in the vault already, for the viewer to say so before anything is pressed.
+#[derive(serde::Serialize, PartialEq, Debug)]
+pub struct KeptNote {
+    pub id: String,
+    pub title: String,
+    /// True when this very file (the same bytes) is what the note was made from; false when only its path is, so the
+    /// file has changed since.
+    pub same: bool,
+}
+
+/// The note this file was kept as, if any. The path is the quick answer (it says which note to name when the file has
+/// changed); the checksum is the answer that decides, and also finds a copy kept from another path. A file over the
+/// limit is not hashed: it could not have been kept.
+pub fn kept_of(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<Option<KeptNote>, String> {
+    if !importable(path) {
+        return Ok(None);
+    }
+    let (kind, max) = if crate::mdview::is_markdown(path) { (Kept::Text, max_text) } else { (Kept::Image, max_image) };
+    let small = std::fs::metadata(path).map(|m| m.is_file() && m.len() <= max).unwrap_or(false);
+    if small {
+        if let Ok(bytes) = std::fs::read(path) {
+            let hash = sha256_hex(&bytes);
+            let found = match kind {
+                Kept::Text => note_with_field(conn, CAPTURED_SHA256, &hash, kind)?,
+                Kept::Image => match existing(conn, &hash, &bytes)? {
+                    Some(title) => Some((crate::note::find_note_id(conn, &title)?, title)),
+                    None => None,
+                },
+            };
+            if let Some((id, title)) = found {
+                return Ok(Some(KeptNote { id, title, same: true }));
+            }
+        }
+    }
+    Ok(note_with_field(conn, CAPTURED_PATH, path, kind)?.map(|(id, title)| KeptNote { id, title, same: false }))
+}
+
 fn file_name(file: &str) -> String {
     std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string())
 }
@@ -98,7 +166,7 @@ fn keep_image(conn: &Connection, file: &str, max: u64) -> Result<String, String>
         return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(meta.len()), megabytes(max)));
     }
     let bytes = std::fs::read(file).map_err(|e| format!("can't read {file}: {e}"))?;
-    let hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let hash = sha256_hex(&bytes);
     match existing(conn, &hash, &bytes)? {
         Some(title) => Ok(title),
         None => make_note(conn, file, mime, &bytes, &hash),
@@ -123,7 +191,13 @@ pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u
         if meta.len() > max_text {
             return Err(format!("{name} is {}, over the {} a note may be", megabytes(meta.len()), megabytes(max_text)));
         }
-        let content = std::fs::read_to_string(path).map_err(|e| format!("can't read {path} as text: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("can't read {path}: {e}"))?;
+        let hash = sha256_hex(&bytes);
+        // the same file again is the note already made from it, however it was found
+        if let Some((id, _)) = note_with_field(conn, CAPTURED_SHA256, &hash, Kept::Text)? {
+            return load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string());
+        }
+        let content = String::from_utf8(bytes).map_err(|e| format!("can't read {path} as text: {e}"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let extension = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase());
         write_note(
@@ -134,7 +208,7 @@ pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u
                 content,
                 content_type: crate::content_type::MARKDOWN.into(),
                 tags: extension.into_iter().collect(),
-                fields: vec![FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() }],
+                fields: vec![FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() }, FieldIn { name: CAPTURED_SHA256.into(), text: hash }],
             },
         )?;
         id
@@ -422,10 +496,66 @@ mod tests {
         assert_eq!(note.content_type, crate::content_type::MARKDOWN);
         assert_eq!(note.tags, ["md"], "tagged with the extension, in lower case");
         assert!(note.fields.iter().any(|f| f.name == CAPTURED_PATH && f.text == file.to_str().unwrap()));
-        // a second time is another note, with a title of its own
+        assert!(note.fields.iter().any(|f| f.name == CAPTURED_SHA256 && f.text.len() == 64), "the checksum of the file as it was");
+        // the same file again is the note already made, even after the note is edited, or from a copy somewhere else
+        let again = import_file_in(&conn, file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(again.id, note.id);
+        std::fs::write(dir.join("copy.md"), "# Spike\n\nA [link](https://example.org).\n").unwrap();
+        let copy = import_file_in(&conn, dir.join("copy.md").to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(copy.id, note.id, "the same text is the same note, whatever the path");
+        // a changed file is another note, with a title of its own
+        std::fs::write(&file, "# Spike, rewritten\n").unwrap();
         let second = import_file_in(&conn, file.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
         assert_ne!(second.id, note.id);
         assert_eq!(second.title, "Read.MD (2)");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_viewer_knows_a_file_is_kept_by_its_checksum_and_names_the_note_when_only_its_path_is() {
+        let dir = folder("kept");
+        let md = dir.join("Read.md");
+        std::fs::write(&md, "# One\n").unwrap();
+        let png = dir.join("icon.png");
+        std::fs::write(&png, PNG).unwrap();
+        let conn = crate::db::open_scratch().unwrap();
+        let kept = |p: &std::path::Path| kept_of(&conn, p.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(kept(&md), None, "nothing kept yet");
+        assert_eq!(kept(&png), None);
+        assert_eq!(kept(&dir.join("a.txt")), None, "not a kind of file that is kept");
+
+        let note = import_file_in(&conn, md.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        let image = import_file_in(&conn, png.to_str().unwrap(), MAX_IMAGE_BYTES, MAX_TEXT_BYTES).unwrap();
+        assert_eq!(kept(&md), Some(KeptNote { id: note.id.clone(), title: "Read.md".into(), same: true }));
+        assert_eq!(kept(&png), Some(KeptNote { id: image.id.clone(), title: "icon.png".into(), same: true }));
+
+        // the same bytes under another name or folder are kept too
+        std::fs::write(dir.join("elsewhere.png"), PNG).unwrap();
+        std::fs::write(dir.join("elsewhere.md"), "# One\n").unwrap();
+        assert_eq!(kept(&dir.join("elsewhere.png")).map(|k| (k.id, k.same)), Some((image.id.clone(), true)));
+        assert_eq!(kept(&dir.join("elsewhere.md")).map(|k| (k.id, k.same)), Some((note.id.clone(), true)));
+
+        // the file changed: only its path matches, and the note it was kept as is named
+        std::fs::write(&md, "# Two\n").unwrap();
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\nother bytes").unwrap();
+        assert_eq!(kept(&md), Some(KeptNote { id: note.id.clone(), title: "Read.md".into(), same: false }));
+        assert_eq!(kept(&png).map(|k| (k.id, k.same)), Some((image.id, false)));
+
+        // an annotation of a file names its path too, and is not a copy of it
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "q".into(),
+                title: "My thoughts".into(),
+                content: "> quote".into(),
+                content_type: crate::content_type::NOTE.into(),
+                tags: vec![],
+                fields: vec![FieldIn { name: CAPTURED_PATH.into(), text: dir.join("Other.md").to_str().unwrap().into() }],
+            },
+        )
+        .unwrap();
+        std::fs::write(dir.join("Other.md"), "# Other\n").unwrap();
+        assert_eq!(kept(&dir.join("Other.md")), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

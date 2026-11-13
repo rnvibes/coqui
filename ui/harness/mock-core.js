@@ -8,6 +8,11 @@
 const M = (window.__mock = window.__mock || { notes: new Map(), calls: [], fail: {}, delay: {}, vaultGone: false });
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** The note a file was kept as, if it was: `same` unless the test says the file has changed since (`M.changed`). */
+const keptOf = (path) => {
+  const note = [...M.notes.values()].find((n) => n.fromFile && n.fields.some((f) => f.name === 'coqui:captured-path' && f.text === path));
+  return note ? { id: note.id, title: note.title, same: !(M.changed || []).includes(path) } : null;
+};
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /**
@@ -64,12 +69,16 @@ const handlers = {
     return { ...note };
   },
   import_file: ({ path }) => {
+    const kept = keptOf(path);
+    if (kept && kept.same) return { ...M.notes.get(kept.id) };
     const name = path.split('/').pop();
     const ext = name.split('.').pop().toLowerCase();
+    const title = byTitle(name) ? `${name} (2)` : name;
+    const fields = [{ name: 'coqui:captured-path', text: path }];
     const made = /\.png$/i.test(path)
-      ? { id: `media-${M.notes.size}-${name}`, title: name, content: '', content_type: 'image/png', media: true, tags: [ext], fields: [{ name: 'coqui:captured-path', text: path }] }
-      : { id: `file-${M.notes.size}-${name}`, title: name, content: `# ${name}\n\nimported text`, content_type: 'text/markdown', tags: [ext], fields: [{ name: 'coqui:captured-path', text: path }] };
-    M.notes.set(made.id, made);
+      ? { id: `media-${M.notes.size}-${name}`, title, content: '', content_type: 'image/png', media: true, tags: [ext], fields }
+      : { id: `file-${M.notes.size}-${name}`, title, content: `# ${name}\n\nimported text`, content_type: 'text/markdown', tags: [ext], fields };
+    M.notes.set(made.id, { ...made, fromFile: true });
     return { ...made };
   },
   open_note: ({ title }) => {
@@ -84,7 +93,7 @@ const handlers = {
     if (clash) throw `a note titled "${note.title}" already exists`;
     const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
     const old = M.notes.get(note.id);
-    M.notes.set(note.id, { ...note, title: note.title.trim(), fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}) });
+    M.notes.set(note.id, { ...note, title: note.title.trim(), fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}) });
     return { revision: 1, modified: 'now', content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
@@ -97,11 +106,11 @@ const handlers = {
   open_external: () => null,
   prettify: ({ content }) => content,
   view_file: ({ path }) => {
-    if (/\.png$/i.test(path)) return { html: render(`<image path="${path}" alt="${path.split('/').pop()}"/>`), session: null, quotable: false, importable: true };
+    if (/\.png$/i.test(path)) return { html: render(`<image path="${path}" alt="${path.split('/').pop()}"/>`), session: null, quotable: false, importable: true, kept: keptOf(path) };
     if (/\.md$/i.test(path)) {
       const file = M.markdown?.[path];
       if (!file) return null;
-      return { html: file.pieces[0], session: file.pieces.length > 1 ? path : null, quotable: true, importable: file.importable !== false };
+      return { html: file.pieces[0], session: file.pieces.length > 1 ? path : null, quotable: true, importable: file.importable !== false, kept: keptOf(path) };
     }
     return null;
   },

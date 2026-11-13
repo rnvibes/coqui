@@ -38,7 +38,7 @@ export async function runChecks() {
   const offered = currentCompletions(editor().state).map((c) => c.label);
   check('paths: the folder is listed as the path is typed, folders first', JSON.stringify(offered) === '["Pics/","Pic.PNG"]', offered);
   key($('.cm-content'), 'Tab');
-  await wait(200);
+  await wait(400);
   check('paths: Tab takes the first, a folder is closed with / and its list opens', editor().state.doc.toString() === '<image path="/Pics/' && currentCompletions(editor().state).map((c) => c.label).join() === 'a.png', { doc: editor().state.doc.toString(), next: currentCompletions(editor().state).map((c) => c.label) });
   setDoc('plain /Pi');
   editor().dispatch({ selection: { anchor: editor().state.doc.length } });
@@ -272,6 +272,7 @@ export async function runChecks() {
   M().notes.delete(quoted.id);
   window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2), '<p>The end</p>'] } };
   M().closed = [];
+  M().calls.length = 0; // a slow page may have asked for the last file's second piece only now
   fileRow('Read.md').click();
   await wait(150);
   const viewing = () => $('#stage-view .viewed');
@@ -350,7 +351,29 @@ export async function runChecks() {
     text && text.content_type === 'text/markdown' && text.content.includes('imported text') && $('#stage-view').hidden && !$('#note-view').hidden,
     text,
   );
-  M().notes.delete(text.id);
+  // a file already kept says so in the corner, and the button opens that note instead of making another
+  button('Files').click();
+  await wait(50);
+  const before = M().notes.size;
+  fileRow('Read.md').click();
+  await wait(150);
+  const marker = $('#stage-view .stage-kept');
+  check('import: a file already kept shows the marker, and no button to keep it again', marker && marker.title.includes('Read.md') && !$('#stage-view .stage-import:not(.stage-kept)') && !$('#stage-view .stage-hint'), $('#stage-view .stage-head')?.innerHTML);
+  marker.click();
+  await wait(150);
+  check('import: the marker opens the note it was kept as, and makes no other', $('#stage-view').hidden && !$('#note-view').hidden && title() === 'Read.md' && M().notes.size === before, { title: title(), size: M().notes.size, before });
+  // the file changed since: it can be kept again, as a new note, and the corner says what it was kept as before
+  window.__mock.changed = ['/Read.md'];
+  button('Files').click();
+  await wait(50);
+  fileRow('Read.md').click();
+  await wait(150);
+  check('import: a changed file has the button again, with a hint naming the earlier note', !$('#stage-view .stage-kept') && $('#stage-view button.stage-import') && $('#stage-view .stage-hint')?.textContent.includes('Read.md'), $('#stage-view .stage-head')?.innerHTML);
+  $('#stage-view button.stage-import').click();
+  await wait(150);
+  check('import: pressing it makes a note of its own', title() === 'Read.md (2)' && M().notes.size === before + 1, { title: title(), size: M().notes.size });
+  window.__mock.changed = [];
+  for (const n of [...M().notes.values()].filter((n) => n.fromFile)) M().notes.delete(n.id);
 
   button('Notes').click();
   await wait(50);

@@ -494,7 +494,17 @@ export function showNote(root, status, onLock, notice = '') {
     // the title, and in its upper right corner the button that keeps the file in the vault (for the kinds that can be)
     const head = el('div', '', { className: 'stage-head' });
     head.append(el('h2', entry.name));
-    if (viewed.importable) {
+    const kept = viewed.kept;
+    if (kept && kept.same) {
+      // this very file is in the vault already: the corner says so, and opens that note
+      const open = el('button', '', { type: 'button', className: 'stage-import stage-kept', title: `Already in the vault as "${kept.title}": open it` });
+      open.setAttribute('aria-label', 'Open in vault');
+      open.append(icon('check-circle'));
+      open.addEventListener('click', () => enqueue(() => openById(kept.id)));
+      head.append(open);
+    } else if (viewed.importable) {
+      // a file that changed since it was kept is a new note; say which one it was kept as before
+      if (kept) head.insertBefore(el('span', `An earlier version is kept as ${kept.title}`, { className: 'stage-hint' }), null);
       const keep = el('button', '', { type: 'button', className: 'stage-import', title: 'Keep this file in the vault as a note' });
       keep.setAttribute('aria-label', 'Keep in vault');
       keep.append(icon('box-arrow-down'));

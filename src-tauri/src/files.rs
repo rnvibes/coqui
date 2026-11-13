@@ -106,17 +106,25 @@ pub struct Viewed {
     pub quotable: bool,
     /// Whether the file can be brought into the vault from the viewer: `import_file` takes it.
     pub importable: bool,
+    /// The note this file was already kept as, if it was: the button then opens that note instead of making another.
+    pub kept: Option<crate::import::KeptNote>,
 }
 
 /// A file as a temporary page: an image as a note, drawn like any note, a Markdown file as Markdown, a piece at a
 /// time. None when it is not a kind of file the viewer opens. Nothing is saved.
 #[tauri::command]
 pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> Result<Option<Viewed>, String> {
+    // one check for both kinds of file: is it in the vault already (None with no vault open, or a file that cannot be kept)
+    let kept = || {
+        let guard = state.session.lock().unwrap();
+        guard.as_ref().and_then(|s| crate::import::kept_of(&s.conn, &path, crate::import::MAX_IMAGE_BYTES, crate::import::MAX_TEXT_BYTES).ok().flatten())
+    };
     if crate::mdview::is_markdown(&path) {
         let piece = crate::mdview::open(&path)?;
-        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true, importable: crate::import::importable(&path) }));
+        return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true, importable: true, kept: kept() }));
     }
-    Ok(viewer_note(&path)?.map(|content| Viewed { html: crate::note::render(state, content, None, None), session: None, quotable: false, importable: crate::import::importable(&path) }))
+    let Some(content) = viewer_note(&path)? else { return Ok(None) };
+    Ok(Some(Viewed { html: crate::note::render(state.clone(), content, None, None), session: None, quotable: false, importable: crate::import::importable(&path), kept: kept() }))
 }
 
 /// The next piece of a long file being viewed, and whether another follows after it.

@@ -256,6 +256,12 @@ image becomes an image note (the same picture twice is one note); a Markdown fil
 text, up to 2 MB, tagged `md`, with the path it came from in `coqui:captured-path`. The note it makes is then shown.
 The file on disk is not touched, and a Markdown file's relative pictures are not followed into the note.
 
+A file is never kept twice. When you open one that is already in the vault, the corner shows a check mark instead, and
+pressing it opens that note. The match is by checksum, so a copy under another name or in another folder counts, and
+so does a file whose note you have since edited. A Markdown note records the checksum of the file in
+`coqui:captured-sha256`; an image note is found by its bytes. If the file changed since it was kept, the button is
+there again with a hint naming the earlier note, and pressing it makes a new note.
+
 ## What to read next
 
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.
