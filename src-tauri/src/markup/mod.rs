@@ -112,6 +112,7 @@ mod align;
 mod bind;
 mod block;
 mod entities;
+mod eventlog;
 mod format;
 mod inline;
 mod list;
@@ -128,6 +129,7 @@ use block::blocks;
 mod tests;
 
 pub use align::align_table;
+pub use eventlog::is_time_key;
 pub use print::print;
 pub use show::cell;
 pub use sheet::column_key;

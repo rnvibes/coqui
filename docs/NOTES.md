@@ -262,6 +262,20 @@ so does a file whose note you have since edited. A Markdown note records the che
 `coqui:captured-sha256`; an image note is found by its bytes. If the file changed since it was kept, the button is
 there again with a hint naming the earlier note, and pressing it makes a new note.
 
+## The journal
+
+`:journal` opens today's journal, and `:journal 2026-11-13` opens that day's. A day is a note of its own, titled
+`@:/journal/2026/11/13` and tagged `Journal`, and it starts with the date as a heading and an `<event-log/>`. It is
+an ordinary note: write about your day in its text as you like. The note is not saved until something is written in
+it, so looking at a day leaves nothing behind.
+
+The `<event-log/>` shows a table of the time of each entry and what happened then, with a box under it. Type in the
+box and press Enter: the entry goes in under the current minute (`9:31`), and the box is ready for the next one. A
+second entry in the same minute is added to that minute, as a paragraph of its own. Each entry is a field of the note
+named for the time (`09:31`, with the zero, so the entries stay in order), and its text is markup, so a checklist
+(`* [ ] call back`) can be written in it and ticked in the log. You can add and change entries in the field editor too,
+which is how to log something at a time that has passed.
+
 ## What to read next
 
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.

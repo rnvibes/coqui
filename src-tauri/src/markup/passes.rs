@@ -409,6 +409,10 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 super::sheet::evaluate(node, session);
                 return;
             }
+            if tag == "note-event-log" {
+                *node = super::eventlog::build(vault, scope, stack);
+                return;
+            }
             if tag == "note-input" {
                 *node = super::bind::control(attrs, scope, vault);
                 return;

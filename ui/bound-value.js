@@ -7,9 +7,11 @@ export function bindingOf(dataset) {
   return { prop: dataset.bind, noteId: dataset.note };
 }
 
-/** The note and position of a task box in the rendered page, or null when it is not one that can be ticked. */
+/** The note and position of a task box in the rendered page (and the field it is in, when it is in one), or null when it is not one that can be ticked. */
 export function taskOf(dataset) {
   if (!dataset || dataset.taskAt === undefined || !dataset.taskNote) return null;
   const at = Number(dataset.taskAt);
-  return Number.isInteger(at) && at >= 0 ? { noteId: dataset.taskNote, at } : null;
+  if (!Number.isInteger(at) || at < 0) return null;
+  // a box in an entry of an event log is in a field of the note, not in its text
+  return dataset.taskField ? { noteId: dataset.taskNote, at, field: dataset.taskField } : { noteId: dataset.taskNote, at };
 }

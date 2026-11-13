@@ -144,6 +144,7 @@ test('the formatter applies as one change for each line that differs', () => {
 test('a task box says which note and where; a box with no note cannot be ticked', () => {
   assert.deepEqual(taskOf({ taskAt: '12', taskNote: 'n1' }), { noteId: 'n1', at: 12 });
   assert.equal(taskOf({ taskAt: '12' }), null, 'no note to change');
+  assert.deepEqual(taskOf({ taskAt: '12', taskNote: 'n1', taskField: '09:31' }), { noteId: 'n1', at: 12, field: '09:31' }, 'a box in a field says which');
   assert.equal(taskOf({ taskNote: 'n1' }), null, 'no place in it');
   assert.equal(taskOf({ taskAt: 'x', taskNote: 'n1' }), null);
   assert.equal(taskOf({ taskAt: '-1', taskNote: 'n1' }), null);

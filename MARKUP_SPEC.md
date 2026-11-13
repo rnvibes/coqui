@@ -118,6 +118,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
 | `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
 | `hr` | none | A horizontal rule between blocks: `<hr />`. It has no body, and no attributes are read |
+| `event-log` | none | The note's log: its fields named like a time of day (`HH:MM`, two digits each, hours 00-23) as a table of the time (read without the leading zero) and the field's text read as markup, in the order of the names, and under it a text box (`input[data-log-note]`). Read only with a note in scope; elsewhere it is nothing |
 | `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
 | `em` | `class`, `style`, `title`, ... | `<em>`, from the body read as inline text. Flows in the paragraph |
 | `strong` | `class`, `style`, `title`, ... | `<strong>`, the same |
@@ -326,6 +327,12 @@ Red is <red>the text</red> now.
 - `:style '(:padding "1rem" :color "gray")` is optional: it writes the rule for the class the tag leaves, `.callout` for `:tag "callout"`, so `(def-xml callout :tag "callout" :renders %(div _) :style '(...))` and a separate `(def-css c :selector ".callout" :style '(...))` are the same. It is checked as `def-css` is, and the rule belongs to the note
 - `:tag` is optional: without it the tag is the name as written, so `(def-xml callout ...)` is `<callout>` and `(def-xml callout-tag ...)` is `<callout-tag>`; `:tag "callout"` makes it `<callout>` again. The name must then be a tag name (lowercase letters, digits, hyphens). A mistake is an error where the script stands, and the page goes on
 - `:renders` is optional. Without it the tag is the HTML element of its own name, if scripts can build one (`section`, `blockquote`, `figure`, ...; the formatting tags `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del` and `ins` are built in, so they cannot be defined), and otherwise a `div`, or a `span` with `:inline #t`. Attributes on the tag go to that element, and one it does not have is an error in place. `(def-xml note-box :tag "section")` is the same as `:renders %(section _)`
+
+### The journal
+
+`journal(date?)` gives the note for a day: the one in the vault titled `@:/journal/YYYY/MM/DD` (`:journal` is today by the local clock, `:journal YYYY-MM-DD` is a day; anything else is an error that says how to write it), or when there is none the prefab (a new id, that title, the tag `Journal`, and `# <Month> <d> <yyyy>`, a blank line and `<event-log/>`) with `saved: false`. The window shows an unsaved prefab and does not save it while title, text, tags and fields are as the prefab made them; the first entry saves it.
+
+`log_entry(note_id, text)` reads the clock here (never in the page) and adds the text to the field named for the minute: a new field, or after the text already in it, with a blank line between, or a single newline when both the last line there and the new text are list items (so a list goes on). Empty text is refused. `set_field_task(note_id, field, at, done)` ticks the box at byte `at` of the field's text; the boxes of an entry carry `data-task-note`, `data-task-field` and `data-task-at` (the position in the field's text), and a position that is no box any more is refused. Both save the note with `write_note_refreshing`. The field names are the data: the log shows any field named like a time, so a field added in the field editor is an entry.
 
 ### Draft scripts
 

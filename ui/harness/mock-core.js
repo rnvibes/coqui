@@ -22,13 +22,22 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  */
 function render(content, contentType, noteId) {
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
-  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>/g;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log\/>/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = re.exec(content))) {
     out += esc(content.slice(last, m.index));
-    if (m[9] !== undefined) {
+    if (m[0] === '<event-log/>') {
+      // the log of the note's time fields, as a table, with the box to log the next entry
+      const fields = ((noteId && M.notes.get(noteId)?.fields) || []).filter((f) => /^\d\d:\d\d$/.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
+      const cell = (f) => {
+        const task = /^\* \[( |x)\] (.*)$/.exec(f.text);
+        return task ? `<input type="checkbox"${task[1] === 'x' ? ' checked' : ''} data-task-at="2" data-task-note="${noteId}" data-task-field="${f.name}"> ${esc(task[2])}` : esc(f.text);
+      };
+      const rows = fields.map((f) => `<tr><td class="event-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="event-text">${cell(f)}</td></tr>`).join('');
+      out += `<div class="event-log-box">${rows ? `<table class="event-log"><tbody>${rows}</tbody></table>` : ''}<input type="text" class="event-log-input" data-log-note="${noteId}"></div>`;
+    } else if (m[9] !== undefined) {
       // a draft script: its body stands for the text it makes; a disabled one shows nothing
       if (m[7] && !m[8]) {
         const marks = noteId ? ` data-bake-at="${m.index}" data-bake-note="${noteId}"` : '';
@@ -86,6 +95,30 @@ const handlers = {
       : { id: `file-${M.notes.size}-${name}`, title, content: `# ${name}\n\nimported text`, content_type: 'text/markdown', tags: [ext], fields };
     M.notes.set(made.id, { ...made, fromFile: true });
     return { ...made };
+  },
+  journal: ({ date }) => {
+    const day = (date || M.today || '2026-11-18').split('-');
+    if (day.length !== 3 || day.some((d) => !/^\d+$/.test(d))) throw `\`${date}\` is not a date: write it as YYYY-MM-DD`;
+    const title = `@:/journal/${day[0]}/${day[1]}/${day[2]}`;
+    const had = byTitle(title);
+    if (had) return { note: { ...had }, saved: true };
+    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<event-log/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };
+  },
+  log_entry: ({ noteId, text }) => {
+    const note = M.notes.get(noteId);
+    if (!note) throw 'that note is gone';
+    const key = M.clock || '09:31';
+    const field = note.fields.find((f) => f.name === key);
+    if (field) field.text = `${field.text}\n\n${text}`;
+    else note.fields.push({ name: key, text });
+    return { ...note };
+  },
+  set_field_task: ({ noteId, field, at, done }) => {
+    const note = M.notes.get(noteId);
+    const entry = note && note.fields.find((f) => f.name === field);
+    if (!entry || entry.text.slice(at, at + 3) !== (done ? '[ ]' : '[x]')) throw 'that box is no longer there: the entry has changed since it was shown';
+    entry.text = entry.text.slice(0, at) + (done ? '[x]' : '[ ]') + entry.text.slice(at + 3);
+    return { ...note };
   },
   bake_script: ({ noteId, at }) => {
     const note = M.notes.get(noteId);

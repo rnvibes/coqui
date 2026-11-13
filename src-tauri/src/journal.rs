@@ -1,0 +1,236 @@
+//! The journal: a note for each day, `@:/journal/YYYY/MM/DD`, tagged `Journal`, with an `<event-log/>` in it. What
+//! happened at a time of the day is a field of the note named for the time (`09:31`), and its text is markup, so a
+//! checklist in it keeps its state in the text. Logging an entry adds to the field of the current minute (the clock is
+//! read here, never by the page), and ticking a box in an entry changes that field's text.
+//!
+//! A day's note is made when it is first opened with `:journal`, but it is only the prefab until something is written in
+//! it: the window does not save an untouched one, so looking at a day leaves no note behind.
+
+use jiff::civil::{Date, Time};
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
+use tauri::State;
+
+use crate::note::{load_note, write_note_refreshing, FieldIn, NoteIn, NoteOut};
+use crate::vault::AppState;
+
+/// The tag every journal note has.
+pub const TAG: &str = "Journal";
+
+/// The title of the note for a day.
+pub fn title_of(date: Date) -> String {
+    format!("@:/journal/{:04}/{:02}/{:02}", date.year(), date.month(), date.day())
+}
+
+/// What a new day's note holds: its date, and the log.
+pub fn prefab_content(date: Date) -> String {
+    format!("# {}\n\n<event-log/>\n", date.strftime("%B %-d %Y"))
+}
+
+/// A day's note, and whether it is in the vault yet.
+#[derive(Debug, Serialize)]
+pub struct Opened {
+    pub note: NoteOut,
+    /// False for the prefab of a day that has no note: the window keeps it unsaved until something is written.
+    pub saved: bool,
+}
+
+/// The note for `date` (written `YYYY-MM-DD`; today when none is given): the one in the vault, or the prefab.
+pub fn open_in(conn: &Connection, date: Option<&str>, today: Date) -> Result<Opened, String> {
+    let date = match date.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(text) => {
+            let parsed = if text.len() == 10 { text.parse::<Date>().ok() } else { None };
+            parsed.ok_or_else(|| format!("`{text}` is not a date: write it as YYYY-MM-DD"))?
+        }
+        None => today,
+    };
+    let title = title_of(date);
+    let id: Option<String> = conn.query_row("SELECT id FROM notes WHERE title = ?1", [&title], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+    match id {
+        Some(id) => Ok(Opened { note: load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string())?, saved: true }),
+        None => Ok(Opened {
+            note: NoteOut {
+                id: uuid::Uuid::new_v4().to_string(),
+                title,
+                content: prefab_content(date),
+                content_type: crate::content_type::NOTE.to_string(),
+                media: false,
+                tags: vec![TAG.to_string()],
+                fields: vec![],
+            },
+            saved: false,
+        }),
+    }
+}
+
+/// Whether a line of text starts a list item (`*` and `+` marks, then a space).
+fn is_item(line: &str) -> bool {
+    let t = line.trim_start();
+    let marks = t.chars().take_while(|c| matches!(c, '*' | '+')).count();
+    marks > 0 && t[marks..].starts_with([' ', '\t'])
+}
+
+/// Log `text` at `time`: it goes into the field named for the minute, after what is there (a blank line between, so it is
+/// a paragraph of its own, but a list item after a list item goes on the same list).
+pub fn log_in(conn: &Connection, note_id: &str, text: &str, time: Time) -> Result<NoteOut, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("write something to log".into());
+    }
+    let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    let key = format!("{:02}:{:02}", time.hour(), time.minute());
+    let mut fields: Vec<FieldIn> = note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+    match fields.iter_mut().find(|f| f.name == key) {
+        Some(field) if !field.text.trim().is_empty() => {
+            let joined = if is_item(field.text.trim_end().rsplit('\n').next().unwrap_or("")) && is_item(text) { "\n" } else { "\n\n" };
+            field.text = format!("{}{joined}{text}", field.text.trim_end());
+        }
+        Some(field) => field.text = text.to_string(),
+        None => fields.push(FieldIn { name: key, text: text.to_string() }),
+    }
+    save(conn, &note, fields)
+}
+
+/// Tick or untick the box at `at` in the text of the field `field`.
+pub fn tick_in(conn: &Connection, note_id: &str, field: &str, at: usize, done: bool) -> Result<NoteOut, String> {
+    let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    let Some(entry) = note.fields.iter().find(|f| f.name == field) else {
+        return Err("that field is gone".into());
+    };
+    let marks = crate::markup::parse_full(&entry.text).tasks;
+    let Some(mark) = marks.iter().find(|m| m.at == at) else {
+        return Err("that box is no longer there: the entry has changed since it was shown".into());
+    };
+    if mark.done == done {
+        return Ok(note);
+    }
+    let mut text = entry.text.clone();
+    text.replace_range(at..at + 3, if done { "[x]" } else { "[ ]" });
+    let fields = note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: if f.name == field { text.clone() } else { f.text.clone() } }).collect();
+    save(conn, &note, fields)
+}
+
+fn save(conn: &Connection, note: &NoteOut, fields: Vec<FieldIn>) -> Result<NoteOut, String> {
+    write_note_refreshing(
+        conn,
+        &NoteIn { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), tags: note.tags.clone(), fields },
+    )?;
+    load_note(conn, &note.id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+/// `:journal` and `:journal 2026-11-13`.
+#[tauri::command]
+pub fn journal(state: State<AppState>, date: Option<String>) -> Result<Opened, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    open_in(&session.conn, date.as_deref(), jiff::Zoned::now().date())
+}
+
+/// The box of an `<event-log/>`: the clock is read here, so the entry has the time it was made.
+#[tauri::command]
+pub fn log_entry(state: State<AppState>, note_id: String, text: String) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    log_in(&session.conn, &note_id, &text, jiff::Zoned::now().time())
+}
+
+/// A box ticked in an entry of an `<event-log/>`.
+#[tauri::command]
+pub fn set_field_task(state: State<AppState>, note_id: String, field: String, at: usize, done: bool) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    tick_in(&session.conn, &note_id, &field, at, done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::{date, time};
+
+    fn render(conn: &Connection, id: &str) -> String {
+        let note = load_note(conn, id).unwrap().unwrap();
+        crate::note::render_page(Some(conn), &note.content, &note.content_type, Some(id))
+    }
+
+    #[test]
+    fn a_day_with_no_note_is_the_prefab_with_its_title_and_tag_and_is_not_saved() {
+        let conn = crate::db::open_scratch().unwrap();
+        let opened = open_in(&conn, None, date(2026, 11, 18)).unwrap();
+        assert!(!opened.saved);
+        assert_eq!(opened.note.title, "@:/journal/2026/11/18");
+        assert_eq!(opened.note.tags, ["Journal"]);
+        assert_eq!(opened.note.content, "# November 18 2026\n\n<event-log/>\n");
+        let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0, "looking at a day makes nothing");
+        // a day given by date
+        assert_eq!(open_in(&conn, Some("2026-01-05"), date(2026, 11, 18)).unwrap().note.title, "@:/journal/2026/01/05");
+        for bad in ["2026-13-01", "2026-1-5", "yesterday", "2026/11/18", "20261118"] {
+            assert!(open_in(&conn, Some(bad), date(2026, 11, 18)).unwrap_err().contains("YYYY-MM-DD"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn entries_go_into_the_field_of_the_minute_and_the_log_shows_them_in_order() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut note = open_in(&conn, None, date(2026, 11, 18)).unwrap().note;
+        // the window saves the prefab when the first entry is made
+        crate::note::write_note(&conn, &NoteIn { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), tags: note.tags.clone(), fields: vec![] }).unwrap();
+        note = log_in(&conn, &note.id, "  stand-up  ", time(13, 46, 0, 0)).unwrap();
+        note = log_in(&conn, &note.id, "slept in", time(9, 5, 30, 0)).unwrap();
+        assert_eq!(note.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [("09:05", "slept in"), ("13:46", "stand-up")]);
+        // the same minute: after what is there, as a paragraph of its own
+        note = log_in(&conn, &note.id, "second thing", time(13, 46, 59, 0)).unwrap();
+        assert_eq!(note.fields[1].text, "stand-up\n\nsecond thing");
+        // list items go on the same list
+        note = log_in(&conn, &note.id, "* [ ] one", time(19, 51, 0, 0)).unwrap();
+        note = log_in(&conn, &note.id, "* [ ] two", time(19, 51, 1, 0)).unwrap();
+        assert_eq!(note.fields[2].text, "* [ ] one\n* [ ] two");
+        assert!(log_in(&conn, &note.id, "   ", time(1, 0, 0, 0)).unwrap_err().contains("something"));
+        assert!(log_in(&conn, "gone", "x", time(1, 0, 0, 0)).unwrap_err().contains("gone"));
+
+        // what the log looks like: times without a leading zero, in order, the entry as markup, the box under it
+        let html = render(&conn, &note.id);
+        let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} in {html}"));
+        assert!(at(">9:05<") < at(">13:46<") && at(">13:46<") < at(">19:51<"), "{html}");
+        assert!(html.contains("<table class=\"event-log\">") && html.contains("<p>slept in</p>") && html.contains("<p>second thing</p>"), "{html}");
+        assert!(html.contains(&format!("data-log-note=\"{}\"", note.id)) && html.contains("type=\"text\""), "{html}");
+        // a checklist keeps its boxes, which belong to the field
+        assert!(html.contains("data-task-field=\"19:51\"") && html.contains(&format!("data-task-note=\"{}\"", note.id)), "{html}");
+        // the heading is ordinary text
+        assert!(html.contains("<h1>November 18 2026</h1>"), "{html}");
+    }
+
+    #[test]
+    fn a_box_ticked_in_an_entry_changes_that_fields_text() {
+        let conn = crate::db::open_scratch().unwrap();
+        let note = open_in(&conn, None, date(2026, 11, 18)).unwrap().note;
+        crate::note::write_note(&conn, &NoteIn { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), tags: note.tags.clone(), fields: vec![] }).unwrap();
+        log_in(&conn, &note.id, "* [ ] a\n* [ ] b", time(8, 0, 0, 0)).unwrap();
+        let text = load_note(&conn, &note.id).unwrap().unwrap().fields[0].text.clone();
+        let second = text.find("[ ] b").unwrap();
+        let ticked = tick_in(&conn, &note.id, "08:00", second, true).unwrap();
+        assert_eq!(ticked.fields[0].text, "* [ ] a\n* [x] b");
+        assert!(render(&conn, &note.id).contains("checked"), "the page shows it");
+        assert_eq!(tick_in(&conn, &note.id, "08:00", second, false).unwrap().fields[0].text, "* [ ] a\n* [ ] b");
+        assert!(tick_in(&conn, &note.id, "08:00", 1, true).unwrap_err().contains("no longer there"));
+        assert!(tick_in(&conn, &note.id, "09:00", 0, true).unwrap_err().contains("gone"));
+    }
+
+    #[test]
+    fn a_day_in_the_vault_is_opened_as_it_is() {
+        let conn = crate::db::open_scratch().unwrap();
+        let note = open_in(&conn, Some("2026-11-18"), date(2026, 1, 1)).unwrap().note;
+        crate::note::write_note(&conn, &NoteIn { id: note.id.clone(), title: note.title.clone(), content: "my own words".into(), content_type: note.content_type.clone(), tags: note.tags.clone(), fields: vec![] }).unwrap();
+        let again = open_in(&conn, Some("2026-11-18"), date(2026, 1, 1)).unwrap();
+        assert!(again.saved);
+        assert_eq!((again.note.id, again.note.content), (note.id, "my own words".to_string()));
+    }
+
+    #[test]
+    fn only_fields_named_like_a_time_are_in_the_log() {
+        assert!(crate::markup::is_time_key("00:00") && crate::markup::is_time_key("23:59") && crate::markup::is_time_key("09:31"));
+        for no in ["24:00", "12:60", "9:31", "12:3", "ab:cd", "1230", "12:30:00", ""] {
+            assert!(!crate::markup::is_time_key(no), "{no}");
+        }
+    }
+}

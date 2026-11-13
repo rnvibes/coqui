@@ -18,6 +18,7 @@ import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
+import { addLogInputs } from './log-input.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { openAnnotate, watchSelection } from './annotate.js';
@@ -58,6 +59,7 @@ export function showNote(root, status, onLock, notice = '') {
   let vaultPath = status.path || null; // where the open vault is saved, once it is
   let everSaved = false;
   let promise = null; // the title of a note started from a missing link, until it is saved
+  let prefab = null; // a day's journal as it was made ({ title, content, tags }), until something is written in it
   let view = null;
   const doubleEsc = new DoubleEsc();
   const doubleAlt = new DoubleEsc(); // the same quick double press, for Alt
@@ -219,7 +221,9 @@ export function showNote(root, status, onLock, notice = '') {
     }
     try {
       const saved = task
-        ? await call('set_task', { noteId: task.noteId, at: task.at, done })
+        ? task.field
+          ? await call('set_field_task', { noteId: task.noteId, field: task.field, at: task.at, done })
+          : await call('set_task', { noteId: task.noteId, at: task.at, done })
         : await call('set_bound', { noteId: bound.noteId, prop: bound.prop, control });
       if (saved.id === note.id) applySaved(saved);
       setMessage('');
@@ -385,7 +389,9 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   function isBlank() {
-    return isBlankDraft(note, promise);
+    // a day's journal nobody has written in is not worth a row either
+    const untouched = prefab && note.title === prefab.title && note.content === prefab.content && JSON.stringify(note.tags) === JSON.stringify(prefab.tags) && note.fields.length === 0;
+    return untouched || isBlankDraft(note, promise);
   }
 
   /** Save the note; a blank note that was never saved is not worth a row. */
@@ -398,6 +404,7 @@ export function showNote(root, status, onLock, notice = '') {
       });
       everSaved = true;
       promise = null;
+      prefab = null;
       setMessage('');
       void refreshSidebar(); // a new note, or a new title, changes the list
       // a rename can rewrite links inside this note's own fields
@@ -424,6 +431,27 @@ export function showNote(root, status, onLock, notice = '') {
     renderMath(target, katex.render);
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
+    addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
+  }
+
+  /** Enter in the box of an event log: the backend files the text under the current minute; this page follows. */
+  async function logEntry(noteId, text) {
+    if (noteId === note.id) {
+      prefab = null; // the day has something in it now
+      syncFromEditor();
+      if (!(await save())) return;
+    }
+    try {
+      const changed = await call('log_entry', { noteId, text });
+      if (changed.id === note.id) applySaved(changed);
+      setMessage('');
+    } catch (e) {
+      setMessage(String(e));
+    }
+    await paintView();
+    paintModeline();
+    viewEl.querySelector('input[data-log-note]')?.focus();
+    void refreshSidebar();
   }
 
   /** The button on a draft script: the backend writes the text it made into the note under it; this page follows. */
@@ -871,6 +899,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Show a blank note, in view mode, with nothing saved behind it. */
   async function showBlank() {
+    prefab = null;
     closeStage();
     note.id = crypto.randomUUID();
     note.title = '';
@@ -945,6 +974,44 @@ export function showNote(root, status, onLock, notice = '') {
     await showLoaded(n);
   }
 
+  /** `:journal` is today's journal, `:journal 2026-11-13` that day's: save this note, then show the day. */
+  async function openJournal(date) {
+    syncFromEditor();
+    if (!(await save())) return;
+    let opened;
+    try {
+      opened = await call('journal', { date: date || null });
+    } catch (e) {
+      setMessage(String(e));
+      return;
+    }
+    if (opened.saved) return showLoaded(opened.note);
+    // a day with no note yet: shown, and kept only once something is written in it
+    closeStage();
+    const n = opened.note;
+    note.id = n.id;
+    note.title = n.title;
+    note.content_type = n.content_type;
+    note.media = false;
+    note.content = n.content;
+    note.tags = n.tags;
+    note.fields = [];
+    everSaved = false;
+    promise = null;
+    prefab = { title: n.title, content: n.content, tags: [...n.tags] };
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
+    titleInput.value = note.title;
+    mode = 'view';
+    editEl.hidden = true;
+    viewEl.hidden = false;
+    if (document.activeElement) document.activeElement.blur();
+    doubleEsc.reset();
+    setMessage('');
+    await paintView();
+    paintModeline();
+    await refreshSidebar();
+  }
+
   /** Open a note from the sidebar, by id. */
   async function openById(id) {
     syncFromEditor();
@@ -966,6 +1033,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
+    prefab = null;
     closeStage();
     note.id = n.id;
     note.title = n.title;
@@ -993,6 +1061,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Start the note a missing link promises: a blank draft with that title, in the editor. */
   async function promiseNote(title) {
+    prefab = null;
     closeStage();
     syncFromEditor();
     if (!(await save())) return;
@@ -1012,6 +1081,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
   async function newNote() {
+    prefab = null;
     closeStage();
     syncFromEditor();
     if (!(await save())) return;
@@ -1039,6 +1109,7 @@ export function showNote(root, status, onLock, notice = '') {
     else if (name === 'saveas' || name === 'sav') openSaveAs();
     else if (name === 'lock') await lockVault();
     else if (name === 'o' || name === 'open') await openNote(rest);
+    else if (name === 'journal') await openJournal(rest);
     else if (name) setMessage(`Not an editor command: ${name}`);
   }
 
@@ -1046,6 +1117,7 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('saveas', 'sav', () => enqueue(() => runCommand('saveas')));
   Vim.defineEx('lock', 'lock', () => enqueue(() => runCommand('lock')));
   Vim.defineEx('open', 'o', (cm, params) => enqueue(() => runCommand(`open ${params.argString || ''}`)));
+  Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
 
   // `:` in view mode opens a small command line with the same commands.
   function openCmd() {

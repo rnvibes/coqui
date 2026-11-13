@@ -275,3 +275,34 @@ div.draft .draft-empty {
   margin: 0;
   opacity: 0.7;
 }
+
+/* an event log: the time of each entry on the left, what happened on the right, and the box to log the next one */
+.event-log-box {
+  margin: 0.5rem 0;
+}
+table.event-log {
+  border-collapse: collapse;
+  width: 100%;
+}
+table.event-log td {
+  border-top: 1px solid gray;
+  border-bottom: 1px solid gray;
+  padding: 0.25rem 0.6rem;
+  vertical-align: top;
+}
+table.event-log td.event-time {
+  width: 4.5rem;
+  text-align: right;
+  border-right: 1px solid gray;
+  white-space: nowrap;
+}
+table.event-log td.event-text > :first-child {
+  margin-top: 0;
+}
+table.event-log td.event-text > :last-child {
+  margin-bottom: 0;
+}
+input.event-log-input {
+  width: 100%;
+  margin-top: 0.5rem;
+}

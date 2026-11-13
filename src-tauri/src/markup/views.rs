@@ -45,6 +45,7 @@ pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "video", inline: true, raw: false, void: true, view: video },
     TagDef { name: "code", inline: false, raw: true, void: false, view: code },
     TagDef { name: "script", inline: false, raw: true, void: false, view: script },
+    TagDef { name: "event-log", inline: false, raw: false, void: true, view: event_log },
     TagDef { name: "math", inline: true, raw: true, void: false, view: math },
     TagDef { name: "transclude", inline: false, raw: false, void: true, view: transclude },
     TagDef { name: "input", inline: true, raw: false, void: true, view: input },
@@ -239,6 +240,11 @@ fn math(mut v: View) -> Node {
     }
     let attrs = vec![("class", "math".to_string()), ("data-math", tex.to_string())];
     Node::el_attrs(if v.block { "div" } else { "span" }, attrs, vec![Node::text(tex)])
+}
+
+/// `<event-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note.
+fn event_log(_: View) -> Node {
+    Node::el("note-event-log", vec![])
 }
 
 /// The source, kept as a `note-script` node for the resolve pass to run. The

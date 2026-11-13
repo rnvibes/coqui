@@ -18,6 +18,8 @@ export const click = async (element, ms = 100) => {
 
 export const seed = (id, title, content) => M().notes.set(id, { id, title, content, content_type: 'text/vnd.coqui', tags: [], fields: [] });
 
+export const byTitleIn = (t) => [...M().notes.values()].find((n) => n.title === t);
+
 export const view = () => $('#note-view').textContent;
 export const title = () => $('input[name=title]').value;
 export const message = () => $('p[role=alert]').textContent;

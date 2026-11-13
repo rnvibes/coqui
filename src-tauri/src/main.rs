@@ -10,6 +10,7 @@ mod files;
 mod html;
 mod image_meta;
 mod import;
+mod journal;
 mod links;
 mod markdown;
 mod mdview;
@@ -68,6 +69,9 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             files::view_close,
             import::import_image,
             bake::bake_script,
+            journal::journal,
+            journal::log_entry,
+            journal::set_field_task,
             import::import_file,
             links::open_external,
             vault::list_vaults,
