@@ -292,3 +292,4 @@ A log with no entries and no box shows nothing.
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.
 - [SCRIPTS.md](SCRIPTS.md): notes that read other notes, query the vault and build tables.
 - [HOTKEYS.md](HOTKEYS.md): the keys, and what Delete does.
+- [MCP.md](MCP.md): sharing notes read-only with an AI client.

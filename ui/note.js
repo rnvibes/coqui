@@ -1101,6 +1101,17 @@ export function showNote(root, status, onLock, notice = '') {
     await refreshSidebar();
   }
 
+  // `:mcp` shows whether the read-only MCP server is on, with the address and token a client needs;
+  // `:mcp on` and `:mcp off` switch it. Only notes with `coqui:mcp-visible` = true are shared.
+  async function mcpCommand(arg) {
+    if (arg && arg !== 'on' && arg !== 'off') {
+      setMessage('Usage: :mcp [on|off]');
+      return;
+    }
+    const s = await invoke(arg === 'on' ? 'mcp_enable' : arg === 'off' ? 'mcp_disable' : 'mcp_status');
+    setMessage(s.enabled ? `MCP on: ${s.url} token ${s.token}` : 'MCP off (:mcp on starts it)');
+  }
+
   async function runCommand(text) {
     const trimmed = text.trim();
     const name = trimmed.split(/\s+/)[0];
@@ -1110,6 +1121,7 @@ export function showNote(root, status, onLock, notice = '') {
     else if (name === 'lock') await lockVault();
     else if (name === 'o' || name === 'open') await openNote(rest);
     else if (name === 'journal') await openJournal(rest);
+    else if (name === 'mcp') await mcpCommand(rest);
     else if (name) setMessage(`Not an editor command: ${name}`);
   }
 
@@ -1117,6 +1129,7 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('saveas', 'sav', () => enqueue(() => runCommand('saveas')));
   Vim.defineEx('lock', 'lock', () => enqueue(() => runCommand('lock')));
   Vim.defineEx('open', 'o', (cm, params) => enqueue(() => runCommand(`open ${params.argString || ''}`)));
+  Vim.defineEx('mcp', 'mcp', (cm, params) => enqueue(() => runCommand(`mcp ${params.argString || ''}`)));
   Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
 
   // `:` in view mode opens a small command line with the same commands.

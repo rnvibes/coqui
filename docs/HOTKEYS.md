@@ -56,8 +56,8 @@ become their symbols, or the reverse:
 
 | Keys | Where | Does |
 |---|---|---|
-| `:` | view | open a command line: `:w`, `:saveas`, `:lock`, `:open Title`, `:journal [date]` |
-| `:w`, `:saveas`, `:lock`, `:open Title`, `:journal [date]` | editor (Vim) | the same commands |
+| `:` | view | open a command line: `:w`, `:saveas`, `:lock`, `:open Title`, `:journal [date]`, `:mcp [on\|off]` |
+| `:w`, `:saveas`, `:lock`, `:open Title`, `:journal [date]`, `:mcp [on\|off]` | editor (Vim) | the same commands |
 | Esc | command line | close it |
 | Cmd+N | anywhere | new note, in the editor, cursor on the title |
 | Cmd+S | anywhere | scratch vault: save it with a passphrase; saved vault: save the note |

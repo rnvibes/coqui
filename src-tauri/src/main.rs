@@ -13,6 +13,7 @@ mod import;
 mod journal;
 mod links;
 mod markdown;
+mod mcp;
 mod mdview;
 mod media;
 mod markup;
@@ -72,6 +73,9 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             journal::journal,
             journal::log_entry,
             journal::set_field_task,
+            mcp::mcp_status,
+            mcp::mcp_enable,
+            mcp::mcp_disable,
             import::import_file,
             links::open_external,
             vault::list_vaults,
@@ -111,6 +115,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("media", |ctx, request| media::serve(ctx.app_handle(), request))
         .manage(vault::AppState::default())
+        .manage(mcp::McpState::default())
         .invoke_handler(invoke_handler())
         .run(tauri::generate_context!())
         .expect("error while running Coqui");
