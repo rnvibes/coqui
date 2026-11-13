@@ -327,6 +327,28 @@ Red is <red>the text</red> now.
 - `:tag` is optional: without it the tag is the name as written, so `(def-xml callout ...)` is `<callout>` and `(def-xml callout-tag ...)` is `<callout-tag>`; `:tag "callout"` makes it `<callout>` again. The name must then be a tag name (lowercase letters, digits, hyphens). A mistake is an error where the script stands, and the page goes on
 - `:renders` is optional. Without it the tag is the HTML element of its own name, if scripts can build one (`section`, `blockquote`, `figure`, ...; the formatting tags `em`, `strong`, `small`, `mark`, `sub`, `sup`, `del` and `ins` are built in, so they cannot be defined), and otherwise a `div`, or a `span` with `:inline #t`. Attributes on the tag go to that element, and one it does not have is an error in place. `(def-xml note-box :tag "section")` is the same as `:renders %(section _)`
 
+### Draft scripts
+
+`<script draft>` is a script whose result is text for the note, to be kept once. Its page is the text the script made, as
+note text, in a box (`div.draft`, with a `pre.draft-text`); a script that gives text shows it as it is. When there is text
+and the note is known, the box carries `data-draft-at` (where the opening tag is in the source), `data-bake-at` (the
+same) and `data-bake-note`, and the window adds the button. `bake_script(note_id, at)` finds the draft at `at` in the
+parse (`Parsed.drafts`: the opening tag, where the closing tag ends, whether it is `disabled`), builds the page the way a
+reader's is built (the note's earlier scripts have run), takes the text from that draft's box, and saves the note with the
+opening tag now `<script draft disabled>` and `\n\n` and the text after the closing tag. A `disabled` script does not run
+and shows nothing. The draft must start its line and end its line, so the text goes under it; a position that is no
+draft any more, a draft already disabled, and a draft with no text are refused, and nothing changes.
+
+The text of a page is written by `markup/print.rs`, the other direction of the parser. It writes what a note can say
+(`h1`-`h6`, `p`, `blockquote`, `ul`/`ol` and nested lists with their task boxes, tables with a head and per-column
+alignment, `strong`, `em`, `del`, underline, `code`, `a` as `[[Label|Target]]`, `hr`), escapes the text it writes
+(`\* \_ \~ \` \< \|` always, `\[` before `[`, `\&` before an entity, `\-` before `-` or `>`, `\.` for `...`, `\#`
+`\>` `\+` at the start of a paragraph line, `\=` at the start of a cell), and then **reads its own text back with the
+parser**: the page it makes must equal the page that was given, both put in the parser's form (fragments flattened,
+text joined, block edges trimmed, a table as head and body, no task positions). When it does not, nothing is written and
+the error says where the two differ. Anything else (`div`, `span` with attributes, `br`, `pre`, a class, a line break
+in a cell or a heading, a blank line in a paragraph) is refused by name. The table is lined up by `align_table`.
+
 ### Styling a note's tags
 
 ```

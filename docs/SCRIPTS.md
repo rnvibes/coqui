@@ -224,6 +224,31 @@ The functions: `h1` to `h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol
   [XML.md](XML.md) for the style rules.
 - A true/false value is not content; use `(if x node "")`.
 
+## Draft scripts: write a table out for you
+
+Typing the same row over and over is a job for a script, and for a script that only has to run once. A
+`<script draft>` makes text for the note, shows it in a box, and keeps it when you press the button:
+
+```coqui
+<script draft>
+(table
+  (tr (th "n") (th "n x 2"))
+  (map (lambda (n) (tr (td n) (td (* n 2)))) '(1 2 10)))
+</script>
+```
+
+The box shows the text the script makes (here a table, with its pipes lined up). **Keep in the note** writes that text
+into the note under the script, and the script becomes `<script draft disabled>`: it stays, so you can see where the text
+came from, but it no longer runs or shows. What it wrote is the note's own text now, and you edit it by hand like any
+other. The script must stand on lines of its own.
+
+A draft script gives either a page built with the functions above, which is written as note text (headings,
+paragraphs, quotes, lists, tables, bold, italic, strike, underline, code, links and `<hr />`), or plain text, which is
+written as it is (`string-join` and `format` make rows by hand). A page that a note cannot say is refused, with why:
+a `div` with a class, a line break in a cell, bold glued to the next letter. Nothing is written until it can be written
+exactly as the box showed it. A cell of text that starts with `=` is kept as text, not made a formula; give text if you
+want a formula. To redo a draft, delete the text it wrote and remove `disabled`. `disabled` works on any script.
+
 ## Your own tags and styles
 
 A script can also define tags and style rules for its note: `def-xml` and `def-css`. They are

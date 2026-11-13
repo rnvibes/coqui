@@ -61,6 +61,27 @@ export async function runChecks() {
     { box: wide.width, page: pageWidth, right: [wideButton.right, wide.right], top: [wideButton.top, wide.top] },
   );
 
+  // a draft script: its text in a box with a button; pressing it writes the text under the script and switches the script off
+  seed('D', 'Draft', 'before\n\n<script draft>\n| a | b |\n|---|---|\n| 1 | 2 |\n</script>\n\nafter');
+  await command('open Draft');
+  await wait(200);
+  const draftBox = $('#note-view div.draft');
+  const bakeButton = draftBox && $('button.draft-bake', draftBox);
+  check(
+    'draft: the script is drawn as a box with the text it made and a button to keep it',
+    draftBox && bakeButton && $('pre', draftBox).textContent.startsWith('| a | b |') && getComputedStyle(draftBox).borderTopStyle === 'solid' && bakeButton.querySelector('i.ph-check'),
+    $('#note-view').innerHTML,
+  );
+  bakeButton.click();
+  await wait(250);
+  const baked = M().notes.get('D').content;
+  check(
+    'draft: pressing it writes the text under the script and switches the script off, and the box is gone',
+    baked.includes('<script draft disabled>') && baked.includes('</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |') && baked.endsWith('\n\nafter') && !$('#note-view div.draft'),
+    { baked, view: $('#note-view').innerHTML },
+  );
+  M().notes.delete('D');
+
   // an image note's caption is the alt text (else its title) and its description the aria-label
   M().notes.set('MID', { id: 'MID', title: 'cap.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [{ name: 'caption', text: 'A caption' }, { name: 'description', text: 'A longer description' }] });
   M().notes.set('MID2', { id: 'MID2', title: 'plain.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [] });

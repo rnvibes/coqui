@@ -17,6 +17,7 @@ import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { addImportButtons } from './import-button.js';
+import { addBakeButtons } from './bake-button.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { openAnnotate, watchSelection } from './annotate.js';
@@ -422,6 +423,28 @@ export function showNote(root, status, onLock, notice = '') {
   function decorate(target) {
     renderMath(target, katex.render);
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
+    addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
+  }
+
+  /** The button on a draft script: the backend writes the text it made into the note under it; this page follows. */
+  async function bakeScript(noteId, at) {
+    if (noteId === note.id) {
+      syncFromEditor();
+      if (!(await save())) return;
+    }
+    let changed;
+    try {
+      changed = await call('bake_script', { noteId, at });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    setMessage('');
+    if (changed.id === note.id) {
+      note.content = changed.content;
+      if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+    }
+    await paintView();
+    void refreshSidebar();
   }
 
   /** The button over an image of a file: the backend makes the image a note and rewrites the tag; this page follows. */

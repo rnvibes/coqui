@@ -260,3 +260,18 @@ td.formula.error {
 .import-image:focus-visible {
   opacity: 1;
 }
+
+/* a draft script: the text it made, in a box with the button that keeps it in the note */
+div.draft {
+  border: 1px solid gray;
+  padding: 0.4rem 0.6rem;
+  margin: 0.5rem 0;
+}
+div.draft pre.draft-text {
+  margin: 0 0 0.5rem;
+  white-space: pre-wrap;
+}
+div.draft .draft-empty {
+  margin: 0;
+  opacity: 0.7;
+}

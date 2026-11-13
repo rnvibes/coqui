@@ -334,6 +334,30 @@ fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
     }
 }
 
+/// What a draft script shows: the text it makes, as it would be written in the note, with what is needed to keep it
+/// (`data-bake-at` and the note) when there is text and a note to put it in; or why it made none.
+fn draft_box(result: Result<crate::script::Shown, String>, at: &str, scope: Option<&str>) -> Node {
+    use crate::script::Shown;
+    let text = match result {
+        Ok(Shown::Text(t)) => Ok(t),
+        Ok(Shown::Page(page)) => super::print(&page),
+        Err(why) => Err(why),
+    };
+    let mut attrs = vec![("class", "draft".to_string()), ("data-draft-at", at.to_string())];
+    let inside = match text {
+        Ok(t) if t.trim().is_empty() => Node::el_attrs("p", vec![("class", "draft-empty".to_string())], vec![Node::text("This draft script made nothing.")]),
+        Ok(t) => {
+            if let Some(note) = scope {
+                attrs.push(("data-bake-at", at.to_string()));
+                attrs.push(("data-bake-note", note.to_string()));
+            }
+            Node::el_attrs("pre", vec![("class", "draft-text".to_string())], vec![Node::text(t.trim_end_matches('\n'))])
+        }
+        Err(why) => Node::el_attrs("div", vec![("class", "error".to_string())], vec![Node::text(why)]),
+    };
+    Node::el_attrs("div", attrs, vec![inside])
+}
+
 fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, session: &mut crate::script::Session) {
     match node {
         Node::Text(_) => {}
@@ -348,9 +372,20 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 return;
             }
             if tag == "note-script" {
+                // a script that has been baked does not run, and shows nothing
+                if attrs.iter().any(|(k, _)| k == "disabled") {
+                    *node = Node::Fragment(vec![]);
+                    return;
+                }
                 // the source is never shown: only what the script gives, or why it failed
                 let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_str()).unwrap_or_default();
                 let result = session.eval(source);
+                if attrs.iter().any(|(k, _)| k == "draft") {
+                    let at = attrs.iter().find(|(k, _)| k == "data-draft-at").map(|(_, v)| v.clone()).unwrap_or_default();
+                    vault.script_ran(&[]);
+                    *node = draft_box(result, &at, scope);
+                    return;
+                }
                 let mut links = Vec::new();
                 if let Ok(crate::script::Shown::Page(page)) = &result {
                     note_links(page, &mut links);

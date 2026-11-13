@@ -7,7 +7,7 @@ use super::bind::{canonical, excluded, TYPES};
 use super::format::FORMATS;
 use super::block::blocks;
 use super::inline::inline;
-use super::tag::{trim_newlines, OpenTag};
+use super::tag::{close_len, trim_newlines, OpenTag};
 use super::{is_external, Ctx, LinkRef};
 use crate::node::Node;
 
@@ -242,7 +242,8 @@ fn math(mut v: View) -> Node {
 }
 
 /// The source, kept as a `note-script` node for the resolve pass to run. The
-/// source itself is never shown.
+/// source itself is never shown. `<script draft>` makes text for the note, to be kept with a button, and
+/// `disabled` (what a draft becomes once it has been) means it does not run.
 fn script(v: View) -> Node {
     v.ctx.scripts.push(v.body_abs..v.body_abs + v.body.len());
     let (text, _) = trim_newlines(v.body);
@@ -250,6 +251,17 @@ fn script(v: View) -> Node {
     if !v.block {
         // `<script inline>`: its result flows in the paragraph
         attrs.push(("inline".to_string(), "1".to_string()));
+    }
+    let disabled = v.tag.flag("disabled");
+    if disabled {
+        attrs.push(("disabled".to_string(), "1".to_string()));
+    }
+    if v.tag.flag("draft") {
+        let body_end = v.body_abs + v.body.len();
+        let end = body_end + close_len(&v.ctx.full[body_end..], "script").unwrap_or(0);
+        v.ctx.drafts.push(super::Draft { open: v.tag_abs..v.tag_abs + v.tag.len, end, disabled });
+        attrs.push(("draft".to_string(), "1".to_string()));
+        attrs.push(("data-draft-at".to_string(), v.tag_abs.to_string()));
     }
     Node::Element { tag: "note-script".into(), attrs, children: vec![] }
 }

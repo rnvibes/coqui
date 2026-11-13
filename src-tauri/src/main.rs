@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bake;
 mod builtin;
 mod content_type;
 mod db;
@@ -66,6 +67,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             files::view_more,
             files::view_close,
             import::import_image,
+            bake::bake_script,
             import::import_file,
             links::open_external,
             vault::list_vaults,

@@ -46,6 +46,17 @@ pub struct Parsed {
     pub imports: Vec<usize>,
     /// The lines of each table written at the top of the note, as byte ranges: where its pipes can be lined up.
     pub tables: Vec<std::ops::Range<usize>>,
+    /// Each `<script draft>`, where it is in the source.
+    pub drafts: Vec<Draft>,
+}
+
+/// A script that makes text for the note: where its opening tag is, where the closing tag ends, and whether it has been
+/// baked already (`disabled`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub open: std::ops::Range<usize>,
+    pub end: usize,
+    pub disabled: bool,
 }
 
 /// The `path` of the `<image>` tag at `at`, and where the attribute `path="..."` is in the source. None unless
@@ -85,6 +96,7 @@ struct Ctx<'a> {
     tasks: Vec<TaskMark>,
     imports: Vec<usize>,
     tables: Vec<std::ops::Range<usize>>,
+    drafts: Vec<Draft>,
 }
 
 impl Ctx<'_> {
@@ -104,6 +116,7 @@ mod format;
 mod inline;
 mod list;
 mod passes;
+mod print;
 mod sheet;
 mod show;
 mod table;
@@ -115,6 +128,7 @@ use block::blocks;
 mod tests;
 
 pub use align::align_table;
+pub use print::print;
 pub use show::cell;
 pub use sheet::column_key;
 pub(crate) use views::expand_path;
@@ -125,11 +139,11 @@ pub use passes::{mark_links, resolve, Loaded, NoVault, Vault};
 
 pub fn parse_full(src: &str) -> Parsed {
     let _custom = tag::CustomTags::of(src);
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new() };
+    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new(), drafts: Vec::new() };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);
     ctx.links.dedup();
-    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks, imports: ctx.imports, tables: ctx.tables }
+    Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks, imports: ctx.imports, tables: ctx.tables, drafts: ctx.drafts }
 }
 
 /// The page, with any errors listed above it.

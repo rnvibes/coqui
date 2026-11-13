@@ -22,13 +22,19 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  */
 function render(content, contentType, noteId) {
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
-  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>/g;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = re.exec(content))) {
     out += esc(content.slice(last, m.index));
-    if (m[1] !== undefined) {
+    if (m[9] !== undefined) {
+      // a draft script: its body stands for the text it makes; a disabled one shows nothing
+      if (m[7] && !m[8]) {
+        const marks = noteId ? ` data-bake-at="${m.index}" data-bake-note="${noteId}"` : '';
+        out += `<div class="draft" data-draft-at="${m.index}"${marks}><pre class="draft-text">${esc(m[9].trim())}</pre></div>`;
+      }
+    } else if (m[1] !== undefined) {
       const missing = !byTitle(m[1]);
       out += `<a data-target="${esc(m[1])}" ${missing ? 'class="missing"' : 'href="#"'}>${esc(m[1])}</a>`;
     } else if (m[2] === 'path') {
@@ -80,6 +86,13 @@ const handlers = {
       : { id: `file-${M.notes.size}-${name}`, title, content: `# ${name}\n\nimported text`, content_type: 'text/markdown', tags: [ext], fields };
     M.notes.set(made.id, { ...made, fromFile: true });
     return { ...made };
+  },
+  bake_script: ({ noteId, at }) => {
+    const note = M.notes.get(noteId);
+    const m = note && /^<script draft>([\s\S]*?)<\/script>/.exec(note.content.slice(at));
+    if (!m) throw 'that draft script is no longer there: the note has changed since it was shown';
+    note.content = note.content.slice(0, at) + `<script draft disabled>${m[1]}</script>\n\n${m[1].trim()}` + note.content.slice(at + m[0].length);
+    return { ...note };
   },
   open_note: ({ title }) => {
     const exact = byTitle(title);
