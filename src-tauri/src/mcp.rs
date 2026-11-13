@@ -1,8 +1,9 @@
 //! A read-only Model Context Protocol server for the open vault.
 //!
 //! Any MCP client can connect and read the notes the user has opted in with the field
-//! `coqui:permissions`, a list of words: `mcp` lets a note be served here, `index` lets
-//! it be listed in a search (`chat` is for the LLM, not used yet). Nothing else is
+//! `coqui:permissions`, a list of words: `mcp` lets a note be searched and served here
+//! (`chat` is for the LLM, not used yet). Permissions are about what leaves the app;
+//! inside it, notes are sorted by tags and fields as usual. Nothing else is
 //! reachable: the only way this module reads a note is through `permitted_ids`, which
 //! always adds the scopes asked for, and every other function here takes the `NoteId`
 //! it returns. There is deliberately no plain `get_note` here to reach for by accident.
@@ -31,24 +32,21 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::query::{Cond, Query, Sort};
 
-/// The field that says where a note may appear: words from `mcp`, `chat` and `index`.
+/// The field that says where a note may appear: words such as `mcp` (and `chat`, not used yet).
 /// A note with no field appears nowhere outside the app; `none` is the same, said out loud.
 pub const PERMISSIONS_FIELD: &str = "coqui:permissions";
 
 /// Where a note may appear, as a word of the permissions field.
 #[derive(Clone, Copy)]
 enum Scope {
-    /// Served to MCP clients.
+    /// Searched and served to MCP clients.
     Mcp,
-    /// Listed in searches for outside clients.
-    Index,
 }
 
 impl Scope {
     fn word(self) -> &'static str {
         match self {
             Scope::Mcp => "mcp",
-            Scope::Index => "index",
         }
     }
 }
@@ -138,7 +136,7 @@ fn cut_at(s: &str, max: usize) -> (&str, bool) {
     (&s[..end], true)
 }
 
-/// `mcp_search_notes`: the notes shared with `mcp` and `index` whose title or text holds every word of `query`.
+/// `mcp_search_notes`: the notes shared with `mcp` whose title or text holds every word of `query`.
 fn mcp_search_notes(conn: &Connection, args: &Value) -> Result<(Value, String), String> {
     let query = args.get("query").and_then(Value::as_str).unwrap_or("");
     let limit = match args.get("limit") {
@@ -147,7 +145,7 @@ fn mcp_search_notes(conn: &Connection, args: &Value) -> Result<(Value, String), 
     };
     let conds: Vec<Cond> = query.split_whitespace().map(|w| Cond::Search(w.to_string())).collect();
     // one more than asked for tells us whether the list was cut
-    let mut ids = permitted_ids(conn, &[Scope::Mcp, Scope::Index], conds, None, limit + 1)?;
+    let mut ids = permitted_ids(conn, &[Scope::Mcp], conds, None, limit + 1)?;
     let truncated = ids.len() > limit;
     ids.truncate(limit);
     let notes = ids.iter().map(|id| mcp_summary(conn, id)).collect::<Result<Vec<_>, _>>()?;
@@ -155,7 +153,7 @@ fn mcp_search_notes(conn: &Connection, args: &Value) -> Result<(Value, String), 
     Ok((json!({ "notes": notes, "truncated": truncated }), summary))
 }
 
-/// `mcp_get_note`: one note shared with `mcp`, by id (it need not be in the index). A note
+/// `mcp_get_note`: one note shared with `mcp`, by id. A note
 /// that is not shared is "not found", the same as one that does not exist.
 fn mcp_get_note(conn: &Connection, args: &Value) -> Result<(Value, String), String> {
     let id = args.get("id").and_then(Value::as_str).ok_or("id is required")?;
@@ -536,14 +534,14 @@ mod tests {
     }
 
     #[test]
-    fn only_notes_that_allow_mcp_and_index_are_listed_and_a_private_one_is_not_found() {
+    fn only_notes_that_allow_mcp_are_listed_and_read_and_a_private_one_is_not_found() {
         let conn = vault();
-        save(&conn, "a", "Shown", "tomato soup", &[(PERMISSIONS_FIELD, "mcp index")]);
+        save(&conn, "a", "Shown", "tomato soup", &[(PERMISSIONS_FIELD, "mcp")]);
         save(&conn, "b", "Private", "tomato salad", &[]);
         save(&conn, "c", "None", "tomato bread", &[(PERMISSIONS_FIELD, "none")]);
         save(&conn, "d", "Chat", "tomato pie", &[(PERMISSIONS_FIELD, "chat")]);
-        save(&conn, "e", "Longer word", "tomato stew", &[(PERMISSIONS_FIELD, "mcps indexed")]);
-        save(&conn, "f", "Commas", "tomato jam", &[(PERMISSIONS_FIELD, "Index,\nMCP")]);
+        save(&conn, "e", "Longer word", "tomato stew", &[(PERMISSIONS_FIELD, "mcps")]);
+        save(&conn, "f", "Commas", "tomato jam", &[(PERMISSIONS_FIELD, "chat,\nMCP")]);
         let found = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "tomato" })));
         let mut got = titles(&found);
         got.sort();
@@ -559,20 +557,9 @@ mod tests {
     }
 
     #[test]
-    fn mcp_alone_can_be_read_by_id_but_is_not_listed_and_index_alone_is_neither() {
-        let conn = vault();
-        save(&conn, "a", "Unlisted", "tomato soup", &[(PERMISSIONS_FIELD, "mcp")]);
-        save(&conn, "b", "Indexed", "tomato salad", &[(PERMISSIONS_FIELD, "index")]);
-        let found = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "tomato" })));
-        assert!(titles(&found).is_empty());
-        assert_eq!(payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })))["title"], "Unlisted");
-        assert_eq!(call(Some(&conn), "mcp_get_note", json!({ "id": "b" }))["result"]["isError"], true);
-    }
-
-    #[test]
     fn a_shared_note_that_links_to_a_private_one_does_not_carry_it() {
         let conn = vault();
-        save(&conn, "a", "Shown", "see [[Hidden]] and <include>Hidden</include>", &[(PERMISSIONS_FIELD, "mcp index")]);
+        save(&conn, "a", "Shown", "see [[Hidden]] and <include>Hidden</include>", &[(PERMISSIONS_FIELD, "mcp")]);
         save(&conn, "b", "Hidden", "secret words", &[]);
         let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })));
         assert!(!note["content"].as_str().unwrap().contains("secret"));
@@ -582,7 +569,7 @@ mod tests {
     #[test]
     fn every_word_must_match_in_title_or_text() {
         let conn = vault();
-        let on = &[(PERMISSIONS_FIELD, "mcp index")];
+        let on = &[(PERMISSIONS_FIELD, "mcp")];
         save(&conn, "a", "Soup", "tomato and basil", on);
         save(&conn, "b", "Basil notes", "tomato", on);
         save(&conn, "c", "Other", "tomato only", on);
@@ -595,7 +582,7 @@ mod tests {
     #[test]
     fn a_search_answers_with_names_only_and_no_content() {
         let conn = vault();
-        save(&conn, "a", "Shown", "the body", &[(PERMISSIONS_FIELD, "mcp index"), ("mood", "calm")]);
+        save(&conn, "a", "Shown", "the body", &[(PERMISSIONS_FIELD, "mcp"), ("mood", "calm")]);
         let found = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "body" })));
         let n = &found["notes"][0];
         assert_eq!(n["id"], "a");
@@ -609,7 +596,7 @@ mod tests {
     #[test]
     fn get_note_gives_the_fields_and_the_source() {
         let conn = vault();
-        save(&conn, "a", "Shown", "the *body*", &[(PERMISSIONS_FIELD, "mcp index"), ("mood", "calm")]);
+        save(&conn, "a", "Shown", "the *body*", &[(PERMISSIONS_FIELD, "mcp"), ("mood", "calm")]);
         let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })));
         assert_eq!(note["content"], "the *body*");
         assert_eq!(note["content_truncated"], false);
@@ -621,7 +608,7 @@ mod tests {
     fn the_list_is_cut_at_the_limit_and_says_so() {
         let conn = vault();
         for i in 0..5 {
-            save(&conn, &format!("n{i}"), &format!("Note {i}"), "word", &[(PERMISSIONS_FIELD, "mcp index")]);
+            save(&conn, &format!("n{i}"), &format!("Note {i}"), "word", &[(PERMISSIONS_FIELD, "mcp")]);
         }
         let cut = payload(&call(Some(&conn), "mcp_search_notes", json!({ "query": "word", "limit": 3 })));
         assert_eq!(cut["notes"].as_array().unwrap().len(), 3);
@@ -637,7 +624,7 @@ mod tests {
     fn long_source_is_cut_on_a_character_boundary() {
         let conn = vault();
         let long = "é".repeat(CONTENT_MAX); // two bytes each
-        save(&conn, "a", "Long", &long, &[(PERMISSIONS_FIELD, "mcp index")]);
+        save(&conn, "a", "Long", &long, &[(PERMISSIONS_FIELD, "mcp")]);
         let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "a" })));
         assert_eq!(note["content_truncated"], true);
         assert!(note["content"].as_str().unwrap().len() <= CONTENT_MAX);

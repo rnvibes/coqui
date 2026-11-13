@@ -6,19 +6,18 @@ only the notes you have shared.
 
 ## Sharing a note
 
-Say where a note may appear with the field `coqui:permissions`, a list of words:
+Say where a note may appear outside the app with the field `coqui:permissions`, a list of words:
 
 | Word | The note may be |
 |---|---|
-| `mcp` | served to MCP clients: read by id with `mcp_get_note` |
-| `index` | listed in searches for outside clients: found by `mcp_search_notes` |
+| `mcp` | searched and read by MCP clients, with `mcp_search_notes` and `mcp_get_note` |
 | `chat` | given to the in-app LLM (reserved: nothing uses it yet) |
 
-For example `mcp index`. Separate the words with spaces, commas or line breaks. A search needs both `mcp` and `index`;
-a note with only `mcp` can be read by someone who has its id and is never listed, and one with only `index` is neither
-served nor listed. A note with no `coqui:permissions` field, or with `none`, appears nowhere outside the app: a search
-never finds it and asking for it by id answers "not found", the same as for an id that was never used. The words are
-checked by Coqui on every request, never by the client, and your own notes, lists and scripts are not affected.
+For example `mcp`, or `mcp chat`. Separate the words with spaces, commas or line breaks. A note with no
+`coqui:permissions` field, or with `none`, appears nowhere outside the app: a search never finds it and asking for it by
+id answers "not found", the same as for an id that was never used. The words are checked by Coqui on every request,
+never by the client. Permissions are only about what leaves the app; inside it you sort notes by tags, fields and
+queries as usual, and your own notes, lists and scripts are not affected.
 
 ## Turning it on
 
