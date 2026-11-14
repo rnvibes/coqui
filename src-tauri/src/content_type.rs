@@ -5,11 +5,12 @@
 use crate::node::Node;
 
 pub const NOTE: &str = "text/vnd.coqui";
+pub const LLM: &str = "vnd.note-chat";
 pub const PLAIN: &str = "text/plain";
 pub const MARKDOWN: &str = "text/markdown";
 
 /// The types a note can have, with the name the editor shows for each.
-pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
+pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (LLM, "Chat"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
 
 /// What the editor needs to know about types, for the page to ask once at the start.
 #[derive(serde::Serialize)]
@@ -24,8 +25,12 @@ pub fn content_types() -> Types {
     Types { default: NOTE, types: ALL.to_vec(), markup: ALL.iter().map(|(t, _)| *t).filter(|t| is_markup(t)).collect() }
 }
 
+pub fn is_llm(t: &str) -> bool {
+    t == LLM
+}
+
 pub fn known(t: &str) -> bool {
-    ALL.iter().any(|(v, _)| *v == t)
+    ALL.iter().any(|(v, _)| *v == t) || is_llm(t)
 }
 
 /// A note that is an image kept in the vault: its type is the image's own (`image/png`), its bytes are in the
@@ -37,7 +42,7 @@ pub fn is_media(t: &str) -> bool {
 /// Notes whose text is this app's markup: links in them are edges, a rename rewrites
 /// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {
-    t == NOTE
+    t == NOTE || is_llm(t)
 }
 
 fn shown_as_typed(content: &str) -> Node {
@@ -47,8 +52,14 @@ fn shown_as_typed(content: &str) -> Node {
 /// The page for a note's text, with any markup errors listed above it. A type
 /// this app does not know is shown as typed.
 pub fn page(content: &str, t: &str) -> Node {
+    let empty = std::collections::HashSet::new();
+    page_with_inline(content, t, &empty)
+}
+
+/// Like `page`, passing known global `:inline #t` custom tag names so they flow inline.
+pub fn page_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
     if is_markup(t) {
-        crate::markup::parse(content)
+        crate::markup::parse_with_inline(content, global_inline)
     } else if t == MARKDOWN {
         crate::markdown::to_node(content)
     } else {
@@ -59,8 +70,14 @@ pub fn page(content: &str, t: &str) -> Node {
 /// The same without the error list, for a note included in another. Only this app's
 /// own markup is read there: an included Markdown note is shown as typed.
 pub fn tree(content: &str, t: &str) -> Node {
+    let empty = std::collections::HashSet::new();
+    tree_with_inline(content, t, &empty)
+}
+
+/// Like `tree`, passing known global `:inline #t` custom tag names.
+pub fn tree_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
     if is_markup(t) {
-        crate::markup::parse_full(content).tree
+        crate::markup::parse_full_with_inline(content, global_inline).tree
     } else {
         shown_as_typed(content)
     }
@@ -85,8 +102,8 @@ mod tests {
     fn the_editor_is_told_the_types_the_default_and_which_are_markup() {
         let t = content_types();
         assert_eq!(t.default, NOTE);
-        assert_eq!(t.types, vec![(NOTE, "Rana"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")]);
-        assert_eq!(t.markup, vec![NOTE]);
+        assert_eq!(t.types, vec![(NOTE, "Rana"), (LLM, "Chat"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")]);
+        assert_eq!(t.markup, vec![NOTE, LLM]);
     }
 
     #[test]

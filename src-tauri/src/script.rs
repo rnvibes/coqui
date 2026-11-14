@@ -532,7 +532,7 @@ thread_local! {
 /// What a worker is asked to do. A worker holds one script's engine at a time, so its
 /// jobs arrive in order.
 enum Job {
-    Begin { reply: Sender<Msg> },
+    Begin { global_version: u64, global_sources: Vec<String>, reply: Sender<Msg> },
     Eval { source: String, reply: Sender<Msg> },
     /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
     Inspect { source: String, reply: Sender<Msg> },
@@ -1058,6 +1058,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__drop", drop_items);
     built.register_fn("__contains", contains);
     let mut template = Some(built);
+    let mut cached_global: Option<(u64, Engine)> = None;
     let mut engine: Option<Engine> = None;
     for job in jobs {
         let reply = match &job {
@@ -1066,23 +1067,46 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 continue;
             }
             Job::End => return,
-            Job::Begin { reply } | Job::Eval { reply, .. } | Job::Inspect { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
+            Job::Begin { reply, .. } | Job::Eval { reply, .. } | Job::Inspect { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
         };
         let _ = reply.send(Msg::Started);
         CURRENT.with(|c| *c.borrow_mut() = Some(reply.clone()));
         crate::html::reset_count();
         let out: Result<Shown, String> = match job {
-            Job::Begin { .. } => {
-                // a reusable worker clones its engine; a single-use one hands it over, once
-                let fresh = if reusable { template.clone() } else { template.take() };
-                match fresh {
-                    Some(mut fresh) => {
-                        let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
-                        let r = run(&mut fresh, PRELUDE).map(shown);
-                        engine = r.is_ok().then_some(fresh);
-                        r
+            Job::Begin { global_version, global_sources, .. } => {
+                if reusable
+                    && global_version != 0
+                    && cached_global.as_ref().is_some_and(|(v, _)| *v == global_version)
+                {
+                    let fresh = cached_global.as_ref().unwrap().1.clone();
+                    let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
+                    engine = Some(fresh);
+                    Ok(Shown::Text(String::new()))
+                } else {
+                    // a reusable worker clones its engine; a single-use one hands it over, once
+                    let fresh = if reusable { template.clone() } else { template.take() };
+                    match fresh {
+                        Some(mut fresh) => {
+                            let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
+                            let mut r = run(&mut fresh, PRELUDE).map(shown);
+                            if r.is_ok() && !global_sources.is_empty() {
+                                // `GlobalScripts` already extracted tags/styles; silence `Msg::Defined`/`Msg::Styled` here.
+                                CURRENT.with(|c| *c.borrow_mut() = None);
+                                for src in global_sources {
+                                    if let Err(e) = run(&mut fresh, &crate::dialect::rewrite(&src)) {
+                                        r = Err(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            if r.is_ok() && reusable && global_version != 0 {
+                                cached_global = Some((global_version, fresh.clone()));
+                            }
+                            engine = r.is_ok().then_some(fresh);
+                            r
+                        }
+                        None => Err("this script engine was already used".into()),
                     }
-                    None => Err("this script engine was already used".into()),
                 }
             }
             Job::Eval { source, .. } => match engine.as_mut() {
@@ -1188,6 +1212,61 @@ pub fn is_pure(source: &str) -> bool {
     })
 }
 
+/// Cached global script declarations (`coqui:global-script-decl` = true).
+#[derive(Debug, Clone, Default)]
+pub struct GlobalScripts {
+    /// Non-zero hash of `sources` when non-empty; 0 means no global scripts.
+    pub version: u64,
+    pub sources: Vec<String>,
+    pub tags: std::collections::HashMap<String, (String, bool)>,
+    pub inline_tags: std::collections::HashSet<String>,
+    pub styles: Vec<(String, String)>,
+}
+
+static GLOBAL_CACHE: std::sync::RwLock<Option<std::sync::Arc<GlobalScripts>>> = std::sync::RwLock::new(None);
+
+/// Build or reuse cached `GlobalScripts` from ordered `<script>` sources.
+/// Safe for concurrent reads (`RwLock::read`); updates atomically on change.
+pub fn global_scripts_from_sources(sources: Vec<String>) -> std::sync::Arc<GlobalScripts> {
+    use std::hash::{Hash, Hasher};
+    if sources.is_empty() {
+        return std::sync::Arc::new(GlobalScripts::default());
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    sources.hash(&mut hasher);
+    let version = hasher.finish().max(1);
+
+    if let Ok(guard) = GLOBAL_CACHE.read() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.version == version && cached.sources == sources {
+                return std::sync::Arc::clone(cached);
+            }
+        }
+    }
+
+    // Evaluate with NoVault so top-level global scripts cannot bake in private vault data.
+    let mut session = Session::new_plain(&crate::markup::NoVault, None, false);
+    for src in &sources {
+        let _ = session.eval(src);
+    }
+    let inline_tags = session
+        .tags
+        .iter()
+        .filter_map(|(tag, (_, inline))| inline.then(|| tag.clone()))
+        .collect();
+    let built = std::sync::Arc::new(GlobalScripts {
+        version,
+        sources,
+        tags: std::mem::take(&mut session.tags),
+        inline_tags,
+        styles: std::mem::take(&mut session.styles),
+    });
+    if let Ok(mut guard) = GLOBAL_CACHE.write() {
+        *guard = Some(std::sync::Arc::clone(&built));
+    }
+    built
+}
+
 /// The scripts of one note on one page. They share one engine, so a definition in one script is there
 /// for the scripts after it, and for the tags it defines wherever the note's prose uses them. The
 /// engine is made when the first script runs, and kept until the page is done. Another note, one
@@ -1200,6 +1279,8 @@ pub struct Session<'v> {
     scope: Option<String>,
     /// Whether no script of the note can define a name, so that a reusable engine will do.
     pure: bool,
+    global_version: u64,
+    global_sources: Vec<String>,
     /// The note's engine, once a script has needed it.
     worker: Option<Sender<Job>>,
     /// Why there is no engine, when there is not: it could not start, or a script outran the limit.
@@ -1222,19 +1303,42 @@ pub struct Session<'v> {
 }
 
 impl<'v> Session<'v> {
-    /// `pure` says that none of the note's scripts can define a name (`is_pure`), which lets the
-    /// session use a cheap reusable engine and not a single-use one.
-    pub fn new(vault: &'v dyn Vault, scope: Option<&str>, pure: bool) -> Self {
+    fn new_plain(vault: &'v dyn Vault, scope: Option<&str>, pure: bool) -> Self {
         Session {
             vault,
             scope: scope.map(str::to_string),
             pure,
+            global_version: 0,
+            global_sources: Vec::new(),
             worker: None,
             lost: None,
             controller: None,
             tags: Default::default(),
             defining: Vec::new(),
             styles: Vec::new(),
+            commands: Vec::new(),
+            edits: Vec::new(),
+            note_text: String::new(),
+            limit: Duration::from_secs(2),
+        }
+    }
+
+    /// `pure` says that none of the note's scripts can define a name (`is_pure`), which lets the
+    /// session use a cheap reusable engine and not a single-use one.
+    pub fn new(vault: &'v dyn Vault, scope: Option<&str>, pure: bool) -> Self {
+        let global = vault.global_scripts();
+        Session {
+            vault,
+            scope: scope.map(str::to_string),
+            pure,
+            global_version: global.version,
+            global_sources: global.sources.clone(),
+            worker: None,
+            lost: None,
+            controller: None,
+            tags: global.tags.clone(),
+            defining: Vec::new(),
+            styles: global.styles.clone(),
             commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
@@ -1251,7 +1355,13 @@ impl<'v> Session<'v> {
             return Ok(worker.clone());
         }
         let worker = if self.pure { acquire_reusable() } else { acquire_single() };
-        let (out, gave_up) = self.exchange(&worker, |reply| Job::Begin { reply });
+        let global_version = self.global_version;
+        let global_sources = self.global_sources.clone();
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Begin {
+            global_version,
+            global_sources,
+            reply,
+        });
         if gave_up {
             let why = "the scripts of this note were stopped: one took too long".to_string();
             self.lost = Some(why.clone());

@@ -19,6 +19,12 @@ use crate::markdown::{label, Defs};
 /// About how much source one piece holds.
 const PIECE: usize = 200 * 1024;
 
+/// About how many PDF pages one piece holds.
+const PDF_PAGES_PER_PIECE: usize = 10;
+
+/// About how many EPUB chapters one piece holds.
+const EPUB_CHAPTERS_PER_PIECE: usize = 3;
+
 /// How many files stay open at once; the oldest is let go past this.
 const OPEN: usize = 8;
 
@@ -39,6 +45,15 @@ enum DocKind {
         kind: crate::tid::TidBodyKind,
     },
     Html,
+    Pdf {
+        path: String,
+        total_pages: usize,
+        median_size: f32,
+    },
+    Epub {
+        path: String,
+        total_chapters: usize,
+    },
 }
 
 struct Doc {
@@ -61,9 +76,14 @@ pub fn is_markdown(path: &str) -> bool {
     ext == "md" || ext == "markdown"
 }
 
-/// Whether the viewer reads the file as a paged text format (Markdown, Org, Tid, or HTML).
+/// Whether the viewer reads the file as a paged text format (Markdown, Org, Tid, HTML, PDF, or EPUB).
 pub fn is_viewed_text(path: &str) -> bool {
-    is_markdown(path) || crate::org::is_org(path) || crate::tid::is_tid(path) || crate::htmlview::is_html(path)
+    is_markdown(path)
+        || crate::org::is_org(path)
+        || crate::tid::is_tid(path)
+        || crate::htmlview::is_html(path)
+        || crate::pdf::is_pdf(path)
+        || crate::epub::is_epub(path)
 }
 
 fn options() -> Options {
@@ -100,12 +120,11 @@ fn draw(doc: &mut Doc) -> (String, bool) {
     let first = doc.next == 0;
     let (from, to) = (doc.cuts[doc.next], doc.cuts[doc.next + 1]);
     doc.next += 1;
-    let slice = &doc.text[from..to];
     let tree = match &doc.kind {
-        DocKind::Markdown(defs) => crate::markdown::to_node_with(slice, Some(&doc.base), Some(defs)),
-        DocKind::Org => crate::org::to_node(slice, Some(&doc.base)),
+        DocKind::Markdown(defs) => crate::markdown::to_node_with(&doc.text[from..to], Some(&doc.base), Some(defs)),
+        DocKind::Org => crate::org::to_node(&doc.text[from..to], Some(&doc.base)),
         DocKind::Tid { title, kind } => {
-            let body = crate::tid::body_to_node(slice, *kind, Some(&doc.base));
+            let body = crate::tid::body_to_node(&doc.text[from..to], *kind, Some(&doc.base));
             if first {
                 if let Some(t) = title {
                     crate::node::Node::Fragment(vec![crate::node::Node::el("h1", vec![crate::node::Node::text(t)]), body])
@@ -116,28 +135,73 @@ fn draw(doc: &mut Doc) -> (String, bool) {
                 body
             }
         }
-        DocKind::Html => crate::htmlview::to_node(slice, Some(&doc.base)),
+        DocKind::Html => crate::htmlview::to_node(&doc.text[from..to], Some(&doc.base)),
+        DocKind::Pdf { path, total_pages, median_size } => {
+            crate::pdf::render_pages(path, from, to, *median_size, *total_pages).unwrap_or_else(|e| crate::node::Node::el("p", vec![crate::node::Node::text(e)]))
+        }
+        DocKind::Epub { path, total_chapters } => {
+            crate::epub::render_chapters(path, from + 1, to.saturating_sub(from), *total_chapters)
+                .unwrap_or_else(|e| crate::node::Node::el("p", vec![crate::node::Node::text(e)]))
+        }
     };
     (crate::node::to_html(&tree), doc.next + 1 < doc.cuts.len())
 }
 
+fn chunk_cuts(total: usize, per_piece: usize) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    let mut i = 0usize;
+    while i < total {
+        cuts.push(i);
+        i = (i + per_piece).min(total);
+    }
+    if cuts.is_empty() {
+        cuts.push(0);
+    }
+    cuts.push(total);
+    cuts
+}
+
 fn open_with(path: &str, piece: usize) -> Result<Piece, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    let (cuts, kind) = if crate::org::is_org(path) {
-        (crate::org::plan(&text, piece), DocKind::Org)
-    } else if crate::tid::is_tid(path) {
-        let offset = crate::tid::body_start_offset(&text);
-        let (meta, body) = crate::tid::parse_tid(&text);
-        let cuts = crate::tid::plan_body(body, offset, piece);
-        (cuts, DocKind::Tid { title: meta.title, kind: meta.kind })
-    } else if crate::htmlview::is_html(path) {
-        (crate::htmlview::plan(&text, piece), DocKind::Html)
-    } else {
-        let (cuts, defs) = plan(&text, piece);
-        (cuts, DocKind::Markdown(defs))
-    };
     let base = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
+    let (text, cuts, kind) = if crate::pdf::is_pdf(path) {
+        let (total_pages, median_size) = crate::pdf::inspect(path)?;
+        (
+            String::new(),
+            chunk_cuts(total_pages, PDF_PAGES_PER_PIECE),
+            DocKind::Pdf {
+                path: path.to_string(),
+                total_pages,
+                median_size,
+            },
+        )
+    } else if crate::epub::is_epub(path) {
+        let total_chapters = crate::epub::inspect(path)?;
+        (
+            String::new(),
+            chunk_cuts(total_chapters, EPUB_CHAPTERS_PER_PIECE),
+            DocKind::Epub {
+                path: path.to_string(),
+                total_chapters,
+            },
+        )
+    } else {
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let (cuts, kind) = if crate::org::is_org(path) {
+            (crate::org::plan(&text, piece), DocKind::Org)
+        } else if crate::tid::is_tid(path) {
+            let offset = crate::tid::body_start_offset(&text);
+            let (meta, body) = crate::tid::parse_tid(&text);
+            let cuts = crate::tid::plan_body(body, offset, piece);
+            (cuts, DocKind::Tid { title: meta.title, kind: meta.kind })
+        } else if crate::htmlview::is_html(path) {
+            (crate::htmlview::plan(&text, piece), DocKind::Html)
+        } else {
+            let (cuts, defs) = plan(&text, piece);
+            (cuts, DocKind::Markdown(defs))
+        };
+        (text, cuts, kind)
+    };
     let mut doc = Doc { text, base, cuts, next: 0, kind };
     let (html, more) = draw(&mut doc);
     let mut docs = open_docs().lock().unwrap();

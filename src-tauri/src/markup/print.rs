@@ -2,12 +2,13 @@
 //! paragraphs, quotes, lists, pipe tables, `**bold**`, `_italic_`, `~strike~`, `__underline__`, `code`, links, `<hr />`).
 //!
 //! What the page showed is what the note says afterwards, so a tree is not trusted to have been written right: the
-//! text is read back with the note's own parser and must give the same page. A tree that has no spelling in a note (a
-//! `div` with a class, a line break in a cell, bold glued to the next letter) is refused with what would differ, not
-//! written as something close to it.
+//! text is read back with the note's own parser and must give the same page. What the marks of a note cannot say, HTML's
+//! formatting tags can (`<div class="x">hi</div>`, which the parser reads as the element `(div "hi" :class "x")` builds), so those
+//! are written as tags. A tree that has no spelling even so (a line break in a cell, bold glued to the next letter) is refused
+//! with what would differ, not written as something close to it.
 
 use super::align::align_table;
-use super::block::split_blocks;
+use super::block::{is_block, split_blocks};
 use super::parse_full;
 use crate::node::{to_html, Node};
 
@@ -33,30 +34,98 @@ fn nope(tag: &str) -> String {
 // ---------------------------------------------------------------------------- blocks
 
 fn block(node: &Node) -> Result<String, String> {
-    let Node::Element { tag, children, .. } = node else { return Err("text outside a paragraph cannot be written".into()) };
+    let Node::Element { tag, attrs, children } = node else { return Err("text outside a paragraph cannot be written".into()) };
     match tag.as_str() {
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+        // with an attribute the marks of a note cannot say it: it is written as the tag
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" if attrs.is_empty() => {
             let level = usize::from(tag.as_bytes()[1] - b'0');
             let text = inline(children, false)?;
             single_line(&text, "a heading")?;
             Ok(format!("{} {text}", "#".repeat(level)))
         }
-        "p" => {
+        "p" if attrs.is_empty() => {
             let text = inline(children, false)?;
             if text.contains("\n\n") {
                 return Err("a blank line inside a paragraph cannot be written".into());
             }
             Ok(text.split('\n').map(line_start).collect::<Vec<_>>().join("\n"))
         }
-        "blockquote" => {
+        "blockquote" if attrs.is_empty() => {
             let inner = split_blocks(children.iter().flat_map(flatten).collect());
             let text = inner.iter().map(block).collect::<Result<Vec<_>, _>>()?.join("\n\n");
             Ok(text.split('\n').map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n"))
         }
-        "ul" | "ol" => Ok(list(node, "")?.join("\n")),
+        "ul" | "ol" if attrs.is_empty() => match list(node, "") {
+            Ok(lines) => Ok(lines.join("\n")),
+            Err(why) => tagged(node).map_err(|_| why),
+        },
         "table" => table(node),
-        "hr" => Ok("<hr />".into()),
+        "hr" if attrs.is_empty() => Ok("<hr />".into()),
+        t if TAGGED.contains(&t) => tagged(node),
         other => Err(nope(other)),
+    }
+}
+
+/// The elements that can be written as tags: HTML's formatting tags, which a note reads back as the element a script builds.
+const TAGGED: &[&str] = &[
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "br", "pre", "hr", "div", "section", "article", "aside", "header", "footer", "main", "blockquote",
+    "figure", "figcaption", "details", "summary", "ul", "ol", "li", "em", "strong", "small", "mark", "sub", "sup", "del", "ins",
+];
+
+/// The attributes of a tag as they are written: a flag bare, a value in the quotes it does not contain.
+fn attrs_text(attrs: &[(String, String)]) -> Result<String, String> {
+    let mut out = String::new();
+    for (name, value) in attrs {
+        let name_ok = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'));
+        if !name_ok {
+            return Err(format!("the attribute `{name}` cannot be written"));
+        }
+        if value.is_empty() {
+            out.push_str(&format!(" {name}"));
+        } else if !value.contains('"') {
+            out.push_str(&format!(" {name}=\"{value}\""));
+        } else if !value.contains('\'') {
+            out.push_str(&format!(" {name}='{value}'"));
+        } else {
+            return Err(format!("the value of `{name}` has both kinds of quote, which cannot be written"));
+        }
+    }
+    Ok(out)
+}
+
+/// A block written as the tag it is. Text elements hold prose; containers hold blocks (or prose, when that is all there is).
+fn tagged(node: &Node) -> Result<String, String> {
+    let Node::Element { tag, attrs, children } = node else { unreachable!("only an element is given") };
+    let open = attrs_text(attrs)?;
+    match tag.as_str() {
+        "hr" | "br" => Ok(format!("<{tag}{open} />")),
+        "pre" => {
+            let text = match children.as_slice() {
+                [] => String::new(),
+                [Node::Text(t)] => t.clone(),
+                _ => return Err("a `<pre>` holds only text".into()),
+            };
+            if text.to_ascii_lowercase().contains("</pre") {
+                return Err("text with `</pre` cannot be written in a `<pre>`".into());
+            }
+            // one newline after the open tag and one before the close are dropped when it is read
+            let lead = if text.starts_with('\n') { "\n" } else { "" };
+            let trail = if text.ends_with('\n') { "\n" } else { "" };
+            Ok(format!("<pre{open}>{lead}{text}{trail}</pre>"))
+        }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "span" | "summary" | "figcaption" | "em" | "strong" | "small" | "mark" | "sub" | "sup" | "del" | "ins" => {
+            Ok(format!("<{tag}{open}>{}</{tag}>", inline(children, false)?))
+        }
+        _ => {
+            let kids: Vec<Node> = children.iter().flat_map(flatten).collect();
+            if kids.iter().all(|n| !is_block(n)) {
+                return Ok(format!("<{tag}{open}>{}</{tag}>", inline(&kids, false)?));
+            }
+            let blocks = split_blocks(kids);
+            let parts = blocks.iter().map(block).collect::<Result<Vec<_>, _>>()?;
+            let body = parts.join(if matches!(tag.as_str(), "ul" | "ol") { "\n" } else { "\n\n" });
+            Ok(format!("<{tag}{open}>\n{body}\n</{tag}>"))
+        }
     }
 }
 
@@ -88,10 +157,47 @@ fn list(node: &Node, chain: &str) -> Result<Vec<String>, String> {
         if tag != "li" {
             return Err(nope(tag));
         }
+        if attrs.iter().any(|(k, _)| k != "data-task" && k != "data-task-at") {
+            return Err("a list item with an attribute cannot be written with the marks of a list".into());
+        }
         let task = attrs.iter().find(|(k, _)| k == "data-task").map(|(_, v)| v.as_str());
-        // a task item starts with its box (the input) and a space
+        // a task item wraps its box (the input), a space, and its own inline text in <label>
         let mut rest: &[Node] = kids;
         if task.is_some() {
+            if let Some((Node::Element { tag, children: label_kids, .. }, tail)) = rest.split_first() {
+                if tag == "label" {
+                    let mut inner: &[Node] = label_kids;
+                    if let Some((Node::Element { tag, .. }, t)) = inner.split_first() {
+                        if tag == "input" {
+                            inner = t;
+                        }
+                    }
+                    if let Some((Node::Text(t), t_tail)) = inner.split_first() {
+                        if t == " " {
+                            inner = t_tail;
+                        }
+                    }
+                    let mut text = inline(inner, false)?;
+                    single_line(&text, "a list item")?;
+                    if text.starts_with(['[', '#', '>']) {
+                        text.insert(0, '\\');
+                    }
+                    let box_ = match task {
+                        Some("open") => "[ ] ",
+                        Some("done") => "[x] ",
+                        _ => return Err("a task item's attribute must be `open` or `done`".into()),
+                    };
+                    lines.push(format!("{mark} {box_}{text}"));
+                    for sub in tail {
+                        if matches!(sub, Node::Element { tag, .. } if tag == "ul" || tag == "ol") {
+                            lines.extend(list(sub, &mark)?);
+                        } else {
+                            return Err("a task item holds only its label and nested lists".into());
+                        }
+                    }
+                    continue;
+                }
+            }
             if let Some((Node::Element { tag, .. }, tail)) = rest.split_first() {
                 if tag == "input" {
                     rest = tail;
@@ -197,9 +303,9 @@ fn inline(nodes: &[Node], in_cell: bool) -> Result<String, String> {
             Node::Element { tag, attrs, children } => {
                 let body = || inline(children, in_cell);
                 match tag.as_str() {
-                    "strong" => out.push_str(&format!("**{}**", body()?)),
-                    "em" => out.push_str(&format!("_{}_", body()?)),
-                    "del" => out.push_str(&format!("~{}~", body()?)),
+                    "strong" if attrs.is_empty() => out.push_str(&format!("**{}**", body()?)),
+                    "em" if attrs.is_empty() => out.push_str(&format!("_{}_", body()?)),
+                    "del" if attrs.is_empty() => out.push_str(&format!("~{}~", body()?)),
                     "span" if attrs.iter().any(|(k, v)| k == "style" && v == "text-decoration: underline") => out.push_str(&format!("__{}__", body()?)),
                     "code" => {
                         let [Node::Text(t)] = children.as_slice() else { return Err("code holds only text".into()) };
@@ -214,6 +320,9 @@ fn inline(nodes: &[Node], in_cell: bool) -> Result<String, String> {
                         let plain = label == escape(target, in_cell)?;
                         out.push_str(&if plain { format!("[[{target}]]") } else { format!("[[{label}|{target}]]") });
                     }
+                    // the rest of HTML's formatting tags that flow in a sentence
+                    "br" => out.push_str(&format!("<br{} />", attrs_text(attrs)?)),
+                    "span" | "em" | "strong" | "small" | "mark" | "sub" | "sup" | "del" | "ins" => out.push_str(&format!("<{tag}{}>{}</{tag}>", attrs_text(attrs)?, body()?)),
                     other => return Err(nope(other)),
                 }
             }
@@ -427,14 +536,69 @@ mod tests {
     #[test]
     fn a_page_that_has_no_spelling_in_a_note_is_refused() {
         let why = |n: Node| print(&n).unwrap_err();
-        assert!(why(Node::el_attrs("div", vec![("class", "box".into())], vec![Node::text("x")])).contains("`<div>` cannot be written"));
-        assert!(why(Node::el("p", vec![Node::text("a"), Node::el("br", vec![]), Node::text("b")])).contains("`<br>`"));
+        assert!(why(Node::el("img", vec![])).contains("`<img>` cannot be written"), "not a formatting tag: use image");
+        assert!(why(Node::el_attrs("div", vec![("title", "it's \"both\"".into())], vec![Node::text("x")])).contains("both kinds of quote"));
+        assert!(why(Node::el("pre", vec![Node::el("em", vec![Node::text("x")])])).contains("holds only text"));
+        assert!(why(Node::el("pre", vec![Node::text("a </pre> b")])).contains("</pre"));
         assert!(why(Node::el("table", vec![tr(vec![td("a\nb")])])).contains("line break"));
         assert!(why(Node::el("p", vec![Node::text("one\n\ntwo")])).contains("blank line"));
         // bold glued to a letter reads back as stars, so it is refused rather than written wrong
         assert!(why(Node::el("p", vec![Node::el("strong", vec![Node::text("a")]), Node::text("b")])).contains("would not read back"));
         // a class the note cannot say
         assert!(why(Node::el("table", vec![Node::el_attrs("tr", vec![], vec![td("a")]), Node::el_attrs("tr", vec![("class", "x".into())], vec![td("b")])])).contains("would not read back"));
+    }
+
+    /// What the marks of a note cannot say is written as HTML's formatting tags, which read back as the same page.
+    #[test]
+    fn what_the_marks_cannot_say_is_written_as_a_tag() {
+        let ok = |n: Node| print(&n).unwrap();
+        let a = |tag: &str, attrs: Vec<(&str, &str)>, kids: Vec<Node>| Node::el_attrs(tag, attrs.into_iter().map(|(k, v)| (k, v.to_string())).collect(), kids);
+        let t = Node::text;
+        // an attribute turns a heading or a paragraph into its tag
+        assert_eq!(ok(a("h1", vec![("class", "big")], vec![t("hi")])), "<h1 class=\"big\">hi</h1>");
+        assert_eq!(ok(a("p", vec![("id", "x")], vec![t("hi")])), "<p id=\"x\">hi</p>");
+        // containers: prose alone on a line, blocks between the tags
+        assert_eq!(ok(a("div", vec![("class", "box")], vec![t("x")])), "<div class=\"box\">x</div>");
+        assert_eq!(
+            ok(a("section", vec![], vec![Node::el("h2", vec![t("t")]), Node::el("p", vec![t("b")])])),
+            "<section>\n## t\n\nb\n</section>"
+        );
+        // a list the marks cannot say (an item with a class) is written as tags
+        let list = Node::el("ul", vec![Node::el("li", vec![t("a")]), a("li", vec![("class", "x")], vec![t("b")])]);
+        assert_eq!(ok(list), "<ul>\n<li>a</li>\n<li class=\"x\">b</li>\n</ul>");
+        // inline tags flow in the sentence, and a bare flag stays bare
+        assert_eq!(ok(Node::el("p", vec![t("a"), Node::el("br", vec![]), t("b")])), "a<br />b");
+        assert_eq!(ok(Node::el("p", vec![t("x "), a("span", vec![("class", "k")], vec![t("y")])])), "x <span class=\"k\">y</span>");
+        assert_eq!(ok(a("details", vec![("open", "")], vec![Node::el("summary", vec![t("s")]), Node::el("p", vec![t("b")])])), "<details open>\n<summary>s</summary>\n\nb\n</details>");
+        // a value with a double quote is written in single quotes
+        assert_eq!(ok(a("span", vec![("title", "say \"hi\"")], vec![t("x")])), "<span title='say \"hi\"'>x</span>");
+        // <pre>: verbatim, with the newlines the reader drops put back
+        assert_eq!(ok(Node::el("pre", vec![t("x  y <z>")])), "<pre>x  y <z></pre>");
+        assert_eq!(ok(Node::el("pre", vec![t("\nline\n")])), "<pre>\n\nline\n\n</pre>");
+        assert_eq!(ok(a("hr", vec![("class", "r")], vec![])), "<hr class=\"r\" />");
+        // and all of them read back as the page they were
+        for text in ["<h1 class=\"big\">hi</h1>", "<section>\n## t\n\nb\n</section>", "<ul>\n<li>a</li>\n<li class=\"x\">b</li>\n</ul>"] {
+            assert_eq!(print(&parse_full(text).tree).unwrap(), text, "{text}");
+        }
+    }
+
+    /// Text in a node is text wherever it is written: in a paragraph, in a tag, in an attribute's neighbour. It never starts
+    /// something.
+    #[test]
+    fn text_in_a_node_never_becomes_a_tag_or_a_mark() {
+        let nasty = "<script>(coqui:write \"x\")</script> [[Secret]] **b** # h - i `c` &amp; |";
+        for node in [
+            Node::el("p", vec![Node::text(nasty)]),
+            Node::el_attrs("div", vec![("class".into(), "c".into())], vec![Node::text(nasty)]),
+            Node::el_attrs("span", vec![("class".into(), "c".into())], vec![Node::text(nasty)]),
+            Node::el_attrs("h2", vec![("class".into(), "c".into())], vec![Node::text(nasty)]),
+        ] {
+            let text = print(&node).unwrap();
+            let parsed = parse_full(&text);
+            let html = to_html(&parsed.tree);
+            assert!(!html.contains("<script") && !html.contains("note-script"), "{html}");
+            assert!(parsed.links.is_empty(), "a link in the text of a node: {text}");
+        }
     }
 
     #[test]

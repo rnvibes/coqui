@@ -22,6 +22,13 @@ export function quoteOf(text) {
   return lines.map((line) => (line ? `> ${line}` : '>')).join('\n') + '\n\n';
 }
 
+/** Append `quoteOf(text)` to `existingContent`, separated by `<hr />`. */
+export function appendQuoteContent(existingContent, text) {
+  const base = (existingContent || '').replace(/\s+$/, '');
+  const quote = quoteOf(text);
+  return base ? `${base}\n\n<hr />\n\n${quote}` : quote;
+}
+
 /** The folder of a path, shortened to its last folder: `…/coqui`. */
 export function folderOf(path) {
   const parts = path.split('/').filter(Boolean);
@@ -86,22 +93,54 @@ export function watchSelection(page, host, { onPick, signal }) {
  * The form, in `host` at `at`. `commit(note)` saves the new note and rejects with the reason it could not; `done(title)`
  * runs once it has. `closed()` runs when the form goes, saved or not.
  */
-export function openAnnotate(host, { text, path, name, at, commit, done, closed }) {
-  const note = { id: crypto.randomUUID(), title: '', tags: [name], fields: [{ name: CAPTURED_PATH, text: path }], content: quoteOf(text) };
+export function openAnnotate(host, { text, path, name, at, existing = null, citationTag = null, commit, done, closed }) {
+  const withCitationTag = (tags) => {
+    const out = [...tags];
+    if (citationTag && !out.includes(citationTag)) out.push(citationTag);
+    return out;
+  };
+  const freshNote = () => ({
+    id: crypto.randomUUID(),
+    title: '',
+    tags: citationTag ? [citationTag] : [name],
+    fields: [{ name: CAPTURED_PATH, text: path }],
+    content: quoteOf(text),
+  });
+  let existingNote = existing;
+  let note = existingNote
+    ? {
+        id: existingNote.id,
+        title: existingNote.title,
+        tags: withCitationTag(existingNote.tags || []),
+        fields: (existingNote.fields || []).map((f) => ({ ...f })),
+        content: appendQuoteContent(existingNote.content, text),
+      }
+    : freshNote();
 
-  const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off' });
+  const titleInput = el('input', '', { type: 'text', name: 'title', value: note.title, autocomplete: 'off' });
   const titleLabel = el('label', 'Title: ');
   titleLabel.append(titleInput);
   const where = el('p', `Path: ${folderOf(path)}`, { className: 'annotate-path', title: path });
   const editorHost = el('div', '', { className: 'annotate-text' });
   const editor = new EditorView({ doc: note.content, extensions: [basicSetup, languageFor('text/vnd.coqui'), EditorView.lineWrapping], parent: editorHost });
   const err = el('p', '', { role: 'alert' });
+  const newNote = el('button', 'New note', { type: 'button', hidden: !existingNote });
   const cancel = el('button', 'Cancel', { type: 'button' });
 
   // not a form: this sits inside the viewer's own form, whose buttons close the window
   const form = el('div', '', { className: 'annotate-form', role: 'form' });
   const save = el('button', 'Save', { type: 'button' });
-  form.append(el('h3', 'Annotate'), titleLabel, where, editorHost, err, save, ' ', cancel);
+  form.append(el('h3', 'Annotate'), titleLabel, where, editorHost, err, save, ' ', newNote, ' ', cancel);
+
+  newNote.addEventListener('click', () => {
+    existingNote = null;
+    note = freshNote();
+    titleInput.value = '';
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: note.content } });
+    newNote.hidden = true;
+    err.textContent = '';
+    titleInput.focus();
+  });
 
   const close = () => {
     editor.destroy();
@@ -132,8 +171,13 @@ export function openAnnotate(host, { text, path, name, at, commit, done, closed 
   });
   save.addEventListener('click', () => void commitNote());
   async function commitNote() {
-    note.title = titleInput.value.trim();
-    if (!note.title) return void (err.textContent = 'Give the note a title.');
+    const nextTitle = titleInput.value.trim();
+    if (!nextTitle) return void (err.textContent = 'Give the note a title.');
+    if (existingNote && nextTitle !== existingNote.title) {
+      note = { ...freshNote(), title: nextTitle };
+    } else {
+      note.title = nextTitle;
+    }
     note.content = editor.state.doc.toString();
     try {
       await commit(note);
@@ -147,5 +191,10 @@ export function openAnnotate(host, { text, path, name, at, commit, done, closed 
   host.append(form);
   form.style.left = `${Math.max(8, Math.min(at.left, host.clientWidth - form.offsetWidth - 8))}px`;
   form.style.top = `${at.top + 6}px`;
-  titleInput.focus();
+  if (existingNote) {
+    editor.focus();
+    editor.dispatch({ selection: { anchor: editor.state.doc.length }, scrollIntoView: true });
+  } else {
+    titleInput.focus();
+  }
 }

@@ -566,6 +566,18 @@ fn math_is_an_element_holding_its_tex_twice() {
         html("<math block>\n\\sum_{i=1}^{n} i\n</math>"),
         "<div class=\"math\" data-math=\"\\sum_{i=1}^{n} i\">\\sum_{i=1}^{n} i</div>"
     );
+    assert_eq!(
+        html("The area is $A = \\pi r^2$ here, and $5 to $10 stays literal."),
+        "<p>The area is <span class=\"math\" data-math=\"A = \\pi r^2\">A = \\pi r^2</span> here, and $5 to $10 stays literal.</p>"
+    );
+    assert_eq!(
+        html("$$\n\\sum_{i=1}^{n} i\n$$"),
+        "<div class=\"math\" data-math=\"\\sum_{i=1}^{n} i\">\\sum_{i=1}^{n} i</div>"
+    );
+    assert_eq!(
+        html("$$E = mc^2$$"),
+        "<div class=\"math\" data-math=\"E = mc^2\">E = mc^2</div>"
+    );
 }
 
 #[test]

@@ -123,9 +123,19 @@ pub fn to_node(src: &str) -> Node {
     to_node_with(src, None, None)
 }
 
+/// Markdown for live LLM chat streaming: same CommonMark rules plus `$...$` / `$$...$$` math for KaTeX.
+pub fn to_node_chat(src: &str) -> Node {
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH;
+    to_node_opts(src, None, None, options)
+}
+
 /// As `to_node`, for a file in the folder `base`, with the link definitions of the whole file when `src` is a part of it.
 pub fn to_node_with(src: &str, base: Option<&Path>, defs: Option<&Defs>) -> Node {
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH;
+    to_node_opts(src, base, defs, options)
+}
+
+fn to_node_opts(src: &str, base: Option<&Path>, defs: Option<&Defs>, options: Options) -> Node {
     let mut stack = vec![Frame { kind: Kind::Frag, kids: Vec::new() }];
     let mut aligns: Vec<Alignment> = Vec::new();
     let mut col = 0usize;
@@ -245,6 +255,16 @@ pub fn to_node_with(src: &str, base: Option<&Path>, defs: Option<&Defs>) -> Node
             }
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => stack.last_mut().expect("the root stays").kids.push(Node::text(t.to_string())),
             Event::Code(t) => stack.last_mut().expect("the root stays").kids.push(Node::el("code", vec![Node::text(t.to_string())])),
+            Event::InlineMath(t) => stack.last_mut().expect("the root stays").kids.push(Node::el_attrs(
+                "span",
+                vec![("class", "math".to_string()), ("data-math", t.to_string())],
+                vec![Node::text(t.to_string())],
+            )),
+            Event::DisplayMath(t) => stack.last_mut().expect("the root stays").kids.push(Node::el_attrs(
+                "div",
+                vec![("class", "math".to_string()), ("data-math", t.to_string())],
+                vec![Node::text(t.to_string())],
+            )),
             Event::SoftBreak => stack.last_mut().expect("the root stays").kids.push(Node::text("\n")),
             Event::HardBreak => stack.last_mut().expect("the root stays").kids.push(Node::el("br", vec![])),
             Event::Rule => stack.last_mut().expect("the root stays").kids.push(Node::el("hr", vec![])),
@@ -261,6 +281,297 @@ pub fn to_node_with(src: &str, base: Option<&Path>, defs: Option<&Defs>) -> Node
         }
     }
     Node::Fragment(stack.pop().map(|f| f.kids).unwrap_or_default())
+}
+
+/// Convert CommonMark/GFM Markdown into Rana (`text/vnd.coqui`) via `doc_ir::to_rana`.
+pub fn to_rana(src: &str) -> String {
+    use crate::doc_ir::{self, DocBlock, DocInline, DocListItem};
+
+    enum BlockCtx {
+        Root(Vec<DocBlock>),
+        Heading(usize, Vec<DocInline>),
+        Paragraph(Vec<DocInline>),
+        Quote(Vec<DocBlock>),
+        CodeBlock(Option<String>, String),
+        List(bool, Vec<DocListItem>),
+        Item {
+            ordered: bool,
+            depth: usize,
+            checked: Option<bool>,
+            inlines: Vec<DocInline>,
+            subitems: Vec<DocListItem>,
+        },
+        Table {
+            head: Vec<Vec<DocInline>>,
+            rows: Vec<Vec<Vec<DocInline>>>,
+            in_head: bool,
+            row: Vec<Vec<DocInline>>,
+            cell: Option<Vec<DocInline>>,
+        },
+    }
+
+    enum InlineCtx {
+        Bold(Vec<DocInline>),
+        Italic(Vec<DocInline>),
+        Strike(Vec<DocInline>),
+        Link(String, Vec<DocInline>),
+    }
+
+    fn push_inline(blocks: &mut [BlockCtx], inlines: &mut [InlineCtx], item: DocInline) {
+        if let Some(top) = inlines.last_mut() {
+            match top {
+                InlineCtx::Bold(v) | InlineCtx::Italic(v) | InlineCtx::Strike(v) | InlineCtx::Link(_, v) => v.push(item),
+            }
+            return;
+        }
+        if let Some(top) = blocks.last_mut() {
+            match top {
+                BlockCtx::Heading(_, v) | BlockCtx::Paragraph(v) => v.push(item),
+                BlockCtx::Item { inlines: v, .. } => v.push(item),
+                BlockCtx::Table { cell: Some(v), .. } => v.push(item),
+                BlockCtx::Root(b) | BlockCtx::Quote(b) => {
+                    if let Some(DocBlock::Paragraph(v)) = b.last_mut() {
+                        v.push(item);
+                    } else {
+                        b.push(DocBlock::Paragraph(vec![item]));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn push_block(blocks: &mut [BlockCtx], block: DocBlock) {
+        if let Some(top) = blocks.last_mut() {
+            match top {
+                BlockCtx::Root(v) | BlockCtx::Quote(v) => v.push(block),
+                BlockCtx::Item { subitems, .. } => {
+                    if let DocBlock::List(items) = block {
+                        subitems.extend(items);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH;
+    let mut blocks = vec![BlockCtx::Root(Vec::new())];
+    let mut inlines: Vec<InlineCtx> = Vec::new();
+    let mut list_depth = 0usize;
+
+    for ev in Parser::new_ext(src, opts) {
+        match ev {
+            Event::Start(tag) => match tag {
+                Tag::Heading { level, .. } => {
+                    let lvl = match level {
+                        HeadingLevel::H1 => 1,
+                        HeadingLevel::H2 => 2,
+                        HeadingLevel::H3 => 3,
+                        HeadingLevel::H4 => 4,
+                        HeadingLevel::H5 => 5,
+                        HeadingLevel::H6 => 6,
+                    };
+                    blocks.push(BlockCtx::Heading(lvl, Vec::new()));
+                }
+                Tag::Paragraph => blocks.push(BlockCtx::Paragraph(Vec::new())),
+                Tag::BlockQuote(_) => blocks.push(BlockCtx::Quote(Vec::new())),
+                Tag::CodeBlock(kind) => {
+                    let lang = match kind {
+                        CodeBlockKind::Fenced(l) => {
+                            let l = l.trim().split_whitespace().next().unwrap_or("");
+                            (!l.is_empty()).then(|| l.to_string())
+                        }
+                        CodeBlockKind::Indented => None,
+                    };
+                    blocks.push(BlockCtx::CodeBlock(lang, String::new()));
+                }
+                Tag::List(start) => {
+                    blocks.push(BlockCtx::List(start.is_some(), Vec::new()));
+                }
+                Tag::Item => {
+                    let ordered = matches!(blocks.last(), Some(BlockCtx::List(true, _)));
+                    let depth = list_depth;
+                    list_depth += 1;
+                    blocks.push(BlockCtx::Item {
+                        ordered,
+                        depth,
+                        checked: None,
+                        inlines: Vec::new(),
+                        subitems: Vec::new(),
+                    });
+                }
+                Tag::Table(_) => blocks.push(BlockCtx::Table {
+                    head: Vec::new(),
+                    rows: Vec::new(),
+                    in_head: false,
+                    row: Vec::new(),
+                    cell: None,
+                }),
+                Tag::TableHead => {
+                    if let Some(BlockCtx::Table { in_head, row, .. }) = blocks.last_mut() {
+                        *in_head = true;
+                        row.clear();
+                    }
+                }
+                Tag::TableRow => {
+                    if let Some(BlockCtx::Table { row, .. }) = blocks.last_mut() {
+                        row.clear();
+                    }
+                }
+                Tag::TableCell => {
+                    if let Some(BlockCtx::Table { cell, .. }) = blocks.last_mut() {
+                        *cell = Some(Vec::new());
+                    }
+                }
+                Tag::Strong => inlines.push(InlineCtx::Bold(Vec::new())),
+                Tag::Emphasis => inlines.push(InlineCtx::Italic(Vec::new())),
+                Tag::Strikethrough => inlines.push(InlineCtx::Strike(Vec::new())),
+                Tag::Link { dest_url, .. } => inlines.push(InlineCtx::Link(dest_url.into_string(), Vec::new())),
+                _ => {}
+            },
+            Event::End(tag) => match tag {
+                TagEnd::Heading(_) => {
+                    if let Some(BlockCtx::Heading(level, inlines)) = blocks.pop() {
+                        push_block(&mut blocks, DocBlock::Heading { level, inlines });
+                    }
+                }
+                TagEnd::Paragraph => {
+                    if let Some(BlockCtx::Paragraph(v)) = blocks.pop() {
+                        if !v.is_empty() {
+                            push_block(&mut blocks, DocBlock::Paragraph(v));
+                        }
+                    }
+                }
+                TagEnd::BlockQuote(_) => {
+                    if let Some(BlockCtx::Quote(v)) = blocks.pop() {
+                        push_block(&mut blocks, DocBlock::Quote(v));
+                    }
+                }
+                TagEnd::CodeBlock => {
+                    if let Some(BlockCtx::CodeBlock(lang, body)) = blocks.pop() {
+                        push_block(&mut blocks, DocBlock::Code { lang, body });
+                    }
+                }
+                TagEnd::List(_) => {
+                    if let Some(BlockCtx::List(_, items)) = blocks.pop() {
+                        push_block(&mut blocks, DocBlock::List(items));
+                    }
+                }
+                TagEnd::Item => {
+                    list_depth = list_depth.saturating_sub(1);
+                    if let Some(BlockCtx::Item {
+                        ordered,
+                        depth,
+                        checked,
+                        inlines: item_inlines,
+                        subitems,
+                    }) = blocks.pop()
+                    {
+                        if let Some(BlockCtx::List(_, items)) = blocks.last_mut() {
+                            items.push(DocListItem {
+                                ordered,
+                                depth,
+                                checked,
+                                inlines: item_inlines,
+                            });
+                            items.extend(subitems);
+                        }
+                    }
+                }
+                TagEnd::TableCell => {
+                    if let Some(BlockCtx::Table { row, cell, .. }) = blocks.last_mut() {
+                        row.push(cell.take().unwrap_or_default());
+                    }
+                }
+                TagEnd::TableHead => {
+                    if let Some(BlockCtx::Table { head, in_head, row, .. }) = blocks.last_mut() {
+                        *head = std::mem::take(row);
+                        *in_head = false;
+                    }
+                }
+                TagEnd::TableRow => {
+                    if let Some(BlockCtx::Table { rows, in_head, row, .. }) = blocks.last_mut() {
+                        if !*in_head {
+                            rows.push(std::mem::take(row));
+                        }
+                    }
+                }
+                TagEnd::Table => {
+                    if let Some(BlockCtx::Table { head, rows, .. }) = blocks.pop() {
+                        let head = (!head.is_empty()).then_some(head);
+                        push_block(&mut blocks, DocBlock::Table { head, rows });
+                    }
+                }
+                TagEnd::Strong => {
+                    if let Some(InlineCtx::Bold(v)) = inlines.pop() {
+                        push_inline(&mut blocks, &mut inlines, DocInline::Bold(v));
+                    }
+                }
+                TagEnd::Emphasis => {
+                    if let Some(InlineCtx::Italic(v)) = inlines.pop() {
+                        push_inline(&mut blocks, &mut inlines, DocInline::Italic(v));
+                    }
+                }
+                TagEnd::Strikethrough => {
+                    if let Some(InlineCtx::Strike(v)) = inlines.pop() {
+                        push_inline(&mut blocks, &mut inlines, DocInline::Strike(v));
+                    }
+                }
+                TagEnd::Link => {
+                    if let Some(InlineCtx::Link(dest, v)) = inlines.pop() {
+                        push_inline(
+                            &mut blocks,
+                            &mut inlines,
+                            DocInline::Link {
+                                dest,
+                                label: (!v.is_empty()).then_some(v),
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            },
+            Event::Text(t) => {
+                if let Some(BlockCtx::CodeBlock(_, code)) = blocks.last_mut() {
+                    code.push_str(&t);
+                } else {
+                    push_inline(&mut blocks, &mut inlines, DocInline::Text(t.into_string()));
+                }
+            }
+            Event::Code(c) => push_inline(&mut blocks, &mut inlines, DocInline::Code(c.into_string())),
+            Event::InlineMath(t) => push_inline(
+                &mut blocks,
+                &mut inlines,
+                DocInline::Math {
+                    tex: t.into_string(),
+                    block: false,
+                },
+            ),
+            Event::DisplayMath(t) => push_inline(
+                &mut blocks,
+                &mut inlines,
+                DocInline::Math {
+                    tex: t.into_string(),
+                    block: true,
+                },
+            ),
+            Event::SoftBreak => push_inline(&mut blocks, &mut inlines, DocInline::Text(" ".to_string())),
+            Event::HardBreak => push_inline(&mut blocks, &mut inlines, DocInline::Break),
+            Event::Rule => push_block(&mut blocks, DocBlock::Hr),
+            Event::TaskListMarker(done) => {
+                if let Some(BlockCtx::Item { checked, .. }) = blocks.last_mut() {
+                    *checked = Some(done);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    match blocks.pop() {
+        Some(BlockCtx::Root(root)) => doc_ir::to_rana(&root, None),
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -337,7 +648,8 @@ mod tests {
     fn nothing_here_is_a_note_link_a_tag_or_a_script() {
         let h = md("[[Some Note]] <link to=\"Some Note\"/> <transclude note=\"x\"/> <script>(+ 1 2)</script> $x^2$");
         assert!(!h.contains("data-target") && !h.contains("<a "), "{h}");
-        assert!(h.contains("[[Some Note]]") && h.contains("$x^2$"), "stays as typed: {h}");
+        assert!(h.contains("[[Some Note]]"), "stays as typed: {h}");
+        assert!(h.contains("class=\"math\" data-math=\"x^2\""), "math renders: {h}");
     }
 
     #[test]
@@ -346,5 +658,30 @@ mod tests {
             let _ = md(src);
         }
         assert_eq!(md("a < b & c > d"), "<p>a &lt; b &amp; c &gt; d</p>");
+    }
+
+    #[test]
+    fn converts_markdown_to_rana() {
+        let md = "# Hello\n\nA **bold** and *italic* ~~old~~ `code` $\\Psi$ [link](https://example.org).\n\n$$\nE = mc^2\n$$\n\n- [ ] todo\n- [x] done";
+        let rana = to_rana(md);
+        assert!(rana.contains("# Hello"));
+        assert!(rana.contains("**bold**"));
+        assert!(rana.contains("_italic_"));
+        assert!(rana.contains("~old~"));
+        assert!(rana.contains("`code`"));
+        assert!(rana.contains("<math>\\Psi</math>"));
+        assert!(rana.contains("<math block>\nE = mc^2\n</math>"));
+        assert!(rana.contains("<link to=\"https://example.org\">link</link>"));
+        assert!(rana.contains("* [ ] todo"));
+        assert!(rana.contains("* [x] done"));
+
+        let chat_html = to_html(&to_node_chat("$\\Psi$"));
+        assert!(chat_html.contains("class=\"math\" data-math=\"\\Psi\""));
+
+        let sample = "Newton ($F = ma$) and **$\\hbar$**.\n\n$$i\\hbar \\frac{\\partial}{\\partial t} \\Psi = \\hat{H} \\Psi$$";
+        let sample_rana = to_rana(sample);
+        assert!(sample_rana.contains("<math>F = ma</math>"), "{sample_rana}");
+        assert!(sample_rana.contains("**<math>\\hbar</math>**"), "{sample_rana}");
+        assert!(sample_rana.contains("<math block>\ni\\hbar \\frac{\\partial}{\\partial t} \\Psi = \\hat{H} \\Psi\n</math>"), "{sample_rana}");
     }
 }

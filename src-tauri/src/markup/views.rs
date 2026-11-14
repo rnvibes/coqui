@@ -288,6 +288,11 @@ fn code(v: View) -> Node {
     }
 }
 
+pub(super) fn math_node(tex: &str, block: bool) -> Node {
+    let attrs = vec![("class", "math".to_string()), ("data-math", tex.to_string())];
+    Node::el_attrs(if block { "div" } else { "span" }, attrs, vec![Node::text(tex)])
+}
+
 /// TeX for KaTeX, which the page runs once it is drawn. The element holds the source
 /// twice: as its text, which is what shows until KaTeX has run (or if it cannot), and as
 /// `data-math`. Inline in the paragraph, or a display equation with the `block` flag.
@@ -296,16 +301,16 @@ fn math(mut v: View) -> Node {
     if tex.trim().is_empty() {
         return needs(&mut v, "TeX between the tags, like <math>x^2</math>");
     }
-    let attrs = vec![("class", "math".to_string()), ("data-math", tex.to_string())];
-    Node::el_attrs(if v.block { "div" } else { "span" }, attrs, vec![Node::text(tex)])
+    math_node(tex, v.block)
 }
 
 /// `<event-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note. `sort` says
 /// whether the entries run from the start of the day (`ascending`, the default) or from the end (`descending`): by time,
 /// and by nothing else.
 ///
-/// `date="YYYY-MM-DD"` is the day the log is for, and `disabled` takes the box away (a bare `disabled` is `disabled="true"`):
-/// when there is a date and it is not today, the log is disabled by itself, unless `disabled="false"` says it is not.
+/// `date="YYYY-MM-DD"` is the day the log is for, `focus="false"` keeps the box from grabbing focus, and `disabled` takes
+/// the box away (a bare `disabled` is `disabled="true"`): when there is a date and it is not today, or the note is more
+/// than 24 hours old, the log is disabled by itself, unless `disabled="false"` says it is not.
 fn event_log(v: View) -> Node {
     let said = |value: Option<&str>| value.map_or("nothing".to_string(), |s| format!("\"{s}\""));
     let find = |name: &str| v.tag.attrs.iter().find(|a| a.name == name).map(|a| a.value.as_deref().map(str::trim));
@@ -330,6 +335,14 @@ fn event_log(v: View) -> Node {
         Some(other) => {
             v.ctx.err(v.tag_abs, format!("<event-log> disabled is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
             attrs.push(("disabled", "true".to_string()));
+        }
+    }
+    match find("focus") {
+        None | Some(None | Some("" | "true")) => attrs.push(("focus", "true".to_string())),
+        Some(Some("false")) => attrs.push(("focus", "false".to_string())),
+        Some(other) => {
+            v.ctx.err(v.tag_abs, format!("<event-log> focus is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
+            attrs.push(("focus", "true".to_string()));
         }
     }
     Node::el_attrs("note-event-log", attrs, vec![])

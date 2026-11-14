@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS event_image (
     image_json     TEXT NOT NULL,
     base_revision  INTEGER NOT NULL,
     after_revision INTEGER NOT NULL,
+    base_hash      TEXT NOT NULL DEFAULT '',
+    after_hash     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (batch_id, note_id)
 );
 "#;
@@ -113,6 +115,11 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     // a time field keeps what was written (its wall-clock span, and the zone if it named one);
     // the UTC columns are what queries compare
     add_column(conn, "note_field", "value_zone", "TEXT")?;
+    // the undo images of a vault made while this was being written had fewer columns
+    add_column(conn, "event_image", "after_revision", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "event_image", "base_revision", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "event_image", "base_hash", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "event_image", "after_hash", "TEXT NOT NULL DEFAULT ''")?;
     add_column(conn, "note_field", "value_wall_start", "TEXT")?;
     add_column(conn, "note_field", "value_wall_end", "TEXT")?;
     settle_times(conn)?;
@@ -259,6 +266,31 @@ pub fn export_encrypted(conn: &Connection, path: &Path, passphrase: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vault_made_with_an_older_undo_table_gains_the_columns_it_lacks() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        // the table as the first version of undo made it: no revisions and no hashes
+        conn.execute_batch(
+            "CREATE TABLE event_batch (id INTEGER PRIMARY KEY AUTOINCREMENT, committed TEXT NOT NULL, actor TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE event_image (batch_id INTEGER NOT NULL, note_id TEXT NOT NULL, image_json TEXT NOT NULL, after_revision INTEGER NOT NULL, PRIMARY KEY (batch_id, note_id));",
+        )
+        .unwrap();
+        init(&conn).unwrap();
+        conn.execute("INSERT INTO event_image (batch_id, note_id, image_json, base_revision, after_revision, base_hash, after_hash) VALUES (1, 'a', '{}', 0, 2, 'x', 'y')", [])
+            .unwrap();
+        init(&conn).unwrap(); // starting again changes nothing
+        // and one with neither column of revisions
+        let bare = rusqlite::Connection::open_in_memory().unwrap();
+        bare.execute_batch(
+            "CREATE TABLE event_batch (id INTEGER PRIMARY KEY AUTOINCREMENT, committed TEXT NOT NULL, actor TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE event_image (batch_id INTEGER NOT NULL, note_id TEXT NOT NULL, image_json TEXT NOT NULL, PRIMARY KEY (batch_id, note_id));",
+        )
+        .unwrap();
+        init(&bare).unwrap();
+        bare.execute("INSERT INTO event_image (batch_id, note_id, image_json, base_revision, after_revision, base_hash, after_hash) VALUES (1, 'a', '{}', 0, 2, 'x', 'y')", [])
+            .unwrap();
+    }
 
     fn temp_vault(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("coqui-test-{}-{}", std::process::id(), name));

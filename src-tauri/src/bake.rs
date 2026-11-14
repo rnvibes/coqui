@@ -151,10 +151,10 @@ mod tests {
     fn what_cannot_be_kept_says_why_and_changes_nothing() {
         let conn = crate::db::open_scratch().unwrap();
         // a page with no spelling in a note
-        save(&conn, "A", "<script draft>\n(div :class \"box\" \"x\")\n</script>");
+        save(&conn, "A", "<script draft>\n(img :src \"x.png\")\n</script>");
         let content = load_note(&conn, "A").unwrap().unwrap().content;
         let at = crate::markup::parse_full(&content).drafts[0].open.start;
-        assert!(bake_in(&conn, "A", at).unwrap_err().contains("`<div>` cannot be written"));
+        assert!(bake_in(&conn, "A", at).unwrap_err().contains("`<img>` cannot be written"));
         let html = crate::note::render_page(Some(&conn), &content, NOTE, Some("A"));
         assert!(html.contains("cannot be written") && !html.contains("data-bake-at"), "no button for a draft that cannot be kept: {html}");
         // a script that fails

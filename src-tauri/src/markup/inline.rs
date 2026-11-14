@@ -7,6 +7,47 @@ use crate::node::Node;
 
 // ---------------------------------------------------------------------- inline
 
+fn dollar_math(rest: &str) -> Option<(usize, &str, bool)> {
+    if let Some(after) = rest.strip_prefix("$$") {
+        let line_end = after.find('\n').unwrap_or(after.len());
+        let close = after[..line_end].find("$$")?;
+        let tex = after[..close].trim();
+        if tex.is_empty() {
+            return None;
+        }
+        return Some((2 + close + 2, tex, true));
+    }
+    let after = rest.strip_prefix('$')?;
+    let first = after.chars().next()?;
+    if first.is_whitespace() || first == '$' {
+        return None;
+    }
+    let mut idx = 0usize;
+    let bytes = after.as_bytes();
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b == b'\n' {
+            return None;
+        }
+        if b == b'\\' && idx + 1 < bytes.len() {
+            idx += 2;
+            continue;
+        }
+        if b == b'$' {
+            let inner = &after[..idx];
+            if inner.is_empty() || inner.ends_with(char::is_whitespace) {
+                return None;
+            }
+            if after[idx + 1..].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            return Some((1 + idx + 1, inner, false));
+        }
+        idx += 1;
+    }
+    None
+}
+
 /// A `[[Title]]` or `[[Label|Title]]` at the start of `s`: byte ranges relative to `s`.
 pub(super) struct WikiLink {
     /// The whole link, brackets included.
@@ -110,6 +151,17 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
                 }
                 None => {
                     buf.push('`');
+                    i += 1;
+                }
+            },
+            '$' => match dollar_math(rest) {
+                Some((len, tex, block)) => {
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(super::views::math_node(tex, block)));
+                    i += len;
+                }
+                None => {
+                    buf.push('$');
                     i += 1;
                 }
             },

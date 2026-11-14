@@ -1,8 +1,8 @@
-//! In-house HTML parser and renderer for the file viewer and for importing `.html`/`.htm` files into Rana.
+//! In-house HTML parser producing the unified `doc_ir` for the file viewer and Rana import.
 
 use std::path::Path;
 
-use crate::markdown::{image_node, resolve_disk_image, scheme_ok};
+use crate::doc_ir::{self, DocBlock, DocInline, DocListItem};
 use crate::node::Node;
 
 pub fn is_html(path: &str) -> bool {
@@ -78,23 +78,17 @@ pub fn plan(text: &str, piece: usize) -> Vec<usize> {
 pub fn to_node(src: &str, base: Option<&Path>) -> Node {
     let parsed = parse_html(src);
     let body_nodes = find_body_or_all(&parsed.nodes);
-    Node::Fragment(body_nodes.iter().filter_map(|n| html_to_node(n, base)).collect())
+    let blocks = nodes_to_blocks(body_nodes);
+    doc_ir::to_node(&blocks, base)
 }
 
 pub fn to_rana(src: &str, base: Option<&Path>) -> HtmlImport {
     let parsed = parse_html(src);
     let body_nodes = find_body_or_all(&parsed.nodes);
-    let mut blocks = Vec::new();
-    for n in body_nodes {
-        let s = html_block_to_rana(n, base);
-        let t = s.trim();
-        if !t.is_empty() {
-            blocks.push(t.to_string());
-        }
-    }
+    let blocks = nodes_to_blocks(body_nodes);
     HtmlImport {
         title: parsed.title,
-        content: blocks.join("\n\n"),
+        content: doc_ir::to_rana(&blocks, base),
     }
 }
 
@@ -282,7 +276,6 @@ fn parse_html(src: &str) -> ParsedHtml {
 
     while i < bytes.len() {
         if bytes[i] == b'<' {
-            // Comment
             if src[i..].starts_with("<!--") {
                 if let Some(end) = src[i + 4..].find("-->") {
                     i = i + 4 + end + 3;
@@ -290,7 +283,6 @@ fn parse_html(src: &str) -> ParsedHtml {
                 }
                 break;
             }
-            // Doctype / declaration / PI
             if src[i..].starts_with("<!") || src[i..].starts_with("<?") {
                 if let Some(gt) = src[i..].find('>') {
                     i = i + gt + 1;
@@ -298,7 +290,6 @@ fn parse_html(src: &str) -> ParsedHtml {
                 }
                 break;
             }
-            // Closing tag
             if src[i..].starts_with("</") {
                 if let Some(gt) = src[i..].find('>') {
                     let tag = src[i + 2..i + gt].trim().to_ascii_lowercase();
@@ -311,7 +302,6 @@ fn parse_html(src: &str) -> ParsedHtml {
                     continue;
                 }
             }
-            // Opening tag
             if let Some(gt) = find_tag_end(src, i + 1) {
                 let inside = &src[i + 1..gt];
                 let self_closing = inside.trim_end().ends_with('/');
@@ -330,7 +320,6 @@ fn parse_html(src: &str) -> ParsedHtml {
                 let attr_str = parts.next().unwrap_or("");
                 let attrs = parse_attrs(attr_str);
 
-                // Skip raw tags like <script>, <style>, <svg>
                 if RAW_SKIP_TAGS.contains(&tag.as_str()) {
                     let close_pat = format!("</{tag}");
                     if !self_closing {
@@ -347,7 +336,6 @@ fn parse_html(src: &str) -> ParsedHtml {
                     continue;
                 }
 
-                // Auto-close <p> when a block tag opens, or <li> on sibling <li>
                 if stack.last().is_some_and(|f| f.tag == "p") && BLOCK_TAGS.contains(&tag.as_str()) {
                     close_frame(&mut stack, &mut title);
                 } else if tag == "li" && stack.last().is_some_and(|f| f.tag == "li") {
@@ -372,7 +360,6 @@ fn parse_html(src: &str) -> ParsedHtml {
             }
         }
 
-        // Text run
         let next_lt = src[i..].find('<').map(|rel| i + rel).unwrap_or(bytes.len());
         let text = decode_entities(&src[i..next_lt]);
         if !text.is_empty() {
@@ -395,185 +382,145 @@ fn attr_of<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
-fn html_to_node(node: &HtmlNode, base: Option<&Path>) -> Option<Node> {
-    match node {
-        HtmlNode::Text(t) => Some(Node::text(t)),
-        HtmlNode::El { tag, attrs, children } => {
-            let kids: Vec<Node> = children.iter().filter_map(|c| html_to_node(c, base)).collect();
-            match tag.as_str() {
-                "img" => {
-                    let src = attr_of(attrs, "src")?;
-                    let alt = attr_of(attrs, "alt").unwrap_or("");
-                    image_node(src, alt, base)
+fn nodes_to_blocks(nodes: &[HtmlNode]) -> Vec<DocBlock> {
+    let mut out = Vec::new();
+    let mut inline_buf = Vec::new();
+
+    let flush_inline = |buf: &mut Vec<DocInline>, out: &mut Vec<DocBlock>| {
+        if !buf.is_empty() {
+            let only_ws = buf.iter().all(|i| matches!(i, DocInline::Text(t) if t.trim().is_empty()));
+            if !only_ws {
+                out.push(DocBlock::Paragraph(std::mem::take(buf)));
+            } else {
+                buf.clear();
+            }
+        }
+    };
+
+    for n in nodes {
+        match n {
+            HtmlNode::Text(t) => {
+                let collapsed = collapse_ws(t);
+                if !collapsed.is_empty() {
+                    inline_buf.push(DocInline::Text(collapsed));
                 }
-                "a" => {
-                    if let Some(href) = attr_of(attrs, "href") {
-                        if scheme_ok(href, &["http://", "https://", "mailto:"]) {
-                            return Some(Node::el_attrs("a", vec![("href", href.to_string())], kids));
-                        }
-                    }
-                    Some(Node::Fragment(kids))
-                }
-                "b" | "strong" => Some(Node::el("strong", kids)),
-                "i" | "em" => Some(Node::el("em", kids)),
-                "u" => Some(Node::el_attrs("span", vec![("style", "text-decoration: underline".into())], kids)),
-                "s" | "strike" | "del" => Some(Node::el("del", kids)),
-                "br" | "hr" => Some(Node::el(tag, Vec::new())),
-                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "span" | "section" | "article"
-                | "aside" | "header" | "footer" | "main" | "ul" | "ol" | "li" | "table" | "thead"
-                | "tbody" | "tr" | "th" | "td" | "code" | "pre" | "blockquote" | "sub" | "sup"
-                | "small" | "mark" | "ins" | "details" | "summary" | "figure" | "figcaption" => {
-                    Some(Node::el(tag, kids))
-                }
-                _ => Some(Node::Fragment(kids)),
+            }
+            HtmlNode::El { tag, .. } if BLOCK_TAGS.contains(&tag.as_str()) => {
+                flush_inline(&mut inline_buf, &mut out);
+                node_to_blocks(n, &mut out);
+            }
+            _ => {
+                inline_buf.extend(html_to_inlines(n));
             }
         }
     }
+    flush_inline(&mut inline_buf, &mut out);
+    out
 }
 
-fn inline_children_to_rana(children: &[HtmlNode], base: Option<&Path>) -> String {
-    let mut out = String::new();
-    for c in children {
-        out.push_str(&html_inline_to_rana(c, base));
+fn collapse_ws(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_ws = false;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
     }
     out
 }
 
-fn html_inline_to_rana(node: &HtmlNode, base: Option<&Path>) -> String {
-    match node {
-        HtmlNode::Text(t) => t.clone(),
-        HtmlNode::El { tag, attrs, children } => match tag.as_str() {
-            "b" | "strong" => format!("**{}**", inline_children_to_rana(children, base).trim()),
-            "i" | "em" => format!("_{}_", inline_children_to_rana(children, base).trim()),
-            "u" => format!("__{}__", inline_children_to_rana(children, base).trim()),
-            "s" | "strike" | "del" => format!("~{}~", inline_children_to_rana(children, base).trim()),
-            "code" => {
-                let mut t = String::new();
-                collect_text(children, &mut t);
-                format!("`{t}`")
-            }
-            "br" => "<br/>".to_string(),
-            "img" => {
-                let Some(src) = attr_of(attrs, "src") else { return String::new() };
-                if scheme_ok(src, &["http://", "https://"]) {
-                    format!("<image src=\"{}\"/>", src.replace('"', "&quot;"))
-                } else if let Some(full) = resolve_disk_image(src, base) {
-                    format!("<image path=\"{}\"/>", full.replace('"', "&quot;"))
-                } else {
-                    attr_of(attrs, "alt").unwrap_or("").to_string()
-                }
-            }
-            "a" => {
-                let label = inline_children_to_rana(children, base);
-                if let Some(href) = attr_of(attrs, "href") {
-                    if scheme_ok(href, &["http://", "https://", "mailto:"]) {
-                        let target = href.replace('"', "&quot;");
-                        if label.trim().is_empty() {
-                            return format!("<link to=\"{target}\"/>");
-                        }
-                        return format!("<link to=\"{target}\">{label}</link>");
-                    }
-                }
-                label
-            }
-            "sub" => format!("<sub>{}</sub>", inline_children_to_rana(children, base)),
-            "sup" => format!("<sup>{}</sup>", inline_children_to_rana(children, base)),
-            _ => inline_children_to_rana(children, base),
-        },
-    }
-}
-
-fn html_block_to_rana(node: &HtmlNode, base: Option<&Path>) -> String {
-    match node {
-        HtmlNode::Text(t) => t.split_whitespace().collect::<Vec<_>>().join(" "),
-        HtmlNode::El { tag, children, .. } => match tag.as_str() {
-            "h1" => format!("# {}", inline_children_to_rana(children, base).trim()),
-            "h2" => format!("## {}", inline_children_to_rana(children, base).trim()),
-            "h3" => format!("### {}", inline_children_to_rana(children, base).trim()),
-            "h4" => format!("#### {}", inline_children_to_rana(children, base).trim()),
-            "h5" => format!("##### {}", inline_children_to_rana(children, base).trim()),
-            "h6" => format!("###### {}", inline_children_to_rana(children, base).trim()),
-            "p" => inline_children_to_rana(children, base).split_whitespace().collect::<Vec<_>>().join(" "),
-            "hr" => "<hr/>".to_string(),
-            "pre" => {
-                let mut body = String::new();
-                collect_text(children, &mut body);
-                format!("<code>\n{}\n</code>", body.trim_matches('\n'))
-            }
-            "blockquote" => {
-                let inner: Vec<String> = children
-                    .iter()
-                    .map(|c| html_block_to_rana(c, base))
-                    .filter(|s| !s.trim().is_empty())
-                    .collect();
-                inner
-                    .join("\n\n")
-                    .lines()
-                    .map(|l| if l.trim().is_empty() { ">".to_string() } else { format!("> {l}") })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-            "ul" | "ol" => {
-                let mut lines = Vec::new();
-                list_to_rana(node, "", &mut lines, base);
-                lines.join("\n")
-            }
-            "table" => table_to_rana(node, base),
-            "div" | "section" | "article" | "main" | "header" | "footer" | "aside" | "figure" | "details" => children
-                .iter()
-                .map(|c| html_block_to_rana(c, base))
-                .filter(|s| !s.trim().is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-            _ => html_inline_to_rana(node, base).split_whitespace().collect::<Vec<_>>().join(" "),
-        },
-    }
-}
-
-fn list_to_rana(node: &HtmlNode, prefix: &str, out: &mut Vec<String>, base: Option<&Path>) {
+fn node_to_blocks(node: &HtmlNode, out: &mut Vec<DocBlock>) {
     let HtmlNode::El { tag, children, .. } = node else { return };
-    let mark = if tag == "ol" { '+' } else { '*' };
-    let cur = format!("{prefix}{mark}");
+    match tag.as_str() {
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let level = tag[1..].parse::<usize>().unwrap_or(1);
+            out.push(DocBlock::Heading {
+                level,
+                inlines: children_to_inlines(children),
+            });
+        }
+        "p" => {
+            let inlines = children_to_inlines(children);
+            if !inlines.is_empty() {
+                out.push(DocBlock::Paragraph(inlines));
+            }
+        }
+        "hr" => out.push(DocBlock::Hr),
+        "pre" => {
+            let mut body = String::new();
+            collect_text(children, &mut body);
+            out.push(DocBlock::Code {
+                lang: None,
+                body: body.trim_matches('\n').to_string(),
+            });
+        }
+        "blockquote" => out.push(DocBlock::Quote(nodes_to_blocks(children))),
+        "ul" | "ol" => {
+            let mut items = Vec::new();
+            collect_list_items(node, 0, &mut items);
+            if !items.is_empty() {
+                out.push(DocBlock::List(items));
+            }
+        }
+        "table" => {
+            if let Some(tbl) = collect_table(node) {
+                out.push(tbl);
+            }
+        }
+        _ => out.extend(nodes_to_blocks(children)),
+    }
+}
+
+fn collect_list_items(node: &HtmlNode, depth: usize, out: &mut Vec<DocListItem>) {
+    let HtmlNode::El { tag, children, .. } = node else { return };
+    let ordered = tag == "ol";
     for child in children {
         if let HtmlNode::El { tag: li_tag, children: li_kids, .. } = child {
             if li_tag == "li" {
-                let mut inline_parts = Vec::new();
+                let mut inlines = Vec::new();
                 let mut nested = Vec::new();
                 for k in li_kids {
                     match k {
                         HtmlNode::El { tag: t, .. } if t == "ul" || t == "ol" => nested.push(k),
-                        _ => inline_parts.push(html_inline_to_rana(k, base)),
+                        _ => inlines.extend(html_to_inlines(k)),
                     }
                 }
-                let text = inline_parts.join("").split_whitespace().collect::<Vec<_>>().join(" ");
-                if !text.is_empty() {
-                    out.push(format!("{cur} {text}"));
+                if !inlines.is_empty() {
+                    out.push(DocListItem {
+                        ordered,
+                        depth,
+                        checked: None,
+                        inlines,
+                    });
                 }
                 for sub in nested {
-                    list_to_rana(sub, &cur, out, base);
+                    collect_list_items(sub, depth + 1, out);
                 }
             }
         }
     }
 }
 
-fn table_to_rana(node: &HtmlNode, base: Option<&Path>) -> String {
-    let mut head_rows: Vec<Vec<String>> = Vec::new();
-    let mut body_rows: Vec<Vec<String>> = Vec::new();
+fn collect_table(node: &HtmlNode) -> Option<DocBlock> {
+    let mut head_rows: Vec<Vec<Vec<DocInline>>> = Vec::new();
+    let mut body_rows: Vec<Vec<Vec<DocInline>>> = Vec::new();
 
-    fn collect_rows(n: &HtmlNode, in_thead: bool, head_rows: &mut Vec<Vec<String>>, body_rows: &mut Vec<Vec<String>>, base: Option<&Path>) {
+    fn walk(
+        n: &HtmlNode,
+        in_thead: bool,
+        head_rows: &mut Vec<Vec<Vec<DocInline>>>,
+        body_rows: &mut Vec<Vec<Vec<DocInline>>>,
+    ) {
         let HtmlNode::El { tag, children, .. } = n else { return };
         match tag.as_str() {
-            "thead" => {
-                for c in children {
-                    collect_rows(c, true, head_rows, body_rows, base);
-                }
-            }
-            "tbody" | "table" => {
-                for c in children {
-                    collect_rows(c, in_thead, head_rows, body_rows, base);
-                }
-            }
+            "thead" => children.iter().for_each(|c| walk(c, true, head_rows, body_rows)),
+            "tbody" | "table" => children.iter().for_each(|c| walk(c, in_thead, head_rows, body_rows)),
             "tr" => {
                 let mut cells = Vec::new();
                 let mut all_th = !children.is_empty();
@@ -583,8 +530,7 @@ fn table_to_rana(node: &HtmlNode, base: Option<&Path>) -> String {
                             if ct != "th" {
                                 all_th = false;
                             }
-                            let txt = inline_children_to_rana(ck, base).split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|");
-                            cells.push(txt);
+                            cells.push(children_to_inlines(ck));
                         }
                     }
                 }
@@ -600,23 +546,65 @@ fn table_to_rana(node: &HtmlNode, base: Option<&Path>) -> String {
         }
     }
 
-    collect_rows(node, false, &mut head_rows, &mut body_rows, base);
-    let cols = head_rows
-        .first()
-        .or_else(|| body_rows.first())
-        .map_or(0, |r| r.len());
-    if cols == 0 {
-        return String::new();
+    walk(node, false, &mut head_rows, &mut body_rows);
+    if head_rows.is_empty() && body_rows.is_empty() {
+        return None;
     }
+    Some(DocBlock::Table {
+        head: head_rows.into_iter().next(),
+        rows: body_rows,
+    })
+}
+
+fn children_to_inlines(children: &[HtmlNode]) -> Vec<DocInline> {
     let mut out = Vec::new();
-    if let Some(h) = head_rows.first() {
-        out.push(format!("| {} |", h.join(" | ")));
-        out.push(format!("|{}|", vec![" --- "; cols].join("|")));
+    for c in children {
+        out.extend(html_to_inlines(c));
     }
-    for r in body_rows {
-        out.push(format!("| {} |", r.join(" | ")));
+    out
+}
+
+fn html_to_inlines(node: &HtmlNode) -> Vec<DocInline> {
+    match node {
+        HtmlNode::Text(t) => {
+            let s = collapse_ws(t);
+            if s.is_empty() { Vec::new() } else { vec![DocInline::Text(s)] }
+        }
+        HtmlNode::El { tag, attrs, children } => match tag.as_str() {
+            "b" | "strong" => vec![DocInline::Bold(children_to_inlines(children))],
+            "i" | "em" => vec![DocInline::Italic(children_to_inlines(children))],
+            "u" => vec![DocInline::Underline(children_to_inlines(children))],
+            "s" | "strike" | "del" => vec![DocInline::Strike(children_to_inlines(children))],
+            "sub" => vec![DocInline::Sub(children_to_inlines(children))],
+            "sup" => vec![DocInline::Sup(children_to_inlines(children))],
+            "code" => {
+                let mut t = String::new();
+                collect_text(children, &mut t);
+                vec![DocInline::Code(t)]
+            }
+            "br" => vec![DocInline::Break],
+            "img" => {
+                let Some(src) = attr_of(attrs, "src") else { return Vec::new() };
+                let alt = attr_of(attrs, "alt").unwrap_or("");
+                vec![DocInline::Image {
+                    src: src.to_string(),
+                    alt: alt.to_string(),
+                }]
+            }
+            "a" => {
+                let label = children_to_inlines(children);
+                if let Some(href) = attr_of(attrs, "href") {
+                    vec![DocInline::Link {
+                        dest: href.to_string(),
+                        label: if label.is_empty() { None } else { Some(label) },
+                    }]
+                } else {
+                    label
+                }
+            }
+            _ => children_to_inlines(children),
+        },
     }
-    out.join("\n")
 }
 
 #[cfg(test)]

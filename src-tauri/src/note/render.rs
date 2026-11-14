@@ -11,15 +11,17 @@ pub struct ConnVault<'a> {
     pub deps: std::cell::RefCell<crate::deps::Deps>,
     /// Pages of included notes kept from earlier builds, when there is a cache to keep them in.
     pages: Option<&'a crate::pages::PageCache>,
+    /// Global script declarations, loaded once per `ConnVault` and backed by `GLOBAL_CACHE`.
+    global: std::cell::OnceCell<std::sync::Arc<crate::script::GlobalScripts>>,
 }
 
 impl<'a> ConnVault<'a> {
     pub fn new(conn: &'a Connection) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: None }
+        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new() }
     }
 
     pub fn with_pages(conn: &'a Connection, pages: &'a crate::pages::PageCache) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: Some(pages) }
+        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new() }
     }
 }
 
@@ -61,6 +63,31 @@ impl crate::markup::Vault for ConnVault<'_> {
         let mut deps = self.deps.borrow_mut();
         deps.scripts = true;
         deps.links.extend(links.iter().cloned());
+    }
+
+    fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
+        std::sync::Arc::clone(self.global.get_or_init(|| {
+            let sql = "SELECT n.content, n.content_type
+                       FROM notes n
+                       JOIN note_field f ON f.note_id = n.id
+                       WHERE f.name = 'coqui:global-script-decl'
+                         AND ((f.value_type = 'boolean' AND f.value_bool = 1)
+                           OR (f.value_type = 'text' AND lower(trim(f.value_text)) = 'true'))
+                       ORDER BY n.title ASC, n.id ASC";
+            let Ok(mut stmt) = self.conn.prepare(sql) else {
+                return std::sync::Arc::default();
+            };
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+            let mut sources = Vec::new();
+            for row in rows.into_iter().flatten().flatten() {
+                let (content, content_type) = row;
+                if crate::content_type::is_markup(&content_type) {
+                    let parsed = crate::markup::parse_full(&content);
+                    crate::markup::script_sources(&parsed.tree, &mut sources);
+                }
+            }
+            crate::script::global_scripts_from_sources(sources)
+        }))
     }
 
     fn edges(&self, note_id: &str, back: bool) -> Vec<crate::markup::Edge> {
@@ -286,19 +313,23 @@ pub fn render_page_with(vault: Option<(&Connection, &crate::pages::PageCache)>, 
         let img = crate::node::Node::el_attrs("img", vec![("src", crate::media::note_url(id)), ("alt", String::new())], vec![]);
         return crate::node::to_html(&crate::node::Node::el("p", vec![img]));
     }
-    let mut tree = crate::content_type::page(content, content_type);
-    match vault {
+    let tree = match vault {
         Some((conn, pages)) => {
             let vault = ConnVault::with_pages(conn, pages);
+            let global = vault.global_scripts();
+            let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);
             // the note being shown counts as already included, so it cannot include itself
             let mut stack: Vec<String> = note_id.and_then(|id| vault.value(id, "title")).filter(|t| !t.is_empty()).into_iter().collect();
             resolve(&mut tree, &vault, note_id, &mut stack);
             mark_links(&mut tree, &|t| matches!(super::resolve(conn, t), Ok(Some(_))));
+            tree
         }
         None => {
+            let mut tree = crate::content_type::page(content, content_type);
             resolve(&mut tree, &NoVault, None, &mut Vec::new());
             mark_links(&mut tree, &|_| false);
+            tree
         }
-    }
+    };
     crate::node::to_html(&tree)
 }

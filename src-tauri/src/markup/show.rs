@@ -19,7 +19,7 @@ fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 /// Markup that flows in a paragraph: no blocks, just the formats and inline tags.
 pub(super) fn inline_fragment(src: &str) -> Vec<Node> {
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new(), drafts: Vec::new() };
+    let mut ctx = Ctx { full: src, global_inline: None, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new(), drafts: Vec::new() };
     let mut nodes = inline(src.trim(), src.len() - src.trim_start().len(), &mut ctx, 0, false);
     for e in &ctx.errors {
         let msg = format!("line {}: {}", e.line, e.msg);
@@ -81,7 +81,11 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
     let mut tree = match fmt {
         "markup" => match (prop.as_str(), block) {
             ("content", true) => {
-                let mut tree = content_type::tree(&text, &vault.value(&id, "content_type").unwrap_or_default());
+                let mut tree = content_type::tree_with_inline(
+                    &text,
+                    &vault.value(&id, "content_type").unwrap_or_default(),
+                    &vault.global_scripts().inline_tags,
+                );
                 // its boxes are that note's: ticking one changes that note
                 super::passes::own_tasks(&mut tree, &id);
                 tree

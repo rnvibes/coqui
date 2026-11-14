@@ -89,6 +89,10 @@ pub trait Vault {
             fields: vec![],
         })
     }
+    /// Cached global script declarations (`coqui:global-script-decl` = true) for this vault.
+    fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
+        std::sync::Arc::default()
+    }
 }
 
 /// One end of a link, as a script is told of it.
@@ -289,7 +293,7 @@ fn merge_lists(node: &mut Node) {
 }
 
 /// The source of every script in the note's own text (an included note's scripts are its own).
-fn script_sources(node: &Node, out: &mut Vec<String>) {
+pub(crate) fn script_sources(node: &Node, out: &mut Vec<String>) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(children) => children.iter().for_each(|c| script_sources(c, out)),
@@ -562,9 +566,8 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 return;
             }
             if tag == "note-event-log" {
-                let get = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
-                let options = super::eventlog::Options { descending: get("sort").as_deref() == Some("descending"), date: get("date"), disabled: get("disabled").map(|d| d == "true") };
-                *node = super::eventlog::build(vault, scope, stack, &options, jiff::Zoned::now().date());
+                let options = super::eventlog::Options::from_attrs(attrs);
+                *node = super::eventlog::build(vault, scope, stack, &options, &jiff::Zoned::now());
                 return;
             }
             if tag == "note-input" {
@@ -591,7 +594,11 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                         Some(page) => Node::el("note-splice", vec![page]),
                         None => {
                             // the included note is its own note: its own scope, its own scripts and tags
-                            let mut tree = crate::content_type::tree(&loaded.content, &loaded.content_type);
+                            let mut tree = crate::content_type::tree_with_inline(
+                                &loaded.content,
+                                &loaded.content_type,
+                                &vault.global_scripts().inline_tags,
+                            );
                             stack.push(title);
                             let loops_before = LOOPS.with(|n| n.get());
                             let reads = vault.reads_of(&mut || resolve(&mut tree, vault, Some(&loaded.id), stack));

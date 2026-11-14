@@ -425,7 +425,7 @@ export async function runChecks() {
   const viewing = () => $('#stage-view .viewed');
   check(
     'markdown: it opens on the stage with only its first piece, and more is not asked for yet',
-    !$('#stage-view').hidden && $('#stage-view h2').textContent === 'Read.md' && viewing().textContent.includes('Part 1') && !viewing().textContent.includes('Part 2') && !M().calls.some((c) => c[0] === 'view_more'),
+    !$('#stage-view').hidden && $('#stage-view .stage-head h4').textContent === 'Read.md' && viewing().textContent.includes('Part 1') && !viewing().textContent.includes('Part 2') && !M().calls.some((c) => c[0] === 'view_more'),
     { open: !$('#stage-view').hidden, text: viewing()?.textContent.slice(0, 40), calls: M().calls.map((c) => c[0]).slice(-4) },
   );
   const trace = [];
@@ -461,7 +461,7 @@ export async function runChecks() {
   await wait(150);
   fileRow('Read.md').click();
   await wait(150);
-  check('stage: another file replaces what is on it', !$('#stage-view').hidden && $$('#stage-view h2').length === 1, null);
+  check('stage: another file replaces what is on it', !$('#stage-view').hidden && $$('#stage-view .stage-head h4').length === 1, null);
   esc();
   await wait(50);
   // the button in the upper right of the stage keeps the file in the vault, and shows the note it made

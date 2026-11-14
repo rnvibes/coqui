@@ -188,11 +188,6 @@ impl Vault for ReplVault<'_> {
     }
 }
 
-/// Whether an input's value is worth putting in the scratch note: Steel's own "nothing" and an empty one are not.
-pub fn is_output(value: &str) -> bool {
-    !value.trim().is_empty() && value != "#<void>"
-}
-
 /// Put an input's value at the end of the scratch note: each value its own paragraph. Refused (false) when the note would
 /// hold more than the cap, so a runaway loop cannot fill memory; the prompt's log still shows the value.
 pub fn append_output(tmp: &mut crate::note::NoteIn, value: &str) -> bool {
@@ -257,17 +252,17 @@ mod tests {
 
     #[test]
     fn with_no_note_on_screen_self_is_the_empty_scratch_note() {
-        assert_eq!(seen(None, "(field :title)"), Ok("\"@:/tmp/repl\"".to_string()));
-        assert_eq!(seen(None, "(note-title (note \"@:/tmp/repl\"))"), Ok("\"@:/tmp/repl\"".to_string()));
-        assert_eq!(seen(None, "(note-content)"), Ok("\"\"".to_string()));
+        assert_eq!(seen(None, "(field :title)"), Ok("@:/tmp/repl".to_string()));
+        assert_eq!(seen(None, "(note-title (note \"@:/tmp/repl\"))"), Ok("@:/tmp/repl".to_string()));
+        assert_eq!(seen(None, "(note-content)"), Ok("".to_string()));
         assert_eq!(seen(None, "(length (select-notes))"), Ok("0".to_string()));
     }
 
     #[test]
     fn self_is_the_note_as_typed_even_when_it_is_not_saved() {
         let n = typed("Aspirin", "body", &[("book.dose", "5"), ("book.tag", "a"), ("book.tag", "b")]);
-        assert_eq!(seen(Some(n.clone()), "(field :title)"), Ok("\"Aspirin\"".to_string()));
-        assert_eq!(seen(Some(n.clone()), "(note-content)"), Ok("\"body\"".to_string()));
+        assert_eq!(seen(Some(n.clone()), "(field :title)"), Ok("Aspirin".to_string()));
+        assert_eq!(seen(Some(n.clone()), "(note-content)"), Ok("body".to_string()));
         assert_eq!(seen(Some(n.clone()), "(field :book.dose)"), Ok("5".to_string()));
         assert_eq!(seen(Some(n), "(note-tags)"), Ok("(\"Drug\")".to_string()));
     }
@@ -275,7 +270,7 @@ mod tests {
     #[test]
     fn the_scratch_note_as_typed_in_the_editor_is_self() {
         let n = typed(TITLE, "draft", &[]);
-        assert_eq!(seen(Some(n), "(note-content)"), Ok("\"draft\"".to_string()));
+        assert_eq!(seen(Some(n), "(note-content)"), Ok("draft".to_string()));
     }
 
     use crate::events::{Edit, Queue, Request, Target};
@@ -358,10 +353,10 @@ mod tests {
         let conn = vault_with_a();
         let mut q = Queue::default();
         input(&conn, &mut q, "(coqui:write \"new\" :note \"A\") (coqui:write-field 5 :book.dose :note \"A\")").unwrap();
-        assert_eq!(input(&conn, &mut q, "(coqui:read :note \"A\")"), Ok("\"new\"".to_string()));
+        assert_eq!(input(&conn, &mut q, "(coqui:read :note \"A\")"), Ok("new".to_string()));
         assert_eq!(input(&conn, &mut q, "(coqui:read-field :book.dose :note \"A\")"), Ok("5".to_string()));
         assert_eq!(input(&conn, &mut q, "(field :book.dose #:note (note \"A\"))"), Ok("5".to_string()));
-        assert_eq!(input(&conn, &mut q, "(note-content (note \"A\"))"), Ok("\"new\"".to_string()));
+        assert_eq!(input(&conn, &mut q, "(note-content (note \"A\"))"), Ok("new".to_string()));
         // an input builds on the one before
         input(&conn, &mut q, "(coqui:append (string-append (coqui:read :note \"A\") \"!\") :note \"A\")").unwrap();
         assert_eq!(q.view("a").unwrap().content, "newnew!");
@@ -404,8 +399,8 @@ mod tests {
         let mut q = Queue::default();
         let saved = on_screen_note("a", "A", "old");
         input_on(&conn, &mut q, Some(&saved), "(coqui:write \"new\")").unwrap();
-        assert_eq!(input_on(&conn, &mut q, Some(&saved), "(coqui:read)"), Ok("\"new\"".to_string()));
-        assert_eq!(input_on(&conn, &mut q, Some(&saved), "(field :content)"), Ok("\"new\"".to_string()));
+        assert_eq!(input_on(&conn, &mut q, Some(&saved), "(coqui:read)"), Ok("new".to_string()));
+        assert_eq!(input_on(&conn, &mut q, Some(&saved), "(field :content)"), Ok("new".to_string()));
         let report = q.commit(&conn, &fresh_tmp()).unwrap();
         assert_eq!((report.notes.len(), report.screen.len()), (1, 0));
         assert_eq!(load_note(&conn, "a").unwrap().unwrap().content, "new");
@@ -414,7 +409,7 @@ mod tests {
         let mut q = Queue::default();
         let scratch_on_screen = on_screen_note("unsaved-1", "Unsaved", "typed");
         input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:append \"!\") (coqui:write-field 2 :book.n)").unwrap();
-        assert_eq!(input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:read)"), Ok("\"typed!\"".to_string()), "it reads its own draft");
+        assert_eq!(input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:read)"), Ok("typed!".to_string()), "it reads its own draft");
         // by its title too
         input_on(&conn, &mut q, Some(&scratch_on_screen), "(coqui:append \"?\" :note \"Unsaved\")").unwrap();
         let s = q.summary();
@@ -497,11 +492,11 @@ mod tests {
         let a = on_screen_note("a", "A", "old");
         let mut q = Queue::default();
         // with a note on screen, the scratch note is still there by its title
-        assert_eq!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(coqui:read :note \"@:/tmp/repl\")"), Ok("\"scratch text\"".to_string()));
-        assert_eq!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(note-content (note \"@:/tmp/repl\"))"), Ok("\"scratch text\"".to_string()));
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(coqui:read :note \"@:/tmp/repl\")"), Ok("scratch text".to_string()));
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, Some(&a), "(note-content (note \"@:/tmp/repl\"))"), Ok("scratch text".to_string()));
         // and with none on screen it is *self*
-        assert_eq!(input_tmp(&conn, &mut q, &tmp, None, "(coqui:read)"), Ok("\"scratch text\"".to_string()));
-        assert_eq!(input_tmp(&conn, &mut q, &tmp, None, "(field :title)"), Ok("\"@:/tmp/repl\"".to_string()));
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, None, "(coqui:read)"), Ok("scratch text".to_string()));
+        assert_eq!(input_tmp(&conn, &mut q, &tmp, None, "(field :title)"), Ok("@:/tmp/repl".to_string()));
     }
 
     #[test]
@@ -511,15 +506,15 @@ mod tests {
         let a = on_screen_note("a", "A", "old");
         let mut q = Queue::default();
         let cat = |q: &mut Queue, src: &str| input_tmp(&conn, q, &tmp, Some(&a), src);
-        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"@:/tmp/repl\")"), Ok("\"old\\nscratch text\"".to_string()), "a newline between");
-        assert_eq!(cat(&mut q, "(coqui:concatenate-notes *self* \"@:/tmp/repl\")"), Ok("\"old\\nscratch text\"".to_string()));
-        assert_eq!(cat(&mut q, "(coqui:concatenate-notes)"), Ok("\"\"".to_string()));
-        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\")"), Ok("\"old\"".to_string()));
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"@:/tmp/repl\")"), Ok("old\nscratch text".to_string()), "a newline between");
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes *self* \"@:/tmp/repl\")"), Ok("old\nscratch text".to_string()));
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes)"), Ok("".to_string()));
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\")"), Ok("old".to_string()));
         assert!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"Nobody\")").unwrap_err().contains("no such note"));
         assert!(q.is_empty());
         // a text that already ends a line gets no second newline
         q.enqueue_in(&conn, vec![Request { target: Target::Title("A".into()), edit: Edit::Write("old\n".into()) }], Some(&a), &tmp).unwrap();
-        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"@:/tmp/repl\")"), Ok("\"old\\nscratch text\"".to_string()), "it reads the draft of A");
+        assert_eq!(cat(&mut q, "(coqui:concatenate-notes \"A\" \"@:/tmp/repl\")"), Ok("old\nscratch text".to_string()), "it reads the draft of A");
     }
 
     #[test]
@@ -579,8 +574,7 @@ mod tests {
         tmp.content = "typed by hand\n\n\n".into();
         append_output(&mut tmp, "7");
         assert_eq!(tmp.content, "typed by hand\n\n7");
-        assert!(is_output("6") && !is_output("#<void>") && !is_output("  "));
-        let mut full = NoteIn { content: "x".repeat(crate::events::MAX_BYTES), ..fresh_tmp() };
+                let mut full = NoteIn { content: "x".repeat(crate::events::MAX_BYTES), ..fresh_tmp() };
         assert!(!append_output(&mut full, "6"), "a full scratch note takes no more");
         assert_eq!(full.content.len(), crate::events::MAX_BYTES);
     }
@@ -623,6 +617,42 @@ mod tests {
 
     fn put_empty(conn: &rusqlite::Connection) {
         write_note(conn, &NoteIn { id: "e".into(), title: "E".into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
+    }
+
+    /// What an input shows in the log, and what goes in the scratch note.
+    #[test]
+    fn a_page_shows_as_note_text_and_a_string_as_its_text() {
+        let both = |src: &str| {
+            let out = crate::script::inspect(src, &NoVault, None).unwrap();
+            (out.value, out.note)
+        };
+        let same = |text: &str| (text.to_string(), text.to_string());
+        // the marks of a note where it has them
+        assert_eq!(both("(h1 \"hi\")"), same("# hi"));
+        assert_eq!(both("(ul (li \"a\") (li \"b\"))"), same("* a\n* b"));
+        assert_eq!(both("(list (h2 \"t\") (p \"body\"))"), same("## t\n\nbody"));
+        assert_eq!(both("(blockquote (p \"q\"))"), same("> q"));
+        // HTML's tags where it has not
+        assert_eq!(both("(div \"hi\" :class \"x\")"), same("<div class=\"x\">hi</div>"));
+        assert_eq!(both("(h1 \"hi\" :class \"x\")"), same("<h1 class=\"x\">hi</h1>"));
+        assert_eq!(both("(section (h2 \"t\") (p \"b\"))"), same("<section>\n## t\n\nb\n</section>"));
+        assert_eq!(both("(pre \"a  b\")"), same("<pre>a  b</pre>"));
+        // nothing to write: what is wrong is shown, and nothing goes in the note
+        let (log, note) = both("(img :src \"x.png\")");
+        assert!(log.starts_with("#<node: ") && log.contains("`<img>` cannot be written") && note.is_empty(), "{log}");
+        // a string is its text, and what goes in the note is written so that it stays text
+        assert_eq!(both("\"hello\""), same("hello"));
+        assert_eq!(both("\"*not bold* <script>x</script> [[Secret]]\""), ("*not bold* <script>x</script> [[Secret]]".to_string(), "\\*not bold\\* \\<script>x\\</script> \\[[Secret]]".to_string()));
+        assert_eq!(both("\"one\\n\\ntwo\""), ("one\n\ntwo".to_string(), "one\n\ntwo".to_string()));
+        // anything else as Steel writes it, and a list of nodes inside a list of plain things is not a page
+        assert_eq!(both("(+ 1 2 3)"), same("6"));
+        assert_eq!(both("'(1 2)"), same("(1 2)"));
+        assert_eq!(both("(list \"<b>\")"), ("(\"<b>\")".to_string(), "(\"\\<b>\")".to_string()), "a list's text is escaped in the note too");
+        assert_eq!(both("(coqui:write \"x\")"), ("#<void>".to_string(), String::new()));
+        // text in a node never becomes a tag in the note
+        let (_, note) = both("(h1 \"<script>(coqui:write 1)</script>\")");
+        let html = crate::node::to_html(&crate::markup::parse_full(&note).tree);
+        assert!(!html.contains("note-script") && !html.contains("<script"), "{note} -> {html}");
     }
 
     #[test]

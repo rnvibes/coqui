@@ -67,8 +67,16 @@ is what you see when no note is open, and what you type in it is kept when you o
 it, and a new note is made from it and the scratch note is emptied.
 
 **What the prompt answers goes to the scratch note.** `(+ 1 2 3)` prints `=> 6` in the prompt's log, and `6` is put at the end of
-the scratch note, each answer a paragraph of its own (what Steel sees, so a string keeps its quotes; an input that gives
-nothing, or that fails, adds nothing; a scratch note over 10 MB takes no more).
+the scratch note, each answer a paragraph of its own.
+
+- **A page** (a node such as `(h1 "hi")`, or a list of them) is written as note text: the marks of a note where it has them
+  (`# hi`, `* a` lists, `> quotes`, `**bold**`, pipe tables, `[[links]]`), and HTML's tags where it has not
+  (`(div "hi" :class "x")` is `<div class="x">hi</div>`). The text is read back with the note's own parser and must give the
+  same page. A page that cannot be written shows `#<node: why>` in the log and adds nothing to the note.
+- **A string** is its text, without quotes. In the scratch note it is written so that it stays text whatever is in it:
+  `*`, `<`, `[[` and the rest are escaped, so an answer can never become a tag, a link or a script in a note.
+- **Anything else** (a number, a list) is as Steel writes it, escaped the same way in the note.
+- An input that gives nothing, or that fails, adds nothing, and a scratch note over 10 MB takes no more.
 
 With the prompt open and the scratch note not empty, it is shown at the end of the note on show, under a dashed rule with
 `REPL-OUTPUT` in it. The rule and what is under it are drawn, not saved: they are not part of the note's text. **Merge** on

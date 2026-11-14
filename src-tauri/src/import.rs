@@ -12,18 +12,30 @@ use crate::note::{load_note, write_note, write_note_refreshing, FieldIn, NoteIn,
 use crate::vault::AppState;
 
 /// The largest image kept in a vault. Bigger ones are refused, with their size.
-pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 
-/// The largest Markdown file made into a note. A bigger one can be read in the viewer, but is not a sensible note.
-pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+/// The largest text file or extracted PDF text made into a note. A bigger one can be read in the viewer, but is not a sensible note.
+pub const MAX_TEXT_BYTES: u64 = 5 * 1024 * 1024;
+
+/// The largest PDF file read for import. Its extracted Rana text must still fit `MAX_TEXT_BYTES`.
+pub const MAX_PDF_BYTES: u64 = 100 * 1024 * 1024;
+
+/// The largest EPUB file read for import. Its extracted chapter Rana text must still fit `MAX_TEXT_BYTES`.
+pub const MAX_EPUB_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Where the content was captured from (a file on disk), on the note made for it. With the note's `created`, it says what
 /// was captured and when. An image brought into the vault and a quote taken from a viewed file both carry it.
 pub const CAPTURED_PATH: &str = "coqui:captured-path";
 
-/// The SHA-256 of the file a Markdown note was made from, as it was then: the note may be edited, the file's checksum
+/// The SHA-256 of the file a note was made from, as it was then: the note may be edited, the file's checksum
 /// says whether the file is the one already kept. (An image note's bytes are kept, and hashed, in the row itself.)
 pub const CAPTURED_SHA256: &str = "coqui:captured-sha256";
+
+/// The 1-based page number of a PDF soft-imported via the viewer.
+pub const CAPTURED_PAGE: &str = "coqui:captured-page";
+
+/// The 1-based chapter number of an EPUB soft-imported via the viewer.
+pub const CAPTURED_CHAPTER: &str = "coqui:captured-chapter";
 
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
@@ -59,11 +71,15 @@ fn existing(conn: &Connection, hash: &str, bytes: &[u8]) -> Result<Option<String
     Ok(rows.into_iter().find(|(_, data)| data == bytes).map(|(title, _)| title))
 }
 
-/// Make the note for an image, returning its title. The row is made first, with its bytes, so the note can be
-/// saved as an image; if saving it fails the row is taken away again.
-fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str) -> Result<String, String> {
-    let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let title = free_title(conn, &name)?;
+fn make_note_with_source(
+    conn: &Connection,
+    title_hint: &str,
+    captured_path: &str,
+    mime: &str,
+    bytes: &[u8],
+    hash: &str,
+) -> Result<String, String> {
+    let title = free_title(conn, title_hint)?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = jiff::Timestamp::now().to_string();
     conn.execute(
@@ -72,8 +88,11 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
     )
     .map_err(|e| e.to_string())?;
     // tagged with its kind of file (png, gif, bmp...), and saying what it is: the size, the colour, and what a camera wrote
-    let extension = std::path::Path::new(file).extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| !e.is_empty());
-    let mut fields = vec![FieldIn { name: CAPTURED_PATH.into(), text: file.to_string() }];
+    let extension = std::path::Path::new(title_hint)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .filter(|e| !e.is_empty());
+    let mut fields = vec![FieldIn { name: CAPTURED_PATH.into(), text: captured_path.to_string() }];
     fields.extend(crate::image_meta::fields(bytes).into_iter().map(|(name, text)| FieldIn { name, text }));
     let note = NoteIn { id: id.clone(), title: title.clone(), content: String::new(), content_type: mime.to_string(), tags: extension.into_iter().collect(), fields };
     if let Err(e) = write_note(conn, &note) {
@@ -81,6 +100,13 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
         return Err(e);
     }
     Ok(title)
+}
+
+/// Make the note for an image, returning its title. The row is made first, with its bytes, so the note can be
+/// saved as an image; if saving it fails the row is taken away again.
+fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str) -> Result<String, String> {
+    let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    make_note_with_source(conn, &name, file, mime, bytes, hash)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -110,6 +136,20 @@ fn note_with_field(conn: &Connection, name: &str, text: &str, kind: Kept) -> Res
     .map_err(|e| e.to_string())
 }
 
+/// The id and title of the oldest note kept from the same file hash and 1-based section number (`CAPTURED_PAGE` or `CAPTURED_CHAPTER`).
+fn note_with_section(conn: &Connection, hash: &str, field_name: &str, section: &str) -> Result<Option<(String, String)>, String> {
+    conn.query_row(
+        "SELECT n.id, n.title FROM notes n
+         JOIN note_field h ON h.note_id = n.id AND h.name = ?1 AND h.value_text = ?2
+         JOIN note_field p ON p.note_id = n.id AND p.name = ?3 AND p.value_text = ?4
+         ORDER BY n.created LIMIT 1",
+        [CAPTURED_SHA256, hash, field_name, section],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
 /// Whether a file is in the vault already, for the viewer to say so before anything is pressed.
 #[derive(serde::Serialize, PartialEq, Debug)]
 pub struct KeptNote {
@@ -124,10 +164,14 @@ pub struct KeptNote {
 /// changed); the checksum is the answer that decides, and also finds a copy kept from another path. A file over the
 /// limit is not hashed: it could not have been kept.
 pub fn kept_of(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<Option<KeptNote>, String> {
-    if !importable(path) {
+    if !importable(path) || crate::pdf::is_pdf(path) || crate::epub::is_epub(path) {
         return Ok(None);
     }
-    let (kind, max) = if crate::mdview::is_viewed_text(path) { (Kept::Text, max_text) } else { (Kept::Image, max_image) };
+    let (kind, max) = if crate::mdview::is_viewed_text(path) {
+        (Kept::Text, max_text)
+    } else {
+        (Kept::Image, max_image)
+    };
     let small = std::fs::metadata(path).map(|m| m.is_file() && m.len() <= max).unwrap_or(false);
     if small {
         if let Ok(bytes) = std::fs::read(path) {
@@ -151,6 +195,21 @@ fn file_name(file: &str) -> String {
     std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string())
 }
 
+fn keep_image_bytes(conn: &Connection, source: &str, mime: &str, bytes: &[u8], max: u64) -> Result<String, String> {
+    let name = file_name(source);
+    if !crate::content_type::is_media(mime) {
+        return Err(format!("{name} is not an image this app keeps"));
+    }
+    if bytes.len() as u64 > max {
+        return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(bytes.len() as u64), megabytes(max)));
+    }
+    let hash = sha256_hex(bytes);
+    match existing(conn, &hash, bytes)? {
+        Some(title) => Ok(title),
+        None => make_note(conn, source, mime, bytes, &hash),
+    }
+}
+
 /// The title of the note that keeps the image `file`: the one that already has these bytes, or a new one.
 fn keep_image(conn: &Connection, file: &str, max: u64) -> Result<String, String> {
     let name = file_name(file);
@@ -166,11 +225,37 @@ fn keep_image(conn: &Connection, file: &str, max: u64) -> Result<String, String>
         return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(meta.len()), megabytes(max)));
     }
     let bytes = std::fs::read(file).map_err(|e| format!("can't read {file}: {e}"))?;
-    let hash = sha256_hex(&bytes);
-    match existing(conn, &hash, &bytes)? {
-        Some(title) => Ok(title),
-        None => make_note(conn, file, mime, &bytes, &hash),
+    keep_image_bytes(conn, file, mime, &bytes, max)
+}
+
+/// Resolve `<image src="..."/>` tags produced by `htmlview::to_rana` from an EPUB chapter into vault image notes.
+fn resolve_epub_images(conn: &Connection, epub_path: &str, chapter_path: Option<&std::path::Path>, rana: &str, max_image: u64) -> String {
+    let mut out = String::with_capacity(rana.len());
+    let mut rest = rana;
+    while let Some(start) = rest.find("<image src=\"") {
+        out.push_str(&rest[..start]);
+        let after_prefix = &rest[start + "<image src=\"".len()..];
+        if let Some(end_quote) = after_prefix.find("\"/>") {
+            let raw_src = &after_prefix[..end_quote];
+            let unescaped = raw_src.replace("&quot;", "\"").replace("&amp;", "&");
+            let replaced = crate::epub::read_chapter_resource(epub_path, chapter_path, &unescaped)
+                .and_then(|(internal_path, mime, bytes)| {
+                    let source = format!("{epub_path}#{internal_path}");
+                    keep_image_bytes(conn, &source, &mime, &bytes, max_image).ok()
+                })
+                .map(|title| format!("<image note=\"{}\"/>", title.replace('"', "&quot;")));
+            match replaced {
+                Some(tag) => out.push_str(&tag),
+                None => out.push_str(&rest[start..start + "<image src=\"".len() + end_quote + "\"/>".len()]),
+            }
+            rest = &after_prefix[end_quote + "\"/>".len()..];
+        } else {
+            out.push_str("<image src=\"");
+            rest = after_prefix;
+        }
     }
+    out.push_str(rest);
+    out
 }
 
 /// The kinds of file the Files tab viewer can bring into the vault: the images, and viewed text formats (Markdown, Org, Tid, HTML).
@@ -183,22 +268,44 @@ pub fn importable(path: &str) -> bool {
 /// and `.html` files are converted to Rana (`text/vnd.coqui`, or native type for `.tid`) with extracted metadata.
 /// The file on disk is not touched.
 pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<NoteOut, String> {
+    import_file_page_in(conn, path, None, max_image, max_text)
+}
+
+pub fn import_file_page_in(conn: &Connection, path: &str, page: Option<usize>, max_image: u64, max_text: u64) -> Result<NoteOut, String> {
     let name = file_name(path);
     let id = if crate::mdview::is_viewed_text(path) {
         let meta = std::fs::metadata(path).map_err(|e| format!("can't read {path}: {e}"))?;
         if !meta.is_file() {
             return Err(format!("{path} is not a file"));
         }
-        if meta.len() > max_text {
-            return Err(format!("{name} is {}, over the {} a note may be", megabytes(meta.len()), megabytes(max_text)));
+        let is_pdf = crate::pdf::is_pdf(path);
+        let is_epub = crate::epub::is_epub(path);
+        let read_limit = if is_pdf {
+            MAX_PDF_BYTES
+        } else if is_epub {
+            MAX_EPUB_BYTES
+        } else {
+            max_text
+        };
+        if meta.len() > read_limit {
+            return Err(format!("{name} is {}, over the {} a note may be", megabytes(meta.len()), megabytes(read_limit)));
         }
         let bytes = std::fs::read(path).map_err(|e| format!("can't read {path}: {e}"))?;
         let hash = sha256_hex(&bytes);
-        // the same file again is the note already made from it, however it was found
-        if let Some((id, _)) = note_with_field(conn, CAPTURED_SHA256, &hash, Kept::Text)? {
+        let section = if is_pdf {
+            Some((CAPTURED_PAGE, page.unwrap_or(1).max(1)))
+        } else if is_epub {
+            Some((CAPTURED_CHAPTER, page.unwrap_or(1).max(1)))
+        } else {
+            None
+        };
+        if let Some((field_name, num)) = section {
+            if let Some((id, _)) = note_with_section(conn, &hash, field_name, &num.to_string())? {
+                return load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string());
+            }
+        } else if let Some((id, _)) = note_with_field(conn, CAPTURED_SHA256, &hash, Kept::Text)? {
             return load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string());
         }
-        let raw_text = String::from_utf8(bytes).map_err(|e| format!("can't read {path} as text: {e}"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let base = std::path::Path::new(path).parent();
         let mut tags: Vec<String> = std::path::Path::new(path)
@@ -210,38 +317,76 @@ pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u
             FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() },
             FieldIn { name: CAPTURED_SHA256.into(), text: hash },
         ];
+        if let Some((field_name, num)) = section {
+            fields.push(FieldIn { name: field_name.into(), text: num.to_string() });
+        }
 
-        let (title_hint, content, content_type) = if crate::org::is_org(path) {
-            let imp = crate::org::to_rana(&raw_text, base);
-            for t in imp.tags {
-                if !tags.contains(&t) {
-                    tags.push(t);
-                }
+        let (title_hint, content, content_type) = if is_pdf {
+            let p = page.unwrap_or(1).max(1);
+            let imp = crate::pdf::to_rana_page(path, p)?;
+            if imp.content.len() as u64 > max_text {
+                return Err(format!(
+                    "{name}'s extracted text is {}, over the {} a note may be",
+                    megabytes(imp.content.len() as u64),
+                    megabytes(max_text)
+                ));
             }
-            for (k, v) in imp.fields {
-                if k != CAPTURED_PATH && k != CAPTURED_SHA256 && !fields.iter().any(|f| f.name == k) {
-                    fields.push(FieldIn { name: k, text: v });
-                }
+            let base_title = imp.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&name);
+            (Some(format!("{base_title} (p. {p})")), imp.content, crate::content_type::NOTE.to_string())
+        } else if is_epub {
+            let ch = page.unwrap_or(1).max(1);
+            let imp = crate::epub::to_rana_chapter(path, ch)?;
+            let content = resolve_epub_images(conn, path, imp.chapter_path.as_deref(), &imp.content, max_image);
+            if content.len() as u64 > max_text {
+                return Err(format!(
+                    "{name}'s extracted text is {}, over the {} a note may be",
+                    megabytes(content.len() as u64),
+                    megabytes(max_text)
+                ));
             }
-            (imp.title, imp.content, crate::content_type::NOTE.to_string())
-        } else if crate::tid::is_tid(path) {
-            let imp = crate::tid::to_import(&raw_text, base);
-            for t in imp.tags {
-                if !tags.contains(&t) {
-                    tags.push(t);
-                }
+            if let Some(author) = imp.author {
+                fields.push(FieldIn { name: "author".into(), text: author });
             }
-            for (k, v) in imp.fields {
-                if k != CAPTURED_PATH && k != CAPTURED_SHA256 && !fields.iter().any(|f| f.name == k) {
-                    fields.push(FieldIn { name: k, text: v });
-                }
-            }
-            (imp.title, imp.content, imp.content_type)
-        } else if crate::htmlview::is_html(path) {
-            let imp = crate::htmlview::to_rana(&raw_text, base);
-            (imp.title, imp.content, crate::content_type::NOTE.to_string())
+            let base_title = imp.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&name);
+            let title = match imp.chapter_title.as_deref().filter(|t| !t.trim().is_empty()) {
+                Some(ct) => format!("{base_title} — {ct}"),
+                None => format!("{base_title} (ch. {ch})"),
+            };
+            (Some(title), content, crate::content_type::NOTE.to_string())
         } else {
-            (None, raw_text, crate::content_type::MARKDOWN.to_string())
+            let raw_text = String::from_utf8(bytes).map_err(|e| format!("can't read {path} as text: {e}"))?;
+            if crate::org::is_org(path) {
+                let imp = crate::org::to_rana(&raw_text, base);
+                for t in imp.tags {
+                    if !tags.contains(&t) {
+                        tags.push(t);
+                    }
+                }
+                for (k, v) in imp.fields {
+                    if k != CAPTURED_PATH && k != CAPTURED_SHA256 && !fields.iter().any(|f| f.name == k) {
+                        fields.push(FieldIn { name: k, text: v });
+                    }
+                }
+                (imp.title, imp.content, crate::content_type::NOTE.to_string())
+            } else if crate::tid::is_tid(path) {
+                let imp = crate::tid::to_import(&raw_text, base);
+                for t in imp.tags {
+                    if !tags.contains(&t) {
+                        tags.push(t);
+                    }
+                }
+                for (k, v) in imp.fields {
+                    if k != CAPTURED_PATH && k != CAPTURED_SHA256 && !fields.iter().any(|f| f.name == k) {
+                        fields.push(FieldIn { name: k, text: v });
+                    }
+                }
+                (imp.title, imp.content, imp.content_type)
+            } else if crate::htmlview::is_html(path) {
+                let imp = crate::htmlview::to_rana(&raw_text, base);
+                (imp.title, imp.content, crate::content_type::NOTE.to_string())
+            } else {
+                (None, raw_text, crate::content_type::MARKDOWN.to_string())
+            }
         };
 
         let preferred_title = title_hint.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&name);
@@ -266,10 +411,10 @@ pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u
 
 /// The button on a file in the viewer: bring it into the vault.
 #[tauri::command]
-pub fn import_file(state: State<AppState>, path: String) -> Result<NoteOut, String> {
+pub fn import_file(state: State<AppState>, path: String, page: Option<usize>) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    import_file_in(&session.conn, &path, MAX_IMAGE_BYTES, MAX_TEXT_BYTES)
+    import_file_page_in(&session.conn, &path, page, MAX_IMAGE_BYTES, MAX_TEXT_BYTES)
 }
 
 /// Bring the image at `at` in the note `note_id` into the vault, and make the tag show it from there. `at` comes from
@@ -305,6 +450,79 @@ pub fn import_image(state: State<AppState>, note_id: String, at: usize) -> Resul
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     import_image_in(&session.conn, &note_id, at, MAX_IMAGE_BYTES)
+}
+
+fn ext_for_mime(mime: &str) -> &'static str {
+    match mime.to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/avif" => "avif",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        _ => "png",
+    }
+}
+
+/// Convert non-web image formats (e.g. macOS clipboard TIFF/HEIC) to PNG using macOS `sips`.
+pub fn convert_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let id = uuid::Uuid::new_v4();
+    let tmp_in = std::env::temp_dir().join(format!("coqui-paste-in-{id}.img"));
+    let tmp_out = std::env::temp_dir().join(format!("coqui-paste-out-{id}.png"));
+    std::fs::write(&tmp_in, bytes).map_err(|e| format!("failed to stage pasted image: {e}"))?;
+    let output = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png"])
+        .arg(&tmp_in)
+        .arg("--out")
+        .arg(&tmp_out)
+        .output();
+    let _ = std::fs::remove_file(&tmp_in);
+    let out = match output {
+        Ok(o) if o.status.success() => std::fs::read(&tmp_out).map_err(|e| format!("failed to read converted PNG: {e}")),
+        Ok(o) => {
+            let msg = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            Err(if msg.is_empty() { "image conversion to PNG failed".to_string() } else { msg })
+        }
+        Err(e) => Err(format!("could not run sips to convert image to PNG: {e}")),
+    };
+    let _ = std::fs::remove_file(&tmp_out);
+    out
+}
+
+/// Store pasted clipboard image bytes in the vault with a `pasted-<timestamp>` title and `coqui:captured-path = clipboard`.
+pub fn import_pasted_image_in(conn: &Connection, mime: &str, bytes: &[u8], max: u64) -> Result<String, String> {
+    let clean_mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let web_image = matches!(
+        clean_mime.as_str(),
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp" | "image/svg+xml"
+    );
+    let (final_mime, converted): (&str, Option<Vec<u8>>) = if web_image {
+        (&clean_mime, None)
+    } else if clean_mime.starts_with("image/") {
+        ("image/png", Some(convert_to_png(bytes)?))
+    } else {
+        return Err("clipboard item is not an image".to_string());
+    };
+    let final_bytes = converted.as_deref().unwrap_or(bytes);
+    if final_bytes.len() as u64 > max {
+        return Err(format!("pasted image is {}, over the {} an image kept in the vault may be", megabytes(final_bytes.len() as u64), megabytes(max)));
+    }
+    let hash = sha256_hex(final_bytes);
+    if let Some(title) = existing(conn, &hash, final_bytes)? {
+        return Ok(title);
+    }
+    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
+    let title_hint = format!("pasted-{stamp}.{}", ext_for_mime(final_mime));
+    make_note_with_source(conn, &title_hint, "clipboard", final_mime, final_bytes, &hash)
+}
+
+/// Save a pasted clipboard image into the vault and return its note title.
+#[tauri::command]
+pub fn import_pasted_image(state: State<AppState>, mime: String, bytes: Vec<u8>) -> Result<String, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    import_pasted_image_in(&session.conn, &mime, &bytes, MAX_IMAGE_BYTES)
 }
 
 /// The bytes and type of the image kept in a note, if it is one.
@@ -716,5 +934,50 @@ mod tests {
         assert!(!html_note.content.contains("bad()"));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pasted_image_sets_clipboard_path_and_deduplicates() {
+        let conn = crate::db::open_scratch().unwrap();
+        let title = import_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
+        assert!(title.starts_with("pasted-") && title.ends_with(".png"), "{title}");
+        let id = crate::note::find_note_id(&conn, &title).unwrap();
+        let loaded = load_note(&conn, &id).unwrap().unwrap();
+        assert_eq!(loaded.content_type, "image/png");
+        assert!(loaded.tags.contains(&"png".to_string()));
+        assert!(loaded.fields.iter().any(|f| f.name == CAPTURED_PATH && f.text == "clipboard"));
+
+        let again = import_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(again, title);
+    }
+
+    #[test]
+    fn converts_tiff_to_png_via_sips() {
+        if !std::path::Path::new("/usr/bin/sips").is_file() {
+            return;
+        }
+        // Minimal 1x1 RGB little-endian TIFF (162 bytes)
+        let tiff: Vec<u8> = vec![
+            0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x09, 0x00,
+            0x00, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // Width = 1
+            0x01, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // Length = 1
+            0x02, 0x01, 0x03, 0x00, 0x03, 0x00, 0x00, 0x00, 0x7A, 0x00, 0x00, 0x00, // BitsPerSample @ 0x7A
+            0x03, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // Compression = 1
+            0x06, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, // Photometric = 2 (RGB)
+            0x11, 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, // StripOffsets = 0x80
+            0x15, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, // SamplesPerPixel = 3
+            0x16, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // RowsPerStrip = 1
+            0x17, 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, // StripByteCounts = 3
+            0x00, 0x00, 0x00, 0x00, // Next IFD = 0
+            0x08, 0x00, 0x08, 0x00, 0x08, 0x00, // BitsPerSample = 8,8,8 (@ 0x7A)
+            0xFF, 0x00, 0x00, // 1 red pixel (@ 0x80)
+        ];
+        let conn = crate::db::open_scratch().unwrap();
+        let title = import_pasted_image_in(&conn, "image/tiff", &tiff, MAX_IMAGE_BYTES).unwrap();
+        let id = crate::note::find_note_id(&conn, &title).unwrap();
+        let loaded = load_note(&conn, &id).unwrap().unwrap();
+        assert_eq!(loaded.content_type, "image/png");
+        let (_, bytes) = image_of(&conn, &id).unwrap().unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

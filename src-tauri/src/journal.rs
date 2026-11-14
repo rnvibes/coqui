@@ -126,12 +126,26 @@ pub fn journal(state: State<AppState>, date: Option<String>) -> Result<Opened, S
     open_in(&session.conn, date.as_deref(), jiff::Zoned::now().date())
 }
 
+/// Log `text` at `now`, refusing if the note's `<event-log/>` is disabled (explicitly, by date, or > 24h after creation).
+pub fn log_in_at(conn: &Connection, note_id: &str, text: &str, now: jiff::Zoned) -> Result<NoteOut, String> {
+    let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    let created: Option<jiff::Timestamp> = conn
+        .query_row("SELECT created FROM notes WHERE id = ?1", [note_id], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|s| s.parse().ok());
+    let tree = crate::markup::parse_full(&note.content).tree;
+    if !crate::markup::event_log_accepts_input(&tree, &now, created) {
+        return Err("this event log is disabled".into());
+    }
+    log_in(conn, note_id, text, now.time())
+}
+
 /// The box of an `<event-log/>`: the clock is read here, so the entry has the time it was made.
 #[tauri::command]
 pub fn log_entry(state: State<AppState>, note_id: String, text: String) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    log_in(&session.conn, &note_id, &text, jiff::Zoned::now().time())
+    log_in_at(&session.conn, &note_id, &text, jiff::Zoned::now())
 }
 
 /// A box ticked in an entry of an `<event-log/>`.
@@ -296,5 +310,51 @@ mod tests {
         for no in ["24:00", "12:60", "9:31", "12:3", "ab:cd", "1230", "12:30:00", ""] {
             assert!(!crate::markup::is_time_key(no), "{no}");
         }
+    }
+
+    #[test]
+    fn event_log_focus_and_24h_disable() {
+        let conn = crate::db::open_scratch().unwrap();
+        let make = |id: &str, content: &str| {
+            crate::note::write_note(
+                &conn,
+                &NoteIn {
+                    id: id.into(),
+                    title: id.into(),
+                    content: content.into(),
+                    content_type: crate::content_type::NOTE.into(),
+                    tags: vec![],
+                    fields: vec![FieldIn { name: "09:05".into(), text: "an entry".into() }],
+                },
+            )
+            .unwrap();
+        };
+
+        // focus="true" by default, focus="false" omits data-log-focus
+        make("f_default", "<event-log/>");
+        assert!(render(&conn, "f_default").contains("data-log-focus=\"true\""));
+        make("f_true", "<event-log focus=\"true\"/>");
+        assert!(render(&conn, "f_true").contains("data-log-focus=\"true\""));
+        make("f_false", "<event-log focus=\"false\"/>");
+        let f_false = render(&conn, "f_false");
+        assert!(f_false.contains("data-log-note") && !f_false.contains("data-log-focus"), "{f_false}");
+        assert!(crate::markup::parse_full("<event-log focus=\"no\"/>").errors[0].msg.contains("\"true\" or \"false\""));
+
+        // > 24 hours since created disables the event-log (presents only, refuses new fields), unless disabled="false"
+        let old_ts = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(25)).to_string();
+        make("old", "<event-log/>");
+        conn.execute("UPDATE notes SET created = ?1 WHERE id = 'old'", [&old_ts]).unwrap();
+        let old_html = render(&conn, "old");
+        assert!(old_html.contains("an entry") && !old_html.contains("data-log-note"), "{old_html}");
+        assert!(log_in_at(&conn, "old", "late entry", jiff::Zoned::now()).unwrap_err().contains("disabled"));
+
+        make("old_forced", "<event-log disabled=\"false\"/>");
+        conn.execute("UPDATE notes SET created = ?1 WHERE id = 'old_forced'", [&old_ts]).unwrap();
+        assert!(render(&conn, "old_forced").contains("data-log-note"));
+        assert!(log_in_at(&conn, "old_forced", "allowed entry", jiff::Zoned::now()).is_ok());
+
+        // explicit disabled also refuses new fields
+        make("explicit_disabled", "<event-log disabled/>");
+        assert!(log_in_at(&conn, "explicit_disabled", "nope", jiff::Zoned::now()).unwrap_err().contains("disabled"));
     }
 }

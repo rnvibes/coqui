@@ -39,7 +39,8 @@ function render(content, contentType, noteId) {
         return task ? `<input type="checkbox"${task[1] === 'x' ? ' checked' : ''} data-task-at="2" data-task-note="${noteId}" data-task-field="${f.name}"> ${esc(task[2])}` : esc(f.text);
       };
       const rows = fields.map((f) => `<tr><td class="event-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="event-text">${cell(f)}</td></tr>`).join('');
-      const entry = `<tr class="event-entry"><td class="event-time event-now"></td><td class="event-text"><input type="text" class="event-log-input" data-log-note="${noteId}"></td></tr>`;
+      const focusAttr = log.focus === 'false' ? '' : ' data-log-focus="true"';
+      const entry = `<tr class="event-entry"><td class="event-time event-now"></td><td class="event-text"><input type="text" class="event-log-input" data-log-note="${noteId}"${focusAttr}></td></tr>`;
       out += boxShown || rows ? `<div class="event-log-box"><table class="event-log"><tbody>${boxShown ? entry : ''}${rows}</tbody></table></div>` : '';
     } else if (m[9] !== undefined) {
       // a draft script: its body stands for the text it makes; a disabled one shows nothing
@@ -108,6 +109,10 @@ const handlers = {
     }
     note.content = note.content.slice(0, at + '<image '.length) + `note="${media.title}"` + note.content.slice(at + m[0].length);
     return { ...note };
+  },
+  import_pasted_image: ({ mime }) => {
+    const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
+    return `pasted-mock.${ext}`;
   },
   import_file: ({ path }) => {
     const kept = keptOf(path);
@@ -207,12 +212,48 @@ const handlers = {
     M.closed = [...(M.closed || []), session];
     return null;
   },
-  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui'] }),
+  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat'] }),
   complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: ({ path }) => {
     const here = path || '/work';
     const at = (n) => `${here === '/' ? '' : here}/${n}`;
     return { path: here, parent: here === '/' ? null : here.slice(0, here.lastIndexOf('/')) || '/', entries: [{ name: 'src', path: at('src'), is_dir: true }, { name: 'a.txt', path: at('a.txt'), is_dir: false }, { name: 'Pic.PNG', path: at('Pic.PNG'), is_dir: false }, { name: 'Read.md', path: at('Read.md'), is_dir: false }] };
+  },
+  ensure_citation: ({ path }) => M.citations?.[path] ?? null,
+  render_chat_markdown: ({ content }) => render(content),
+  open_chat: () => {
+    const id = `chat-${M.notes.size + 1}`;
+    const n = {
+      id,
+      title: 'Chat 2026-11-14-01:55',
+      content: '',
+      content_type: 'vnd.note-chat',
+      tags: ['llm'],
+      fields: [
+        { name: 'system-prompt', text: '', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'context-window', text: '16384', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'max-tokens', text: '8192', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'coqui:llm-model', text: 'mock-model', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+      ],
+      media: false,
+      revision: 1,
+      created: '2026-11-14T01:55:00Z',
+      modified: '2026-11-14T01:55:00Z',
+    };
+    M.notes.set(id, n);
+    return n;
+  },
+  llm_chat: async ({ noteId, prompt }) => {
+    const n = M.notes.get(noteId);
+    if (!n) throw 'chat note not found';
+    const emitStream = (kind, text) => {
+      for (const fn of window.__listeners?.['llm:stream'] || []) fn({ payload: { noteId, kind, text } });
+    };
+    emitStream('thought', 'thinking...');
+    emitStream('delta', 'Mock reply.');
+    n.content = [n.content.trim(), `> ${prompt.trim()}`, '<thought>\nthinking...\n</thought>\n\nMock reply.'].filter(Boolean).join('\n\n');
+    n.revision += 1;
+    return n;
   },
 };
 

@@ -32,7 +32,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::query::{Cond, Query, Sort};
 
-/// The field that says where a note may appear: words such as `mcp` (and `chat`, not used yet).
+/// The field that says where a note may appear, as words: `mcp`, and `chat`, `embed` and `export`, which are reserved and not used yet.
 /// A note with no field appears nowhere outside the app; `none` is the same, said out loud.
 pub const PERMISSIONS_FIELD: &str = "coqui:permissions";
 

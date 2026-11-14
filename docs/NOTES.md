@@ -27,7 +27,8 @@ Nothing leaves your computer. There is no account and no sync.
 
 Every note has a title, some text, and optionally tags and fields. The **sidebar** has a tab
 bar with two tabs. **Notes** lists all your notes: click one to open it; the open one is only
-named. **Import** is where files will be added; it does nothing yet.
+named. **Files** browses the files on your computer: a Markdown file opens on the stage, and an
+image or Markdown file can be kept in the vault (see [Reading a Markdown file](#reading-a-markdown-file)).
 
 ### Title
 
@@ -303,3 +304,4 @@ A log with no entries and no box shows nothing.
 - [SCRIPTS.md](SCRIPTS.md): notes that read other notes, query the vault and build tables.
 - [HOTKEYS.md](HOTKEYS.md): the keys, and what Delete does.
 - [MCP.md](MCP.md): sharing notes read-only with an AI client.
+- [PROMPT.md](PROMPT.md): the RANA prompt, and writing notes from it.

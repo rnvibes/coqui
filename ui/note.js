@@ -24,6 +24,7 @@ import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { openAnnotate, watchSelection } from './annotate.js';
 import { openExtract, transcludeOf } from './extract.js';
+import { SETTINGS_TITLE, applySettings, loadSettings } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -100,7 +101,7 @@ export function showNote(root, status, onLock, notice = '') {
   titleLabel.append(titleInput);
 
   const typeSelect = el('select', '', { name: 'content_type' });
-  for (const [value, label] of contentTypes()) typeSelect.append(el('option', label, { value }));
+  for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${label} [${value}]`, { value }));
   const typeLabel = el('label', 'Type: ');
   typeLabel.append(typeSelect);
 
@@ -108,7 +109,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   const toolbar = el('div');
   const editorHost = el('div');
-  const fieldsEl = el('div');
+  const fieldsEl = el('div', '', { className: 'fields-grid' });
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
   editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, mediaEl, fieldsEl);
   const { aside, pages } = buildAside(
@@ -264,6 +265,7 @@ export function showNote(root, status, onLock, notice = '') {
     everSaved = true;
     promise = null;
     titleInput.value = note.title;
+    if (saved.title === SETTINGS_TITLE) applySettings(saved.fields);
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
   }
 
@@ -370,28 +372,29 @@ export function showNote(root, status, onLock, notice = '') {
   function paintFields() {
     fieldsEl.replaceChildren();
     note.fields.forEach((f, index) => {
-      const input = el('input', '', { type: 'text', value: f.text, autocomplete: 'off' });
+      const input = el('input', '', { type: 'text', value: f.text, className: 'field-value', autocomplete: 'off' });
       input.addEventListener('input', () => {
         f.text = input.value;
       });
-      const label = el('label', `${f.name}: `);
-      label.append(input);
+      const label = el('span', `${f.name}:`, { className: 'field-name' });
       const remove = el('button', 'Remove field', { type: 'button' });
       remove.addEventListener('click', () => {
         note.fields.splice(index, 1);
         paintFields();
       });
-      const row = el('div');
-      row.append(label, ' ', remove);
+      const actions = el('span', '', { className: 'field-actions' });
+      actions.append(remove);
       if (f.when) {
-        row.append(' ', el('span', f.when, { className: 'field-when' }));
-        row.append(el('div', f.when === 'floating' ? FLOATING_TODO : ZONED_TODO, { className: 'not-implemented' }));
+        actions.append(' ', el('span', f.when, { className: 'field-when' }));
       }
-      fieldsEl.append(row);
+      fieldsEl.append(label, input, actions);
+      if (f.when) {
+        fieldsEl.append(el('div', f.when === 'floating' ? FLOATING_TODO : ZONED_TODO, { className: 'not-implemented' }));
+      }
     });
 
     const nameIn = el('input', '', { type: 'text', placeholder: 'field name', autocomplete: 'off' });
-    const valueIn = el('input', '', { type: 'text', placeholder: 'field value', autocomplete: 'off' });
+    const valueIn = el('input', '', { type: 'text', placeholder: 'field value', className: 'field-value', autocomplete: 'off' });
     const add = el('button', '+ ADD', { type: 'button' });
     const doAdd = () => {
       const name = nameIn.value.trim();
@@ -415,7 +418,7 @@ export function showNote(root, status, onLock, notice = '') {
         doAdd();
       }
     });
-    const addRow = el('div');
+    const addRow = el('div', '', { className: 'field-add' });
     addRow.append('Add a new field: ', nameIn, ' ', valueIn, ' ', add);
     fieldsEl.append(addRow);
   }
@@ -567,7 +570,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     await paintView();
     paintModeline();
-    viewEl.querySelector('input[data-log-note]')?.focus();
+    viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
     void refreshSidebar();
   }
 
@@ -627,13 +630,26 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
   }
 
+  function currentStagedSection() {
+    const top = stageEl.getBoundingClientRect().top + 24;
+    let current = 1;
+    for (const h of stageEl.querySelectorAll('.viewed h2')) {
+      const m = /^(?:Page|Chapter) (\d+)/.exec(h.textContent.trim());
+      if (!m) continue;
+      if (h.getBoundingClientRect().top <= top) current = Number(m[1]);
+      else break;
+    }
+    return current;
+  }
+
   /** The button on the stage: the file becomes a note in the vault, and that note is shown. */
   async function importStaged(entry) {
     syncFromEditor();
     if (!(await save())) return;
     let made;
     try {
-      made = await call('import_file', { path: entry.path });
+      const args = /\.(?:pdf|epub)$/i.test(entry.path) ? { path: entry.path, page: currentStagedSection() } : { path: entry.path };
+      made = await call('import_file', args);
     } catch (e) {
       return setMessage(String(e));
     }
@@ -661,7 +677,7 @@ export function showNote(root, status, onLock, notice = '') {
     const sheet = el('div', '', { className: 'staged' });
     // the title, and in its upper right corner the button that keeps the file in the vault (for the kinds that can be)
     const head = el('div', '', { className: 'stage-head' });
-    head.append(el('h2', entry.name));
+    head.append(el('h4', entry.name));
     const kept = viewed.kept;
     if (kept && kept.same) {
       // this very file is in the vault already: the corner says so, and opens that note
@@ -673,7 +689,12 @@ export function showNote(root, status, onLock, notice = '') {
     } else if (viewed.importable) {
       // a file that changed since it was kept is a new note; say which one it was kept as before
       if (kept) head.insertBefore(el('span', `An earlier version is kept as ${kept.title}`, { className: 'stage-hint' }), null);
-      const keep = el('button', '', { type: 'button', className: 'stage-import', title: 'Keep this file in the vault as a note' });
+      const title = /\.pdf$/i.test(entry.path)
+        ? 'Keep current page in the vault as a note'
+        : /\.epub$/i.test(entry.path)
+          ? 'Keep current chapter in the vault as a note'
+          : 'Keep this file in the vault as a note';
+      const keep = el('button', '', { type: 'button', className: 'stage-import', title });
       keep.setAttribute('aria-label', 'Keep in vault');
       keep.append(icon('box-arrow-down'));
       keep.addEventListener('click', () => enqueue(() => importStaged(entry)));
@@ -694,23 +715,52 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
   }
 
-  /** Selected text in a viewed file can be kept as a quote in a new note: an icon at the end of the selection opens the form. */
+  const lastAnnotatedByPath = new Map();
+  const citationByPath = new Map();
+
+  /** Selected text in a viewed file can be kept as a quote in a note: an icon at the end of the selection opens the form. */
   function quoteFrom(sheet, page, entry, signal) {
     watchSelection(page, sheet, {
       signal,
-      onPick: (text, at, released) =>
+      onPick: async (text, at, released) => {
+        let citationTag = citationByPath.get(entry.path) ?? null;
+        if (!citationTag) {
+          try {
+            const cite = await call('ensure_citation', { path: entry.path });
+            if (cite?.title) {
+              citationTag = cite.title;
+              citationByPath.set(entry.path, citationTag);
+              if (cite.created) void refreshSidebar();
+            }
+          } catch {
+            // proceed without a citation tag if extraction is unavailable
+          }
+        }
+        let existing = null;
+        const lastTitle = lastAnnotatedByPath.get(entry.path);
+        if (lastTitle) {
+          try {
+            existing = await call('open_note', { title: lastTitle });
+          } catch {
+            lastAnnotatedByPath.delete(entry.path);
+          }
+        }
         openAnnotate(sheet, {
           text,
           path: entry.path,
           name: entry.name,
           at,
+          existing,
+          citationTag,
           commit: (n) => call('save_note', { note: n }),
-          done: () => {
+          done: (savedTitle) => {
+            lastAnnotatedByPath.set(entry.path, savedTitle);
             document.getSelection().removeAllRanges();
             void refreshSidebar();
           },
           closed: released,
-        }),
+        });
+      },
     });
   }
 
@@ -768,6 +818,166 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage(String(e));
     }
     await paintPreview();
+    paintLlmComposer();
+    if (mode === 'view' && !viewEl.hidden && !staged) {
+      const active = document.activeElement;
+      const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
+      if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
+    }
+  }
+
+  const isLlmNote = () => note.content_type === 'vnd.note-chat';
+
+  function paintLlmComposer() {
+    viewEl.querySelector('.llm-composer')?.remove();
+    const isChat = mode === 'view' && !staged && isLlmNote();
+    viewEl.classList.toggle('llm-chat', isChat);
+    if (!isChat) return;
+    const form = el('form', '', { className: 'llm-composer' });
+    const input = el('textarea', '', { rows: 2, placeholder: 'Message (Rana)… Enter to send, Shift+Enter for newline' });
+    const sendBtn = el('button', 'Send', { type: 'submit' });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = input.value;
+      if (!text.trim()) return;
+      input.value = '';
+      input.disabled = true;
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Thinking…';
+      enqueue(() => sendLlmMessage(text));
+    });
+    form.append(input, sendBtn);
+    viewEl.append(form);
+  }
+
+  async function sendLlmMessage(text) {
+    syncFromEditor();
+    if (!(await save())) return;
+    const targetId = note.id;
+    const composer = viewEl.querySelector('.llm-composer');
+    const userPreview = el('div', '', { className: 'llm-user-preview' });
+    const streamBox = el('div', '', { className: 'llm-streaming' });
+    if (composer) {
+      viewEl.insertBefore(userPreview, composer);
+      viewEl.insertBefore(streamBox, composer);
+    } else {
+      viewEl.append(userPreview, streamBox);
+    }
+    const quoted = text
+      .trim()
+      .split('\n')
+      .map((l) => (l.trim() ? `> ${l}` : '>'))
+      .join('\n');
+    try {
+      userPreview.innerHTML = await call('render', { content: quoted, contentType: 'text/vnd.coqui', noteId: targetId });
+      decorate(userPreview);
+    } catch {
+      userPreview.textContent = quoted;
+    }
+    viewEl.scrollTop = viewEl.scrollHeight;
+
+    let thoughtEl = null;
+    let bodyEl = null;
+    let streamedThought = '';
+    let streamedMd = '';
+    let renderedThoughtLen = 0;
+    let renderedMdLen = 0;
+    let renderTimer = null;
+    let rendering = false;
+    let needsRender = false;
+    let active = true;
+
+    async function flushStreamRender() {
+      if (!active || rendering) {
+        needsRender = true;
+        return;
+      }
+      rendering = true;
+      needsRender = false;
+      try {
+        if (streamedThought.length !== renderedThoughtLen) {
+          const snap = streamedThought;
+          const html = await call('render_chat_markdown', { content: snap });
+          if (!active) return;
+          renderedThoughtLen = snap.length;
+          if (!thoughtEl) {
+            thoughtEl = document.createElement('thought');
+            streamBox.prepend(thoughtEl);
+          }
+          thoughtEl.innerHTML = html;
+          decorate(thoughtEl);
+        }
+        if (streamedMd.length !== renderedMdLen) {
+          const snap = streamedMd;
+          const html = await call('render_chat_markdown', { content: snap });
+          if (!active) return;
+          renderedMdLen = snap.length;
+          if (!bodyEl) {
+            bodyEl = el('div', '', { className: 'llm-stream-body' });
+            streamBox.append(bodyEl);
+          }
+          bodyEl.innerHTML = html;
+          decorate(bodyEl);
+        }
+        viewEl.scrollTop = viewEl.scrollHeight;
+      } catch {
+        // ignore transient render failure while streaming
+      } finally {
+        rendering = false;
+        if (active && (needsRender || streamedThought.length !== renderedThoughtLen || streamedMd.length !== renderedMdLen)) {
+          void flushStreamRender();
+        }
+      }
+    }
+
+    const unlisten = await listen('llm:stream', ({ payload }) => {
+      if (!active || !payload || payload.noteId !== targetId) return;
+      if (payload.kind === 'thought') {
+        streamedThought += payload.text;
+      } else if (payload.kind === 'delta') {
+        streamedMd += payload.text;
+      } else {
+        return;
+      }
+      if (!renderTimer) {
+        renderTimer = setTimeout(() => {
+          renderTimer = null;
+          void flushStreamRender();
+        }, 60);
+      }
+    });
+
+    let updated;
+    try {
+      updated = await call('llm_chat', { noteId: targetId, prompt: text });
+    } catch (e) {
+      active = false;
+      if (renderTimer) clearTimeout(renderTimer);
+      unlisten();
+      setMessage(String(e));
+      await paintView();
+      return;
+    }
+    active = false;
+    if (renderTimer) clearTimeout(renderTimer);
+    unlisten();
+    if (updated.id === note.id) {
+      applySaved(updated);
+      if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+    }
+    setMessage('');
+    await paintView();
+    paintModeline();
+    void refreshSidebar();
+    viewEl.scrollTop = viewEl.scrollHeight;
+    viewEl.querySelector('.llm-composer textarea')?.focus();
   }
 
   /**
@@ -848,17 +1058,64 @@ export function showNote(root, status, onLock, notice = '') {
 
   // the highlighting follows the note's content type
   const language = new Compartment();
+  const editable = new Compartment();
   function setLanguage() {
     if (view) view.dispatch({ effects: language.reconfigure(languageFor(note.content_type)) });
   }
+  function setEditable(on) {
+    if (view) view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(on)) });
+  }
 
   function makeEditor() {
+    const blockNonInsert = (e) => {
+      if (mode !== 'edit' || vimMode !== 'insert') {
+        e.preventDefault();
+        return true;
+      }
+      return false;
+    };
+    const onPaste = (e, view) => {
+      if (blockNonInsert(e)) return true;
+      const items = [...(e.clipboardData?.items || [])];
+      const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+      const file = imgItem?.getAsFile() || [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+      if (!file) return false;
+      e.preventDefault();
+      const targetNoteId = currentId;
+      const from = view.state.selection.main.from;
+      const to = view.state.selection.main.to;
+      const mime = file.type || 'image/png';
+      void (async () => {
+        try {
+          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+          const title = await call('import_pasted_image', { mime, bytes });
+          if (currentId !== targetNoteId || !view || mode !== 'edit') return;
+          const tag = `<image note="${title}"/>`;
+          view.dispatch({
+            changes: { from, to, insert: tag },
+            selection: { anchor: from + tag.length },
+          });
+          setMessage(`Kept ${title} in vault (image note remains if edit is undone)`);
+          void refreshSidebar();
+        } catch (err) {
+          setMessage(String(err));
+        }
+      })();
+      return true;
+    };
     const state = EditorState.create({
       doc: note.content,
       extensions: [
         Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])), // Tab takes the highlighted completion, if there is a list
         vim(),
+        editable.of(EditorView.editable.of(mode === 'edit')),
         language.of(languageFor(note.content_type)),
+        EditorView.domEventHandlers({
+          beforeinput: blockNonInsert,
+          compositionstart: blockNonInsert,
+          paste: onPaste,
+          drop: blockNonInsert,
+        }),
         keymap.of(
           INLINE_FORMATS.filter((f) => f.key).map((f) => ({
             key: f.key,
@@ -938,7 +1195,10 @@ export function showNote(root, status, onLock, notice = '') {
     paintMedia();
     paintFields();
     if (!view) makeEditor();
-    else setLanguage();
+    else {
+      setLanguage();
+      setEditable(true);
+    }
     doubleEsc.reset();
     if (focusTitle || note.media) {
       titleInput.focus();
@@ -964,6 +1224,7 @@ export function showNote(root, status, onLock, notice = '') {
     syncFromEditor();
     if (!(await save())) return; // stay in the editor if it could not be saved
     mode = 'view';
+    setEditable(false);
     editEl.hidden = true;
     viewEl.hidden = false;
     if (document.activeElement) document.activeElement.blur();
@@ -1103,6 +1364,7 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage(String(e));
     }
     mode = 'view';
+    setEditable(false);
     editEl.hidden = true;
     viewEl.hidden = false;
     if (document.activeElement) document.activeElement.blur();
@@ -1164,6 +1426,20 @@ export function showNote(root, status, onLock, notice = '') {
     await showLoaded(n);
   }
 
+  async function openChat() {
+    syncFromEditor();
+    if (!(await save())) return;
+    let created;
+    try {
+      created = await call('open_chat');
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    await showLoaded(created);
+    void refreshSidebar();
+    viewEl.querySelector('.llm-composer textarea')?.focus();
+  }
+
   /** `:journal` is today's journal, `:journal 2026-11-13` that day's: save this note, then show the day. */
   async function openJournal(date) {
     syncFromEditor();
@@ -1192,6 +1468,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
     titleInput.value = note.title;
     mode = 'view';
+    setEditable(false);
     editEl.hidden = true;
     viewEl.hidden = false;
     if (document.activeElement) document.activeElement.blur();
@@ -1428,6 +1705,7 @@ export function showNote(root, status, onLock, notice = '') {
     else if (name === 'lock') await lockVault();
     else if (name === 'o' || name === 'open') await openNote(args.join(' '));
     else if (name === 'journal') await openJournal(args[0] || '');
+    else if (name === 'chat') await openChat();
     else if (name === 'mcp') await mcpCommand(args[0] || '');
     else if (name === 'panel') panel.toggle();
     else if (name) setMessage(`Not an editor command: ${name}`);
@@ -1447,6 +1725,7 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('close', 'c', () => enqueue(() => runCommand('close')));
   Vim.defineEx('merge', 'merge', () => enqueue(() => runCommand('merge')));
   Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
+  Vim.defineEx('chat', 'chat', () => enqueue(() => runCommand('chat')));
 
   // `:` in view mode opens a small command line with the same commands.
   function openCmd() {
@@ -1543,5 +1822,6 @@ export function showNote(root, status, onLock, notice = '') {
     .then(() => paintView())
     .then(paintModeline);
   refreshSidebar();
+  void loadSettings();
   if (notice) setMessage(notice);
 }

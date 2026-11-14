@@ -222,3 +222,24 @@ test('the scratch note is blank until it is given a title of its own', async () 
   assert.equal(isBlankDraft(note(SCRATCH_TITLE, 'draft'), null), false);
   assert.equal(isBlankDraft(note('Gohan'), null), false);
 });
+
+test('settings fields merge, update, and clear cleanly while preserving other fields', async () => {
+  const { mergeSettingFields, FONT_SETTINGS } = await import('../settings.js');
+  assert.deepEqual(FONT_SETTINGS.map((s) => s.key), ['font.system', 'font.baseline', 'font.mono']);
+  const init = [{ name: 'other.pref', text: 'keep' }, { name: 'font.system', text: 'Inter' }];
+  const updated = mergeSettingFields(init, { 'font.system': '', 'font.baseline': 'Georgia, serif', 'font.mono': 'JetBrains Mono' });
+  assert.deepEqual(updated, [
+    { name: 'other.pref', text: 'keep' },
+    { name: 'font.baseline', text: 'Georgia, serif' },
+    { name: 'font.mono', text: 'JetBrains Mono' },
+  ]);
+});
+
+test('appendQuoteContent appends a new quote after <hr />', async () => {
+  const { appendQuoteContent, quoteOf } = await import('../annotate.js');
+  assert.equal(
+    appendQuoteContent('> First quote\n\nMy note\n', 'Second quote'),
+    `> First quote\n\nMy note\n\n<hr />\n\n${quoteOf('Second quote')}`,
+  );
+  assert.equal(appendQuoteContent('', 'Only quote'), quoteOf('Only quote'));
+});

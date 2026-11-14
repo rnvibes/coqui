@@ -3,18 +3,23 @@
 mod audience;
 mod bake;
 mod builtin;
+mod citation;
 mod content_type;
 mod db;
 mod deps;
 mod dialect;
+mod doc_ir;
+mod epub;
 mod events;
 mod files;
+mod fonts;
 mod html;
 mod htmlview;
 mod image_meta;
 mod import;
 mod journal;
 mod links;
+mod llm;
 mod markdown;
 mod mcp;
 mod mdview;
@@ -25,6 +30,7 @@ mod org;
 mod script;
 mod note;
 mod pages;
+mod pdf;
 mod query;
 mod repl;
 mod tid;
@@ -70,16 +76,22 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
             content_type::content_types,
+            fonts::system_fonts,
+            citation::ensure_citation,
             files::list_dir,
             files::complete_path,
             files::view_file,
             files::view_more,
             files::view_close,
             import::import_image,
+            import::import_pasted_image,
             bake::bake_script,
             journal::journal,
             journal::log_entry,
             journal::set_field_task,
+            llm::open_chat,
+            llm::llm_chat,
+            llm::render_chat_markdown,
             mcp::mcp_status,
             mcp::mcp_enable,
             mcp::mcp_disable,

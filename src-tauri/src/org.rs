@@ -1,8 +1,8 @@
-//! Org-mode parser and renderer for the file viewer and for importing `.org` files into Rana.
+//! Org-mode parser producing the unified `doc_ir` for the file viewer and Rana import.
 
 use std::path::Path;
 
-use crate::markdown::{image_node, resolve_disk_image, scheme_ok};
+use crate::doc_ir::{self, DocBlock, DocInline, DocListItem};
 use crate::node::Node;
 
 pub fn is_org(path: &str) -> bool {
@@ -17,26 +17,6 @@ pub struct OrgImport {
     pub tags: Vec<String>,
     pub fields: Vec<(String, String)>,
     pub content: String,
-}
-
-#[derive(Debug, Clone)]
-enum Block {
-    Heading { level: usize, text: String, tags: Vec<String> },
-    Paragraph(String),
-    List(Vec<ListItem>),
-    Quote(Vec<Block>),
-    Code { lang: Option<String>, body: String },
-    Example(String),
-    Table { head: Option<Vec<String>>, rows: Vec<Vec<String>> },
-    Hr,
-}
-
-#[derive(Debug, Clone)]
-struct ListItem {
-    ordered: bool,
-    depth: usize,
-    checked: Option<bool>,
-    text: String,
 }
 
 /// Split `text` into byte-offset chunk boundaries of roughly `piece` bytes at top-level
@@ -99,48 +79,39 @@ pub fn plan(text: &str, piece: usize) -> Vec<usize> {
 
 pub fn to_node(src: &str, base: Option<&Path>) -> Node {
     let parsed = parse(src);
-    let mut children = Vec::new();
+    let mut blocks = Vec::new();
     if let Some(title) = parsed.title {
-        children.push(Node::el("h1", parse_inline_nodes(&title, base)));
+        blocks.push(DocBlock::Heading {
+            level: 1,
+            inlines: parse_inline(&title),
+        });
     }
-    for block in &parsed.blocks {
-        children.push(block_to_node(block, base));
-    }
-    Node::Fragment(children)
+    blocks.extend(parsed.blocks);
+    doc_ir::to_node(&blocks, base)
 }
 
 pub fn to_rana(src: &str, base: Option<&Path>) -> OrgImport {
     let parsed = parse(src);
     let mut tags = parsed.filetags;
-    for block in &parsed.blocks {
-        if let Block::Heading { tags: htags, .. } = block {
-            for t in htags {
-                if !tags.contains(t) {
-                    tags.push(t.clone());
-                }
-            }
-        }
-    }
-    let mut parts = Vec::new();
-    for block in &parsed.blocks {
-        let s = block_to_rana(block, base);
-        if !s.is_empty() {
-            parts.push(s);
+    for t in parsed.heading_tags {
+        if !tags.contains(&t) {
+            tags.push(t);
         }
     }
     OrgImport {
         title: parsed.title,
         tags,
         fields: parsed.properties,
-        content: parts.join("\n\n"),
+        content: doc_ir::to_rana(&parsed.blocks, base),
     }
 }
 
 struct ParsedOrg {
     title: Option<String>,
     filetags: Vec<String>,
+    heading_tags: Vec<String>,
     properties: Vec<(String, String)>,
-    blocks: Vec<Block>,
+    blocks: Vec<DocBlock>,
 }
 
 fn is_drawer_start(trimmed: &str) -> bool {
@@ -230,10 +201,10 @@ fn is_table_sep(trimmed: &str) -> bool {
     trimmed.starts_with('|') && trimmed.contains("---") && trimmed.bytes().all(|b| matches!(b, b'|' | b'-' | b'+' | b' ' | b'\t'))
 }
 
-fn split_table_row(trimmed: &str) -> Vec<String> {
+fn split_table_row(trimmed: &str) -> Vec<Vec<DocInline>> {
     let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
     let inner = inner.strip_suffix('|').unwrap_or(inner);
-    inner.split('|').map(|c| c.trim().to_string()).collect()
+    inner.split('|').map(|c| parse_inline(c.trim())).collect()
 }
 
 fn parse(src: &str) -> ParsedOrg {
@@ -241,6 +212,7 @@ fn parse(src: &str) -> ParsedOrg {
     let mut i = 0usize;
     let mut title = None;
     let mut filetags = Vec::new();
+    let mut heading_tags = Vec::new();
     let mut properties = Vec::new();
     let mut blocks = Vec::new();
 
@@ -253,7 +225,6 @@ fn parse(src: &str) -> ParsedOrg {
             continue;
         }
 
-        // Metadata / keywords / comments
         if let Some(rest) = trimmed.strip_prefix("#+") {
             let upper = rest.to_ascii_uppercase();
             if let Some(val) = rest.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("TITLE")).map(|(_, v)| v.trim()) {
@@ -283,7 +254,7 @@ fn parse(src: &str) -> ParsedOrg {
                 if i < lines.len() {
                     i += 1;
                 }
-                blocks.push(Block::Code { lang, body: body.join("\n") });
+                blocks.push(DocBlock::Code { lang, body: body.join("\n") });
                 continue;
             }
             if upper.starts_with("BEGIN_EXAMPLE") {
@@ -296,7 +267,7 @@ fn parse(src: &str) -> ParsedOrg {
                 if i < lines.len() {
                     i += 1;
                 }
-                blocks.push(Block::Example(body.join("\n")));
+                blocks.push(DocBlock::Pre(body.join("\n")));
                 continue;
             }
             if upper.starts_with("BEGIN_QUOTE") {
@@ -310,21 +281,18 @@ fn parse(src: &str) -> ParsedOrg {
                     i += 1;
                 }
                 let inner = parse(&body.join("\n"));
-                blocks.push(Block::Quote(inner.blocks));
+                blocks.push(DocBlock::Quote(inner.blocks));
                 continue;
             }
-            // Other #+KEYWORD lines (AUTHOR, DATE, OPTIONS, etc.)
             i += 1;
             continue;
         }
 
-        // Comment line `# ...`
         if trimmed == "#" || trimmed.starts_with("# ") {
             i += 1;
             continue;
         }
 
-        // Drawers (:PROPERTIES:, :LOGBOOK:, etc.)
         if is_drawer_start(trimmed) {
             let is_props = trimmed.eq_ignore_ascii_case(":PROPERTIES:");
             i += 1;
@@ -350,21 +318,22 @@ fn parse(src: &str) -> ParsedOrg {
             continue;
         }
 
-        // Heading
         if let Some((level, text, tags)) = parse_heading(line) {
-            blocks.push(Block::Heading { level, text, tags });
+            heading_tags.extend(tags);
+            blocks.push(DocBlock::Heading {
+                level,
+                inlines: parse_inline(&text),
+            });
             i += 1;
             continue;
         }
 
-        // Horizontal rule
         if is_hr(trimmed) {
-            blocks.push(Block::Hr);
+            blocks.push(DocBlock::Hr);
             i += 1;
             continue;
         }
 
-        // Table
         if trimmed.starts_with('|') {
             let mut raw_rows = Vec::new();
             let mut sep_idx = None;
@@ -389,35 +358,42 @@ fn parse(src: &str) -> ParsedOrg {
                 } else {
                     (None, raw_rows)
                 };
-                blocks.push(Block::Table { head, rows });
+                blocks.push(DocBlock::Table { head, rows });
             }
             continue;
         }
 
-        // List
         if parse_list_line(line).is_some() {
-            let mut items = Vec::new();
+            let mut raw_items: Vec<(bool, usize, Option<bool>, String)> = Vec::new();
             while i < lines.len() {
-                if let Some((ordered, indent, checked, text)) = parse_list_line(lines[i]) {
-                    items.push(ListItem { ordered, depth: indent, checked, text });
+                if let Some(item) = parse_list_line(lines[i]) {
+                    raw_items.push(item);
                     i += 1;
                 } else if lines[i].trim().is_empty() {
                     break;
                 } else if lines[i].starts_with(' ') || lines[i].starts_with('\t') {
-                    if let Some(last) = items.last_mut() {
-                        last.text.push(' ');
-                        last.text.push_str(lines[i].trim());
+                    if let Some(last) = raw_items.last_mut() {
+                        last.3.push(' ');
+                        last.3.push_str(lines[i].trim());
                     }
                     i += 1;
                 } else {
                     break;
                 }
             }
-            blocks.push(Block::List(items));
+            let items = raw_items
+                .into_iter()
+                .map(|(ordered, depth, checked, text)| DocListItem {
+                    ordered,
+                    depth,
+                    checked,
+                    inlines: parse_inline(&text),
+                })
+                .collect();
+            blocks.push(DocBlock::List(items));
             continue;
         }
 
-        // Paragraph
         let mut para = Vec::new();
         while i < lines.len() {
             let l = lines[i];
@@ -438,107 +414,11 @@ fn parse(src: &str) -> ParsedOrg {
             i += 1;
         }
         if !para.is_empty() {
-            blocks.push(Block::Paragraph(para.join(" ")));
+            blocks.push(DocBlock::Paragraph(parse_inline(&para.join(" "))));
         }
     }
 
-    ParsedOrg { title, filetags, properties, blocks }
-}
-
-fn block_to_node(block: &Block, base: Option<&Path>) -> Node {
-    match block {
-        Block::Heading { level, text, .. } => {
-            let tag = match level {
-                1 => "h1",
-                2 => "h2",
-                3 => "h3",
-                4 => "h4",
-                5 => "h5",
-                _ => "h6",
-            };
-            Node::el(tag, parse_inline_nodes(text, base))
-        }
-        Block::Paragraph(text) => Node::el("p", parse_inline_nodes(text, base)),
-        Block::Hr => Node::el("hr", Vec::new()),
-        Block::Example(body) => Node::el("pre", vec![Node::text(body)]),
-        Block::Code { lang, body } => {
-            let attrs = lang
-                .as_ref()
-                .map(|l| vec![("class", format!("language-{l}"))])
-                .unwrap_or_default();
-            Node::el("pre", vec![Node::el_attrs("code", attrs, vec![Node::text(body)])])
-        }
-        Block::Quote(inner) => Node::el("blockquote", inner.iter().map(|b| block_to_node(b, base)).collect()),
-        Block::Table { head, rows } => {
-            let mut parts = Vec::new();
-            if let Some(h) = head {
-                let cells = h.iter().map(|c| Node::el("th", parse_inline_nodes(c, base))).collect();
-                parts.push(Node::el("thead", vec![Node::el("tr", cells)]));
-            }
-            if !rows.is_empty() {
-                let trs = rows
-                    .iter()
-                    .map(|r| {
-                        let cells = r.iter().map(|c| Node::el("td", parse_inline_nodes(c, base))).collect();
-                        Node::el("tr", cells)
-                    })
-                    .collect();
-                parts.push(Node::el("tbody", trs));
-            }
-            Node::el("table", parts)
-        }
-        Block::List(items) => build_list_node(items, base),
-    }
-}
-
-fn build_list_node(items: &[ListItem], base: Option<&Path>) -> Node {
-    // Normalize indent depths into levels 0..N
-    let mut indents: Vec<usize> = items.iter().map(|it| it.depth).collect();
-    indents.sort_unstable();
-    indents.dedup();
-    let level_of = |d: usize| indents.iter().position(|&x| x == d).unwrap_or(0);
-
-    fn render_slice(items: &[ListItem], start: &mut usize, target_level: usize, level_of: &dyn Fn(usize) -> usize, base: Option<&Path>) -> Node {
-        let ordered = items[*start].ordered;
-        let tag = if ordered { "ol" } else { "ul" };
-        let mut lis = Vec::new();
-        while *start < items.len() {
-            let lvl = level_of(items[*start].depth);
-            if lvl < target_level || (lvl == target_level && items[*start].ordered != ordered) {
-                break;
-            }
-            let item = &items[*start];
-            *start += 1;
-            let mut li_kids = Vec::new();
-            if let Some(checked) = item.checked {
-                let mut attrs = vec![("type", "checkbox".into()), ("disabled", String::new())];
-                if checked {
-                    attrs.push(("checked", String::new()));
-                }
-                li_kids.push(Node::el_attrs("input", attrs, Vec::new()));
-                li_kids.push(Node::text(" "));
-            }
-            li_kids.extend(parse_inline_nodes(&item.text, base));
-            while *start < items.len() && level_of(items[*start].depth) > target_level {
-                let next_lvl = level_of(items[*start].depth);
-                li_kids.push(render_slice(items, start, next_lvl, level_of, base));
-            }
-            lis.push(Node::el("li", li_kids));
-        }
-        Node::el(tag, lis)
-    }
-
-    let mut idx = 0;
-    let mut out = Vec::new();
-    while idx < items.len() {
-        let lvl = level_of(items[idx].depth);
-        out.push(render_slice(items, &mut idx, lvl, &level_of, base));
-    }
-    if out.len() == 1 {
-        out.pop().unwrap()
-    } else {
-        Node::Fragment(out)
-    }
+    ParsedOrg { title, filetags, heading_tags, properties, blocks }
 }
 
 fn is_image_dest(dest: &str) -> bool {
@@ -547,44 +427,36 @@ fn is_image_dest(dest: &str) -> bool {
     crate::media::mime_of(no_query).starts_with("image/")
 }
 
-fn org_link_to_node(dest: &str, desc: Option<&str>, base: Option<&Path>) -> Node {
-    let clean = dest.strip_prefix("file:").unwrap_or(dest).trim();
-    if is_image_dest(clean) {
-        let alt = desc.unwrap_or("");
-        if let Some(n) = image_node(clean, alt, base) {
-            return n;
-        }
-    }
-    if scheme_ok(clean, &["http://", "https://", "mailto:"]) {
-        let label = desc.unwrap_or(clean);
-        return Node::el_attrs("a", vec![("href", clean.to_string())], parse_inline_nodes(label, base));
-    }
-    Node::text(desc.unwrap_or(clean))
-}
-
-fn parse_inline_nodes(s: &str, base: Option<&Path>) -> Vec<Node> {
+fn parse_inline(s: &str) -> Vec<DocInline> {
     let mut out = Vec::new();
     let bytes = s.as_bytes();
     let mut i = 0usize;
     let mut text_start = 0usize;
 
-    let flush = |start: usize, end: usize, out: &mut Vec<Node>| {
+    let flush = |start: usize, end: usize, out: &mut Vec<DocInline>| {
         if end > start {
-            out.push(Node::text(&s[start..end]));
+            out.push(DocInline::Text(s[start..end].to_string()));
         }
     };
 
     while i < bytes.len() {
-        // Org link: [[dest][desc]] or [[dest]]
         if s[i..].starts_with("[[") {
             if let Some(end_rel) = s[i + 2..].find("]]") {
                 let inner = &s[i + 2..i + 2 + end_rel];
                 if !inner.contains('\n') {
                     flush(text_start, i, &mut out);
-                    if let Some((dest, desc)) = inner.split_once("][") {
-                        out.push(org_link_to_node(dest, Some(desc), base));
+                    let (dest, desc) = inner.split_once("][").map(|(d, l)| (d, Some(l))).unwrap_or((inner, None));
+                    let clean = dest.strip_prefix("file:").unwrap_or(dest).trim();
+                    if is_image_dest(clean) {
+                        out.push(DocInline::Image {
+                            src: clean.to_string(),
+                            alt: desc.unwrap_or("").to_string(),
+                        });
                     } else {
-                        out.push(org_link_to_node(inner, None, base));
+                        out.push(DocInline::Link {
+                            dest: clean.to_string(),
+                            label: desc.map(parse_inline),
+                        });
                     }
                     i = i + 2 + end_rel + 2;
                     text_start = i;
@@ -593,20 +465,19 @@ fn parse_inline_nodes(s: &str, base: Option<&Path>) -> Vec<Node> {
             }
         }
 
-        // Emphasis markers: *bold*, /italic/, _underline_, +strike+, ~code~, =verbatim=
         let b = bytes[i];
         if matches!(b, b'*' | b'/' | b'_' | b'+' | b'~' | b'=') {
             if let Some((inner, end_idx)) = match_org_span(s, i, b) {
                 flush(text_start, i, &mut out);
-                let node = match b {
-                    b'*' => Node::el("strong", parse_inline_nodes(inner, base)),
-                    b'/' => Node::el("em", parse_inline_nodes(inner, base)),
-                    b'_' => Node::el_attrs("span", vec![("style", "text-decoration: underline".into())], parse_inline_nodes(inner, base)),
-                    b'+' => Node::el("del", parse_inline_nodes(inner, base)),
-                    b'~' | b'=' => Node::el("code", vec![Node::text(inner)]),
+                let item = match b {
+                    b'*' => DocInline::Bold(parse_inline(inner)),
+                    b'/' => DocInline::Italic(parse_inline(inner)),
+                    b'_' => DocInline::Underline(parse_inline(inner)),
+                    b'+' => DocInline::Strike(parse_inline(inner)),
+                    b'~' | b'=' => DocInline::Code(inner.to_string()),
                     _ => unreachable!(),
                 };
-                out.push(node);
+                out.push(item);
                 i = end_idx;
                 text_start = i;
                 continue;
@@ -646,121 +517,6 @@ fn match_org_span(s: &str, start: usize, marker: u8) -> Option<(&str, usize)> {
         j += ch_len;
     }
     None
-}
-
-fn block_to_rana(block: &Block, base: Option<&Path>) -> String {
-    match block {
-        Block::Heading { level, text, .. } => {
-            format!("{} {}", "#".repeat((*level).clamp(1, 6)), inline_to_rana(text, base))
-        }
-        Block::Paragraph(text) => inline_to_rana(text, base),
-        Block::Hr => "<hr/>".to_string(),
-        Block::Example(body) => format!("<pre>\n{body}\n</pre>"),
-        Block::Code { lang, body } => match lang {
-            Some(l) if !l.is_empty() => format!("<code lang=\"{l}\">\n{body}\n</code>"),
-            _ => format!("<code>\n{body}\n</code>"),
-        },
-        Block::Quote(inner) => {
-            let joined = inner.iter().map(|b| block_to_rana(b, base)).collect::<Vec<_>>().join("\n\n");
-            joined.lines().map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n")
-        }
-        Block::Table { head, rows } => {
-            let mut out = Vec::new();
-            let cols = head.as_ref().map(|h| h.len()).or_else(|| rows.first().map(|r| r.len())).unwrap_or(0);
-            if let Some(h) = head {
-                let cells: Vec<String> = h.iter().map(|c| inline_to_rana(c, base).replace('|', "\\|")).collect();
-                out.push(format!("| {} |", cells.join(" | ")));
-                out.push(format!("|{}|", vec![" --- "; cols].join("|")));
-            }
-            for r in rows {
-                let cells: Vec<String> = r.iter().map(|c| inline_to_rana(c, base).replace('|', "\\|")).collect();
-                out.push(format!("| {} |", cells.join(" | ")));
-            }
-            out.join("\n")
-        }
-        Block::List(items) => {
-            let mut indents: Vec<usize> = items.iter().map(|it| it.depth).collect();
-            indents.sort_unstable();
-            indents.dedup();
-            let mut stack: Vec<char> = Vec::new();
-            let mut out = Vec::new();
-            for item in items {
-                let lvl = indents.iter().position(|&x| x == item.depth).unwrap_or(0);
-                let mark = if item.ordered { '+' } else { '*' };
-                stack.truncate(lvl);
-                while stack.len() <= lvl {
-                    stack.push(mark);
-                }
-                stack[lvl] = mark;
-                let prefix: String = stack.iter().collect();
-                let task = match item.checked {
-                    Some(true) => "[x] ",
-                    Some(false) => "[ ] ",
-                    None => "",
-                };
-                out.push(format!("{prefix} {task}{}", inline_to_rana(&item.text, base)));
-            }
-            out.join("\n")
-        }
-    }
-}
-
-fn inline_to_rana(s: &str, base: Option<&Path>) -> String {
-    let mut out = String::new();
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        if s[i..].starts_with("[[") {
-            if let Some(end_rel) = s[i + 2..].find("]]") {
-                let inner = &s[i + 2..i + 2 + end_rel];
-                if !inner.contains('\n') {
-                    let (dest, desc) = inner.split_once("][").map(|(d, l)| (d, Some(l))).unwrap_or((inner, None));
-                    let clean = dest.strip_prefix("file:").unwrap_or(dest).trim();
-                    if is_image_dest(clean) {
-                        if scheme_ok(clean, &["http://", "https://"]) {
-                            out.push_str(&format!("<image src=\"{}\"/>", clean.replace('"', "&quot;")));
-                        } else if let Some(full) = resolve_disk_image(clean, base) {
-                            out.push_str(&format!("<image path=\"{}\"/>", full.replace('"', "&quot;")));
-                        } else {
-                            out.push_str(desc.unwrap_or(clean));
-                        }
-                    } else if scheme_ok(clean, &["http://", "https://", "mailto:"]) {
-                        let target = clean.replace('"', "&quot;");
-                        match desc {
-                            Some(l) if !l.is_empty() => out.push_str(&format!("<link to=\"{target}\">{}</link>", inline_to_rana(l, base))),
-                            _ => out.push_str(&format!("<link to=\"{target}\"/>")),
-                        }
-                    } else {
-                        out.push_str(desc.unwrap_or(clean));
-                    }
-                    i = i + 2 + end_rel + 2;
-                    continue;
-                }
-            }
-        }
-
-        let b = bytes[i];
-        if matches!(b, b'*' | b'/' | b'_' | b'+' | b'~' | b'=') {
-            if let Some((inner, end_idx)) = match_org_span(s, i, b) {
-                match b {
-                    b'*' => out.push_str(&format!("**{}**", inline_to_rana(inner, base))),
-                    b'/' => out.push_str(&format!("_{}_", inline_to_rana(inner, base))),
-                    b'_' => out.push_str(&format!("__{}__", inline_to_rana(inner, base))),
-                    b'+' => out.push_str(&format!("~{}~", inline_to_rana(inner, base))),
-                    b'~' | b'=' => out.push_str(&format!("`{inner}`")),
-                    _ => unreachable!(),
-                }
-                i = end_idx;
-                continue;
-            }
-        }
-
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
 }
 
 #[cfg(test)]

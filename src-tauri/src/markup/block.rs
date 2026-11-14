@@ -4,7 +4,7 @@ use super::inline::inline;
 use super::list::{list, list_marker};
 use super::table::{looks_like_table, table};
 use super::tag::{inline_on_line, is_inline, open_tag, reserved, tag_extent};
-use super::views::{build, def};
+use super::views::{build, def, math_node};
 use super::{Ctx, MAX_DEPTH};
 use crate::node::Node;
 
@@ -23,18 +23,57 @@ pub(super) fn heading(t: &str) -> Option<(usize, usize)> {
     }
 }
 
-pub(super) fn has_block_tag(t: &str) -> bool {
+pub(super) fn has_block_tag(t: &str, ctx: &Ctx) -> bool {
     t.starts_with('<')
         && open_tag(t).is_some_and(|tag| {
             !reserved(&tag)
                 && !is_inline(&tag)
+                && !(!tag.flag("block") && ctx.global_inline.is_some_and(|s| s.contains(&tag.name)))
                 && (def(&tag.name).is_some() || tag.flag("block") || !inline_on_line(t, &tag))
         })
 }
 
-pub(super) fn starts_block(src: &str, pos: usize, line: &str) -> bool {
+pub(super) fn starts_block(src: &str, pos: usize, line: &str, ctx: &Ctx) -> bool {
     let t = line.trim_start();
-    heading(t).is_some() || t.starts_with('>') || list_marker(t).is_some() || looks_like_table(src, pos) || has_block_tag(t)
+    heading(t).is_some()
+        || t.starts_with('>')
+        || t.starts_with("$$")
+        || list_marker(t).is_some()
+        || looks_like_table(src, pos)
+        || has_block_tag(t, ctx)
+}
+
+fn dollar_block(src: &str, pos: usize, le: usize, t: &str) -> Option<(Node, usize)> {
+    let after = t.strip_prefix("$$")?;
+    let trimmed = after.trim();
+    if let Some(inner) = trimmed.strip_suffix("$$") {
+        let tex = inner.trim();
+        if !tex.is_empty() {
+            return Some((math_node(tex, true), le + 1));
+        }
+        return None;
+    }
+    let mut p = le + 1;
+    let mut body = String::new();
+    if !trimmed.is_empty() {
+        body.push_str(trimmed);
+        body.push('\n');
+    }
+    while p < src.len() {
+        let e = line_end(src, p);
+        let l = &src[p..e];
+        if l.trim() == "$$" {
+            let tex = body.trim();
+            if !tex.is_empty() {
+                return Some((math_node(tex, true), e + 1));
+            }
+            return None;
+        }
+        body.push_str(l);
+        body.push('\n');
+        p = e + 1;
+    }
+    None
 }
 
 pub(super) fn blocks(src: &str, base: usize, ctx: &mut Ctx, depth: usize) -> Vec<Node> {
@@ -101,7 +140,15 @@ pub(super) fn blocks(src: &str, base: usize, ctx: &mut Ctx, depth: usize) -> Vec
             }
         }
 
-        if has_block_tag(t) {
+        if t.starts_with("$$") {
+            if let Some((node, next)) = dollar_block(src, pos, le, t) {
+                out.push(node);
+                pos = next;
+                continue;
+            }
+        }
+
+        if has_block_tag(t, ctx) {
             let at = pos + ind;
             let tag = open_tag(t).unwrap();
             let (bs, be, next) = tag_extent(src, at, &tag, ctx, base);
@@ -116,7 +163,7 @@ pub(super) fn blocks(src: &str, base: usize, ctx: &mut Ctx, depth: usize) -> Vec
         while p < src.len() {
             let e = line_end(src, p);
             let l = &src[p..e];
-            if l.trim().is_empty() || starts_block(src, p, l) {
+            if l.trim().is_empty() || starts_block(src, p, l, ctx) {
                 break;
             }
             p = e + 1;

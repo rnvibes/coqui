@@ -1903,3 +1903,95 @@ fn icon_field_resolves_to_an_image_note_and_follows_renames() {
     let list = list_notes_in(&conn).unwrap();
     assert_eq!(list.iter().find(|n| n.id == "n4").unwrap().icon, Some("icon:book-open".into()));
 }
+
+#[test]
+fn global_script_decl_shares_and_shadows() {
+    let conn = crate::db::open_scratch().unwrap();
+    let global_src = r#"<script>
+(def global-greeting "hi from global")
+(def-xml thought :renders %(details (summary "Thought") _) :style '(:color "gray"))
+(def-xml chip :inline #t :renders %(span :class "chip" _))
+(def-css note-accent :selector ".accent" :color "teal")
+</script>"#;
+    save(
+        &conn,
+        "g1",
+        "GlobalDefs",
+        global_src,
+        &[],
+        &[("coqui:global-script-decl", "true")],
+    );
+    save(
+        &conn,
+        "n1",
+        "Consumer",
+        "<thought>\nthinking...\n</thought>\n\n<chip>inline</chip>\n\n<script>global-greeting</script>",
+        &[],
+        &[],
+    );
+    save(
+        &conn,
+        "n2",
+        "Shadower",
+        "<script>\n(def global-greeting \"local shadow\")\n(def-xml thought :renders %(aside _))\n</script>\n\n<thought>\nlocal\n</thought>\n\n<script>global-greeting</script>",
+        &[],
+        &[],
+    );
+
+    let pages = crate::pages::PageCache::default();
+    let n1_html = render_page_with(
+        Some((&conn, &pages)),
+        &load_note(&conn, "n1").unwrap().unwrap().content,
+        crate::content_type::NOTE,
+        Some("n1"),
+    );
+    assert!(n1_html.contains("<details class=\"thought\"><summary>Thought</summary><p>thinking…</p></details>"), "{n1_html}");
+    assert!(n1_html.contains("<p><span class=\"chip chip\">inline</span></p>"), "{n1_html}");
+    assert!(n1_html.contains("hi from global"), "{n1_html}");
+    assert!(n1_html.contains(".thought { color: gray }"), "{n1_html}");
+    assert!(n1_html.contains(".accent { color: teal }"), "{n1_html}");
+
+    // Local note can shadow both `def` and `def-xml` without affecting other notes.
+    let n2_html = render_page_with(
+        Some((&conn, &pages)),
+        &load_note(&conn, "n2").unwrap().unwrap().content,
+        crate::content_type::NOTE,
+        Some("n2"),
+    );
+    assert!(n2_html.contains("<aside class=\"thought\"><p>local</p></aside>"), "{n2_html}");
+    assert!(n2_html.contains("local shadow"), "{n2_html}");
+
+    // Editing the global decl note updates subsequent renders and invalidates PageCache.
+    let updated_global = r#"<script>
+(def global-greeting "updated global")
+(def-xml thought :renders %(blockquote _) :style '(:color "navy"))
+</script>"#;
+    save(
+        &conn,
+        "g1",
+        "GlobalDefs",
+        updated_global,
+        &[],
+        &[("coqui:global-script-decl", "true")],
+    );
+    let n1_updated = render_page_with(
+        Some((&conn, &pages)),
+        &load_note(&conn, "n1").unwrap().unwrap().content,
+        crate::content_type::NOTE,
+        Some("n1"),
+    );
+    assert!(n1_updated.contains("<blockquote class=\"thought\"><p>thinking…</p></blockquote>"), "{n1_updated}");
+    assert!(n1_updated.contains("updated global"), "{n1_updated}");
+    assert!(n1_updated.contains(".thought { color: navy }"), "{n1_updated}");
+
+    // Turning off `coqui:global-script-decl` stops sharing its declarations.
+    save(&conn, "g1", "GlobalDefs", updated_global, &[], &[]);
+    let n1_removed = render_page_with(
+        Some((&conn, &pages)),
+        &load_note(&conn, "n1").unwrap().unwrap().content,
+        crate::content_type::NOTE,
+        Some("n1"),
+    );
+    assert!(!n1_removed.contains("<blockquote"), "{n1_removed}");
+    assert!(!n1_removed.contains("updated global"), "{n1_removed}");
+}

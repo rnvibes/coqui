@@ -58,7 +58,7 @@ pub(super) fn list(src: &str, pos: usize, base: usize, ctx: &mut Ctx, depth: usi
                 }
             }
             items.push(Item { chain, depth: 0, task, mark, start, end: e, at: p + ind });
-        } else if starts_block(src, p, l) {
+        } else if starts_block(src, p, l, ctx) {
             break;
         } else if let Some(last) = items.last_mut() {
             last.end = e;
@@ -107,10 +107,12 @@ pub(super) fn build_list(items: &[Item], at: &mut usize, level: usize, path: &mu
             if done {
                 attrs.push(("checked", String::new()));
             }
-            kids.push(Node::el_attrs("input", attrs, vec![]));
-            kids.push(Node::text(" "));
+            let mut label_kids = vec![Node::el_attrs("input", attrs, vec![]), Node::text(" ")];
+            label_kids.extend(inline(raw.trim(), base + it.start + lead, ctx, depth, false));
+            kids.push(Node::el("label", label_kids));
+        } else {
+            kids.extend(inline(raw.trim(), base + it.start + lead, ctx, depth, false));
         }
-        kids.extend(inline(raw.trim(), base + it.start + lead, ctx, depth, false));
         path.push(ty);
         while *at < items.len() && items[*at].depth > level {
             kids.push(build_list(items, at, level + 1, path, src, base, ctx, depth));

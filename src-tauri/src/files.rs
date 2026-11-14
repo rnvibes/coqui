@@ -74,16 +74,18 @@ pub fn complete_path(typed: String) -> Vec<PathChoice> {
     path_choices(&typed)
 }
 
-/// Whether the viewer has a tag for the file: the images.
-fn is_image(path: &str) -> bool {
-    crate::media::mime_of(path).starts_with("image/")
-}
-
-/// The note that is only the file `path`, as an `<image>` tag. None when the viewer has no tag for it.
+/// The note that is only the file `path`, as an `<image>`, `<audio>`, or `<video>` tag. None when the viewer has no tag for it.
 fn viewer_note(path: &str) -> Result<Option<String>, String> {
-    if !is_image(path) {
+    let mime = crate::media::mime_of(path);
+    let (tag, label_attr) = if mime.starts_with("image/") {
+        ("image", "alt")
+    } else if mime.starts_with("audio/") {
+        ("audio", "title")
+    } else if mime.starts_with("video/") {
+        ("video", "title")
+    } else {
         return Ok(None);
-    }
+    };
     let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     // the tag has no way to escape a quote, so use the one the path does not hold
     let quote = if !path.contains('"') && !name.contains('"') {
@@ -93,7 +95,7 @@ fn viewer_note(path: &str) -> Result<Option<String>, String> {
     } else {
         return Err("this file's name holds both kinds of quote, which a tag cannot say".into());
     };
-    Ok(Some(format!("<image path={quote}{path}{quote} alt={quote}{name}{quote}/>")))
+    Ok(Some(format!("<{tag} path={quote}{path}{quote} {label_attr}={quote}{name}{quote}/>")))
 }
 
 /// A file in the viewer: the page for it, and for a long one the number to ask for the rest by.
@@ -171,12 +173,14 @@ mod tests {
     }
 
     #[test]
-    fn only_images_become_a_note() {
+    fn media_files_become_their_xml_tag_note() {
         assert_eq!(viewer_note("/a/b.txt"), Ok(None));
         assert_eq!(viewer_note("/a/B.PNG"), Ok(Some("<image path=\"/a/B.PNG\" alt=\"B.PNG\"/>".into())));
         assert_eq!(viewer_note("/a/it's.png"), Ok(Some("<image path=\"/a/it's.png\" alt=\"it's.png\"/>".into())));
         assert_eq!(viewer_note("/a/q\".png"), Ok(Some("<image path='/a/q\".png' alt='q\".png'/>".into())));
         assert!(viewer_note("/a/q\"'.png").is_err());
+        assert_eq!(viewer_note("/a/song.mp3"), Ok(Some("<audio path=\"/a/song.mp3\" title=\"song.mp3\"/>".into())));
+        assert_eq!(viewer_note("/a/clip.mp4"), Ok(Some("<video path=\"/a/clip.mp4\" title=\"clip.mp4\"/>".into())));
     }
 
     #[test]

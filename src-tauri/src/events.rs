@@ -132,8 +132,9 @@ pub struct Event {
 
 #[derive(Debug, Clone)]
 struct Draft {
-    /// The note's revision when it was first written to: the commit refuses if it is not that any more.
-    base_revision: i64,
+    /// What the note said when it was first written to (a hash of its title, text, tags and fields): the commit refuses if it
+    /// says something else now. Not its revision, which every save bumps whether or not anything changed.
+    base_hash: String,
     work: NoteIn,
     /// For the note on screen when it is not in the vault (the scratch note, or a note not saved yet): the note as it was
     /// first written to. Such a note is not saved by a commit; the page is told what it has become.
@@ -205,6 +206,16 @@ fn same_text(a: &NoteIn, b: &NoteIn) -> bool {
 
 fn err(e: rusqlite::Error) -> String {
     e.to_string()
+}
+
+/// What a note says, as a hash: its title, type, text, tags and fields. Two states of a note have the same hash when they say the same.
+fn state_hash(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    use sha2::{Digest, Sha256};
+    if revision_of(conn, id)?.is_none() {
+        return Ok(None);
+    }
+    let json = serde_json::to_string(&Image::of(conn, id)?).map_err(|e| e.to_string())?;
+    Ok(Some(format!("{:x}", Sha256::digest(json.as_bytes()))))
 }
 
 fn revision_of(conn: &Connection, id: &str) -> Result<Option<i64>, String> {
@@ -404,7 +415,7 @@ impl Queue {
             }
             if !self.drafts.contains_key(&id) {
                 let draft = match revision_of(conn, &id)?.filter(|_| id != tmp.id) {
-                    Some(base_revision) => {
+                    Some(_) => {
                         let note = load_note(conn, &id)?.ok_or("that note is gone")?;
                         if note.media {
                             return Err("an image note cannot be written to".into());
@@ -418,12 +429,12 @@ impl Queue {
                             fields: note.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect(),
                         };
                         let base_chars = work.content.chars().count();
-                        Draft { base_revision, work, screen: None, tmp: false, base_chars }
+                        Draft { base_hash: state_hash(conn, &id)?.ok_or("that note is gone")?, work, screen: None, tmp: false, base_chars }
                     }
-                    None if id == tmp.id => Draft { base_revision: 0, work: tmp.clone(), screen: Some(tmp.clone()), tmp: true, base_chars: tmp.content.chars().count() },
+                    None if id == tmp.id => Draft { base_hash: String::new(), work: tmp.clone(), screen: Some(tmp.clone()), tmp: true, base_chars: tmp.content.chars().count() },
                     None => {
                         let shown = on_screen(&id).ok_or("that note is gone")?;
-                        Draft { base_revision: 0, work: shown.clone(), screen: Some(shown.clone()), tmp: false, base_chars: shown.content.chars().count() }
+                        Draft { base_hash: String::new(), work: shown.clone(), screen: Some(shown.clone()), tmp: false, base_chars: shown.content.chars().count() }
                     }
                 };
                 self.drafts.insert(id.clone(), draft);
@@ -473,7 +484,7 @@ impl Queue {
         let mut image_bytes = 0usize;
         for id in &stored {
             let draft = &self.drafts[id];
-            if revision_of(conn, id)? != Some(draft.base_revision) {
+            if state_hash(conn, id)?.as_deref() != Some(draft.base_hash.as_str()) {
                 return Err(format!("\"{}\" changed after it was first written to; nothing was applied. Discard the drafts, or write again", draft.work.title));
             }
             let json = serde_json::to_string(&Image::of(conn, id)?).map_err(|e| e.to_string())?;
@@ -484,10 +495,11 @@ impl Queue {
         if image_bytes > UNDO_BYTES {
             return Err(format!("these writes change more than {} MB of notes, more than can be undone; nothing was applied", UNDO_BYTES / (1024 * 1024)));
         }
-        let mut after: HashMap<String, i64> = HashMap::new();
+        let mut after: HashMap<String, (i64, String)> = HashMap::new();
         for id in &stored {
             write_note(conn, &self.drafts[id].work)?;
-            after.insert(id.clone(), revision_of(conn, id)?.ok_or("a note was lost while it was saved")?);
+            let revision = revision_of(conn, id)?.ok_or("a note was lost while it was saved")?;
+            after.insert(id.clone(), (revision, state_hash(conn, id)?.ok_or("a note was lost while it was saved")?));
         }
         conn.execute("INSERT INTO event_batch (committed, actor) VALUES (?1, ?2)", rusqlite::params![jiff::Timestamp::now().to_string(), ACTOR]).map_err(err)?;
         let batch = conn.last_insert_rowid();
@@ -497,9 +509,9 @@ impl Queue {
                 let edit = serde_json::to_string(&e.edit).map_err(|x| x.to_string())?;
                 log.execute(rusqlite::params![batch, e.seq as i64, e.at, e.note_id, e.title, edit]).map_err(err)?;
             }
-            let mut img = conn.prepare("INSERT INTO event_image (batch_id, note_id, image_json, base_revision, after_revision) VALUES (?1, ?2, ?3, ?4, ?5)").map_err(err)?;
+            let mut img = conn.prepare("INSERT INTO event_image (batch_id, note_id, image_json, base_revision, after_revision, base_hash, after_hash) VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6)").map_err(err)?;
             for (id, json) in &images {
-                img.execute(rusqlite::params![batch, id, json, self.drafts[id].base_revision, after[id]]).map_err(err)?;
+                img.execute(rusqlite::params![batch, id, json, after[id].0, self.drafts[id].base_hash, after[id].1]).map_err(err)?;
             }
         }
         prune(conn)?;
@@ -547,8 +559,8 @@ pub fn undo(conn: &Connection) -> Result<Report, String> {
     let tx = Tx::begin(conn)?;
     let batch: Option<i64> = conn.query_row("SELECT MAX(id) FROM event_batch WHERE undone = 0", [], |r| r.get(0)).map_err(err)?;
     let batch = batch.ok_or("nothing to undo")?;
-    let rows: Vec<(String, String, i64, i64)> = conn
-        .prepare("SELECT note_id, image_json, base_revision, after_revision FROM event_image WHERE batch_id = ?1 ORDER BY rowid")
+    let rows: Vec<(String, String, i64, String)> = conn
+        .prepare("SELECT note_id, image_json, after_revision, after_hash FROM event_image WHERE batch_id = ?1 ORDER BY rowid")
         .map_err(err)?
         .query_map([batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?
@@ -559,36 +571,24 @@ pub fn undo(conn: &Connection) -> Result<Report, String> {
     }
     let events: i64 = conn.query_row("SELECT COUNT(*) FROM event_log WHERE batch_id = ?1", [batch], |r| r.get(0)).map_err(err)?;
     let mut touches = Vec::new();
-    for (id, _, _, after) in &rows {
-        match revision_of(conn, id)? {
-            Some(r) if r == *after => {}
-            Some(_) => {
-                let title: String = conn.query_row("SELECT title FROM notes WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
-                return Err(format!("\"{title}\" changed after that write; nothing was undone"));
-            }
-            None => return Err("a note that write changed is gone; nothing was undone".into()),
+    for (id, _, after_revision, after_hash) in &rows {
+        let Some(now) = state_hash(conn, id)? else { return Err("a note that write changed is gone; nothing was undone".into()) };
+        // by what the note says; a batch made before this was kept (no hash) by its revision
+        let unchanged = if after_hash.is_empty() { revision_of(conn, id)? == Some(*after_revision) } else { now == *after_hash };
+        if !unchanged {
+            let title: String = conn.query_row("SELECT title FROM notes WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
+            return Err(format!("\"{title}\" changed after that write; nothing was undone"));
         }
         touches.push((id.clone(), crate::deps::touch(conn, id).ok()));
     }
     let mut notes = Vec::new();
-    for (id, json, base, _) in rows {
+    for (id, json, _, _) in rows {
         let image: Image = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         let note = image.note(&id);
         let restored_chars = note.content.chars().count();
         let current_chars: i64 = conn.query_row("SELECT LENGTH(content) FROM notes WHERE id = ?1", [&id], |r| r.get(0)).map_err(err)?;
-        let current_chars = current_chars as usize;
         write_note(conn, &note)?;
-        // The note is as the batch before this one left it, if nothing was done to it in between (that batch's
-        // after-revision is this one's base). Then that batch can be undone next, at the revision it has now; otherwise
-        // it keeps the revision it had, and refuses, since undoing it would lose what came between.
-        let now = revision_of(conn, &id)?.ok_or("a note was lost while it was restored")?;
-        conn.execute(
-            "UPDATE event_image SET after_revision = ?1 WHERE note_id = ?2 AND after_revision = ?3
-               AND batch_id = (SELECT MAX(batch_id) FROM event_image WHERE note_id = ?2 AND batch_id < ?4)",
-            rusqlite::params![now, id, base, batch],
-        )
-        .map_err(err)?;
-        notes.push(NoteChange { id, title: note.title, edits: 0, before: current_chars, after: restored_chars });
+        notes.push(NoteChange { id, title: note.title, edits: 0, before: current_chars as usize, after: restored_chars });
     }
     conn.execute("UPDATE event_batch SET undone = 1 WHERE id = ?1", [batch]).map_err(err)?;
     conn.execute("DELETE FROM event_image WHERE batch_id = ?1", [batch]).map_err(err)?;
@@ -801,6 +801,27 @@ mod tests {
         assert_eq!((body(&conn, "a"), body(&conn, "b")), ("a".to_string(), "someone else".to_string()));
         assert_eq!(q.discard(), 2);
         assert!(q.commit(&conn, &crate::repl::fresh_tmp()).unwrap_err().contains("nothing is pending"));
+    }
+
+    /// Saving a note bumps its revision whether or not anything in it changed (leaving the editor, `:o`, `:c`, Ctrl+S all save).
+    /// That must not make a draft, or an undo, refuse: only a change to what the note says does.
+    #[test]
+    fn a_save_that_changes_nothing_does_not_make_a_draft_or_an_undo_stale() {
+        let conn = crate::db::open_scratch().unwrap();
+        note(&conn, "a", "A", "old", &[("book.dose", "3")]);
+        let mut q = Queue::default();
+        q.enqueue(&conn, vec![req("A", w("new"))], None).unwrap();
+        note(&conn, "a", "A", "old", &[("book.dose", "3")]);
+        note(&conn, "a", "A", "old", &[("book.dose", "3")]);
+        q.commit(&conn, &crate::repl::fresh_tmp()).expect("nothing in the note changed");
+        assert_eq!(body(&conn, "a"), "new");
+        note(&conn, "a", "A", "new", &[("book.dose", "3")]);
+        undo(&conn).expect("saved again with nothing changed");
+        assert_eq!(body(&conn, "a"), "old");
+        // a change to what it says still does
+        q.enqueue(&conn, vec![req("A", w("mine"))], None).unwrap();
+        note(&conn, "a", "A", "old", &[("book.dose", "4")]);
+        assert!(q.commit(&conn, &crate::repl::fresh_tmp()).unwrap_err().contains("changed after"));
     }
 
     #[test]

@@ -62,6 +62,9 @@ impl Vault for Restricted<'_> {
     fn script_ran(&self, links: &[String]) {
         self.inner.script_ran(links)
     }
+    fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
+        self.inner.global_scripts()
+    }
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ import { keymap } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { schemeLanguage } from './lang/language.js';
 import { el, icon } from './dom.js';
+import { mountSettingsPanel } from './settings.js';
 
 /** The tabs, top to bottom: an id, what the tab says, and its icon. */
 export const PANEL_TABS = [
@@ -22,7 +23,7 @@ export const PANEL_TABS = [
 ];
 
 /** The tab ids that have a panel of their own; every other one is "unimplemented". */
-const BUILT = new Set(['rana']);
+const BUILT = new Set(['rana', 'settings']);
 
 /**
  * A folder as the prompt names it: the folder and the one above it, and `~/` for everything before
@@ -89,13 +90,25 @@ export function buildPanel(run, focus = () => '', onToggle = () => {}) {
     log.append(`${text}\n`);
     log.scrollTop = log.scrollHeight;
   };
+  // what the app says about itself, as opposed to what the prompt answers: set apart in the log
+  const note = (text) => {
+    if (!text) return;
+    log.append(el('span', `${text}\n`, { className: 'log-note' }));
+    log.scrollTop = log.scrollHeight;
+  };
   // The prompt is a one-line editor that reads Scheme: Enter runs what is in it, Esc puts the panel away
   const submit = async () => {
     const text = input.state.doc.toString();
     input.dispatch({ changes: { from: 0, to: input.state.doc.length, insert: '' } });
     if (!text.trim()) return;
     print(`${label.textContent}\n> ${text}`);
-    print(await run(text));
+    const out = await run(text);
+    // an answer, and perhaps notes from the app after it
+    if (typeof out === 'string') print(out);
+    else {
+      print(out.text);
+      out.notes.forEach(note);
+    }
     refresh();
   };
   const input = new EditorView({
@@ -123,18 +136,21 @@ export function buildPanel(run, focus = () => '', onToggle = () => {}) {
     }),
   });
 
+  let refreshSettings = () => {};
   const show = (selected) => {
     for (const [id] of PANEL_TABS) {
       tabs[id].setAttribute('aria-selected', String(id === selected));
       pages[id].hidden = id !== selected;
     }
+    if (selected === 'settings') void refreshSettings();
   };
   for (const [id, text, glyph] of PANEL_TABS) {
     tabs[id] = el('button', '', { type: 'button', role: 'tab', title: text });
     tabs[id].append(icon(glyph), ' ', text);
     tabs[id].addEventListener('click', () => show(id));
     pages[id] = id === 'rana' ? rana : el('section', '', { role: 'tabpanel' });
-    if (!BUILT.has(id)) pages[id].append(el('p', unimplementedText(id), { className: 'not-implemented' }));
+    if (id === 'settings') refreshSettings = mountSettingsPanel(pages[id]);
+    else if (!BUILT.has(id)) pages[id].append(el('p', unimplementedText(id), { className: 'not-implemented' }));
     strip.append(tabs[id]);
     bodies.append(pages[id]);
   }
@@ -144,6 +160,7 @@ export function buildPanel(run, focus = () => '', onToggle = () => {}) {
   return {
     el: root,
     print,
+    note,
     refresh,
     toggle() {
       root.hidden = !root.hidden;

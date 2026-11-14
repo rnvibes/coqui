@@ -20,11 +20,13 @@ export function buildAside(onFile = () => {}, onTab = () => {}) {
   const bar = el('nav', '', { role: 'tablist' });
   const tabs = {};
   const pages = {};
+  const files = fileExplorer(onFile);
   const show = (selected) => {
     for (const [id] of ASIDE_TABS) {
       tabs[id].setAttribute('aria-selected', String(id === selected));
       pages[id].hidden = id !== selected;
     }
+    if (selected === 'files') void files.refresh();
   };
   for (const [id, label] of ASIDE_TABS) {
     tabs[id] = el('button', label, { type: 'button', role: 'tab' });
@@ -35,7 +37,10 @@ export function buildAside(onFile = () => {}, onTab = () => {}) {
     pages[id] = el('section', '', { role: 'tabpanel' });
     bar.append(tabs[id]);
   }
-  pages.files.append(fileExplorer(onFile));
+  pages.files.append(files.root);
+  window.addEventListener('focus', () => {
+    if (!pages.files.hidden) void files.refresh();
+  });
   aside.append(bar, ...ASIDE_TABS.map(([id]) => pages[id]));
   show('notes');
   return { aside, pages, show };
@@ -47,36 +52,56 @@ export function buildAside(onFile = () => {}, onTab = () => {}) {
  */
 function fileExplorer(onFile) {
   const root = el('div', '', { className: 'file-explorer' });
-  const fill = (ul, entries) => {
+  const expanded = new Set();
+  let currentPath = null;
+
+  const loadFolder = async (ul, path) => {
+    try {
+      await fill(ul, (await invoke('list_dir', { path })).entries);
+    } catch (e) {
+      ul.append(el('li', String(e)));
+    }
+  };
+
+  const fill = async (ul, entries) => {
+    const reopen = [];
     for (const entry of entries) {
       const li = el('li');
       const row = el('span');
-      row.append(icon(entry.is_dir ? 'folder' : 'file'), ' ', entry.name);
+      const isOpen = entry.is_dir && expanded.has(entry.path);
+      row.append(icon(entry.is_dir ? (isOpen ? 'folder-open' : 'folder') : 'file'), ' ', entry.name);
       li.append(row);
       if (!entry.is_dir) row.addEventListener('click', () => onFile(entry));
       if (entry.is_dir) {
         let sub = null;
+        if (isOpen) {
+          sub = el('ul');
+          li.append(sub);
+          reopen.push(loadFolder(sub, entry.path));
+        }
         row.addEventListener('click', async () => {
           if (!sub) {
+            expanded.add(entry.path);
             sub = el('ul');
             li.append(sub);
-            try {
-              fill(sub, (await invoke('list_dir', { path: entry.path })).entries);
-            } catch (e) {
-              sub.append(el('li', String(e)));
-            }
+            row.firstChild.className = 'ph ph-folder-open';
+            await loadFolder(sub, entry.path);
           } else {
             sub.hidden = !sub.hidden;
+            if (sub.hidden) expanded.delete(entry.path);
+            else expanded.add(entry.path);
+            row.firstChild.className = `ph ph-folder${sub.hidden ? '' : '-open'}`;
           }
-          row.firstChild.className = `ph ph-folder${sub.hidden ? '' : '-open'}`;
         });
       }
       ul.append(li);
     }
+    await Promise.all(reopen);
   };
   const top = el('ul');
   root.append(top);
   const open = async (path) => {
+    if (path !== currentPath) expanded.clear();
     let listing;
     try {
       listing = await invoke('list_dir', { path });
@@ -84,6 +109,7 @@ function fileExplorer(onFile) {
       top.replaceChildren(el('li', String(e)));
       return;
     }
+    currentPath = listing.path;
     top.replaceChildren();
     const dots = [{ name: '.', path: listing.path }, ...(listing.parent === null ? [] : [{ name: '..', path: listing.parent }])];
     for (const dot of dots) {
@@ -94,8 +120,8 @@ function fileExplorer(onFile) {
       li.append(row);
       top.append(li);
     }
-    fill(top, listing.entries);
+    await fill(top, listing.entries);
   };
-  open(null);
-  return root;
+  void open(null);
+  return { root, refresh: () => open(currentPath) };
 }

@@ -6,6 +6,10 @@ export function addLogInputs(target, onEntry) {
   for (const cell of target.querySelectorAll('td.event-now')) startClock(cell);
   for (const box of target.querySelectorAll('input[data-log-note]')) {
     box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        box.blur();
+        return;
+      }
       if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
       e.stopPropagation();

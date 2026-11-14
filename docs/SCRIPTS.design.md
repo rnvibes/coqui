@@ -227,7 +227,7 @@ changing the tag. This is the first thing to try.
 - **The viewer.** PDF.js in the web view gives a text layer and selection and is the realistic
   route. A native Rust renderer would give page images but no ready selection. JavaScript again,
   in one isolated component.
-- **File storage** in the vault: the Import tab's job.
+- **File storage** in the vault: the Files tab's job, not built.
 - **BibTeX parsing.** Parsers exist in Rust.
 
 **Open:** is quoted text an editable *copy with a reference* (it can drift from the source) or a

@@ -90,6 +90,7 @@ pub fn is_external(target: &str) -> bool {
 
 struct Ctx<'a> {
     full: &'a str,
+    global_inline: Option<&'a std::collections::HashSet<String>>,
     errors: Vec<Diag>,
     links: Vec<LinkRef>,
     scripts: Vec<std::ops::Range<usize>>,
@@ -130,26 +131,43 @@ mod tests;
 
 pub use align::align_table;
 pub use eventlog::is_time_key;
+pub(crate) use eventlog::accepts_input as event_log_accepts_input;
 pub use print::print;
 pub use show::cell;
 pub use sheet::column_key;
 pub(crate) use views::expand_path;
 pub use tag::tag_name_problem;
+pub(crate) use passes::script_sources;
 pub use passes::{mark_links, resolve, Edge, Loaded, NoVault, Vault};
 
 // ---------------------------------------------------------------- entry points
 
-pub fn parse_full(src: &str) -> Parsed {
-    let mut ctx = Ctx { full: src, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new(), drafts: Vec::new() };
+pub fn parse_full_with_inline(src: &str, global_inline: &std::collections::HashSet<String>) -> Parsed {
+    let mut ctx = Ctx {
+        full: src,
+        global_inline: (!global_inline.is_empty()).then_some(global_inline),
+        errors: Vec::new(),
+        links: Vec::new(),
+        scripts: Vec::new(),
+        tasks: Vec::new(),
+        imports: Vec::new(),
+        tables: Vec::new(),
+        drafts: Vec::new(),
+    };
     let page = blocks(src, 0, &mut ctx, 0);
     ctx.links.sort_by_key(|l| l.start);
     ctx.links.dedup();
     Parsed { tree: Node::Fragment(page), errors: ctx.errors, links: ctx.links, scripts: ctx.scripts, tasks: ctx.tasks, imports: ctx.imports, tables: ctx.tables, drafts: ctx.drafts }
 }
 
-/// The page, with any errors listed above it.
-pub fn parse(src: &str) -> Node {
-    let p = parse_full(src);
+pub fn parse_full(src: &str) -> Parsed {
+    let empty = std::collections::HashSet::new();
+    parse_full_with_inline(src, &empty)
+}
+
+/// The page, with any errors listed above it, knowing which global custom tags are inline.
+pub fn parse_with_inline(src: &str, global_inline: &std::collections::HashSet<String>) -> Node {
+    let p = parse_full_with_inline(src, global_inline);
     if p.errors.is_empty() {
         return p.tree;
     }
@@ -160,4 +178,10 @@ pub fn parse(src: &str) -> Node {
         .collect();
     out.push(p.tree);
     Node::Fragment(out)
+}
+
+/// The page, with any errors listed above it.
+pub fn parse(src: &str) -> Node {
+    let empty = std::collections::HashSet::new();
+    parse_with_inline(src, &empty)
 }
