@@ -110,14 +110,37 @@ fn parts(args: &[SteelVal]) -> SteelResult<(Vec<(String, String)>, Vec<Node>)> {
 }
 
 fn element(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
-    let (attrs, kids) = parts(args)?;
-    for (name, value) in &attrs {
+    let (mut attrs, kids) = parts(args)?;
+    let mut bind_prop: Option<String> = None;
+    let is_form_control = matches!(tag, "input" | "select");
+    let mut i = 0;
+    while i < attrs.len() {
+        let (name, value) = &attrs[i];
+        if is_form_control && name == "bind" {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return fail(format!("<{tag}> :bind needs a field name"));
+            }
+            bind_prop = Some(trimmed.to_string());
+            attrs.remove(i);
+            continue;
+        }
         if !attr_ok(name) {
             return fail(format!("<{tag}> has no attribute `{name}`"));
         }
         if matches!(name.as_str(), "href" | "src") && !url_ok(value) {
             return fail(format!("`{value}` is not a web, mail or relative address"));
         }
+        i += 1;
+    }
+    if let Some(prop) = bind_prop {
+        let data_bind = if matches!(prop.as_str(), "title" | "content") {
+            prop
+        } else {
+            format!("fields.{prop}")
+        };
+        attrs.push(("data-bind".into(), data_bind));
+        attrs.push(("data-note".into(), crate::script::current_note_id().unwrap_or_default()));
     }
     if VOID.contains(&tag) && !kids.is_empty() {
         return fail(format!("<{tag}> holds nothing, so it takes no content"));
@@ -168,9 +191,103 @@ macro_rules! constructors {
 
 /// Every tag in `node::TAGS` that scripts may build, as the function that builds it.
 const CONSTRUCTORS: &[(&str, Constructor)] = constructors![
-    "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "aside", "header", "footer", "main", "ul", "ol", "li", "table", "thead", "tbody", "tr",
-    "th", "td", "a", "img", "strong", "em", "code", "pre", "blockquote", "sub", "sup", "small", "mark", "del", "ins", "br", "hr",
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "aside", "header", "footer", "main", "nav", "ul", "ol", "li", "table", "thead", "tbody", "tr",
+    "th", "td", "a", "img", "strong", "em", "code", "pre", "blockquote", "sub", "sup", "small", "mark", "del", "ins", "kbd", "cite", "progress", "br", "hr",
     "details", "summary", "figure", "figcaption",
+];
+
+fn citation_fields_from_script(attrs: &[(String, String)]) -> Option<crate::citation::CitationFields> {
+    let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.trim())?;
+    if title.is_empty() {
+        return None;
+    }
+    let note = crate::script::load_note_by_title(title)?;
+    let get = |name: &str| {
+        note.fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .and_then(|(_, vals)| vals.first())
+            .map(|v| match v {
+                crate::script::Val::Text(s) => s.clone(),
+                crate::script::Val::Number(n) => n.to_string(),
+                crate::script::Val::Bool(b) => b.to_string(),
+                crate::script::Val::Time { start, .. } => start.clone(),
+            })
+            .unwrap_or_default()
+    };
+    Some(crate::citation::CitationFields {
+        entry_type: get("bibtex-type"),
+        title: get("bibtex-title"),
+        authors: get("bibtex-authors"),
+        year: get("bibtex-year"),
+        publisher: get("bibtex-publisher"),
+        venue: get("bibtex-venue"),
+        doi: get("bibtex-doi"),
+    })
+}
+
+fn ui_element(name: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
+    let (attrs, kids) = parts(args)?;
+    count(1 + kids.len())?;
+    let backlinks = if name == "backlinks" {
+        crate::script::current_backlinks()
+    } else {
+        Vec::new()
+    };
+    let citation = if name == "citation" {
+        citation_fields_from_script(&attrs)
+    } else {
+        None
+    };
+    let Some(node) = crate::markup::build_from_scheme(name, &attrs, kids, backlinks, citation) else {
+        return fail(format!("unknown UI primitive `{name}`"));
+    };
+    Ok(NodeVal(node))
+}
+
+macro_rules! ui_constructors {
+    ($($name:literal),* $(,)?) => {
+        &[$((
+            $name,
+            {
+                fn build(args: &[SteelVal]) -> SteelResult<SteelVal> {
+                    use steel::rvals::IntoSteelVal;
+                    ui_element($name, args)?.into_steelval()
+                }
+                build as Constructor
+            },
+        )),*]
+    };
+}
+
+/// Built-in UI primitives available directly as Scheme constructors in `<script>`.
+const UI_CONSTRUCTORS: &[(&str, Constructor)] = ui_constructors![
+    "callout", "well", "card", "banner", "quote", "toggle", "columns", "col",
+    "tabs", "tab", "spoiler", "badge", "pill", "kbd", "progress", "stat",
+    "backlinks", "toc", "citation",
+];
+
+macro_rules! aliased_constructors {
+    ($(($name:literal, $tag:literal)),* $(,)?) => {
+        &[$((
+            $name,
+            {
+                fn build(args: &[SteelVal]) -> SteelResult<SteelVal> {
+                    use steel::rvals::IntoSteelVal;
+                    element($tag, args)?.into_steelval()
+                }
+                build as Constructor
+            },
+        )),*]
+    };
+}
+
+/// Namespaced HTML form constructors so `select` stays free for queries and `<input>` stays distinct.
+const HTML_CONSTRUCTORS: &[(&str, Constructor)] = aliased_constructors![
+    ("html:select", "select"),
+    ("html:option", "option"),
+    ("html:input", "input"),
+    ("html:label", "label"),
 ];
 
 fn link_value(args: &[SteelVal]) -> SteelResult<SteelVal> {
@@ -186,6 +303,12 @@ pub fn constructor(tag: &str) -> Option<SteelVal> {
 /// Register every constructor, once, in the template engine.
 pub fn register(engine: &mut Engine) {
     for (tag, f) in CONSTRUCTORS {
+        engine.register_value(tag, SteelVal::FuncV(*f));
+    }
+    for (tag, f) in HTML_CONSTRUCTORS {
+        engine.register_value(tag, SteelVal::FuncV(*f));
+    }
+    for (tag, f) in UI_CONSTRUCTORS {
         engine.register_value(tag, SteelVal::FuncV(*f));
     }
     engine.register_value("link", SteelVal::FuncV(link_value));
@@ -224,5 +347,20 @@ mod tests {
             assert_eq!(built, !NOT_BUILT.contains(tag), "{tag}");
         }
         assert!(CONSTRUCTORS.iter().all(|(t, _)| TAGS.contains(t)));
+    }
+
+    #[test]
+    fn namespaced_html_form_constructors_build_their_elements() {
+        use crate::node::to_html;
+        let mut engine = Engine::new_sandboxed();
+        register(&mut engine);
+        let vals = engine
+            .run(r#"(html:label #:for "pick" "Pick " (html:select #:id "pick" (html:option #:value "a" #:selected #t "A")) (html:input #:type "number" #:name "sz" #:value "12"))"#)
+            .unwrap();
+        let node = as_node(vals.last().unwrap()).unwrap();
+        assert_eq!(
+            to_html(&node),
+            r#"<label for="pick">Pick <select id="pick"><option value="a" selected="">A</option></select><input type="number" name="sz" value="12"></label>"#
+        );
     }
 }

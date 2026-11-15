@@ -152,9 +152,10 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     script_sources(node, &mut sources);
     let mut session = crate::script::Session::new(vault, scope, sources.iter().all(|s| crate::script::is_pure(s)));
     walk(node, vault, scope, stack, &mut session);
-    expand_custom(node, &mut session);
+    expand_custom(node, &mut session, vault, scope);
     split_paragraphs(node);
     merge_lists(node);
+    super::ui::populate_toc(node);
     stamp_tasks(node, scope);
     stamp_imports(node, scope);
     scope_styles(node, scope, &session);
@@ -385,13 +386,22 @@ fn add_class(node: &mut Node, class: &str) {
     }
 }
 
-/// Expand the tags a note's scripts defined, innermost first, and strip the rest.
-fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
+/// Expand the tags a note's scripts defined, innermost first, then built-in UI primitives, and strip the rest.
+fn expand_custom(
+    node: &mut Node,
+    session: &mut crate::script::Session,
+    vault: &dyn Vault,
+    scope: Option<&str>,
+) {
     match node {
         Node::Text(_) => {}
-        Node::Fragment(children) => children.iter_mut().for_each(|c| expand_custom(c, session)),
+        Node::Fragment(children) => children
+            .iter_mut()
+            .for_each(|c| expand_custom(c, session, vault, scope)),
         Node::Element { tag, attrs, children } => {
-            children.iter_mut().for_each(|c| expand_custom(c, session));
+            children
+                .iter_mut()
+                .for_each(|c| expand_custom(c, session, vault, scope));
             if tag != "note-custom" {
                 return;
             }
@@ -401,19 +411,22 @@ fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
             let explicit_inline = has_flag("inline");
             let force_block = has_flag("force-block");
             let mut body = std::mem::take(children);
+            let unwrap_single_p = |body: &mut Vec<Node>| {
+                if let [Node::Fragment(kids)] = body.as_mut_slice() {
+                    if kids.len() == 1 {
+                        if let Node::Element { tag: ptag, children: pkids, .. } = &mut kids[0] {
+                            if ptag == "p" {
+                                *kids = std::mem::take(pkids);
+                            }
+                        }
+                    }
+                }
+            };
             *node = if session.defines(&name) {
                 let tag_inline = !force_block && (explicit_inline || session.is_inline(&name));
                 if tag_inline && was_block {
                     // `block.rs` parsed the body as blocks; unwrap a single `<p>` so an inline tag stays inline
-                    if let [Node::Fragment(kids)] = body.as_mut_slice() {
-                        if kids.len() == 1 {
-                            if let Node::Element { tag: ptag, children: pkids, .. } = &mut kids[0] {
-                                if ptag == "p" {
-                                    *kids = std::mem::take(pkids);
-                                }
-                            }
-                        }
-                    }
+                    unwrap_single_p(&mut body);
                 }
                 let given: Vec<(String, String)> =
                     attrs.iter().filter_map(|(k, v)| k.strip_prefix("x:").map(|n| (n.to_string(), v.clone()))).collect();
@@ -432,17 +445,29 @@ fn expand_custom(node: &mut Node, session: &mut crate::script::Session) {
                     }
                     Err(why) => error_node(format!("<{name}>: {why}")),
                 }
-            } else if !explicit_inline && !was_block && !body.iter().all(super::block::is_block) {
-                Node::el("p", body)
             } else {
-                Node::Fragment(body)
+                let ui_inline = !force_block && (explicit_inline || super::ui::is_inline_ui_tag(&name));
+                if ui_inline && was_block {
+                    unwrap_single_p(&mut body);
+                }
+                if let Some(ui_node) = super::ui::expand(&name, attrs, &mut body, explicit_inline, vault, scope) {
+                    if was_block && ui_inline && !super::block::is_block(&ui_node) {
+                        Node::el("p", vec![ui_node])
+                    } else {
+                        ui_node
+                    }
+                } else if !explicit_inline && !was_block && !body.iter().all(super::block::is_block) {
+                    Node::el("p", body)
+                } else {
+                    Node::Fragment(body)
+                }
             };
         }
     }
 }
 
 /// A field's text as plain text, for an attribute: read as markup, with the marks and tags gone and the spaces made single.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     fn words(node: &Node, out: &mut String) {
         match node {
             Node::Text(t) => out.push_str(t),
@@ -521,6 +546,16 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
         Node::Element { tag, attrs, children } => {
             if tag == "note-view" {
                 *node = super::show::show(attrs, vault, scope, stack);
+                return;
+            }
+            if tag == "note-tool" {
+                let name = attrs.iter().find(|(k, _)| k == "name").map(|(_, v)| v.as_str()).unwrap_or_default();
+                let args_raw = attrs.iter().find(|(k, _)| k == "args").map(|(_, v)| v.as_str()).unwrap_or_default();
+                let args = crate::script::parse_tool_call_args(args_raw);
+                *node = match crate::script::run_tool_call(name, &args, vault, scope) {
+                    Ok((out, _)) => Node::text(out),
+                    Err(err) => error_node(format!("\\tool:{name}: {err}")),
+                };
                 return;
             }
             if tag == "img" && attrs.iter().any(|(k, _)| k == "data-note-image") {

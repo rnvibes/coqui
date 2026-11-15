@@ -353,6 +353,16 @@ pub fn import_file_page_in(conn: &Connection, path: &str, page: Option<usize>, m
                 None => format!("{base_title} (ch. {ch})"),
             };
             (Some(title), content, crate::content_type::NOTE.to_string())
+        } else if crate::ooxml::is_ooxml(path) {
+            let imp = crate::ooxml::to_rana(path)?;
+            if imp.content.len() as u64 > max_text {
+                return Err(format!(
+                    "{name}'s extracted text is {}, over the {} a note may be",
+                    megabytes(imp.content.len() as u64),
+                    megabytes(max_text)
+                ));
+            }
+            (imp.title, imp.content, crate::content_type::NOTE.to_string())
         } else {
             let raw_text = String::from_utf8(bytes).map_err(|e| format!("can't read {path} as text: {e}"))?;
             if crate::org::is_org(path) {
@@ -490,31 +500,190 @@ pub fn convert_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     out
 }
 
-/// Store pasted clipboard image bytes in the vault with a `pasted-<timestamp>` title and `coqui:captured-path = clipboard`.
-pub fn import_pasted_image_in(conn: &Connection, mime: &str, bytes: &[u8], max: u64) -> Result<String, String> {
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3f) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3f) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn normalize_pasted_image(mime: &str, bytes: &[u8], max: u64) -> Result<(String, Vec<u8>), String> {
     let clean_mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    let web_image = matches!(
+    let (final_mime, final_bytes) = if matches!(
         clean_mime.as_str(),
         "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp" | "image/svg+xml"
-    );
-    let (final_mime, converted): (&str, Option<Vec<u8>>) = if web_image {
-        (&clean_mime, None)
+    ) {
+        (clean_mime, bytes.to_vec())
     } else if clean_mime.starts_with("image/") {
-        ("image/png", Some(convert_to_png(bytes)?))
+        ("image/png".to_string(), convert_to_png(bytes)?)
     } else {
         return Err("clipboard item is not an image".to_string());
     };
-    let final_bytes = converted.as_deref().unwrap_or(bytes);
     if final_bytes.len() as u64 > max {
-        return Err(format!("pasted image is {}, over the {} an image kept in the vault may be", megabytes(final_bytes.len() as u64), megabytes(max)));
+        return Err(format!(
+            "pasted image is {}, over the {} an image kept in the vault may be",
+            megabytes(final_bytes.len() as u64),
+            megabytes(max)
+        ));
     }
-    let hash = sha256_hex(final_bytes);
-    if let Some(title) = existing(conn, &hash, final_bytes)? {
+    Ok((final_mime, final_bytes))
+}
+
+/// Staged clipboard image ready for review/editing before committing to the vault.
+#[derive(serde::Serialize)]
+pub struct PreparedPastedImage {
+    pub title: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+    pub data_url: String,
+    pub tags: Vec<String>,
+    pub fields: Vec<FieldIn>,
+    pub existing_title: Option<String>,
+}
+
+pub fn prepare_pasted_image_in(
+    conn: &Connection,
+    mime: &str,
+    bytes: &[u8],
+    max: u64,
+) -> Result<PreparedPastedImage, String> {
+    let (final_mime, final_bytes) = normalize_pasted_image(mime, bytes, max)?;
+    let hash = sha256_hex(&final_bytes);
+    let existing_title = existing(conn, &hash, &final_bytes)?;
+    let ext = ext_for_mime(&final_mime);
+    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
+    let title_hint = format!("pasted-{stamp}.{ext}");
+    let title = free_title(conn, &title_hint)?;
+    let mut fields = vec![FieldIn {
+        name: CAPTURED_PATH.into(),
+        text: "clipboard".to_string(),
+    }];
+    fields.extend(
+        crate::image_meta::fields(&final_bytes)
+            .into_iter()
+            .map(|(name, text)| FieldIn { name, text }),
+    );
+    let data_url = format!("data:{final_mime};base64,{}", encode_base64(&final_bytes));
+    Ok(PreparedPastedImage {
+        title,
+        mime: final_mime,
+        bytes: final_bytes,
+        data_url,
+        tags: vec![ext.to_string()],
+        fields,
+        existing_title,
+    })
+}
+
+pub fn commit_pasted_image_in(
+    conn: &Connection,
+    title: &str,
+    tags: Vec<String>,
+    fields: Vec<FieldIn>,
+    mime: &str,
+    bytes: &[u8],
+    max: u64,
+) -> Result<NoteOut, String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err("image note needs a title".to_string());
+    }
+    let (final_mime, final_bytes) = normalize_pasted_image(mime, bytes, max)?;
+    let hash = sha256_hex(&final_bytes);
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = jiff::Timestamp::now().to_string();
+    conn.execute(
+        "INSERT INTO notes (id, revision, title, content, content_type, created, modified, data, data_hash) VALUES (?1, 0, '', '', ?2, ?3, ?3, ?4, ?5)",
+        rusqlite::params![id, final_mime, now, final_bytes, hash],
+    )
+    .map_err(|e| e.to_string())?;
+    let note = NoteIn {
+        id: id.clone(),
+        title: trimmed.to_string(),
+        content: String::new(),
+        content_type: final_mime,
+        tags,
+        fields,
+    };
+    if let Err(e) = write_note(conn, &note) {
+        let _ = conn.execute("DELETE FROM notes WHERE id = ?1", [&id]);
+        return Err(e);
+    }
+    load_note(conn, &id)?.ok_or_else(|| "image note is gone".to_string())
+}
+
+/// Store pasted clipboard image bytes in the vault with a `pasted-<timestamp>` title and `coqui:captured-path = clipboard`.
+pub fn import_pasted_image_in(conn: &Connection, mime: &str, bytes: &[u8], max: u64) -> Result<String, String> {
+    let (final_mime, final_bytes) = normalize_pasted_image(mime, bytes, max)?;
+    let hash = sha256_hex(&final_bytes);
+    if let Some(title) = existing(conn, &hash, &final_bytes)? {
         return Ok(title);
     }
     let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
-    let title_hint = format!("pasted-{stamp}.{}", ext_for_mime(final_mime));
-    make_note_with_source(conn, &title_hint, "clipboard", final_mime, final_bytes, &hash)
+    let title_hint = format!("pasted-{stamp}.{}", ext_for_mime(&final_mime));
+    make_note_with_source(conn, &title_hint, "clipboard", &final_mime, &final_bytes, &hash)
+}
+
+#[tauri::command]
+pub fn prepare_pasted_image(state: State<AppState>, mime: String, bytes: Vec<u8>) -> Result<PreparedPastedImage, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    prepare_pasted_image_in(&session.conn, &mime, &bytes, MAX_IMAGE_BYTES)
+}
+
+#[tauri::command]
+pub fn prepare_clipboard_image(state: State<AppState>) -> Result<Option<PreparedPastedImage>, String> {
+    let Some(bytes) = read_clipboard_image_png()? else {
+        return Ok(None);
+    };
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    prepare_pasted_image_in(&session.conn, "image/png", &bytes, MAX_IMAGE_BYTES).map(Some)
+}
+
+#[tauri::command]
+pub fn commit_pasted_image(
+    state: State<AppState>,
+    title: String,
+    tags: Vec<String>,
+    fields: Vec<FieldIn>,
+    mime: String,
+    bytes: Vec<u8>,
+) -> Result<NoteOut, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    commit_pasted_image_in(&session.conn, &title, tags, fields, &mime, &bytes, MAX_IMAGE_BYTES)
+}
+
+/// Resolve an image target (vault note title or local file path) to a displayable `media://` URL, or `None`.
+#[tauri::command]
+pub fn resolve_image_preview(state: State<AppState>, target: String) -> Result<Option<String>, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    if let Ok(id) = crate::note::find_note_id(&session.conn, trimmed) {
+        if image_of(&session.conn, &id)?.is_some() {
+            return Ok(Some(crate::media::note_url(&id)));
+        }
+    }
+    let expanded = crate::llm::expand_tilde(trimmed);
+    let path = std::path::Path::new(&expanded);
+    if path.is_file() && crate::content_type::is_media(crate::media::mime_of(&expanded)) {
+        return Ok(Some(crate::media::file_url(&expanded)));
+    }
+    Ok(None)
 }
 
 /// Save a pasted clipboard image into the vault and return its note title.
@@ -523,6 +692,62 @@ pub fn import_pasted_image(state: State<AppState>, mime: String, bytes: Vec<u8>)
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     import_pasted_image_in(&session.conn, &mime, &bytes, MAX_IMAGE_BYTES)
+}
+
+/// Read PNG image bytes directly from the macOS system pasteboard (`NSPasteboardTypePNG` or `NSPasteboardTypeTIFF`).
+pub fn read_clipboard_image_png() -> Result<Option<Vec<u8>>, String> {
+    let tmp_out = std::env::temp_dir().join(format!("coqui-cb-{}.png", uuid::Uuid::new_v4()));
+    let tmp_str = tmp_out.to_string_lossy().into_owned();
+    let script = r#"
+ObjC.import("AppKit");
+function run(argv) {
+  const pb = $.NSPasteboard.generalPasteboard;
+  let png = pb.dataForType($.NSPasteboardTypePNG);
+  if (png.isNil()) {
+    const tiff = pb.dataForType($.NSPasteboardTypeTIFF);
+    if (!tiff.isNil()) {
+      const rep = $.NSBitmapImageRep.imageRepWithData(tiff);
+      if (!rep.isNil()) png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+    }
+  }
+  if (png.isNil()) return "NONE";
+  return png.writeToFileAtomically(argv[0], true) ? "OK" : "ERR";
+}
+"#;
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", script, "--", &tmp_str])
+        .output();
+    let res = match output {
+        Ok(o) if o.status.success() => {
+            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if stdout == "OK" {
+                let bytes = std::fs::read(&tmp_out).map_err(|e| format!("failed to read clipboard PNG: {e}"))?;
+                Ok(Some(bytes))
+            } else if stdout == "NONE" {
+                Ok(None)
+            } else {
+                Err("failed to write clipboard image".to_string())
+            }
+        }
+        Ok(o) => {
+            let msg = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            Err(if msg.is_empty() { "failed to read macOS pasteboard".to_string() } else { msg })
+        }
+        Err(e) => Err(format!("could not run osascript for pasteboard: {e}")),
+    };
+    let _ = std::fs::remove_file(&tmp_out);
+    res
+}
+
+/// Read an image directly from the macOS pasteboard, store it in the vault, and return its note title (or `None`).
+#[tauri::command]
+pub fn import_clipboard_image(state: State<AppState>) -> Result<Option<String>, String> {
+    let Some(bytes) = read_clipboard_image_png()? else {
+        return Ok(None);
+    };
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    import_pasted_image_in(&session.conn, "image/png", &bytes, MAX_IMAGE_BYTES).map(Some)
 }
 
 /// The bytes and type of the image kept in a note, if it is one.
@@ -979,5 +1204,41 @@ mod tests {
         assert_eq!(loaded.content_type, "image/png");
         let (_, bytes) = image_of(&conn, &id).unwrap().unwrap();
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn prepares_and_commits_pasted_image_with_edited_metadata() {
+        let conn = crate::db::open_scratch().unwrap();
+        const PNG: &[u8] = include_bytes!("../icons/32x32.png");
+        let prep = prepare_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
+        assert!(prep.title.starts_with("pasted-") && prep.title.ends_with(".png"));
+        assert!(prep.data_url.starts_with("data:image/png;base64,"));
+        assert_eq!(prep.tags, vec!["png"]);
+        assert!(prep.fields.iter().any(|f| f.name == CAPTURED_PATH && f.text == "clipboard"));
+        assert!(prep.fields.iter().any(|f| f.name == "width" && f.text == "32"));
+        assert!(prep.existing_title.is_none());
+
+        // Not committed yet
+        assert!(crate::note::find_note_id(&conn, &prep.title).is_err());
+
+        let mut fields = prep.fields;
+        fields.push(FieldIn { name: "source".into(), text: "news".into() });
+        let saved = commit_pasted_image_in(
+            &conn,
+            "news-screenshots.png",
+            vec!["png".into(), "clip".into()],
+            fields,
+            &prep.mime,
+            &prep.bytes,
+            MAX_IMAGE_BYTES,
+        )
+        .unwrap();
+        assert_eq!(saved.title, "news-screenshots.png");
+        assert!(saved.tags.contains(&"clip".to_string()));
+        assert!(saved.fields.iter().any(|f| f.name == "source" && f.text == "news"));
+
+        // Duplicate prepare now sees existing_title
+        let prep2 = prepare_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(prep2.existing_title.as_deref(), Some("news-screenshots.png"));
     }
 }

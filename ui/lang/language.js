@@ -118,6 +118,7 @@ export const coquiHighlight = HighlightStyle.define([
 
 /** The extensions that highlight a note of this content type. Other types are shown as typed. */
 export function languageFor(contentType) {
+  if (contentType === 'vnd.note-script') return schemeLanguage();
   return contentType === NOTE_TYPE ? [new LanguageSupport(coquiMarkup), syntaxHighlighting(coquiHighlight)] : [];
 }
 

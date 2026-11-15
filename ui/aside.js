@@ -41,7 +41,30 @@ export function buildAside(onFile = () => {}, onTab = () => {}) {
   window.addEventListener('focus', () => {
     if (!pages.files.hidden) void files.refresh();
   });
-  aside.append(bar, ...ASIDE_TABS.map(([id]) => pages[id]));
+  const resizer = el('div', '', { className: 'aside-resizer', 'aria-hidden': 'true' });
+  resizer.addEventListener('pointerdown', (e) => {
+    const app = aside.parentElement;
+    if (!app) return;
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = aside.getBoundingClientRect().width;
+    const onMove = (ev) => {
+      const min = 180;
+      const max = Math.max(min, Math.round(window.innerWidth * 0.6));
+      const next = Math.min(max, Math.max(min, Math.round(startWidth + (ev.clientX - startX))));
+      app.style.setProperty('--aside-width', `${next}px`);
+    };
+    const stop = () => {
+      resizer.removeEventListener('pointermove', onMove);
+      resizer.removeEventListener('pointerup', stop);
+      resizer.removeEventListener('pointercancel', stop);
+    };
+    resizer.addEventListener('pointermove', onMove);
+    resizer.addEventListener('pointerup', stop);
+    resizer.addEventListener('pointercancel', stop);
+  });
+  aside.append(bar, ...ASIDE_TABS.map(([id]) => pages[id]), resizer);
   show('notes');
   return { aside, pages, show };
 }
@@ -54,6 +77,13 @@ function fileExplorer(onFile) {
   const root = el('div', '', { className: 'file-explorer' });
   const expanded = new Set();
   let currentPath = null;
+  let activePath = null;
+
+  const setActive = (row, path) => {
+    activePath = path;
+    root.querySelector('.active')?.classList.remove('active');
+    row.classList.add('active');
+  };
 
   const loadFolder = async (ul, path) => {
     try {
@@ -69,9 +99,15 @@ function fileExplorer(onFile) {
       const li = el('li');
       const row = el('span');
       const isOpen = entry.is_dir && expanded.has(entry.path);
+      if (entry.path === activePath) row.classList.add('active');
       row.append(icon(entry.is_dir ? (isOpen ? 'folder-open' : 'folder') : 'file'), ' ', entry.name);
       li.append(row);
-      if (!entry.is_dir) row.addEventListener('click', () => onFile(entry));
+      if (!entry.is_dir) {
+        row.addEventListener('click', () => {
+          setActive(row, entry.path);
+          onFile(entry);
+        });
+      }
       if (entry.is_dir) {
         let sub = null;
         if (isOpen) {
@@ -80,6 +116,7 @@ function fileExplorer(onFile) {
           reopen.push(loadFolder(sub, entry.path));
         }
         row.addEventListener('click', async () => {
+          setActive(row, entry.path);
           if (!sub) {
             expanded.add(entry.path);
             sub = el('ul');

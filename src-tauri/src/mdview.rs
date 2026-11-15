@@ -54,6 +54,9 @@ enum DocKind {
         path: String,
         total_chapters: usize,
     },
+    Ooxml {
+        path: String,
+    },
 }
 
 struct Doc {
@@ -76,7 +79,7 @@ pub fn is_markdown(path: &str) -> bool {
     ext == "md" || ext == "markdown"
 }
 
-/// Whether the viewer reads the file as a paged text format (Markdown, Org, Tid, HTML, PDF, or EPUB).
+/// Whether the viewer reads the file as a paged text format (Markdown, Org, Tid, HTML, PDF, EPUB, DOCX, or PPTX).
 pub fn is_viewed_text(path: &str) -> bool {
     is_markdown(path)
         || crate::org::is_org(path)
@@ -84,6 +87,7 @@ pub fn is_viewed_text(path: &str) -> bool {
         || crate::htmlview::is_html(path)
         || crate::pdf::is_pdf(path)
         || crate::epub::is_epub(path)
+        || crate::ooxml::is_ooxml(path)
 }
 
 fn options() -> Options {
@@ -143,6 +147,8 @@ fn draw(doc: &mut Doc) -> (String, bool) {
             crate::epub::render_chapters(path, from + 1, to.saturating_sub(from), *total_chapters)
                 .unwrap_or_else(|e| crate::node::Node::el("p", vec![crate::node::Node::text(e)]))
         }
+        DocKind::Ooxml { path } => crate::ooxml::to_node(path)
+            .unwrap_or_else(|e| crate::node::Node::el("p", vec![crate::node::Node::text(e)])),
     };
     (crate::node::to_html(&tree), doc.next + 1 < doc.cuts.len())
 }
@@ -182,6 +188,14 @@ fn open_with(path: &str, piece: usize) -> Result<Piece, String> {
             DocKind::Epub {
                 path: path.to_string(),
                 total_chapters,
+            },
+        )
+    } else if crate::ooxml::is_ooxml(path) {
+        (
+            String::new(),
+            vec![0, 1],
+            DocKind::Ooxml {
+                path: path.to_string(),
             },
         )
     } else {

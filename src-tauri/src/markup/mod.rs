@@ -123,6 +123,7 @@ mod sheet;
 mod show;
 mod table;
 mod tag;
+mod ui;
 mod views;
 
 use block::blocks;
@@ -138,6 +139,7 @@ pub use sheet::column_key;
 pub(crate) use views::expand_path;
 pub use tag::tag_name_problem;
 pub(crate) use passes::script_sources;
+pub(crate) use ui::build_from_scheme;
 pub use passes::{mark_links, resolve, Edge, Loaded, NoVault, Vault};
 
 // ---------------------------------------------------------------- entry points

@@ -27,6 +27,10 @@ pub enum Cond {
     Tag(String),
     /// The title contains this text (any case).
     Title(String),
+    /// The title starts with this text (any case).
+    StartsWith(String),
+    /// The title ends with this text (any case).
+    EndsWith(String),
     /// The title or content contains this text (any case).
     Search(String),
     /// A field holds exactly this value, of this type.
@@ -43,6 +47,12 @@ pub enum Cond {
     LinkedTo(String),
     /// Is linked from the note with this title.
     LinkedFrom(String),
+    /// All inner conditions must hold.
+    And(Vec<Cond>),
+    /// At least one inner condition must hold.
+    Or(Vec<Cond>),
+    /// The inner condition must not hold.
+    Not(Box<Cond>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,17 +82,109 @@ impl Default for Query {
     }
 }
 
-/// `%text%` for LIKE, with `%`, `_` and the escape character made literal.
-fn contains(text: &str) -> String {
-    let mut out = String::from("%");
+/// Escape `%`, `_`, and `\` for SQLite `LIKE ... ESCAPE '\'`.
+fn escape_like(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '%' | '_' | '\\') {
             out.push('\\');
         }
         out.push(c);
     }
-    out.push('%');
     out
+}
+
+/// `%text%` for LIKE, with `%`, `_` and the escape character made literal.
+fn contains(text: &str) -> String {
+    format!("%{}%", escape_like(text))
+}
+
+/// `text%` for LIKE, with `%`, `_` and the escape character made literal.
+fn starts_with(text: &str) -> String {
+    format!("{}%", escape_like(text))
+}
+
+/// `%text` for LIKE, with `%`, `_` and the escape character made literal.
+fn ends_with(text: &str) -> String {
+    format!("%{}", escape_like(text))
+}
+
+/// Compile one condition to a SQL expression on `n`, adding bound parameters via `add`.
+fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
+    match c {
+        Cond::Tag(t) => {
+            let p = add(Value::Text(t.clone()));
+            format!("EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?{p})")
+        }
+        Cond::Title(t) => {
+            let p = add(Value::Text(contains(t)));
+            format!("n.title LIKE ?{p} ESCAPE '\\'")
+        }
+        Cond::StartsWith(t) => {
+            let p = add(Value::Text(starts_with(t)));
+            format!("n.title LIKE ?{p} ESCAPE '\\'")
+        }
+        Cond::EndsWith(t) => {
+            let p = add(Value::Text(ends_with(t)));
+            format!("n.title LIKE ?{p} ESCAPE '\\'")
+        }
+        Cond::Search(t) => {
+            let p = add(Value::Text(contains(t)));
+            format!("(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\')")
+        }
+        Cond::Field(name, value) => {
+            let n = add(Value::Text(name.clone()));
+            let test = match value {
+                Operand::Text(s) => format!("f.value_type = 'text' AND f.value_text = ?{}", add(Value::Text(s.clone()))),
+                Operand::Number(x) => format!("f.value_type = 'number' AND f.value_num = ?{}", add(Value::Real(*x))),
+                Operand::Bool(b) => format!("f.value_type = 'boolean' AND f.value_bool = ?{}", add(Value::Integer(*b as i64))),
+            };
+            format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND {test})")
+        }
+        Cond::FieldWord(name, word) => {
+            let n = add(Value::Text(name.clone()));
+            let w = add(Value::Text(contains(&format!(" {} ", word.to_lowercase()))));
+            format!(
+                "EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'text' \
+                 AND ' ' || replace(replace(replace(lower(f.value_text), ',', ' '), char(10), ' '), char(13), ' ') || ' ' LIKE ?{w} ESCAPE '\\')"
+            )
+        }
+        Cond::Above(name, x) | Cond::Below(name, x) => {
+            let n = add(Value::Text(name.clone()));
+            let op = if matches!(c, Cond::Above(..)) { ">" } else { "<" };
+            let v = add(Value::Real(*x));
+            format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'number' AND f.value_num {op} ?{v})")
+        }
+        Cond::Has(name) => {
+            let n = add(Value::Text(name.clone()));
+            format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n})")
+        }
+        Cond::LinkedTo(title) => {
+            let p = add(Value::Text(title.clone()));
+            format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes d ON d.id = e.dst_id WHERE e.src_id = n.id AND e.kind IN ('link', 'script') AND d.title = ?{p})")
+        }
+        Cond::LinkedFrom(title) => {
+            let p = add(Value::Text(title.clone()));
+            format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes s ON s.id = e.src_id WHERE e.dst_id = n.id AND e.kind IN ('link', 'script') AND s.title = ?{p})")
+        }
+        Cond::And(cs) => {
+            if cs.is_empty() {
+                "1=1".into()
+            } else {
+                let parts: Vec<String> = cs.iter().map(|inner| compile_cond(inner, add)).collect();
+                format!("({})", parts.join(" AND "))
+            }
+        }
+        Cond::Or(cs) => {
+            if cs.is_empty() {
+                "1=0".into()
+            } else {
+                let parts: Vec<String> = cs.iter().map(|inner| compile_cond(inner, add)).collect();
+                format!("({})", parts.join(" OR "))
+            }
+        }
+        Cond::Not(inner) => format!("NOT ({})", compile_cond(inner, add)),
+    }
 }
 
 /// The conditions of a query as SQL tests on `n`, each parameter added to `params`.
@@ -91,59 +193,7 @@ fn conditions(q: &Query, params: &mut Vec<Value>) -> Vec<String> {
         params.push(v);
         params.len()
     };
-    let mut wheres: Vec<String> = Vec::new();
-    for c in &q.conds {
-        wheres.push(match c {
-            Cond::Tag(t) => {
-                let p = add(Value::Text(t.clone()));
-                format!("EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?{p})")
-            }
-            Cond::Title(t) => {
-                let p = add(Value::Text(contains(t)));
-                format!("n.title LIKE ?{p} ESCAPE '\\'")
-            }
-            Cond::Search(t) => {
-                let p = add(Value::Text(contains(t)));
-                format!("(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\')")
-            }
-            Cond::Field(name, value) => {
-                let n = add(Value::Text(name.clone()));
-                let test = match value {
-                    Operand::Text(s) => format!("f.value_type = 'text' AND f.value_text = ?{}", add(Value::Text(s.clone()))),
-                    Operand::Number(x) => format!("f.value_type = 'number' AND f.value_num = ?{}", add(Value::Real(*x))),
-                    Operand::Bool(b) => format!("f.value_type = 'boolean' AND f.value_bool = ?{}", add(Value::Integer(*b as i64))),
-                };
-                format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND {test})")
-            }
-            Cond::FieldWord(name, word) => {
-                let n = add(Value::Text(name.clone()));
-                let w = add(Value::Text(contains(&format!(" {} ", word.to_lowercase()))));
-                format!(
-                    "EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'text' \
-                     AND ' ' || replace(replace(replace(lower(f.value_text), ',', ' '), char(10), ' '), char(13), ' ') || ' ' LIKE ?{w} ESCAPE '\\')"
-                )
-            }
-            Cond::Above(name, x) | Cond::Below(name, x) => {
-                let n = add(Value::Text(name.clone()));
-                let op = if matches!(c, Cond::Above(..)) { ">" } else { "<" };
-                let v = add(Value::Real(*x));
-                format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'number' AND f.value_num {op} ?{v})")
-            }
-            Cond::Has(name) => {
-                let n = add(Value::Text(name.clone()));
-                format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n})")
-            }
-            Cond::LinkedTo(title) => {
-                let p = add(Value::Text(title.clone()));
-                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes d ON d.id = e.dst_id WHERE e.src_id = n.id AND e.kind IN ('link', 'script') AND d.title = ?{p})")
-            }
-            Cond::LinkedFrom(title) => {
-                let p = add(Value::Text(title.clone()));
-                format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes s ON s.id = e.src_id WHERE e.dst_id = n.id AND e.kind IN ('link', 'script') AND s.title = ?{p})")
-            }
-        });
-    }
-    wheres
+    q.conds.iter().map(|c| compile_cond(c, &mut add)).collect()
 }
 
 /// The ids of the matching notes, in order: SQL and its parameters.

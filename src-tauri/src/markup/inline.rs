@@ -7,6 +7,98 @@ use crate::node::Node;
 
 // ---------------------------------------------------------------------- inline
 
+fn note_command(rest: &str, abs: usize, ctx: &mut Ctx) -> Option<(usize, Node)> {
+    let after = rest.strip_prefix("\\note{")?;
+    let mut depth = 1usize;
+    let mut escaped = false;
+    let mut close = None;
+    for (idx, ch) in after.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\n' | '\r' => return None,
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let spec = &after[..close];
+    let (title, field) = crate::llm::parse_note_command_spec(spec);
+    if title.is_empty() {
+        return None;
+    }
+    let prefix_len = "\\note{".len();
+    if let Some(rel) = spec.find(title) {
+        ctx.links.push(LinkRef {
+            start: abs + prefix_len + rel,
+            end: abs + prefix_len + rel + title.len(),
+            target: title.to_string(),
+        });
+    }
+    let node = match field {
+        Some(f) => Node::el_attrs(
+            "note-view",
+            vec![("note", title.to_string()), ("field", f.to_string()), ("block", String::new())],
+            vec![],
+        ),
+        None => Node::el_attrs("transclude", vec![("note", title.to_string())], vec![]),
+    };
+    Some((prefix_len + close + 1, node))
+}
+
+fn tool_command(rest: &str) -> Option<(usize, Node)> {
+    let after = rest.strip_prefix("\\tool:")?;
+    let brace = after.find('{')?;
+    let name = after[..brace].trim();
+    if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '\n' || c == '\r') {
+        return None;
+    }
+    let body = &after[brace + 1..];
+    let mut depth = 1usize;
+    let mut escaped = false;
+    let mut close = None;
+    for (idx, ch) in body.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\n' | '\r' => return None,
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let args_raw = &body[..close];
+    let total_len = "\\tool:".len() + brace + 1 + close + 1;
+    Some((
+        total_len,
+        Node::el_attrs(
+            "note-tool",
+            vec![("name", name.to_string()), ("args", args_raw.to_string())],
+            vec![],
+        ),
+    ))
+}
+
 fn dollar_math(rest: &str) -> Option<(usize, &str, bool)> {
     if let Some(after) = rest.strip_prefix("$$") {
         let line_end = after.find('\n').unwrap_or(after.len());
@@ -133,16 +225,30 @@ pub(super) fn inline(s: &str, base: usize, ctx: &mut Ctx, depth: usize, in_tag: 
         };
         match c {
             '\r' => i += 1,
-            '\\' => match rest[1..].chars().next().filter(|n| ESC.contains(*n)) {
-                Some(n) => {
-                    buf.push(n);
-                    i += 1 + n.len_utf8();
+            '\\' => {
+                if let Some((len, node)) = note_command(rest, base + i, ctx) {
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(node));
+                    i += len;
+                    continue;
                 }
-                None => {
-                    buf.push('\\');
-                    i += 1;
+                if let Some((len, node)) = tool_command(rest) {
+                    flush(&mut buf, &mut toks);
+                    toks.push(Tok::Elem(node));
+                    i += len;
+                    continue;
                 }
-            },
+                match rest[1..].chars().next().filter(|n| ESC.contains(*n)) {
+                    Some(n) => {
+                        buf.push(n);
+                        i += 1 + n.len_utf8();
+                    }
+                    None => {
+                        buf.push('\\');
+                        i += 1;
+                    }
+                }
+            }
             '`' => match rest[1..].find('`') {
                 Some(e) => {
                     flush(&mut buf, &mut toks);

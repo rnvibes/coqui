@@ -12,11 +12,18 @@ pub struct Builtin {
     pub content: &'static str,
 }
 
-pub const BUILTINS: &[Builtin] = &[Builtin {
-    id: "builtin:how-to-write",
-    title: "How to write a note",
-    content: include_str!("../../examples/how-to-write.coqui"),
-}];
+pub const BUILTINS: &[Builtin] = &[
+    Builtin {
+        id: "builtin:how-to-write",
+        title: "How to write a note",
+        content: include_str!("../../examples/how-to-write.coqui"),
+    },
+    Builtin {
+        id: "builtin:settings",
+        title: "@:/settings",
+        content: include_str!("../../examples/settings.coqui"),
+    },
+];
 
 /// The `meta` key that records the user deleted this built-in note.
 pub fn deleted_key(id: &str) -> String {
@@ -113,7 +120,7 @@ mod tests {
         .unwrap();
         seed(&conn).unwrap();
         let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n, BUILTINS.len() as i64);
         assert_eq!(load_note(&conn, guide().id).unwrap().unwrap().content, "my own version");
     }
 
@@ -128,7 +135,7 @@ mod tests {
         .unwrap();
         seed(&conn).unwrap();
         let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n, BUILTINS.len() as i64);
         assert!(find_note_id(&conn, "How to write a note").is_err());
     }
 
@@ -142,7 +149,7 @@ mod tests {
         .unwrap();
         seed(&conn).unwrap();
         let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n, BUILTINS.len() as i64);
         assert_eq!(load_note(&conn, "mine").unwrap().unwrap().content, "mine");
     }
 

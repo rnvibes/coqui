@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INLINE_FORMATS, formatTitle, isActive, toggleInline } from '../inline-format.js';
-import { modelineText, countWords, scrollPercent, scrollLabel } from '../modeline.js';
+import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, isActive, toggleInline, widgetTitle } from '../inline-format.js';
+import { modelineText, countWords, scrollPercent, scrollLabel, chatTokenStats, formatTokens } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
 import { minimalChange, lineChanges } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
@@ -54,6 +54,12 @@ test('the modeline shows mode, title, tags and scratch on the left', () => {
   assert.equal(e.left, 'INSERT ▸ Untitled Note');
   assert.equal(e.right, '163 words ◂ Ln 1, Col 2 ◂ Top');
   assert.ok(modelineText({ mode: 'visual line' }).left.startsWith('V-LINE'));
+  const chat = modelineText({ mode: 'view', title: 'Chat', tags: ['llm'], words: 1183, scroll: 'Bot', chatTokens: { note: 12400, think: 4000 } });
+  assert.equal(chat.right, 'note(12K tok) think(4K tok) ◂ 1183 words ◂ Bot');
+  assert.equal(formatTokens(950), '950');
+  assert.equal(formatTokens(1500), '1.5K');
+  const stats = chatTokenStats('Hello world\n<thought>thinking hard here</thought>\nReply text');
+  assert.ok(stats.note > 0 && stats.think > 0);
 });
 
 test('word counts and scroll labels', () => {
@@ -192,6 +198,30 @@ test('the toolbar has each inline format once, and the tag formats wrap and unwr
   assert.equal(formatTitle(fmt('mark')), 'Highlight (<mark>…</mark>)');
 });
 
+test('block widgets wrap whole lines or insert on a line of their own', () => {
+  const w = (id) => BLOCK_WIDGETS.find((x) => x.id === id);
+  const all = [...INLINE_FORMATS, ...INLINE_WIDGETS, ...BLOCK_WIDGETS];
+  assert.equal(new Set(all.map((f) => f.id)).size, all.length);
+  assert.ok(all.every((f) => f.icon.startsWith('ph-') && f.title));
+  // the inline widgets wrap and unwrap like the tag formats
+  for (const f of INLINE_WIDGETS) {
+    const wrapped = apply('a word here', toggleInline('a word here', 2, 6, f));
+    assert.equal(wrapped, `a ${f.open}word${f.close} here`, f.id);
+    assert.equal(apply(wrapped, toggleInline(wrapped, 2 + f.open.length, 6 + f.open.length, f)), 'a word here', f.id);
+  }
+  // a wrap takes the whole lines the selection touches
+  const src = 'before\nsay this\nand this\nafter';
+  assert.equal(apply(src, applyWidget(src, 9, 18, w('well'))), 'before\n<well>\nsay this\nand this\n</well>\nafter');
+  assert.equal(apply('x', applyWidget('x', 0, 0, w('callout'))), '<callout type="info" title="">\nx\n</callout>');
+  // an insert with text beside it gets lines of its own; an inline one stays in the line
+  assert.equal(apply('ab', applyWidget('ab', 1, 1, w('toc'))), 'a\n<toc/>\nb');
+  assert.equal(apply('', applyWidget('', 0, 0, w('backlinks'))), '<backlinks/>');
+  assert.equal(apply('Done: ', applyWidget('Done: ', 6, 6, w('progress'))), 'Done: <progress value="" max="100"/>');
+  const cols = applyWidget('hi', 0, 2, w('columns'));
+  assert.equal(apply('hi', cols), '<columns>\n<col>\nhi\n</col>\n<col>\n\n</col>\n</columns>');
+  assert.equal(widgetTitle(w('well')), 'Well (<well>…</well>)');
+});
+
 import { pathBeingTyped } from '../path-complete.js';
 
 test('a media path being typed is found at the end of the line, and nowhere else', () => {
@@ -242,4 +272,34 @@ test('appendQuoteContent appends a new quote after <hr />', async () => {
     `> First quote\n\nMy note\n\n<hr />\n\n${quoteOf('Second quote')}`,
   );
   assert.equal(appendQuoteContent('', 'Only quote'), quoteOf('Only quote'));
+});
+
+test('isThemeNote requires text/css and coqui:theme = true', async () => {
+  const { isThemeNote, THEME_FIELD, THEME_KEY, mergeSettingFields } = await import('../settings.js');
+  assert.equal(isThemeNote({ content_type: 'text/css', fields: [{ name: THEME_FIELD, text: 'true' }] }), true);
+  assert.equal(isThemeNote({ content_type: 'text/css', fields: [{ name: THEME_FIELD, text: ' TRUE ' }] }), true);
+  assert.equal(isThemeNote({ content_type: 'text/css', fields: [] }), false);
+  assert.equal(isThemeNote({ content_type: 'text/css', fields: [{ name: THEME_FIELD, text: 'false' }] }), false);
+  assert.equal(isThemeNote({ content_type: 'text/vnd.coqui', fields: [{ name: THEME_FIELD, text: 'true' }] }), false);
+
+  const merged = mergeSettingFields([], { [THEME_KEY]: 'Warm Paper' });
+  assert.deepEqual(merged, [{ name: 'ui.theme', text: 'Warm Paper' }]);
+  assert.deepEqual(mergeSettingFields(merged, { [THEME_KEY]: '' }), []);
+});
+
+test('findImageCommands and findNoteCommands match closed single-line spans', async () => {
+  const { findImageCommands, findNoteCommands } = await import('../chat-composer.js');
+  assert.deepEqual(findImageCommands('Look at \\image{vegeta.png} and \\image{goku.png}!'), [
+    { from: 8, to: 26, target: 'vegeta.png' },
+    { from: 31, to: 47, target: 'goku.png' },
+  ]);
+  // Backspacing `}` leaves `\image{vegeta.png` unclosed, so it matches nothing and reveals raw text
+  assert.deepEqual(findImageCommands('Look at \\image{vegeta.png'), []);
+  assert.deepEqual(findImageCommands('\\image{}'), []);
+
+  assert.deepEqual(findNoteCommands('Compare \\note{vegeta :title} with \\note{vegeta :powerLevel}'), [
+    { from: 8, to: 28, spec: 'vegeta :title' },
+    { from: 34, to: 59, spec: 'vegeta :powerLevel' },
+  ]);
+  assert.deepEqual(findNoteCommands('\\note{vegeta'), []);
 });

@@ -26,6 +26,7 @@ mod mdview;
 mod media;
 mod markup;
 mod node;
+mod ooxml;
 mod org;
 mod script;
 mod note;
@@ -50,6 +51,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
     let delete_note = MenuItem::with_id(app, "delete-note", "Delete Note…", true, Some("CmdOrCtrl+Backspace"))?;
     let delete_vault = MenuItem::with_id(app, "delete-vault", "Delete Vault…", true, Some("CmdOrCtrl+Shift+Backspace"))?;
+    let paste_image = MenuItem::with_id(app, "paste-image", "Paste Image", true, Some("CmdOrCtrl+Shift+V"))?;
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     // Put them at the top of the default File menu, or make a File menu if there is none.
     let mut placed = false;
@@ -62,6 +64,8 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                 sub.insert(&delete_note, 3)?;
                 sub.insert(&delete_vault, 4)?;
                 placed = true;
+            } else if sub.text()? == "Edit" {
+                sub.append(&paste_image)?;
             }
         }
     }
@@ -78,6 +82,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             content_type::content_types,
             fonts::system_fonts,
             citation::ensure_citation,
+            citation::update_citation_fields,
             files::list_dir,
             files::complete_path,
             files::view_file,
@@ -85,13 +90,20 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             files::view_close,
             import::import_image,
             import::import_pasted_image,
+            import::import_clipboard_image,
+            import::prepare_pasted_image,
+            import::prepare_clipboard_image,
+            import::commit_pasted_image,
+            import::resolve_image_preview,
             bake::bake_script,
             journal::journal,
             journal::log_entry,
             journal::set_field_task,
             llm::open_chat,
             llm::llm_chat,
+            llm::resolve_tool_approval,
             llm::render_chat_markdown,
+            llm::resolve_note_command,
             mcp::mcp_status,
             mcp::mcp_enable,
             mcp::mcp_disable,
@@ -121,7 +133,11 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             note::set_task,
             note::delete_note,
             vault::delete_vault,
+            vault::set_last_viewed_file,
+            vault::get_last_viewed_file,
             note::list_notes,
+            note::list_themes,
+            note::sidebar_tree,
             note::note_label,
             note::open_note,
             note::prettify,
@@ -135,7 +151,7 @@ fn main() {
         .menu(build_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault") {
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image") {
                 let _ = app.emit(id, ());
             }
         })

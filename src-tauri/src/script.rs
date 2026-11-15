@@ -45,6 +45,55 @@ pub enum Shown {
 }
 
 /// What the script's thread asks of the thread that owns the vault.
+/// A parameter of a Scheme tool declared with `def-tool`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ToolParam {
+    pub name: String,
+    pub kind: String,
+    pub description: String,
+    pub required: bool,
+}
+
+/// A Scheme tool declared with `(def-tool ...)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ToolDef {
+    pub name: String,
+    pub fn_name: String,
+    pub description: String,
+    pub params: Vec<ToolParam>,
+}
+
+impl ToolDef {
+    /// JSON Schema for `arguments_schema` in `teke::tool::ToolSpec`.
+    pub fn arguments_schema(&self) -> serde_json::Value {
+        let mut props = serde_json::Map::new();
+        let mut required = Vec::new();
+        for p in &self.params {
+            let ty = match p.kind.as_str() {
+                "number" | "float" => "number",
+                "integer" | "int" => "integer",
+                "boolean" | "bool" => "boolean",
+                _ => "string",
+            };
+            let mut obj = serde_json::Map::new();
+            obj.insert("type".into(), serde_json::Value::String(ty.into()));
+            if !p.description.is_empty() {
+                obj.insert("description".into(), serde_json::Value::String(p.description.clone()));
+            }
+            props.insert(p.name.clone(), serde_json::Value::Object(obj));
+            if p.required {
+                required.push(serde_json::Value::String(p.name.clone()));
+            }
+        }
+        serde_json::json!({
+            "type": "object",
+            "properties": props,
+            "required": required,
+            "additionalProperties": false,
+        })
+    }
+}
+
 enum Msg {
     /// The worker has taken the script up.
     Started,
@@ -65,6 +114,8 @@ enum Msg {
     Command(String, Vec<String>),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String, bool),
+    /// A script defined a tool via `def-tool`.
+    ToolDefined(ToolDef),
     /// A script wrote a style rule: the class it selects, and its declarations.
     Styled(String, String),
     /// The way to stop the engine that took the job, sent when it starts.
@@ -79,6 +130,7 @@ enum Msg {
 const PRELUDE: &str = r##"
 (struct time-span (start end))
 (struct __note (id title content content-type created modified tags fields))
+(define nil '())
 (define (__value v)
   (if (and (pair? v) (symbol? (car v)) (equal? (car v) 'span)) (time-span (cadr v) (caddr v)) v))
 (define (__fields entries)
@@ -163,9 +215,16 @@ const PRELUDE: &str = r##"
 (define *all-notes* (__all-notes))
 (define (__select-from source args)
   (map __build (__select (if (__all-notes? source) #f (map __note-id-of source)) args)))
+(define (q:or . clauses) (cons 'or clauses))
+(define (q:and . clauses) (cons 'and clauses))
+(define (q:not clause) (list 'not clause))
+(define (__clause? x)
+  (and (list? x) (not (null? x))
+       (or (__keyword? (car x)) (equal? (car x) 'or) (equal? (car x) 'and) (equal? (car x) 'not))))
 (define (select-notes . all)
   (cond [(null? all) (__select-from *all-notes* '())]
         [(__all-notes? (car all)) (__select-from (car all) (cdr all))]
+        [(__clause? (car all)) (__select-from *all-notes* all)]
         [(list? (car all)) (__select-from (car all) (cdr all))]
         [(symbol? (car all)) (__select-from *all-notes* all)]
         [else (error! "select-notes: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
@@ -361,6 +420,9 @@ const PRELUDE: &str = r##"
 (define-syntax def-css
   (syntax-rules ()
     ((_ name . opts) (define name (__def-css 'name (list . opts))))))
+(define-syntax def-tool
+  (syntax-rules ()
+    ((_ name . opts) (define name (__def-tool 'name (list . opts))))))
 (define-syntax def
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))
@@ -411,14 +473,13 @@ fn ask(title: Option<String>) -> Vec<SteelVal> {
     to_steel(answer.recv().ok().flatten())
 }
 
-/// Read a `select` call's keywords into a query.
+/// Read a `select` call's keywords and boolean clauses into a query.
 fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
-    const KEYWORDS: &str = ":tag :title :search :field :above :below :has :linked-to :linked-from :sort :desc :limit";
+    const KEYWORDS: &str = ":tag :title :starts-with :ends-with :search :field :above :below :has :linked-to :linked-from :where :sort :desc :limit";
     let keyword = |v: &SteelVal| match v {
         SteelVal::SymbolV(s) => s.strip_prefix("#:").map(str::to_string),
         _ => None,
     };
-    // a name is a keyword (:dose) or a string
     let name = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
@@ -440,29 +501,41 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             _ => Err(format!("select-notes: {who} needs a number")),
         }
     };
-    let mut q = Query::default();
-    let mut i = 0;
-    while i < args.len() {
-        let Some(key) = keyword(&args[i]) else {
-            return Err(format!("select-notes: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
-        };
-        let (a, b) = (args.get(i + 1), args.get(i + 2));
-        i += 2;
-        match key.as_str() {
-            "tag" => q.conds.push(Cond::Tag(text(a, ":tag")?)),
-            "title" => q.conds.push(Cond::Title(text(a, ":title")?)),
-            "search" => q.conds.push(Cond::Search(text(a, ":search")?)),
-            "linked-to" => q.conds.push(Cond::LinkedTo(text(a, ":linked-to")?)),
-            "linked-from" => q.conds.push(Cond::LinkedFrom(text(a, ":linked-from")?)),
-            "has" => q.conds.push(Cond::Has(name(a, ":has")?)),
-            "above" => {
-                q.conds.push(Cond::Above(name(a, ":above")?, number(b, ":above")?));
-                i += 1;
+
+    enum Step {
+        Cond(Cond),
+        Sort(Sort),
+        Desc(bool),
+        Limit(usize),
+    }
+
+    fn parse_step(
+        key: &str,
+        a: Option<&SteelVal>,
+        b: Option<&SteelVal>,
+        keyword: &dyn Fn(&SteelVal) -> Option<String>,
+        name: &dyn Fn(Option<&SteelVal>, &str) -> Result<String, String>,
+        text: &dyn Fn(Option<&SteelVal>, &str) -> Result<String, String>,
+        number: &dyn Fn(Option<&SteelVal>, &str) -> Result<f64, String>,
+        allow_query_opts: bool,
+    ) -> Result<(Step, usize), String> {
+        let cond = match key {
+            "tag" => Cond::Tag(text(a, ":tag")?),
+            "title" => Cond::Title(text(a, ":title")?),
+            "starts-with" => Cond::StartsWith(text(a, ":starts-with")?),
+            "ends-with" => Cond::EndsWith(text(a, ":ends-with")?),
+            "search" => Cond::Search(text(a, ":search")?),
+            "linked-to" => Cond::LinkedTo(text(a, ":linked-to")?),
+            "linked-from" => Cond::LinkedFrom(text(a, ":linked-from")?),
+            "has" => Cond::Has(name(a, ":has")?),
+            "where" => {
+                let Some(v) = a else {
+                    return Err("select-notes: :where needs a condition".into());
+                };
+                return Ok((Step::Cond(parse_cond(v, keyword, name, text, number)?), 2));
             }
-            "below" => {
-                q.conds.push(Cond::Below(name(a, ":below")?, number(b, ":below")?));
-                i += 1;
-            }
+            "above" => return Ok((Step::Cond(Cond::Above(name(a, ":above")?, number(b, ":above")?)), 3)),
+            "below" => return Ok((Step::Cond(Cond::Below(name(a, ":below")?, number(b, ":below")?)), 3)),
             "field" => {
                 let value = match b {
                     Some(SteelVal::StringV(s)) => Operand::Text(s.to_string()),
@@ -471,32 +544,116 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                     Some(SteelVal::BoolV(v)) => Operand::Bool(*v),
                     _ => return Err("select-notes: :field needs a name and a value: text, a number or true/false".into()),
                 };
-                q.conds.push(Cond::Field(name(a, ":field")?, value));
-                i += 1;
+                return Ok((Step::Cond(Cond::Field(name(a, ":field")?, value)), 3));
             }
-            "sort" => {
+            "sort" if allow_query_opts => {
                 let by = match a {
                     Some(SteelVal::StringV(s)) => Some(s.to_string()),
                     Some(v) => keyword(v),
                     None => None,
                 };
-                q.sort = Some(match by.as_deref() {
+                let s = match by.as_deref() {
                     Some("title") => Sort::Title,
                     Some("modified") => Sort::Modified,
                     Some("created") => Sort::Created,
                     _ => return Err("select-notes: :sort must be :title, :modified or :created".into()),
-                });
+                };
+                return Ok((Step::Sort(s), 2));
             }
-            "desc" => match a {
-                Some(SteelVal::BoolV(v)) => q.desc = *v,
-                _ => return Err("select-notes: :desc needs #t or #f".into()),
-            },
-            "limit" => match a {
-                Some(SteelVal::IntV(n)) if *n >= 0 => q.limit = Some((*n as usize).min(MAX_LIMIT)),
-                _ => return Err(format!("select-notes: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
-            },
+            "desc" if allow_query_opts => {
+                return match a {
+                    Some(SteelVal::BoolV(v)) => Ok((Step::Desc(*v), 2)),
+                    _ => Err("select-notes: :desc needs #t or #f".into()),
+                };
+            }
+            "limit" if allow_query_opts => {
+                return match a {
+                    Some(SteelVal::IntV(n)) if *n >= 0 => Ok((Step::Limit((*n as usize).min(MAX_LIMIT)), 2)),
+                    _ => Err(format!("select-notes: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
+                };
+            }
             other => return Err(format!("select-notes: no keyword :{other}; use {KEYWORDS}")),
+        };
+        Ok((Step::Cond(cond), 2))
+    }
+
+    fn parse_cond(
+        v: &SteelVal,
+        keyword: &dyn Fn(&SteelVal) -> Option<String>,
+        name: &dyn Fn(Option<&SteelVal>, &str) -> Result<String, String>,
+        text: &dyn Fn(Option<&SteelVal>, &str) -> Result<String, String>,
+        number: &dyn Fn(Option<&SteelVal>, &str) -> Result<f64, String>,
+    ) -> Result<Cond, String> {
+        let SteelVal::ListV(items) = v else {
+            return Err(format!("select-notes: expected a condition list like '(:tag \"x\") or '(or ...), not {v}"));
+        };
+        if items.is_empty() {
+            return Err("select-notes: condition list cannot be empty".into());
         }
+        if let Some(SteelVal::SymbolV(sym)) = items.first() {
+            match sym.as_str() {
+                "and" => {
+                    let mut out = Vec::with_capacity(items.len() - 1);
+                    for item in items.iter().skip(1) {
+                        out.push(parse_cond(item, keyword, name, text, number)?);
+                    }
+                    return Ok(Cond::And(out));
+                }
+                "or" => {
+                    let mut out = Vec::with_capacity(items.len() - 1);
+                    for item in items.iter().skip(1) {
+                        out.push(parse_cond(item, keyword, name, text, number)?);
+                    }
+                    return Ok(Cond::Or(out));
+                }
+                "not" => {
+                    if items.len() != 2 {
+                        return Err("select-notes: not expects 1 condition".into());
+                    }
+                    return Ok(Cond::Not(Box::new(parse_cond(&items[1], keyword, name, text, number)?)));
+                }
+                _ => {}
+            }
+        }
+        let mut conds = Vec::new();
+        let mut i = 0;
+        while i < items.len() {
+            if matches!(items[i], SteelVal::ListV(_)) {
+                conds.push(parse_cond(&items[i], keyword, name, text, number)?);
+                i += 1;
+                continue;
+            }
+            let Some(key) = keyword(&items[i]) else {
+                return Err(format!("select-notes: expected a keyword or condition list, not {}", items[i]));
+            };
+            let (Step::Cond(c), step) = parse_step(&key, items.get(i + 1), items.get(i + 2), keyword, name, text, number, false)? else {
+                unreachable!();
+            };
+            conds.push(c);
+            i += step;
+        }
+        Ok(if conds.len() == 1 { conds.pop().unwrap() } else { Cond::And(conds) })
+    }
+
+    let mut q = Query::default();
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i], SteelVal::ListV(_)) {
+            q.conds.push(parse_cond(&args[i], &keyword, &name, &text, &number)?);
+            i += 1;
+            continue;
+        }
+        let Some(key) = keyword(&args[i]) else {
+            return Err(format!("select-notes: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
+        };
+        let (step_val, advance) = parse_step(&key, args.get(i + 1), args.get(i + 2), &keyword, &name, &text, &number, true)?;
+        match step_val {
+            Step::Cond(c) => q.conds.push(c),
+            Step::Sort(s) => q.sort = Some(s),
+            Step::Desc(d) => q.desc = d,
+            Step::Limit(l) => q.limit = Some(l),
+        }
+        i += advance;
     }
     Ok(q)
 }
@@ -532,8 +689,9 @@ thread_local! {
 /// What a worker is asked to do. A worker holds one script's engine at a time, so its
 /// jobs arrive in order.
 enum Job {
-    Begin { global_version: u64, global_sources: Vec<String>, reply: Sender<Msg> },
+    Begin { global_sources: Vec<String>, reply: Sender<Msg> },
     Eval { source: String, reply: Sender<Msg> },
+    EvalSidebarTree { source: String, reply: Sender<Msg> },
     /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
     Inspect { source: String, reply: Sender<Msg> },
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
@@ -638,6 +796,39 @@ fn edges_of(id: String, back: bool) -> Vec<String> {
         return vec![];
     }
     answer.recv().unwrap_or_default()
+}
+
+/// Load a note by title through the active vault worker channel (for Scheme UI constructors).
+pub(crate) fn load_note_by_title(title: &str) -> Option<NoteData> {
+    let tx = CURRENT.with(|c| c.borrow().clone())?;
+    let (reply, answer) = channel();
+    if tx.send(Msg::Load(Some(title.to_string()), reply)).is_err() {
+        return None;
+    }
+    answer.recv().ok().flatten()
+}
+
+/// The ID of the note currently in scope, if any.
+pub(crate) fn current_note_id() -> Option<String> {
+    let tx = CURRENT.with(|c| c.borrow().clone())?;
+    let (reply, answer) = channel();
+    tx.send(Msg::Load(None, reply)).ok()?;
+    let note = answer.recv().ok().flatten()?;
+    (!note.id.is_empty()).then_some(note.id)
+}
+
+/// The backlink titles of the note currently in scope, for `(backlinks ...)`.
+pub(crate) fn current_backlinks() -> Vec<String> {
+    let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return vec![] };
+    let (reply, answer) = channel();
+    if tx.send(Msg::Load(None, reply)).is_err() {
+        return vec![];
+    }
+    let Some(note) = answer.recv().ok().flatten() else { return vec![] };
+    if note.id.is_empty() {
+        return vec![];
+    }
+    edges_of(note.id, true)
 }
 
 /// `(__visible-tags tags)`: of these tags, the ones whose note (if there is one) may be seen.
@@ -944,6 +1135,124 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
     Ok(renders)
 }
 
+fn parse_tool_params(value: &SteelVal) -> steel::rvals::Result<Vec<ToolParam>> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
+    let items = match value {
+        SteelVal::ListV(l) => l.iter().collect::<Vec<_>>(),
+        other => return Err(fail(format!("def-tool: :params must be a list, not {other}"))),
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let parts = match item {
+            SteelVal::ListV(l) => l.iter().collect::<Vec<_>>(),
+            SteelVal::SymbolV(s) => {
+                out.push(ToolParam {
+                    name: s.to_string(),
+                    kind: "string".into(),
+                    description: String::new(),
+                    required: true,
+                });
+                continue;
+            }
+            other => return Err(fail(format!("def-tool: each param must be a list or symbol, not {other}"))),
+        };
+        let pname = match parts.first() {
+            Some(SteelVal::SymbolV(s)) => s.to_string(),
+            Some(SteelVal::StringV(s)) => s.to_string(),
+            _ => return Err(fail("def-tool: param entry needs a name first".into())),
+        };
+        let mut kind = "string".to_string();
+        let mut description = String::new();
+        let mut required = true;
+        for part in parts.iter().skip(1) {
+            match part {
+                SteelVal::SymbolV(s) => {
+                    let kw = s.strip_prefix("#:").unwrap_or(s.as_str());
+                    if matches!(kw, "optional" | "opt") {
+                        required = false;
+                    } else if matches!(kw, "string" | "number" | "float" | "integer" | "int" | "boolean" | "bool") {
+                        kind = kw.to_string();
+                    }
+                }
+                SteelVal::StringV(s) => description = s.to_string(),
+                _ => {}
+            }
+        }
+        out.push(ToolParam { name: pname, kind, description, required });
+    }
+    Ok(out)
+}
+
+/// `(__def-tool 'name (list :description "..." :zip "5-digit zip" (lambda ...)))`:
+/// registers a callable Scheme tool for `\tool:name{...}` and LLM tool calling, and returns the handler.
+fn define_tool(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
+    let fn_name = match &name {
+        SteelVal::SymbolV(s) => s.to_string(),
+        other => return Err(fail(format!("def-tool: expected a name, not {other}"))),
+    };
+    let mut tool_name = fn_name.clone();
+    let mut description = String::new();
+    let mut params = Vec::new();
+    let mut handler: Option<SteelVal> = None;
+
+    let mut i = 0;
+    while i < opts.len() {
+        let key = match &opts[i] {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").map(str::to_string),
+            _ => None,
+        };
+        if key.is_none() && i + 1 == opts.len() {
+            handler = Some(opts[i].clone());
+            break;
+        }
+        let key = key.ok_or_else(|| fail(format!("def-tool: expected a keyword like :description, not {}", opts[i])))?;
+        let value = opts.get(i + 1).ok_or_else(|| fail("def-tool: every keyword needs a value".into()))?;
+        match key.as_str() {
+            "name" => match value {
+                SteelVal::StringV(s) => tool_name = s.to_string(),
+                other => return Err(fail(format!("def-tool: :name needs a string, not {other}"))),
+            },
+            "description" => match value {
+                SteelVal::StringV(s) => description = s.to_string(),
+                other => return Err(fail(format!("def-tool: :description needs a string, not {other}"))),
+            },
+            "params" => params = parse_tool_params(value)?,
+            "fn" | "run" => handler = Some(value.clone()),
+            other_param => {
+                let desc = match value {
+                    SteelVal::StringV(s) => s.to_string(),
+                    other => other.to_string(),
+                };
+                params.push(ToolParam {
+                    name: other_param.to_string(),
+                    kind: "string".to_string(),
+                    description: desc,
+                    required: true,
+                });
+            }
+        }
+        i += 2;
+    }
+
+    let handler = handler.ok_or_else(|| fail("def-tool: missing handler function (pass :fn (lambda ...) or trailing (lambda ...))".into()))?;
+    if !matches!(handler, SteelVal::Closure(_) | SteelVal::FuncV(_) | SteelVal::BoxedFunction(_)) {
+        return Err(fail(format!("def-tool: handler must be a function, not {handler}")));
+    }
+
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::ToolDefined(ToolDef {
+            name: tool_name,
+            fn_name,
+            description,
+            params,
+        }));
+    }
+    Ok(handler)
+}
+
 /// Declarations from a list of keywords and values, like `(:padding "1rem" :color "gray")`: each
 /// property is checked against the same list as `:style`. `who` names the caller in an error.
 fn css_decls(items: &[SteelVal], who: &str) -> steel::rvals::Result<Vec<String>> {
@@ -1044,6 +1353,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__load", |title: String| ask(Some(title)));
     built.register_fn("__select", select_notes);
     built.register_fn("__def-xml", define_tag);
+    built.register_fn("__def-tool", define_tool);
     built.register_fn("__def-css", define_css);
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
     built.register_fn("__label", label);
@@ -1057,8 +1367,8 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__cycle", cycle);
     built.register_fn("__drop", drop_items);
     built.register_fn("__contains", contains);
+    built.register_fn("system-fonts", crate::fonts::system_fonts);
     let mut template = Some(built);
-    let mut cached_global: Option<(u64, Engine)> = None;
     let mut engine: Option<Engine> = None;
     for job in jobs {
         let reply = match &job {
@@ -1067,50 +1377,50 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 continue;
             }
             Job::End => return,
-            Job::Begin { reply, .. } | Job::Eval { reply, .. } | Job::Inspect { reply, .. } | Job::Expand { reply, .. } => reply.clone(),
+            Job::Begin { reply, .. }
+            | Job::Eval { reply, .. }
+            | Job::EvalSidebarTree { reply, .. }
+            | Job::Inspect { reply, .. }
+            | Job::Expand { reply, .. } => reply.clone(),
         };
         let _ = reply.send(Msg::Started);
         CURRENT.with(|c| *c.borrow_mut() = Some(reply.clone()));
         crate::html::reset_count();
         let out: Result<Shown, String> = match job {
-            Job::Begin { global_version, global_sources, .. } => {
-                if reusable
-                    && global_version != 0
-                    && cached_global.as_ref().is_some_and(|(v, _)| *v == global_version)
-                {
-                    let fresh = cached_global.as_ref().unwrap().1.clone();
-                    let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
-                    engine = Some(fresh);
-                    Ok(Shown::Text(String::new()))
-                } else {
-                    // a reusable worker clones its engine; a single-use one hands it over, once
-                    let fresh = if reusable { template.clone() } else { template.take() };
-                    match fresh {
-                        Some(mut fresh) => {
-                            let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
-                            let mut r = run(&mut fresh, PRELUDE).map(shown);
-                            if r.is_ok() && !global_sources.is_empty() {
-                                // `GlobalScripts` already extracted tags/styles; silence `Msg::Defined`/`Msg::Styled` here.
-                                CURRENT.with(|c| *c.borrow_mut() = None);
-                                for src in global_sources {
-                                    if let Err(e) = run(&mut fresh, &crate::dialect::rewrite(&src)) {
-                                        r = Err(e);
-                                        break;
-                                    }
+            Job::Begin { global_sources, .. } => {
+                // a reusable worker clones its engine; a single-use one hands it over, once
+                let fresh = if reusable { template.clone() } else { template.take() };
+                match fresh {
+                    Some(mut fresh) => {
+                        let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
+                        let mut r = run(&mut fresh, PRELUDE).map(shown);
+                        if r.is_ok() && !global_sources.is_empty() {
+                            // `GlobalScripts` already extracted tags/styles; silence `Msg::Defined`/`Msg::Styled` here.
+                            CURRENT.with(|c| *c.borrow_mut() = None);
+                            for src in global_sources {
+                                if let Err(e) = run(&mut fresh, &crate::dialect::rewrite(&src)) {
+                                    r = Err(e);
+                                    break;
                                 }
                             }
-                            if r.is_ok() && reusable && global_version != 0 {
-                                cached_global = Some((global_version, fresh.clone()));
-                            }
-                            engine = r.is_ok().then_some(fresh);
-                            r
+                            CURRENT.with(|c| *c.borrow_mut() = Some(reply.clone()));
                         }
-                        None => Err("this script engine was already used".into()),
+                        engine = r.is_ok().then_some(fresh);
+                        r
                     }
+                    None => Err("this script engine was already used".into()),
                 }
             }
             Job::Eval { source, .. } => match engine.as_mut() {
                 Some(e) => run(e, &crate::dialect::rewrite(&source)).map(shown),
+                None => Err("the scripts of this page were stopped".into()),
+            },
+            Job::EvalSidebarTree { source, .. } => match engine.as_mut() {
+                Some(e) => run(e, SIDEBAR_PRELUDE)
+                    .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
+                    .and_then(sidebar_nodes_from_val)
+                    .and_then(|nodes| serde_json::to_string(&nodes).map_err(|err| err.to_string()))
+                    .map(Shown::Text),
                 None => Err("the scripts of this page were stopped".into()),
             },
             Job::Inspect { source, .. } => match engine.as_mut() {
@@ -1221,6 +1531,7 @@ pub struct GlobalScripts {
     pub tags: std::collections::HashMap<String, (String, bool)>,
     pub inline_tags: std::collections::HashSet<String>,
     pub styles: Vec<(String, String)>,
+    pub tools: Vec<ToolDef>,
 }
 
 static GLOBAL_CACHE: std::sync::RwLock<Option<std::sync::Arc<GlobalScripts>>> = std::sync::RwLock::new(None);
@@ -1260,6 +1571,7 @@ pub fn global_scripts_from_sources(sources: Vec<String>) -> std::sync::Arc<Globa
         tags: std::mem::take(&mut session.tags),
         inline_tags,
         styles: std::mem::take(&mut session.styles),
+        tools: std::mem::take(&mut session.tools),
     });
     if let Ok(mut guard) = GLOBAL_CACHE.write() {
         *guard = Some(std::sync::Arc::clone(&built));
@@ -1279,7 +1591,6 @@ pub struct Session<'v> {
     scope: Option<String>,
     /// Whether no script of the note can define a name, so that a reusable engine will do.
     pure: bool,
-    global_version: u64,
     global_sources: Vec<String>,
     /// The note's engine, once a script has needed it.
     worker: Option<Sender<Job>>,
@@ -1293,6 +1604,8 @@ pub struct Session<'v> {
     defining: Vec<(String, String, bool)>,
     /// The style rules the note's scripts wrote: the class, and its declarations.
     styles: Vec<(String, String)>,
+    /// Tools declared via `def-tool`.
+    tools: Vec<ToolDef>,
     /// What the RANA prompt asked the app to run.
     commands: Vec<(String, Vec<String>)>,
     /// The writes the prompt asked for.
@@ -1308,7 +1621,6 @@ impl<'v> Session<'v> {
             vault,
             scope: scope.map(str::to_string),
             pure,
-            global_version: 0,
             global_sources: Vec::new(),
             worker: None,
             lost: None,
@@ -1316,6 +1628,7 @@ impl<'v> Session<'v> {
             tags: Default::default(),
             defining: Vec::new(),
             styles: Vec::new(),
+            tools: Vec::new(),
             commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
@@ -1331,7 +1644,6 @@ impl<'v> Session<'v> {
             vault,
             scope: scope.map(str::to_string),
             pure,
-            global_version: global.version,
             global_sources: global.sources.clone(),
             worker: None,
             lost: None,
@@ -1339,6 +1651,7 @@ impl<'v> Session<'v> {
             tags: global.tags.clone(),
             defining: Vec::new(),
             styles: global.styles.clone(),
+            tools: global.tools.clone(),
             commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
@@ -1355,10 +1668,8 @@ impl<'v> Session<'v> {
             return Ok(worker.clone());
         }
         let worker = if self.pure { acquire_reusable() } else { acquire_single() };
-        let global_version = self.global_version;
         let global_sources = self.global_sources.clone();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Begin {
-            global_version,
             global_sources,
             reply,
         });
@@ -1454,6 +1765,10 @@ impl<'v> Session<'v> {
                 Ok(Msg::Done(r)) => return (r, false),
                 Ok(Msg::Controller(c)) => self.controller = Some(c),
                 Ok(Msg::Defined(tag, func, inline)) => self.defining.push((tag, func, inline)),
+                Ok(Msg::ToolDefined(def)) => {
+                    self.tools.retain(|t| t.name != def.name);
+                    self.tools.push(def);
+                }
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Command(name, args)) => self.commands.push((name, args)),
                 Ok(Msg::Edit(request)) => self.edits.push(request),
@@ -1536,6 +1851,342 @@ pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Show
     Session::new(vault, scope, is_pure(source)).eval(source)
 }
 
+/// A node in the `@:/ui/sidebar/notes` sidebar tree.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SidebarNode {
+    All,
+    Group {
+        name: String,
+        icon: Option<String>,
+        note_ids: Vec<String>,
+        children: Vec<SidebarNode>,
+    },
+}
+
+const SIDEBAR_PRELUDE: &str = r##"
+(define @ select-notes)
+(define (__sidebar-note-ids v)
+  (cond [(or (null? v) (not v)) '()]
+        [(list? v)
+         (map (lambda (n)
+                (if (__note? n)
+                    (__note-id n)
+                    (error! "sidebar: expected a list of notes, '(), or nil")))
+              v)]
+        [else (error! "sidebar: expected a list of notes, '(), or nil")]))
+(define (__sidebar-notes xs)
+  (cond [(or (null? xs) (not xs)) '()]
+        [(list? xs)
+         (let loop ([rest xs] [out '()])
+           (if (null? rest)
+               (reverse out)
+               (let* ([x (car rest)]
+                      [n (cond [(__note? x) x]
+                               [(string? x) (note x)]
+                               [else (error! "sidebar: :notes items must be note titles or notes")])])
+                 (loop (cdr rest) (if n (cons n out) out)))))]
+        [else (error! "sidebar: :notes must be a list of note titles or notes")]))
+(define (__sidebar-group name icon notes children)
+  (list "group"
+        name
+        (cond [(not icon) #f]
+              [(string? icon) icon]
+              [(symbol? icon) (symbol->string icon)]
+              [else (error! "sidebar: :icon must be a string or symbol")])
+        (__sidebar-note-ids notes)
+        children))
+"##;
+
+fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+        } else if b == b';' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'#' && bytes.get(i + 1) == Some(&b'|') {
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'|') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'|' && bytes.get(i + 1) == Some(&b'#') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+fn sexpr_end(src: &str, start: usize) -> Result<usize, String> {
+    let bytes = src.as_bytes();
+    let Some(&first) = bytes.get(start) else {
+        return Ok(start);
+    };
+    if first == b'\'' || first == b'`' {
+        let next = skip_ws_and_comments(bytes, start + 1);
+        return sexpr_end(src, next);
+    }
+    if first == b'(' || first == b'[' {
+        let close = if first == b'(' { b')' } else { b']' };
+        let mut i = start + 1;
+        loop {
+            i = skip_ws_and_comments(bytes, i);
+            if i >= bytes.len() {
+                return Err("sidebar: unclosed '(' in @:/ui/sidebar/notes".into());
+            }
+            if bytes[i] == close {
+                return Ok(i + 1);
+            }
+            i = sexpr_end(src, i)?;
+        }
+    }
+    if first == b'"' {
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 2,
+                b'"' => return Ok(i + 1),
+                _ => i += 1,
+            }
+        }
+        return Err("sidebar: unclosed string in @:/ui/sidebar/notes".into());
+    }
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'[' | b']' | b'"' | b';') {
+            break;
+        }
+        i += 1;
+    }
+    Ok(i)
+}
+
+fn split_top_forms(src: &str) -> Result<Vec<(usize, usize)>, String> {
+    let bytes = src.as_bytes();
+    let mut forms = Vec::new();
+    let mut i = skip_ws_and_comments(bytes, 0);
+    while i < bytes.len() {
+        let end = sexpr_end(src, i)?;
+        forms.push((i, end));
+        i = skip_ws_and_comments(bytes, end);
+    }
+    Ok(forms)
+}
+
+fn split_list_items(form: &str) -> Result<Vec<&str>, String> {
+    let trimmed = form.trim();
+    if !((trimmed.starts_with('(') && trimmed.ends_with(')')) || (trimmed.starts_with('[') && trimmed.ends_with(']'))) {
+        return Err("sidebar: expected a list".into());
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    let spans = split_top_forms(inner)?;
+    Ok(spans.into_iter().map(|(s, e)| &inner[s..e]).collect())
+}
+
+enum GroupHead<'a> {
+    All,
+    Query(&'a str),
+    Select(&'a str),
+}
+
+fn group_head(form: &str) -> Option<GroupHead<'_>> {
+    let trimmed = form.trim();
+    if !((trimmed.starts_with('(') && trimmed.ends_with(')')) || (trimmed.starts_with('[') && trimmed.ends_with(']'))) {
+        return None;
+    }
+    let inner = trimmed[1..trimmed.len() - 1].trim_start();
+    let first_end = inner
+        .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | ';'))
+        .unwrap_or(inner.len());
+    let head = &inner[..first_end];
+    if let Some(name) = head.strip_prefix(':').filter(|name| !name.is_empty()) {
+        return Some(if name == "all" { GroupHead::All } else { GroupHead::Query(name) });
+    }
+    head.strip_prefix('@').filter(|name| !name.is_empty()).map(GroupHead::Select)
+}
+
+fn scheme_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn rewrite_sidebar_node(form: &str) -> Result<String, String> {
+    let trimmed = form.trim();
+    let Some(head) = group_head(trimmed) else {
+        return Ok(trimmed.to_string());
+    };
+    let items = split_list_items(trimmed)?;
+    let (name, is_select) = match head {
+        GroupHead::All => {
+            let mut out = vec!["(list \"all\")".to_string()];
+            for child in &items[1..] {
+                out.push(rewrite_sidebar_node(child)?);
+            }
+            return Ok(format!("(list {})", out.join(" ")));
+        }
+        GroupHead::Query(n) => (n, false),
+        GroupHead::Select(n) => (n, true),
+    };
+    let mut icon = "#f".to_string();
+    let mut notes_expr: Option<&str> = None;
+    let mut query_args: Vec<&str> = Vec::new();
+    let mut children = Vec::new();
+    let mut i = 1;
+    while i < items.len() {
+        let item = items[i].trim();
+        if item == ":icon" {
+            let val = items
+                .get(i + 1)
+                .ok_or_else(|| format!("sidebar: {name} has :icon without a value"))?;
+            icon = val.trim().to_string();
+            i += 2;
+        } else if is_select && item == ":notes" {
+            let val = items
+                .get(i + 1)
+                .ok_or_else(|| format!("sidebar: @{name} has :notes without a value"))?;
+            notes_expr = Some(val.trim());
+            i += 2;
+        } else if group_head(item).is_some() {
+            children.push(rewrite_sidebar_node(item)?);
+            i += 1;
+        } else {
+            query_args.push(item);
+            i += 1;
+        }
+    }
+    let query_src = if let Some(expr) = notes_expr {
+        let base = format!("(__sidebar-notes {expr})");
+        if query_args.is_empty() {
+            base
+        } else {
+            format!("(select-notes {base} {})", query_args.join(" "))
+        }
+    } else if query_args.is_empty() {
+        "'()".to_string()
+    } else if !is_select {
+        if query_args.len() > 1 {
+            return Err(format!("sidebar: :{name} can have at most one query expression before its child groups"));
+        }
+        query_args[0].to_string()
+    } else if query_args.len() == 1 && !query_args[0].starts_with(':') {
+        let arg = query_args[0];
+        if (arg.starts_with("'(") && arg != "'()") || arg.starts_with("(q:") {
+            format!("(select-notes {arg})")
+        } else {
+            arg.to_string()
+        }
+    } else {
+        format!("(select-notes {})", query_args.join(" "))
+    };
+    let children_src = if children.is_empty() { "'()".to_string() } else { format!("(list {})", children.join(" ")) };
+    Ok(format!("(__sidebar-group {} {} {} {})", scheme_string(name), icon, query_src, children_src))
+}
+
+fn rewrite_sidebar_source(source: &str) -> Result<String, String> {
+    let forms = split_top_forms(source)?;
+    if forms.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = String::new();
+    for &(start, end) in &forms[..forms.len() - 1] {
+        out.push_str(&source[start..end]);
+        out.push('\n');
+    }
+    let (last_start, last_end) = forms[forms.len() - 1];
+    let last_raw = source[last_start..last_end].trim();
+    let last_unquoted = last_raw.strip_prefix('\'').map(str::trim_start).unwrap_or(last_raw);
+    if group_head(last_unquoted).is_some() {
+        out.push_str(&rewrite_sidebar_node(last_unquoted)?);
+    } else {
+        out.push_str(last_raw);
+    }
+    Ok(out)
+}
+
+fn sidebar_node_from_val(v: &SteelVal) -> Result<SidebarNode, String> {
+    let SteelVal::ListV(items) = v else {
+        return Err("sidebar: expected a group or :all node".into());
+    };
+    let Some(SteelVal::StringV(kind)) = items.first() else {
+        return Err("sidebar: expected a group or :all node".into());
+    };
+    match kind.as_str() {
+        "all" => Ok(SidebarNode::All),
+        "group" => {
+            if items.len() != 5 {
+                return Err("sidebar: malformed group node".into());
+            }
+            let SteelVal::StringV(name) = &items[1] else {
+                return Err("sidebar: group name must be a string".into());
+            };
+            let icon = match &items[2] {
+                SteelVal::BoolV(false) => None,
+                SteelVal::StringV(s) => {
+                    let s = s.trim();
+                    if s.is_empty() { None } else { Some(s.to_string()) }
+                }
+                _ => return Err("sidebar: :icon must be a string or #f".into()),
+            };
+            let SteelVal::ListV(id_vals) = &items[3] else {
+                return Err("sidebar: group note IDs must be a list".into());
+            };
+            let mut note_ids = Vec::with_capacity(id_vals.len());
+            for id_val in id_vals {
+                let SteelVal::StringV(id) = id_val else {
+                    return Err("sidebar: note id was not a string".into());
+                };
+                note_ids.push(id.to_string());
+            }
+            let children = sidebar_nodes_from_val(items[4].clone())?;
+            Ok(SidebarNode::Group { name: name.to_string(), icon, note_ids, children })
+        }
+        other => Err(format!("sidebar: unknown node kind '{other}'")),
+    }
+}
+
+fn sidebar_nodes_from_val(v: SteelVal) -> Result<Vec<SidebarNode>, String> {
+    match v {
+        SteelVal::BoolV(false) | SteelVal::Void => Ok(vec![]),
+        SteelVal::ListV(ref items) => {
+            if items.is_empty() {
+                return Ok(vec![]);
+            }
+            if matches!(items.first(), Some(SteelVal::StringV(s)) if s.as_str() == "all" || s.as_str() == "group") {
+                return Ok(vec![sidebar_node_from_val(&v)?]);
+            }
+            items.iter().map(sidebar_node_from_val).collect()
+        }
+        _ => Err("sidebar: expected (:all ...) or a list of sidebar groups".into()),
+    }
+}
+
+/// Evaluate `@:/ui/sidebar/notes` and return the structured sidebar tree.
+pub fn eval_sidebar_tree(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Vec<SidebarNode>, String> {
+    let rewritten = rewrite_sidebar_source(source)?;
+    if rewritten.trim().is_empty() {
+        return Ok(vec![SidebarNode::All]);
+    }
+    let mut session = Session::new(vault, scope, false);
+    let worker = session.engine()?;
+    let (out, gave_up) = session.exchange(&worker, move |reply| Job::EvalSidebarTree { source: rewritten, reply });
+    session.worker_after(gave_up);
+    match out? {
+        Shown::Text(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+        Shown::Page(_) => Err("sidebar: expected a sidebar tree, not a page".into()),
+    }
+}
+
 /// Run one input of the RANA prompt: the value Steel sees, as Steel writes it.
 /// What one input of the prompt gave.
 #[derive(Debug, PartialEq)]
@@ -1555,6 +2206,106 @@ pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<I
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(source)?;
     Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text) })
+}
+
+/// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.
+pub fn eval_tool(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<crate::events::Request>), String> {
+    let mut session = Session::new(vault, scope, false);
+    let output = match session.eval(source)? {
+        Shown::Text(t) => t,
+        Shown::Page(node) => crate::node::to_html(&node),
+    };
+    Ok((output, std::mem::take(&mut session.edits)))
+}
+
+/// Parse `zip=04462, city="New York"` into `[("zip", "04462"), ("city", "New York")]`.
+pub fn parse_tool_call_args(raw: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = raw.trim();
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+        if rest.is_empty() {
+            break;
+        }
+        let Some(eq) = rest.find('=') else {
+            break;
+        };
+        let key = rest[..eq].trim();
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            break;
+        }
+        let after_eq = rest[eq + 1..].trim_start();
+        let (val, next) = if let Some(quote) = after_eq.chars().next().filter(|&c| c == '"' || c == '\'') {
+            let mut end = None;
+            let mut escaped = false;
+            for (idx, ch) in after_eq[1..].char_indices() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                } else if ch == quote {
+                    end = Some(1 + idx);
+                    break;
+                }
+            }
+            if let Some(e) = end {
+                (after_eq[1..e].replace("\\\"", "\"").replace("\\\\", "\\"), &after_eq[e + 1..])
+            } else {
+                (after_eq[1..].to_string(), "")
+            }
+        } else {
+            let end = after_eq
+                .find(|c: char| c.is_whitespace() || c == ',')
+                .unwrap_or(after_eq.len());
+            (after_eq[..end].to_string(), &after_eq[end..])
+        };
+        out.push((key.to_string(), val));
+        rest = next;
+    }
+    out
+}
+
+fn scheme_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Format `(fn_name :k1 "v1" :k2 "v2")` for Coqui's Scheme dialect.
+pub fn build_scheme_tool_call(fn_name: &str, args: &[(String, String)]) -> String {
+    let mut parts = vec![fn_name.to_string()];
+    for (k, v) in args {
+        parts.push(format!(":{k}"));
+        parts.push(scheme_quote(v));
+    }
+    format!("({})", parts.join(" "))
+}
+
+/// Invoke a globally declared `def-tool` by name with string `key=val` arguments.
+pub fn run_tool_call(
+    tool_name: &str,
+    args: &[(String, String)],
+    vault: &dyn Vault,
+    scope: Option<&str>,
+) -> Result<(String, Vec<crate::events::Request>), String> {
+    let global = vault.global_scripts();
+    let tool = global
+        .tools
+        .iter()
+        .find(|t| t.name == tool_name)
+        .ok_or_else(|| format!("unknown tool `{tool_name}`"))?;
+    let call_src = build_scheme_tool_call(&tool.fn_name, args);
+    eval_tool(&call_src, vault, scope)
 }
 
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.
@@ -1640,6 +2391,9 @@ mod tests {
         }
         fn note_data(&self, id: &str) -> Option<NoteData> {
             self.0.iter().find(|n| n.id == id).cloned()
+        }
+        fn global_scripts(&self) -> std::sync::Arc<GlobalScripts> {
+            std::sync::Arc::new(GlobalScripts { version: 1, ..GlobalScripts::default() })
         }
     }
 
@@ -1966,6 +2720,8 @@ mod tests {
     fn self_is_the_note_in_scope() {
         assert_eq!(with_vault("(note-title)").unwrap(), "Aspirin");
         assert_eq!(with_vault("(field #:title)").unwrap(), "Aspirin");
+        assert_eq!(text(eval("(format :string \"%s is %s\" (field :title) \"ridiculous\")", &vault(), Some("b"))).unwrap(), "Bromide is ridiculous");
+        assert_eq!(text(eval("(format :string \"%s is %s\" (field :title) \"ridiculous\")", &vault(), Some("a"))).unwrap(), "Aspirin is ridiculous");
         assert_eq!(with_vault("(note-content)").unwrap(), "body of Aspirin");
         assert_eq!(with_vault("(list (note-id) (note-modified))").unwrap(), "(\"a\" \"2026-02-01T00:00:00Z\")");
         assert_eq!(with_vault("(note? *self*)").unwrap(), "#true");

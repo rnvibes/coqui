@@ -95,6 +95,11 @@ const handlers = {
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
   },
+  sidebar_tree: () => [{ kind: 'all' }],
+  set_last_viewed_file: ({ file }) => {
+    M.lastViewedFile = file ?? null;
+  },
+  get_last_viewed_file: () => M.lastViewedFile ?? null,
   note_label: ({ id, title }) => title.trim() || `Untitled (${id.slice(0, 8)})`,
   get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
   import_image: ({ noteId, at }) => {
@@ -113,6 +118,45 @@ const handlers = {
   import_pasted_image: ({ mime }) => {
     const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
     return `pasted-mock.${ext}`;
+  },
+  import_clipboard_image: () => 'pasted-mock.png',
+  prepare_pasted_image: ({ mime, bytes }) => {
+    const ext = mime?.includes('jpeg') ? 'jpg' : 'png';
+    return {
+      title: `pasted-mock.${ext}`,
+      mime: mime || 'image/png',
+      bytes: bytes || [],
+      data_url: 'data:image/png;base64,',
+      tags: [ext],
+      fields: [{ name: 'coqui:captured-path', text: 'clipboard' }, { name: 'width', text: '128' }, { name: 'height', text: '128' }],
+      existing_title: null,
+    };
+  },
+  prepare_clipboard_image: () => null,
+  commit_pasted_image: ({ title, tags, fields, mime }) => {
+    const id = `media-${M.notes.size + 1}`;
+    const n = { id, title, content: '', content_type: mime || 'image/png', media: true, tags: tags || [], fields: fields || [], revision: 1, created: '2026-11-15T00:00:00Z', modified: '2026-11-15T00:00:00Z' };
+    M.notes.set(id, n);
+    return n;
+  },
+  resolve_image_preview: ({ target }) => {
+    const n = [...M.notes.values()].find((x) => x.media && x.title === target);
+    return n ? `media://localhost/note/${n.id}` : null;
+  },
+  resolve_note_command: ({ spec }) => {
+    const trimmed = (spec || '').trim();
+    const idx = trimmed.lastIndexOf(' :');
+    const title = (idx > 0 ? trimmed.slice(0, idx) : trimmed).trim();
+    const field = idx > 0 ? trimmed.slice(idx + 2).trim() : null;
+    const n = byTitle(title);
+    if (!n) return { ok: false, output: `(note ${title}) does not exist.` };
+    if (field) {
+      if (field === 'title') return { ok: true, output: n.title };
+      const f = (n.fields || []).find((x) => x.name === field);
+      if (!f) return { ok: false, output: `(note ${title}) does not have a field \`:${field}\` to read from` };
+      return { ok: true, output: f.text || '' };
+    }
+    return { ok: true, output: n.content || '' };
   },
   import_file: ({ path }) => {
     const kept = keptOf(path);
@@ -212,7 +256,7 @@ const handlers = {
     M.closed = [...(M.closed || []), session];
     return null;
   },
-  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat'] }),
+  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-script', 'Script'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat'] }),
   complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: ({ path }) => {
     const here = path || '/work';
@@ -220,6 +264,12 @@ const handlers = {
     return { path: here, parent: here === '/' ? null : here.slice(0, here.lastIndexOf('/')) || '/', entries: [{ name: 'src', path: at('src'), is_dir: true }, { name: 'a.txt', path: at('a.txt'), is_dir: false }, { name: 'Pic.PNG', path: at('Pic.PNG'), is_dir: false }, { name: 'Read.md', path: at('Read.md'), is_dir: false }] };
   },
   ensure_citation: ({ path }) => M.citations?.[path] ?? null,
+  update_citation_fields: ({ title, fields }) => {
+    for (const c of Object.values(M.citations || {})) {
+      if (c?.title === title) c.fields = { ...fields };
+    }
+    return fields;
+  },
   render_chat_markdown: ({ content }) => render(content),
   open_chat: () => {
     const id = `chat-${M.notes.size + 1}`;
@@ -230,10 +280,11 @@ const handlers = {
       content_type: 'vnd.note-chat',
       tags: ['llm'],
       fields: [
-        { name: 'system-prompt', text: '', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'system-prompt', text: "Vague passages of text require a summary of what is salient about the text, extract details, present them and add your background knowledge if you are certain its relevant. Separate facts from your own inference by clearly stating when you are using your own thinking instead of the material presented. Otherwise follow along with the user's requests and try to accomplish what they wish as best you can.", value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
         { name: 'context-window', text: '16384', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
         { name: 'max-tokens', text: '8192', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
-        { name: 'coqui:llm-model', text: 'mock-model', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'coqui:llm-model', text: 'Qwen3.8-27B-MPOA-heretic.Q6_K.gguf', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'mmproj-model', text: 'Qwen3.8-27B-MPOA-heretic.mmproj-f16.gguf', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
       ],
       media: false,
       revision: 1,
@@ -255,6 +306,7 @@ const handlers = {
     n.revision += 1;
     return n;
   },
+  resolve_tool_approval: () => null,
 };
 
 export async function invoke(cmd, args = {}) {

@@ -1995,3 +1995,324 @@ fn global_script_decl_shares_and_shadows() {
     assert!(!n1_removed.contains("<blockquote"), "{n1_removed}");
     assert!(!n1_removed.contains("updated global"), "{n1_removed}");
 }
+
+#[test]
+fn sidebar_tree_defaults_and_evaluates_nested_groups() {
+    let conn = crate::db::open_scratch().unwrap();
+    assert_eq!(super::render::sidebar_tree_in(&conn).unwrap(), vec![crate::script::SidebarNode::All]);
+
+    save(&conn, "a1", "Capital", "", &["annotation"], &[("bibtex-title", "Das Kapital")]);
+    save(&conn, "s1", "Vegeta", "", &["saiyans"], &[]);
+    save(&conn, "n1", "Heart Failure", "", &["nursing", "cardiology"], &[]);
+    save(&conn, "n2", "General Care", "", &["nursing"], &[]);
+
+    let spec = r#"
+(define saiyan-tag "saiyans")
+(:all
+  (@annotations :tag "annotation" :has :bibtex-title)
+  (:saiyans :icon "fire" (select-notes :tag saiyan-tag))
+  (@nursing :tag "nursing"
+    (@cardiology :tag "cardiology")
+    (@neurology nil))
+  (@empty))
+"#;
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "sidebar".into(),
+            title: super::render::SIDEBAR_NOTES_TITLE.into(),
+            content: spec.into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::SYSTEM.into(),
+        },
+    )
+    .unwrap();
+
+    let tree = super::render::sidebar_tree_in(&conn).unwrap();
+    assert_eq!(
+        tree,
+        vec![
+            crate::script::SidebarNode::All,
+            crate::script::SidebarNode::Group {
+                name: "annotations".into(),
+                icon: None,
+                note_ids: vec!["a1".into()],
+                children: vec![],
+            },
+            crate::script::SidebarNode::Group {
+                name: "saiyans".into(),
+                icon: Some("fire".into()),
+                note_ids: vec!["s1".into()],
+                children: vec![],
+            },
+            crate::script::SidebarNode::Group {
+                name: "nursing".into(),
+                icon: None,
+                note_ids: vec!["n2".into(), "n1".into()],
+                children: vec![
+                    crate::script::SidebarNode::Group {
+                        name: "cardiology".into(),
+                        icon: None,
+                        note_ids: vec!["n1".into()],
+                        children: vec![],
+                    },
+                    crate::script::SidebarNode::Group {
+                        name: "neurology".into(),
+                        icon: None,
+                        note_ids: vec![],
+                        children: vec![],
+                    },
+                ],
+            },
+            crate::script::SidebarNode::Group {
+                name: "empty".into(),
+                icon: None,
+                note_ids: vec![],
+                children: vec![],
+            },
+        ]
+    );
+
+    // Quoted top-level form also works, and non-list-of-notes errors cleanly.
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "sidebar".into(),
+            title: super::render::SIDEBAR_NOTES_TITLE.into(),
+            content: "'(:all (:saiyans (@ :tag \"saiyans\")))".into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::SYSTEM.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::render::sidebar_tree_in(&conn).unwrap(),
+        vec![
+            crate::script::SidebarNode::All,
+            crate::script::SidebarNode::Group {
+                name: "saiyans".into(),
+                icon: None,
+                note_ids: vec!["s1".into()],
+                children: vec![],
+            },
+        ]
+    );
+
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "sidebar".into(),
+            title: super::render::SIDEBAR_NOTES_TITLE.into(),
+            content: "(:all (@adhoc :icon \"star\" :notes '(\"Vegeta\" \"Missing\" \"Capital\")))".into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::SYSTEM.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::render::sidebar_tree_in(&conn).unwrap(),
+        vec![
+            crate::script::SidebarNode::All,
+            crate::script::SidebarNode::Group {
+                name: "adhoc".into(),
+                icon: Some("star".into()),
+                note_ids: vec!["s1".into(), "a1".into()],
+                children: vec![],
+            },
+        ]
+    );
+
+    save(&conn, "sys", "@:/settings", "", &[], &[]);
+    save(&conn, "img", "Goku.png", "", &[], &[]);
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "sidebar".into(),
+            title: super::render::SIDEBAR_NOTES_TITLE.into(),
+            content: "(:all (@system :starts-with \"@:/\") (@images :ends-with \".png\"))".into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::SYSTEM.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::render::sidebar_tree_in(&conn).unwrap(),
+        vec![
+            crate::script::SidebarNode::All,
+            crate::script::SidebarNode::Group {
+                name: "system".into(),
+                icon: None,
+                note_ids: vec!["sys".into(), "sidebar".into()],
+                children: vec![],
+            },
+            crate::script::SidebarNode::Group {
+                name: "images".into(),
+                icon: None,
+                note_ids: vec!["img".into()],
+                children: vec![],
+            },
+        ]
+    );
+
+    // Boolean expressions in select-notes and @group
+    assert_eq!(
+        run_script(&conn, "(map note-title (select-notes '(or (:tag \"saiyans\") (:has :bibtex-title)) :sort :title))"),
+        "(\"Capital\" \"Vegeta\")"
+    );
+    assert_eq!(
+        run_script(&conn, "(map note-title (select-notes (q:and '(:tag \"nursing\") (q:not '(:tag \"cardiology\"))) :sort :title))"),
+        "(\"General Care\")"
+    );
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "sidebar".into(),
+            title: super::render::SIDEBAR_NOTES_TITLE.into(),
+            content: "(:all (@combo '(or (:tag \"saiyans\") (:ends-with \".png\")) :sort :title))".into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::SYSTEM.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::render::sidebar_tree_in(&conn).unwrap(),
+        vec![
+            crate::script::SidebarNode::All,
+            crate::script::SidebarNode::Group {
+                name: "combo".into(),
+                icon: None,
+                note_ids: vec!["img".into(), "s1".into()],
+                children: vec![],
+            },
+        ]
+    );
+
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "sidebar".into(),
+            title: super::render::SIDEBAR_NOTES_TITLE.into(),
+            content: "(:all (:bad \"not-a-list\"))".into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::SYSTEM.into(),
+        },
+    )
+    .unwrap();
+    assert!(super::render::sidebar_tree_in(&conn).is_err());
+}
+
+#[test]
+fn list_themes_returns_only_css_notes_marked_with_coqui_theme() {
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-warm".into(),
+            title: "warm-paper.css".into(),
+            content: ":root { --bg-surface: #fdf6e3; }".into(),
+            tags: vec![],
+            fields: vec![
+                FieldIn { name: THEME_FIELD.into(), text: "true".into() },
+                FieldIn { name: LABEL_FIELD.into(), text: "Warm Paper".into() },
+            ],
+            content_type: crate::content_type::CSS.into(),
+        },
+    )
+    .unwrap();
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-slate".into(),
+            title: "Slate".into(),
+            content: ":root { --bg-surface: #1e293b; }".into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: THEME_FIELD.into(), text: "true".into() }],
+            content_type: crate::content_type::CSS.into(),
+        },
+    )
+    .unwrap();
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-plain-css".into(),
+            title: "CSS Snippet".into(),
+            content: "p { color: red; }".into(),
+            tags: vec![],
+            fields: vec![],
+            content_type: crate::content_type::CSS.into(),
+        },
+    )
+    .unwrap();
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-not-css".into(),
+            title: "Marked Note".into(),
+            content: "not css".into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: THEME_FIELD.into(), text: "true".into() }],
+            content_type: crate::content_type::NOTE.into(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        list_themes_in(&conn).unwrap(),
+        vec![
+            ThemeRef { id: "t-slate".into(), title: "Slate".into(), label: "Slate".into() },
+            ThemeRef { id: "t-warm".into(), title: "warm-paper.css".into(), label: "Warm Paper".into() },
+        ]
+    );
+    let listed = list_notes_in(&conn).unwrap();
+    assert_eq!(listed.iter().find(|n| n.id == "t-warm").unwrap().label, "Warm Paper");
+    assert_eq!(listed.iter().find(|n| n.id == "t-slate").unwrap().label, "Slate");
+}
+
+#[test]
+fn builtin_settings_renders_bound_controls_and_lists_themes() {
+    let conn = crate::db::open_scratch().unwrap();
+    crate::builtin::seed(&conn).unwrap();
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-warm".into(),
+            title: "warm-paper.css".into(),
+            content: ":root { --bg-surface: #fdf6e3; }".into(),
+            tags: vec![],
+            fields: vec![
+                FieldIn { name: THEME_FIELD.into(), text: "true".into() },
+                FieldIn { name: LABEL_FIELD.into(), text: "Warm Paper".into() },
+            ],
+            content_type: crate::content_type::CSS.into(),
+        },
+    )
+    .unwrap();
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-slate".into(),
+            title: "Slate".into(),
+            content: ":root { --bg-surface: #1e293b; }".into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: THEME_FIELD.into(), text: "true".into() }],
+            content_type: crate::content_type::CSS.into(),
+        },
+    )
+    .unwrap();
+    let settings = load_note(&conn, "builtin:settings").unwrap().unwrap();
+    let html = shown(&conn, &settings.id, &settings.content);
+    assert!(!html.contains("script error"), "{html}");
+    assert!(html.contains(r#"data-bind="fields.font.system""#), "{html}");
+    assert!(html.contains(r#"data-bind="fields.font.system.size""#), "{html}");
+    assert!(html.contains(r#"data-bind="fields.font.mono""#), "{html}");
+    assert!(html.contains(r#"data-bind="fields.ui.theme""#), "{html}");
+    assert!(html.contains(r#"data-note="builtin:settings""#), "{html}");
+    assert!(html.contains(r#"<option value="warm-paper.css">Warm Paper</option>"#), "{html}");
+    assert!(html.contains(r#"<option value="Slate">Slate</option>"#), "{html}");
+}

@@ -4,6 +4,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { el } from './dom.js';
 
 export const SETTINGS_TITLE = '@:/settings';
+export const THEME_KEY = 'ui.theme';
+export const THEME_FIELD = 'coqui:theme';
+export const THEME_STYLE_ID = 'coqui-theme';
 export const MONO_SMOOTHING_KEY = 'font.mono.smoothing';
 export const MONO_SMOOTHING_OPTIONS = [
   ['', 'Default (auto)'],
@@ -84,7 +87,7 @@ export const FONT_SETTINGS = [
     lineHeightVarName: '--font-mono-line-height',
     weightVarName: '--font-mono-weight',
     label: 'Fixed Width Font',
-    hint: 'Code, REPL, and monospace',
+    hint: 'Code, editor, REPL, and monospace',
     options: MONO_FONTS,
   },
 ];
@@ -123,6 +126,55 @@ export function applySettings(fields = []) {
   } else {
     rootStyle.removeProperty('--font-mono-smoothing');
   }
+  void applyThemeByTitle(byKey.get(THEME_KEY) || '');
+}
+
+export function isThemeNote(note) {
+  if (!note || note.content_type !== 'text/css') return false;
+  return (note.fields || []).some(
+    (f) => f.name === THEME_FIELD && (f.text ?? '').trim().toLowerCase() === 'true',
+  );
+}
+
+export function setThemeCss(css = '') {
+  if (typeof document === 'undefined') return;
+  let styleEl = document.getElementById(THEME_STYLE_ID);
+  if (!css) {
+    if (styleEl) styleEl.textContent = '';
+    return;
+  }
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = THEME_STYLE_ID;
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent = css;
+}
+
+let activeThemeTitle = '';
+let activeThemeRequestId = 0;
+
+async function applyThemeByTitle(rawTitle) {
+  const title = (rawTitle || '').trim();
+  activeThemeTitle = title;
+  const reqId = ++activeThemeRequestId;
+  if (!title) {
+    setThemeCss('');
+    return;
+  }
+  try {
+    const note = await invoke('open_note', { title });
+    if (reqId !== activeThemeRequestId) return;
+    setThemeCss(isThemeNote(note) ? note.content || '' : '');
+  } catch {
+    if (reqId === activeThemeRequestId) setThemeCss('');
+  }
+}
+
+/** Live-reload the active theme stylesheet when its note is saved. */
+export function refreshThemeIfActive(note) {
+  if (!activeThemeTitle || !note || note.title !== activeThemeTitle) return;
+  setThemeCss(isThemeNote(note) ? note.content || '' : '');
 }
 
 /** Merge `updates` (`{ [key]: value }`) into an existing `fields` array, dropping empty entries. */
@@ -166,11 +218,11 @@ export async function saveSettings(updates) {
   };
   const saved = await invoke('save_note', {
     note: {
-      id: base.id,
-      title: base.title,
-      content: base.content,
-      content_type: base.content_type,
-      tags: base.tags,
+      id: base.id || crypto.randomUUID(),
+      title: base.title || SETTINGS_TITLE,
+      content: base.content ?? '',
+      content_type: base.content_type || 'text/vnd.coqui',
+      tags: Array.isArray(base.tags) ? base.tags : ['Settings'],
       fields: mergeSettingFields(base.fields, updates),
     },
   });
@@ -179,7 +231,7 @@ export async function saveSettings(updates) {
 }
 
 /** Build the Settings tab body inside `section` and return a `refresh()` callback. */
-export function mountSettingsPanel(section) {
+export function mountSettingsPanel(section, { onSaved } = {}) {
   section.classList.add('settings-panel');
   const form = el('form', '');
   const grid = el('div', '', { className: 'settings-grid' });
@@ -232,6 +284,19 @@ export function mountSettingsPanel(section) {
   }
   grid.append(smoothingLabel, smoothingSelect);
 
+  const themeId = 'setting-ui-theme';
+  const themeLabel = el('label', 'Theme', {
+    htmlFor: themeId,
+    title: 'Active text/css note with coqui:theme = true',
+  });
+  const themeSelect = el('select', '', {
+    id: themeId,
+    name: THEME_KEY,
+    title: 'Active text/css note with coqui:theme = true',
+  });
+  themeSelect.append(el('option', 'Default', { value: '' }));
+  grid.append(themeLabel, themeSelect);
+
   const actions = el('div', '', { className: 'settings-actions' });
   const saveBtn = el('button', 'Save', { type: 'submit' });
   const resetBtn = el('button', 'Reset', { type: 'button' });
@@ -255,6 +320,11 @@ export function mountSettingsPanel(section) {
       controls[spec.weightKey].value = (byKey.get(spec.weightKey) || '').trim();
     }
     smoothingSelect.value = (byKey.get(MONO_SMOOTHING_KEY) || '').trim();
+    const themeVal = (byKey.get(THEME_KEY) || '').trim();
+    if (themeVal && ![...themeSelect.options].some((o) => o.value === themeVal)) {
+      themeSelect.append(el('option', themeVal, { value: themeVal }));
+    }
+    themeSelect.value = themeVal;
   };
 
   const commit = async (updates) => {
@@ -262,6 +332,7 @@ export function mountSettingsPanel(section) {
     try {
       const saved = await saveSettings(updates);
       fill(saved);
+      onSaved?.(saved);
       status.textContent = `Saved to ${SETTINGS_TITLE}`;
     } catch (e) {
       status.textContent = String(e);
@@ -270,7 +341,10 @@ export function mountSettingsPanel(section) {
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const updates = { [MONO_SMOOTHING_KEY]: smoothingSelect.value };
+    const updates = {
+      [MONO_SMOOTHING_KEY]: smoothingSelect.value,
+      [THEME_KEY]: themeSelect.value,
+    };
     for (const spec of FONT_SETTINGS) {
       updates[spec.key] = controls[spec.key].value;
       updates[spec.sizeKey] = controls[spec.sizeKey].value;
@@ -282,7 +356,11 @@ export function mountSettingsPanel(section) {
 
   resetBtn.addEventListener('click', () => {
     smoothingSelect.value = '';
-    const updates = { [MONO_SMOOTHING_KEY]: '' };
+    themeSelect.value = '';
+    const updates = {
+      [MONO_SMOOTHING_KEY]: '',
+      [THEME_KEY]: '',
+    };
     for (const spec of FONT_SETTINGS) {
       controls[spec.key].value = '';
       controls[spec.sizeKey].value = '';
@@ -320,8 +398,27 @@ export function mountSettingsPanel(section) {
     }
   };
 
+  const loadThemeOptions = async () => {
+    const current = themeSelect.value;
+    themeSelect.replaceChildren(el('option', 'Default', { value: '' }));
+    try {
+      const themes = await invoke('list_themes');
+      if (Array.isArray(themes)) {
+        for (const t of themes) {
+          if (t?.title) themeSelect.append(el('option', t.label || t.title, { value: t.title }));
+        }
+      }
+    } catch {
+      // mock or offline: keep Default option
+    }
+    if (current && ![...themeSelect.options].some((o) => o.value === current)) {
+      themeSelect.append(el('option', current, { value: current }));
+    }
+    themeSelect.value = current;
+  };
+
   return async () => {
-    const [, note] = await Promise.all([loadSystemFontOptions(), loadSettings()]);
+    const [, , note] = await Promise.all([loadSystemFontOptions(), loadThemeOptions(), loadSettings()]);
     fill(note);
   };
 }

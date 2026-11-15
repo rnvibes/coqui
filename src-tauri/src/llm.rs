@@ -1,25 +1,34 @@
 //! Local GGUF chat powered by `teke` (`llama.cpp`), backed by `vnd.coqui-llm` notes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use teke::prompts::PromptCatalog;
+use teke::tool::{ToolEffect, ToolOutcome, ToolSpec};
 use teke::{Backend, Config, Message, Model, SessionParams};
 use teke_chat::{Chat, ChatEvent, FinishReason, TurnRequest};
 
-use crate::note::{find_note_id, load_note, write_note, FieldIn, NoteIn, NoteOut};
+use crate::markup::Vault;
+use crate::note::{find_note_id, load_note, write_note, ConnVault, FieldIn, NoteIn, NoteOut};
 use crate::vault::AppState;
 
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 16_384;
 pub const DEFAULT_MAX_TOKENS: u32 = 8_192;
+pub const DEFAULT_MODEL: &str = "Qwen3.8-27B-MPOA-heretic.Q6_K.gguf";
+pub const DEFAULT_MMPROJ: &str = "Qwen3.8-27B-MPOA-heretic.mmproj-f16.gguf";
+pub const DEFAULT_SYSTEM_PROMPT: &str = "Vague passages of text require a summary of what is salient about the text, extract details, present them and add your background knowledge if you are certain its relevant. Separate facts from your own inference by clearly stating when you are using your own thinking instead of the material presented. Otherwise follow along with the user's requests and try to accomplish what they wish as best you can. The user is always right about time, they may be wrong about historical events but give the benefit of the doubt. Be friendly, match the user's tone, educate the user on vocabulary if you notice them circling a proper technical term but aren't using it.";
 
 pub const FIELD_SYSTEM_PROMPT: &str = "system-prompt";
 pub const FIELD_CONTEXT_WINDOW: &str = "context-window";
 pub const FIELD_MAX_TOKENS: &str = "max-tokens";
 pub const FIELD_MODEL: &str = "coqui:llm-model";
+pub const FIELD_MMPROJ: &str = "mmproj-model";
 
 static BACKEND: OnceLock<Backend> = OnceLock::new();
 static MODEL_CACHE: OnceLock<Mutex<Option<(String, Arc<Model>)>>> = OnceLock::new();
@@ -42,8 +51,8 @@ pub fn expand_tilde(path: &str) -> String {
     trimmed.to_string()
 }
 
-/// List non-embedding `.gguf` files in `~/Models`, sorted by filename.
-fn available_ggufs() -> Vec<PathBuf> {
+/// List `.gguf` files in `~/Models`, sorted by filename.
+fn all_ggufs() -> Vec<PathBuf> {
     let Some(home) = home_dir() else {
         return Vec::new();
     };
@@ -59,35 +68,33 @@ fn available_ggufs() -> Vec<PathBuf> {
                 && p.extension()
                     .and_then(|e| e.to_str())
                     .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
-                && !p
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.to_ascii_lowercase().contains("embedding"))
         })
         .collect();
     candidates.sort();
     candidates
 }
 
-/// Default model name from `~/Models` (file stem without `.gguf`).
-pub fn default_model_name() -> String {
-    available_ggufs()
+/// List non-embedding, non-mmproj `.gguf` files in `~/Models`, sorted by filename.
+fn available_ggufs() -> Vec<PathBuf> {
+    all_ggufs()
         .into_iter()
-        .next()
-        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .unwrap_or_default()
+        .filter(|p| {
+            !p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| {
+                    let lower = n.to_ascii_lowercase();
+                    lower.contains("embedding") || lower.contains("mmproj")
+                })
+        })
+        .collect()
 }
 
-/// Resolve a `coqui:llm-model` value (model name, stem, filename, or path) to a `.gguf` file path.
-pub fn resolve_model_path(spec: &str) -> String {
-    let trimmed = spec.trim();
-    if trimmed.is_empty() {
-        return available_ggufs()
-            .into_iter()
-            .next()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-    }
+/// Default model name for new chat notes.
+pub fn default_model_name() -> String {
+    DEFAULT_MODEL.to_string()
+}
+
+fn resolve_gguf_in_models(trimmed: &str, candidates: Vec<PathBuf>) -> String {
     let expanded = expand_tilde(trimmed);
     if Path::new(&expanded).is_file() {
         return expanded;
@@ -104,7 +111,7 @@ pub fn resolve_model_path(spec: &str) -> String {
         }
     }
     let needle = trimmed.to_ascii_lowercase();
-    if let Some(found) = available_ggufs().into_iter().find(|p| {
+    if let Some(found) = candidates.into_iter().find(|p| {
         p.file_stem()
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.to_ascii_lowercase().contains(&needle))
@@ -112,6 +119,32 @@ pub fn resolve_model_path(spec: &str) -> String {
         return found.to_string_lossy().into_owned();
     }
     expanded
+}
+
+/// Resolve a `coqui:llm-model` value (model name, stem, filename, or path) to a `.gguf` file path.
+pub fn resolve_model_path(spec: &str) -> String {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        let default_resolved = resolve_gguf_in_models(DEFAULT_MODEL, available_ggufs());
+        if Path::new(&default_resolved).is_file() {
+            return default_resolved;
+        }
+        return available_ggufs()
+            .into_iter()
+            .next()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or(default_resolved);
+    }
+    resolve_gguf_in_models(trimmed, available_ggufs())
+}
+
+/// Resolve a `mmproj-model` value (name, stem, filename, or path) to a `.gguf` file path, or `""` when unset.
+pub fn resolve_mmproj_path(spec: &str) -> String {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    resolve_gguf_in_models(trimmed, all_ggufs())
 }
 
 pub fn chat_title_now() -> String {
@@ -129,7 +162,7 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
     let fields = vec![
         FieldIn {
             name: FIELD_SYSTEM_PROMPT.to_string(),
-            text: String::new(),
+            text: DEFAULT_SYSTEM_PROMPT.to_string(),
         },
         FieldIn {
             name: FIELD_CONTEXT_WINDOW.to_string(),
@@ -142,6 +175,10 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
         FieldIn {
             name: FIELD_MODEL.to_string(),
             text: default_model_name(),
+        },
+        FieldIn {
+            name: FIELD_MMPROJ.to_string(),
+            text: DEFAULT_MMPROJ.to_string(),
         },
     ];
     write_note(
@@ -184,6 +221,526 @@ fn parse_u32_field(note: &NoteOut, name: &str, default: u32, min: u32) -> u32 {
         return default;
     }
     raw.parse::<u32>().map(|v| v.max(min)).unwrap_or(default)
+}
+
+fn xml_attr_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn is_file_ref(arg: &str) -> bool {
+    let t = arg.trim();
+    t.starts_with("~/")
+        || t.starts_with('/')
+        || t.starts_with("./")
+        || t.starts_with("../")
+        || t.starts_with("file://")
+}
+
+/// Convert chat shorthand `\image{...}`, `\audio{...}`, `\link{...}` into Rana markup.
+pub fn expand_chat_commands(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find('\\') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        let matched = ["image", "audio", "link"].into_iter().find_map(|cmd| {
+            let tail = after.strip_prefix(cmd)?.strip_prefix('{')?;
+            let mut depth = 1usize;
+            let mut escaped = false;
+            let mut end = None;
+            for (idx, ch) in tail.char_indices() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                match ch {
+                    '\\' => escaped = true,
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(idx);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let close = end?;
+            let arg = tail[..close].trim();
+            let tag = match cmd {
+                "link" => format!("<link to=\"{}\"/>", xml_attr_escape(arg)),
+                "image" if is_file_ref(arg) => format!("<image src=\"{}\"/>", xml_attr_escape(arg)),
+                "image" => format!("<image note=\"{}\"/>", xml_attr_escape(arg)),
+                "audio" if is_file_ref(arg) => format!("<audio src=\"{}\"/>", xml_attr_escape(arg)),
+                "audio" => format!("<audio note=\"{}\"/>", xml_attr_escape(arg)),
+                _ => unreachable!(),
+            };
+            Some((tag, &tail[close + 1..]))
+        });
+        if let Some((tag, next)) = matched {
+            out.push_str(&tag);
+            rest = next;
+        } else {
+            out.push('\\');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct NoteCommandResult {
+    pub ok: bool,
+    pub output: String,
+}
+
+pub fn max_note_command_bytes(context_window: u32) -> usize {
+    (context_window as usize).saturating_mul(2).clamp(4_096, 65_536)
+}
+
+/// Parse `vegeta :powerLevel` into `("vegeta", Some("powerLevel"))` or `("vegeta", None)`.
+pub fn parse_note_command_spec(spec: &str) -> (&str, Option<&str>) {
+    let trimmed = spec.trim();
+    if let Some(colon) = trimmed.rfind(" :") {
+        let title_part = trimmed[..colon].trim();
+        let field_part = trimmed[colon + 2..].trim();
+        if !title_part.is_empty() && !field_part.is_empty() && !field_part.contains(char::is_whitespace) {
+            let unquoted = title_part
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(title_part);
+            return (unquoted, Some(field_part));
+        }
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(trimmed);
+    (unquoted, None)
+}
+
+pub fn resolve_note_command_in(conn: &Connection, spec: &str, context_window: u32) -> NoteCommandResult {
+    let (title, field) = parse_note_command_spec(spec);
+    if title.is_empty() {
+        return NoteCommandResult {
+            ok: false,
+            output: "(note ) does not exist.".to_string(),
+        };
+    }
+    let Ok(id) = find_note_id(conn, title) else {
+        return NoteCommandResult {
+            ok: false,
+            output: format!("(note {title}) does not exist."),
+        };
+    };
+    let Ok(Some(note)) = load_note(conn, &id) else {
+        return NoteCommandResult {
+            ok: false,
+            output: format!("(note {title}) does not exist."),
+        };
+    };
+    let max_bytes = max_note_command_bytes(context_window);
+    if let Some(f) = field {
+        let builtin = match f {
+            "title" => Some(note.title.clone()),
+            "id" => Some(note.id.clone()),
+            "content-type" => Some(note.content_type.clone()),
+            "tags" => Some(note.tags.join(", ")),
+            "content" => {
+                if note.content.len() > max_bytes {
+                    return NoteCommandResult {
+                        ok: false,
+                        output: format!("(note {title}) contents exceed size limits."),
+                    };
+                }
+                Some(note.content.clone())
+            }
+            _ => None,
+        };
+        if let Some(val) = builtin {
+            return NoteCommandResult { ok: true, output: val };
+        }
+        let matches: Vec<&str> = note
+            .fields
+            .iter()
+            .filter(|entry| entry.name == f)
+            .map(|entry| entry.text.as_str())
+            .collect();
+        if matches.is_empty() {
+            return NoteCommandResult {
+                ok: false,
+                output: format!("(note {title}) does not have a field `:{f}` to read from"),
+            };
+        }
+        let joined = matches.join(", ");
+        if joined.len() > max_bytes {
+            return NoteCommandResult {
+                ok: false,
+                output: format!("(note {title}) contents exceed size limits."),
+            };
+        }
+        return NoteCommandResult { ok: true, output: joined };
+    }
+    if note.media {
+        return NoteCommandResult {
+            ok: false,
+            output: format!("(note {title}) is media; use \\image{{{title}}} or specify a field"),
+        };
+    }
+    if note.content.len() > max_bytes {
+        return NoteCommandResult {
+            ok: false,
+            output: format!("(note {title}) contents exceed size limits."),
+        };
+    }
+    NoteCommandResult {
+        ok: true,
+        output: note.content,
+    }
+}
+
+/// Expand `\tool:name{k=v ...}` commands in text using globally declared `def-tool` functions.
+pub fn expand_tool_commands(conn: &Connection, input: &str, context_window: u32) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    let max_bytes = max_note_command_bytes(context_window);
+    let inner_vault = ConnVault::new(conn);
+    let vault = LlmVault { inner: &inner_vault };
+    while let Some(pos) = rest.find("\\tool:") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + "\\tool:".len()..];
+        let Some(brace) = after.find('{') else {
+            out.push_str("\\tool:");
+            rest = after;
+            continue;
+        };
+        let name = after[..brace].trim();
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            out.push_str("\\tool:");
+            rest = after;
+            continue;
+        }
+        let tail = &after[brace + 1..];
+        let mut depth = 1usize;
+        let mut escaped = false;
+        let mut end = None;
+        for (idx, ch) in tail.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(close) = end {
+            let args = crate::script::parse_tool_call_args(&tail[..close]);
+            match crate::script::run_tool_call(name, &args, &vault, None) {
+                Ok((payload, _)) => {
+                    if payload.len() > max_bytes {
+                        out.push_str(&format!("(tool {name}) output exceeds size limits."));
+                    } else {
+                        out.push_str(&payload);
+                    }
+                }
+                Err(err) => out.push_str(&format!("(tool {name} error: {err})")),
+            }
+            rest = &tail[close + 1..];
+        } else {
+            out.push_str("\\tool:");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Vault view for LLM tools: notes are readable freely unless `coqui:permissions` restricts them.
+struct LlmVault<'a> {
+    inner: &'a dyn Vault,
+}
+
+impl LlmVault<'_> {
+    fn llm_permitted(&self, note_id: &str) -> bool {
+        let Some(note) = self.inner.note_data(note_id) else {
+            return false;
+        };
+        let perms: Vec<&str> = note
+            .fields
+            .iter()
+            .filter(|(k, _)| k == crate::events::PERMISSIONS_FIELD)
+            .flat_map(|(_, vals)| vals.iter())
+            .filter_map(|v| match v {
+                crate::script::Val::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .flat_map(|t| t.split(|c: char| c == ',' || c.is_whitespace()))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if perms.is_empty() {
+            return true;
+        }
+        perms
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case("llm") || w.eq_ignore_ascii_case("chat") || *w == "*")
+            && !perms
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case("none") || w.eq_ignore_ascii_case("private") || w.eq_ignore_ascii_case("no-llm"))
+    }
+}
+
+impl Vault for LlmVault<'_> {
+    fn visible(&self, id: &str) -> bool {
+        self.inner.visible(id) && self.llm_permitted(id)
+    }
+    fn load(&self, title: &str) -> Option<crate::markup::Loaded> {
+        self.inner.load(title).filter(|l| self.visible(&l.id))
+    }
+    fn value(&self, note_id: &str, prop: &str) -> Option<String> {
+        self.visible(note_id).then(|| self.inner.value(note_id, prop)).flatten()
+    }
+    fn note_data(&self, note_id: &str) -> Option<crate::script::NoteData> {
+        self.visible(note_id).then(|| self.inner.note_data(note_id)).flatten()
+    }
+    fn select(&self, query: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
+        Ok(self.inner.select(query)?.into_iter().filter(|n| self.llm_permitted(&n.id)).collect())
+    }
+    fn tag_visible(&self, tag: &str) -> bool {
+        match self.inner.load(tag) {
+            Some(n) => self.visible(&n.id),
+            None => true,
+        }
+    }
+    fn edges(&self, note_id: &str, back: bool) -> Vec<crate::markup::Edge> {
+        if !self.visible(note_id) {
+            return Vec::new();
+        }
+        self.inner
+            .edges(note_id, back)
+            .into_iter()
+            .filter(|e| e.id.as_deref().is_none_or(|id| self.visible(id)))
+            .collect()
+    }
+    fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
+        self.inner.global_scripts()
+    }
+}
+
+/// Expand `\note{...}` commands in user text sent to the LLM.
+pub fn expand_note_commands(conn: &Connection, input: &str, context_window: u32) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find("\\note{") {
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos + "\\note{".len()..];
+        let mut depth = 1usize;
+        let mut escaped = false;
+        let mut end = None;
+        for (idx, ch) in tail.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(close) = end {
+            let arg = tail[..close].trim();
+            out.push_str(&resolve_note_command_in(conn, arg, context_window).output);
+            rest = &tail[close + 1..];
+        } else {
+            out.push_str("\\note{");
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[tauri::command]
+pub fn resolve_note_command(
+    state: State<AppState>,
+    spec: String,
+    context_window: Option<u32>,
+) -> Result<NoteCommandResult, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    Ok(resolve_note_command_in(
+        &session.conn,
+        &spec,
+        context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
+    ))
+}
+
+fn ext_for_mime(mime: &str) -> &str {
+    match mime.split(';').next().unwrap_or("").trim() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "audio/wav" | "audio/x-wav" => "wav",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/ogg" => "ogg",
+        "audio/flac" => "flac",
+        _ => "bin",
+    }
+}
+
+fn materialize_media_note(conn: &Connection, title: &str) -> Result<String, String> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(String, String, Option<Vec<u8>>)> = conn
+        .query_row(
+            "SELECT id, content_type, data FROM notes WHERE title = ?1",
+            [title],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((id, ct, data)) = row else {
+        return Err(format!("media note not found: {title}"));
+    };
+    let Some(bytes) = data.filter(|b| !b.is_empty()) else {
+        return Err(format!("note \"{title}\" has no media bytes"));
+    };
+    let dir = std::env::temp_dir().join("coqui-llm-media");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{id}.{}", ext_for_mime(&ct)));
+    let needs_write = std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true);
+    if needs_write {
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn parse_tag_attr(attrs: &str, name: &str) -> Option<String> {
+    let mut rest = attrs;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        let eq = rest.find('=')?;
+        let key = rest[..eq].trim();
+        let after_eq = rest[eq + 1..].trim_start();
+        let quote = after_eq.chars().next().filter(|&c| c == '"' || c == '\'')?;
+        let val_start = &after_eq[quote.len_utf8()..];
+        let val_end = val_start.find(quote)?;
+        let val = &val_start[..val_end];
+        if key == name {
+            return Some(
+                val.replace("&quot;", "\"")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&"),
+            );
+        }
+        rest = &val_start[val_end + quote.len_utf8()..];
+    }
+    None
+}
+
+/// Extract `<image .../>` and `<audio .../>` attachments from Rana user text, resolving note bytes or `~/` paths.
+pub fn extract_turn_media(conn: &Connection, rana_text: &str, has_mmproj: bool) -> Result<(String, Vec<String>), String> {
+    let mut out = String::with_capacity(rana_text.len());
+    let mut media = Vec::new();
+    let mut rest = rana_text;
+    while let Some(pos) = rest.find(['<', '`']) {
+        out.push_str(&rest[..pos]);
+        if rest.as_bytes()[pos] == b'`' {
+            let tick_len = rest[pos..].bytes().take_while(|&b| b == b'`').count();
+            let ticks = &rest[pos..pos + tick_len];
+            let after_ticks = &rest[pos + tick_len..];
+            if let Some(close_rel) = after_ticks.find(ticks) {
+                let end = pos + tick_len + close_rel + tick_len;
+                out.push_str(&rest[pos..end]);
+                rest = &rest[end..];
+            } else if tick_len >= 3 {
+                out.push_str(&rest[pos..]);
+                rest = "";
+                break;
+            } else {
+                out.push_str(ticks);
+                rest = after_ticks;
+            }
+            continue;
+        }
+        let after_lt = &rest[pos + 1..];
+        let tag = ["image", "audio"].into_iter().find(|t| {
+            after_lt.strip_prefix(t).is_some_and(|s| s.starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>'))
+        });
+        let Some(tag_name) = tag else {
+            out.push('<');
+            rest = after_lt;
+            continue;
+        };
+        let Some(gt) = after_lt.find('>') else {
+            out.push('<');
+            rest = after_lt;
+            continue;
+        };
+        let header = &after_lt[tag_name.len()..gt];
+        let self_closing = header.trim_end().ends_with('/');
+        let attrs = header.trim_end().strip_suffix('/').unwrap_or(header);
+        let after_tag = if self_closing {
+            &after_lt[gt + 1..]
+        } else {
+            let close = format!("</{tag_name}>");
+            if let Some(end) = after_lt[gt + 1..].find(&close) {
+                &after_lt[gt + 1 + end + close.len()..]
+            } else {
+                &after_lt[gt + 1..]
+            }
+        };
+
+        let resolved = if let Some(note_title) = parse_tag_attr(attrs, "note") {
+            Some((materialize_media_note(conn, &note_title)?, note_title))
+        } else if let Some(src) = parse_tag_attr(attrs, "src") {
+            let raw = src.strip_prefix("file://").unwrap_or(&src);
+            let path = expand_tilde(raw);
+            if !Path::new(&path).is_file() {
+                return Err(format!("media file not found: {path}"));
+            }
+            Some((path, src))
+        } else {
+            None
+        };
+
+        if let Some((path, label)) = resolved {
+            media.push(path);
+            if has_mmproj {
+                out.push_str("<__media__>");
+            } else {
+                out.push_str(&format!("[{tag_name}: {label}]"));
+            }
+        } else {
+            out.push_str(&rest[pos..pos + 1 + gt + 1]);
+        }
+        rest = after_tag;
+    }
+    out.push_str(rest);
+    Ok((out, media))
 }
 
 fn append_user_post(existing: &str, body: &str) -> String {
@@ -287,24 +844,252 @@ struct LlmStreamEvent {
     text: String,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolApprovalEvent {
+    id: String,
+    note_id: String,
+    tool_name: String,
+    summary: String,
+}
+
+#[derive(Debug, Clone)]
+struct ToolCallRecord {
+    name: String,
+    args: String,
+    output: String,
+}
+
+static PENDING_APPROVALS: OnceLock<Mutex<HashMap<String, Sender<bool>>>> = OnceLock::new();
+
+fn approvals_map() -> &'static Mutex<HashMap<String, Sender<bool>>> {
+    PENDING_APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[tauri::command]
+pub fn resolve_tool_approval(id: String, approved: bool) -> Result<(), String> {
+    let tx = approvals_map()
+        .lock()
+        .map_err(|_| "approval lock poisoned".to_string())?
+        .remove(&id);
+    if let Some(tx) = tx {
+        let _ = tx.send(approved);
+    }
+    Ok(())
+}
+
+fn json_val_to_arg_string(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn json_args_to_pairs(args: &serde_json::Value) -> Vec<(String, String)> {
+    let Some(obj) = args.as_object() else {
+        return Vec::new();
+    };
+    obj.iter()
+        .map(|(k, v)| (k.clone(), json_val_to_arg_string(v)))
+        .collect()
+}
+
+fn html_escape_code(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn format_tool_calls_markdown(records: &[ToolCallRecord]) -> String {
+    let mut out = String::new();
+    for rec in records {
+        let payload = if rec.args.is_empty() {
+            format!("{}() -> {}", rec.name, rec.output)
+        } else {
+            format!("{}({}) -> {}", rec.name, rec.args, rec.output)
+        };
+        out.push_str("**tool call begin**\n<hr />\n<code>");
+        out.push_str(&html_escape_code(&payload));
+        out.push_str("</code>\n**tool call end**\n<hr />\n\n");
+    }
+    out
+}
+
+fn request_target_is_chat(conn: &Connection, target: &crate::events::Target) -> bool {
+    let note_id = match target {
+        crate::events::Target::Id(id) => id.clone(),
+        crate::events::Target::Title(title) => match find_note_id(conn, title) {
+            Ok(id) => id,
+            Err(_) => return false,
+        },
+    };
+    load_note(conn, &note_id)
+        .ok()
+        .flatten()
+        .is_some_and(|n| n.content_type == crate::content_type::LLM)
+}
+
+fn describe_edit(req: &crate::events::Request) -> String {
+    let who = match &req.target {
+        crate::events::Target::Id(id) => id.as_str(),
+        crate::events::Target::Title(t) => t.as_str(),
+    };
+    format!("{who}: {:?}", req.edit)
+}
+
+fn register_vault_tools<R: Runtime>(
+    chat: &Chat,
+    app: &AppHandle<R>,
+    chat_note_id: &str,
+    tools: &[crate::script::ToolDef],
+    context_window: u32,
+    records: &Arc<Mutex<Vec<ToolCallRecord>>>,
+) -> Result<(), String> {
+    let max_chars = max_note_command_bytes(context_window);
+    for tool in tools {
+        let tool_name = tool.name.clone();
+        let fn_name = tool.fn_name.clone();
+        let app_handle = app.clone();
+        let chat_id = chat_note_id.to_string();
+        let records = Arc::clone(records);
+        let spec = ToolSpec {
+            name: tool.name.clone(),
+            description: tool.description.clone(),
+            arguments_schema: tool.arguments_schema(),
+            output_schema: serde_json::Value::Null,
+            pure: false,
+            effect: ToolEffect::Stateful,
+            timeout: Duration::from_secs(120),
+            max_result_chars: max_chars,
+            run: Arc::new(move |args: &serde_json::Value, _stop| {
+                let pairs = json_args_to_pairs(args);
+                let call_src = crate::script::build_scheme_tool_call(&fn_name, &pairs);
+                let args_summary = pairs
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+
+                let (output, edits, needs_approval_summary) = {
+                    let state = app_handle.state::<AppState>();
+                    let guard = state
+                        .session
+                        .lock()
+                        .map_err(|_| teke::error::ToolError::Failed("vault lock poisoned".into()))?;
+                    let session = guard
+                        .as_ref()
+                        .ok_or_else(|| teke::error::ToolError::Failed("no vault is open".into()))?;
+                    let conn_vault = ConnVault::new(&session.conn);
+                    let llm_vault = LlmVault { inner: &conn_vault };
+                    let (output, edits) = crate::script::eval_tool(&call_src, &llm_vault, Some(&chat_id))
+                        .map_err(teke::error::ToolError::Failed)?;
+                    let non_chat: Vec<String> = edits
+                        .iter()
+                        .filter(|r| !request_target_is_chat(&session.conn, &r.target))
+                        .map(describe_edit)
+                        .collect();
+                    let summary = if non_chat.is_empty() {
+                        None
+                    } else {
+                        Some(non_chat.join("; "))
+                    };
+                    (output, edits, summary)
+                };
+
+                if let Some(summary) = needs_approval_summary {
+                    let approval_id = uuid::Uuid::new_v4().to_string();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    if let Ok(mut map) = approvals_map().lock() {
+                        map.insert(approval_id.clone(), tx);
+                    }
+                    let _ = app_handle.emit(
+                        "llm:tool-approval",
+                        ToolApprovalEvent {
+                            id: approval_id.clone(),
+                            note_id: chat_id.clone(),
+                            tool_name: tool_name.clone(),
+                            summary,
+                        },
+                    );
+                    let approved = rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false);
+                    if let Ok(mut map) = approvals_map().lock() {
+                        map.remove(&approval_id);
+                    }
+                    if !approved {
+                        let msg = "write rejected by user".to_string();
+                        if let Ok(mut recs) = records.lock() {
+                            recs.push(ToolCallRecord {
+                                name: tool_name.clone(),
+                                args: args_summary,
+                                output: msg.clone(),
+                            });
+                        }
+                        return Ok(ToolOutcome::failed(msg));
+                    }
+                }
+
+                if !edits.is_empty() {
+                    let state = app_handle.state::<AppState>();
+                    let guard = state
+                        .session
+                        .lock()
+                        .map_err(|_| teke::error::ToolError::Failed("vault lock poisoned".into()))?;
+                    let session = guard
+                        .as_ref()
+                        .ok_or_else(|| teke::error::ToolError::Failed("no vault is open".into()))?;
+                    let mut q = crate::events::Queue::default();
+                    let tmp = crate::repl::fresh_tmp();
+                    q.enqueue_in(&session.conn, edits, None, &tmp)
+                        .map_err(teke::error::ToolError::Failed)?;
+                    q.commit(&session.conn, &tmp)
+                        .map_err(teke::error::ToolError::Failed)?;
+                }
+
+                if let Ok(mut recs) = records.lock() {
+                    recs.push(ToolCallRecord {
+                        name: tool_name.clone(),
+                        args: args_summary,
+                        output: output.clone(),
+                    });
+                }
+                Ok(ToolOutcome::ok(output))
+            }),
+        };
+        chat.register_tool(spec).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn run_completion<R: Runtime>(
     app: &AppHandle<R>,
     note_id: &str,
     model_path: &str,
+    mmproj_path: &str,
     system_prompt: &str,
     context_window: u32,
     max_tokens: u32,
     history: &[Message],
     prompt: &str,
-) -> Result<(String, String), String> {
+    prompt_images: Vec<String>,
+    tools: Vec<crate::script::ToolDef>,
+) -> Result<(String, String, Vec<ToolCallRecord>), String> {
     if model_path.is_empty() {
         return Err("no coqui:llm-model set and no .gguf model found in ~/Models".to_string());
     }
     if !Path::new(model_path).is_file() {
         return Err(format!("model file not found: {model_path}"));
     }
+    if !mmproj_path.is_empty() && !Path::new(mmproj_path).is_file() {
+        return Err(format!("mmproj file not found: {mmproj_path}"));
+    }
 
-    let cfg = Config::default();
+    let mut cfg = Config::default();
+    if !mmproj_path.is_empty() {
+        cfg.model.mmproj = mmproj_path.to_string();
+    }
     let prompts = Arc::new(PromptCatalog::builtin().map_err(|e| e.to_string())?);
     let model = load_cached_model(model_path, &cfg)?;
 
@@ -319,13 +1104,19 @@ fn run_completion<R: Runtime>(
     params.system_prompt = system_prompt.trim().to_string();
 
     let chat = Chat::create(Arc::clone(&model), params).map_err(|e| e.to_string())?;
+    let records = Arc::new(Mutex::new(Vec::new()));
+    if !tools.is_empty() {
+        register_vault_tools(&chat, app, note_id, &tools, context_window, &records)?;
+    }
     if !history.is_empty() {
         chat.seed(history).map_err(|e| e.to_string())?;
     }
 
-    let mut turn = chat
-        .send(TurnRequest::new(prompt.to_string()))
-        .map_err(|e| e.to_string())?;
+    let mut req = TurnRequest::new(prompt.to_string());
+    if !prompt_images.is_empty() {
+        req = req.with_images(prompt_images);
+    }
+    let mut turn = chat.send(req).map_err(|e| e.to_string())?;
     let mut thought = String::new();
     let mut reply = String::new();
     for event in turn.by_ref() {
@@ -368,7 +1159,8 @@ fn run_completion<R: Runtime>(
             | ChatEvent::Metrics(_) => {}
         }
     }
-    Ok((thought, reply))
+    let recorded = records.lock().map(|g| g.clone()).unwrap_or_default();
+    Ok((thought, reply, recorded))
 }
 
 /// Run a single non-streaming completion against the default local `.gguf` model.
@@ -453,32 +1245,63 @@ pub async fn llm_chat<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
 
-    let (system_prompt, context_window, max_tokens, model_path, history) = {
+    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools) = {
         let guard = state.session.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let note = load_note(&session.conn, &note_id)?
             .ok_or_else(|| "chat note not found".to_string())?;
-        let system_prompt = field_str(&note, FIELD_SYSTEM_PROMPT).to_string();
         let context_window = parse_u32_field(&note, FIELD_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, 512);
+        let system_prompt_with_notes = expand_note_commands(&session.conn, field_str(&note, FIELD_SYSTEM_PROMPT), context_window);
+        let system_prompt = expand_tool_commands(&session.conn, &system_prompt_with_notes, context_window);
         let max_tokens = parse_u32_field(&note, FIELD_MAX_TOKENS, DEFAULT_MAX_TOKENS, 1);
-        let model_path = resolve_model_path(field_str(&note, FIELD_MODEL));
-        let history = parse_conversation(&note.content);
-        let with_user = append_user_post(&note.content, &prompt_trimmed);
+        let model_raw = {
+            let v = field_str(&note, FIELD_MODEL);
+            if v.trim().is_empty() { field_str(&note, "chat-model") } else { v }
+        };
+        let model_path = resolve_model_path(model_raw);
+        let mmproj_raw = {
+            let v = field_str(&note, FIELD_MMPROJ);
+            if v.trim().is_empty() { field_str(&note, "coqui:mmproj-model") } else { v }
+        };
+        let mmproj_path = resolve_mmproj_path(mmproj_raw);
+        let has_mmproj = !mmproj_path.is_empty();
+        let raw_history = parse_conversation(&note.content);
+        let mut history = Vec::with_capacity(raw_history.len());
+        for msg in raw_history {
+            match msg {
+                Message::User { text, images } if images.is_empty() => {
+                    let (clean, extracted) = extract_turn_media(&session.conn, &text, has_mmproj)?;
+                    let with_notes = expand_note_commands(&session.conn, &clean, context_window);
+                    let with_tools = expand_tool_commands(&session.conn, &with_notes, context_window);
+                    history.push(Message::User { text: with_tools, images: extracted });
+                }
+                other => history.push(other),
+            }
+        }
+        let expanded_prompt = expand_chat_commands(&prompt_trimmed);
+        let (prompt_clean, prompt_images) = extract_turn_media(&session.conn, &expanded_prompt, has_mmproj)?;
+        let prompt_with_notes = expand_note_commands(&session.conn, &prompt_clean, context_window);
+        let prompt_for_llm = expand_tool_commands(&session.conn, &prompt_with_notes, context_window);
+        let tools = ConnVault::new(&session.conn).global_scripts().tools.clone();
+        let with_user = append_user_post(&note.content, &expanded_prompt);
         write_note(&session.conn, &note_to_in(&note, with_user))?;
-        (system_prompt, context_window, max_tokens, model_path, history)
+        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools)
     };
 
     let note_id_for_task = note_id.clone();
-    let (thought, md_reply) = tauri::async_runtime::spawn_blocking(move || {
+    let (thought, md_reply, tool_records) = tauri::async_runtime::spawn_blocking(move || {
         run_completion(
             &app,
             &note_id_for_task,
             &model_path,
+            &mmproj_path,
             &system_prompt,
             context_window,
             max_tokens,
             &history,
-            &prompt_trimmed,
+            &prompt_for_llm,
+            prompt_images,
+            tools,
         )
     })
     .await
@@ -490,8 +1313,14 @@ pub async fn llm_chat<R: Runtime>(
     } else {
         rana_reply
     };
-    let assistant_body = if thought.trim().is_empty() {
+    let tool_md = format_tool_calls_markdown(&tool_records);
+    let body_with_tools = if tool_md.is_empty() {
         body
+    } else {
+        format!("{tool_md}{body}")
+    };
+    let assistant_body = if thought.trim().is_empty() {
+        body_with_tools
     } else {
         let rana_thought = crate::markdown::to_rana(&thought);
         let thought_body = if rana_thought.trim().is_empty() {
@@ -499,7 +1328,7 @@ pub async fn llm_chat<R: Runtime>(
         } else {
             rana_thought
         };
-        format!("<thought>\n{thought_body}\n</thought>\n\n{body}")
+        format!("<thought>\n{thought_body}\n</thought>\n\n{body_with_tools}")
     };
 
     let guard = state.session.lock().unwrap();
@@ -524,8 +1353,9 @@ mod tests {
         assert_eq!(note.tags, vec!["llm"]);
         assert_eq!(field_str(&note, FIELD_CONTEXT_WINDOW), "16384");
         assert_eq!(field_str(&note, FIELD_MAX_TOKENS), "8192");
-        assert!(note.fields.iter().any(|f| f.name == FIELD_SYSTEM_PROMPT));
-        assert!(note.fields.iter().any(|f| f.name == FIELD_MODEL));
+        assert_eq!(field_str(&note, FIELD_SYSTEM_PROMPT), DEFAULT_SYSTEM_PROMPT);
+        assert_eq!(field_str(&note, FIELD_MODEL), DEFAULT_MODEL);
+        assert_eq!(field_str(&note, FIELD_MMPROJ), DEFAULT_MMPROJ);
     }
 
     #[test]
@@ -535,5 +1365,198 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert!(format!("{:?}", msgs[0]).contains("what is hypotension?"));
         assert!(format!("{:?}", msgs[1]).contains("Hypotension is low blood pressure."));
+    }
+
+    #[test]
+    fn expands_chat_backslash_commands_to_rana() {
+        assert_eq!(
+            expand_chat_commands(
+                r"What brand t-shirt is she wearing in \image{Vegeta} and \audio{~/clip.wav} see \link{Notes} and \unknown{x}?"
+            ),
+            "What brand t-shirt is she wearing in <image note=\"Vegeta\"/> and <audio src=\"~/clip.wav\"/> see <link to=\"Notes\"/> and \\unknown{x}?"
+        );
+        assert_eq!(
+            expand_chat_commands(r"\image{/tmp/a.png}"),
+            "<image src=\"/tmp/a.png\"/>"
+        );
+    }
+
+    #[test]
+    fn extracts_media_from_note_and_file_paths() {
+        let conn = crate::db::open_scratch().unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, content, content_type, data, created, modified, revision) VALUES (?1, ?2, '', 'image/png', ?3, '2026-01-01', '2026-01-01', 1)",
+            rusqlite::params!["img-vegeta", "Vegeta", vec![0x89u8, b'P', b'N', b'G']],
+        )
+        .unwrap();
+
+        let (text, paths) = extract_turn_media(&conn, "Look at <image note=\"Vegeta\" />!", true).unwrap();
+        assert_eq!(text, "Look at <__media__>!");
+        assert_eq!(paths.len(), 1);
+        assert!(Path::new(&paths[0]).is_file());
+
+        let (text_no_mmproj, _) = extract_turn_media(&conn, "Look at <image note=\"Vegeta\" />!", false).unwrap();
+        assert_eq!(text_no_mmproj, "Look at [image: Vegeta]!");
+
+        assert!(extract_turn_media(&conn, "<image note=\"Missing\"/>", true).is_err());
+    }
+
+    #[test]
+    fn note_commands_resolve_fields_and_size_limits() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "v1".into(),
+                title: "vegeta".into(),
+                content: "Prince of all Saiyans.".into(),
+                content_type: "text/vnd.coqui".into(),
+                tags: vec!["saiyan".into()],
+                fields: vec![FieldIn { name: "powerLevel".into(), text: "9001".into() }],
+            },
+        )
+        .unwrap();
+        let big_body = "x".repeat(max_note_command_bytes(DEFAULT_CONTEXT_WINDOW) + 1);
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "b1".into(),
+                title: "huge".into(),
+                content: big_body,
+                content_type: "text/vnd.coqui".into(),
+                tags: vec![],
+                fields: vec![],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolve_note_command_in(&conn, "vegeta :title", DEFAULT_CONTEXT_WINDOW),
+            NoteCommandResult { ok: true, output: "vegeta".into() }
+        );
+        assert_eq!(
+            resolve_note_command_in(&conn, "vegeta :powerLevel", DEFAULT_CONTEXT_WINDOW),
+            NoteCommandResult { ok: true, output: "9001".into() }
+        );
+        assert_eq!(
+            resolve_note_command_in(&conn, "vegeta :non-existant-field", DEFAULT_CONTEXT_WINDOW),
+            NoteCommandResult {
+                ok: false,
+                output: "(note vegeta) does not have a field `:non-existant-field` to read from".into(),
+            }
+        );
+        assert_eq!(
+            resolve_note_command_in(&conn, "huge", DEFAULT_CONTEXT_WINDOW),
+            NoteCommandResult {
+                ok: false,
+                output: "(note huge) contents exceed size limits.".into(),
+            }
+        );
+        assert_eq!(
+            expand_note_commands(&conn, r"Look at \note{vegeta :title} (\note{vegeta :powerLevel}): \note{vegeta}", DEFAULT_CONTEXT_WINDOW),
+            "Look at vegeta (9001): Prince of all Saiyans."
+        );
+    }
+
+    #[test]
+    fn note_script_def_tool_expands_tool_commands_and_respects_permissions() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "tool-weather".into(),
+                title: "weather.scm".into(),
+                content: r#"(def-tool weather :description "Look up zip" :zip "5-digit zip" (lambda (:zip zip) (format :string "{\"zip\":\"%s\"}" zip)))"#.into(),
+                content_type: crate::content_type::SCRIPT.into(),
+                tags: vec![],
+                fields: vec![FieldIn {
+                    name: "coqui:global-script-decl".into(),
+                    text: "true".into(),
+                }],
+            },
+        )
+        .unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "secret-1".into(),
+                title: "Secret Note".into(),
+                content: "top secret".into(),
+                content_type: crate::content_type::NOTE.into(),
+                tags: vec![],
+                fields: vec![FieldIn {
+                    name: crate::events::PERMISSIONS_FIELD.into(),
+                    text: "private".into(),
+                }],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            expand_tool_commands(&conn, r"Weather: \tool:weather{zip=04462}", DEFAULT_CONTEXT_WINDOW),
+            "Weather: {\"zip\":\"04462\"}"
+        );
+
+        let conn_vault = ConnVault::new(&conn);
+        let llm_vault = LlmVault { inner: &conn_vault };
+        assert!(llm_vault.load("Secret Note").is_none(), "private note must be hidden from LLM tools");
+        assert!(llm_vault.load("weather.scm").is_some(), "unrestricted note is readable by LLM tools");
+
+        let md = format_tool_calls_markdown(&[ToolCallRecord {
+            name: "weather".into(),
+            args: "zip=\"04462\"".into(),
+            output: "{\"zip\":\"04462\"}".into(),
+        }]);
+        assert!(md.contains("**tool call begin**"), "{md}");
+        assert!(md.contains("<code>weather(zip=\"04462\") -&gt; {\"zip\":\"04462\"}</code>"), "{md}");
+        assert!(md.contains("**tool call end**"), "{md}");
+    }
+
+    #[test]
+    fn extract_turn_media_skips_code_spans_and_expanded_note_examples() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "guide-1".into(),
+                title: "How to write a note".into(),
+                content: "Example inline: `<image note=\"diagram.png\"/>`\nExample raw: <image note=\"missing-diagram.png\"/>".into(),
+                content_type: crate::content_type::NOTE.into(),
+                tags: vec![],
+                fields: vec![],
+            },
+        )
+        .unwrap();
+
+        let prompt = "Use `<image note=\"diagram.png\"/>` and ```\n<audio note=\"clip.wav\"/>\n``` with \\note{How to write a note}";
+        let (clean, media) = extract_turn_media(&conn, prompt, true).unwrap();
+        assert!(media.is_empty(), "code-span tags must not be materialized as media");
+        assert_eq!(clean, prompt);
+
+        let expanded = expand_note_commands(&conn, &clean, DEFAULT_CONTEXT_WINDOW);
+        assert!(expanded.contains("missing-diagram.png"), "{expanded}");
+        assert!(expanded.contains("diagram.png"), "{expanded}");
+    }
+
+    #[test]
+    fn loads_qwen35_trunk_only_model_when_present() {
+        let path = Path::new("/Users/aldeberan/Models/Qwen3.8-27B-MPOA-heretic.Q6_K.gguf");
+        if !path.is_file() {
+            return;
+        }
+        let _ = BACKEND.get_or_init(Backend::init);
+        let mut cfg = Config::default();
+        let mmproj = Path::new("/Users/aldeberan/Models/Qwen3.8-27B-MPOA-heretic.mmproj-f16.gguf");
+        if mmproj.is_file() {
+            cfg.model.mmproj = mmproj.to_string_lossy().into_owned();
+        }
+        let model = Arc::new(
+            Model::load(path, &cfg.model).expect("Qwen3.8-27B-MPOA-heretic.Q6_K.gguf should load on Metal"),
+        );
+        assert_eq!(model.context_length(), 262_144);
+        let prompts = Arc::new(PromptCatalog::builtin().unwrap());
+        let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());
+        params.context.n_ctx = DEFAULT_CONTEXT_WINDOW;
+        let _chat = Chat::create(Arc::clone(&model), params).expect("Chat session with mmproj should initialize");
     }
 }

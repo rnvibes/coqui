@@ -6,11 +6,14 @@ use crate::node::Node;
 
 pub const NOTE: &str = "text/vnd.coqui";
 pub const LLM: &str = "vnd.note-chat";
+pub const SCRIPT: &str = "vnd.note-script";
+pub const SYSTEM: &str = "vnd.note-system";
+pub const CSS: &str = "text/css";
 pub const PLAIN: &str = "text/plain";
 pub const MARKDOWN: &str = "text/markdown";
 
 /// The types a note can have, with the name the editor shows for each.
-pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (LLM, "Chat"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
+pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (LLM, "Chat"), (SCRIPT, "Script"), (SYSTEM, "System"), (CSS, "CSS"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
 
 /// What the editor needs to know about types, for the page to ask once at the start.
 #[derive(serde::Serialize)]
@@ -102,8 +105,11 @@ mod tests {
     fn the_editor_is_told_the_types_the_default_and_which_are_markup() {
         let t = content_types();
         assert_eq!(t.default, NOTE);
-        assert_eq!(t.types, vec![(NOTE, "Rana"), (LLM, "Chat"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")]);
+        assert_eq!(t.types, vec![(NOTE, "Rana"), (LLM, "Chat"), (SCRIPT, "Script"), (SYSTEM, "System"), (CSS, "CSS"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")]);
         assert_eq!(t.markup, vec![NOTE, LLM]);
+        assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre>body { color: red; }</pre>");
+        assert!(!is_markup(CSS));
+        assert!(known(CSS));
     }
 
     #[test]

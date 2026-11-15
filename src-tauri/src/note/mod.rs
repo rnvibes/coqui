@@ -527,19 +527,32 @@ fn label_of(id: &str, title: &str) -> String {
     }
 }
 
-/// Every note, titled ones first by title (ignoring case), untitled ones last.
+pub const LABEL_FIELD: &str = "label";
+
+fn display_label(id: &str, title: &str, custom_label: Option<&str>) -> String {
+    if let Some(custom) = custom_label.map(str::trim).filter(|s| !s.is_empty()) {
+        custom.to_string()
+    } else {
+        label_of(id, title)
+    }
+}
+
+/// Every note, titled/labeled ones first by display label (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     conn.prepare(
-        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type \
+        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type, lbl.value_text \
          FROM notes n \
          LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'icon' GROUP BY note_id) f ON f.note_id = n.id \
          LEFT JOIN notes t ON t.title = f.value_text AND f.value_text != '' \
-         ORDER BY n.title = '', lower(n.title), n.title, n.id",
+         LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'label' GROUP BY note_id) lbl ON lbl.note_id = n.id \
+         ORDER BY COALESCE(NULLIF(trim(lbl.value_text), ''), n.title) = '', \
+                  lower(COALESCE(NULLIF(trim(lbl.value_text), ''), n.title)), n.title, n.id",
     )
     .map_err(|e| e.to_string())?
     .query_map([], |r| {
         let (id, title, ty): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
         let raw_icon: Option<String> = r.get(3)?;
+        let custom_label: Option<String> = r.get(6)?;
         let icon = if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
             let name = name.trim();
             if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
@@ -553,7 +566,7 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
                 _ => None,
             }
         };
-        Ok(NoteRef { label: label_of(&id, &title), media: crate::content_type::is_media(&ty), id, title, icon })
+        Ok(NoteRef { label: display_label(&id, &title, custom_label.as_deref()), media: crate::content_type::is_media(&ty), id, title, icon })
     })
     .map_err(|e| e.to_string())?
     .collect::<Result<_, _>>()
@@ -565,6 +578,44 @@ pub fn list_notes(state: State<AppState>) -> Result<Vec<NoteRef>, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
     list_notes_in(&session.conn)
+}
+
+pub const THEME_FIELD: &str = "coqui:theme";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ThemeRef {
+    pub id: String,
+    pub title: String,
+    pub label: String,
+}
+
+/// Every `text/css` note whose `coqui:theme` field is true, sorted by display label.
+pub fn list_themes_in(conn: &Connection) -> Result<Vec<ThemeRef>, String> {
+    let sql = "SELECT n.id, n.title, COALESCE(NULLIF(trim(lbl.value_text), ''), n.title) AS label
+               FROM notes n
+               JOIN note_field f ON f.note_id = n.id
+               LEFT JOIN note_field lbl ON lbl.note_id = n.id AND lbl.name = ?3
+               WHERE n.content_type = ?1
+                 AND f.name = ?2
+                 AND ((f.value_type = 'boolean' AND f.value_bool = 1)
+                   OR (f.value_type = 'text' AND lower(trim(f.value_text)) = 'true'))
+               GROUP BY n.id
+               ORDER BY lower(label), label, n.id";
+    conn.prepare(sql)
+        .map_err(|e| e.to_string())?
+        .query_map([crate::content_type::CSS, THEME_FIELD, LABEL_FIELD], |r| {
+            Ok(ThemeRef { id: r.get(0)?, title: r.get(1)?, label: r.get(2)? })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_themes(state: State<AppState>) -> Result<Vec<ThemeRef>, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    list_themes_in(&session.conn)
 }
 
 /// The note `:open` means. Titles are unique and case-sensitive, so an exact

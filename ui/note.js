@@ -24,11 +24,12 @@ import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { openAnnotate, watchSelection } from './annotate.js';
 import { openExtract, transcludeOf } from './extract.js';
-import { SETTINGS_TITLE, applySettings, loadSettings } from './settings.js';
+import { SETTINGS_TITLE, applySettings, loadSettings, refreshThemeIfActive } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
-import { INLINE_FORMATS, formatTitle, toggleInline } from './inline-format.js';
+import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
+import { buildChatComposer } from './chat-composer.js';
 
 let phosphorNames = null;
 function hasPhosphorIcon(name) {
@@ -49,7 +50,7 @@ function hasPhosphorIcon(name) {
   }
   return phosphorNames.size === 0 || phosphorNames.has(name);
 }
-import { countWords, modelineText, scrollLabel } from './modeline.js';
+import { chatTokenStats, countWords, modelineText, scrollLabel } from './modeline.js';
 
 let teardown = null;
 
@@ -107,7 +108,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   const tags = tagsEditor(() => note.tags, () => paintModeline());
 
-  const toolbar = el('div');
+  const toolbar = el('div', '', { className: 'note-edit-toolbar' });
   const editorHost = el('div');
   const fieldsEl = el('div', '', { className: 'fields-grid' });
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
@@ -115,7 +116,15 @@ export function showNote(root, status, onLock, notice = '') {
   const { aside, pages } = buildAside(
     (entry) => enqueue(() => viewFile(entry)),
     (tab) => {
-      if (tab === 'notes') closeStage(); // back to the notes: the stage gives way
+      if (tab === 'files' && !staged) {
+        enqueue(async () => {
+          if (staged) return;
+          const last = await call('get_last_viewed_file').catch(() => null);
+          if (last && !staged) {
+            await viewFile({ path: last.path, name: last.name }, { scrollTop: last.scroll_top, chunks: last.chunks });
+          }
+        });
+      }
     },
   );
   // the Notes page holds one box, `.notes-list-aside`, around the whole list
@@ -184,6 +193,37 @@ export function showNote(root, status, onLock, notice = '') {
 
   // The sidebar lists every note; the one on show is named, the others are links.
   let listTicket = 0;
+  const collapsedGroups = new Set();
+  const appendNoteIcon = (target, n, fallback) => {
+    if (n.icon?.startsWith('icon:')) {
+      const name = n.icon.slice(5);
+      target.append(hasPhosphorIcon(name) ? el('i', '', { className: `ph ph-${name}` }) : fallback());
+    } else if (n.icon) {
+      const img = el('img', '', {
+        className: 'note-icon',
+        src: `media://localhost/note/${encodeURIComponent(n.icon)}`,
+        alt: '',
+        loading: 'lazy',
+      });
+      img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
+      target.append(img);
+    } else {
+      target.append(fallback());
+    }
+  };
+  const renderNoteItem = (n) => {
+    const item = el('li');
+    appendNoteIcon(item, n, () => el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` }));
+    item.append(' ');
+    if (n.id === note.id) {
+      item.append(el('strong', n.label));
+    } else {
+      const link = el('a', n.label, { href: '#' });
+      link.dataset.id = n.id;
+      item.append(link);
+    }
+    return item;
+  };
   async function refreshSidebar() {
     const ticket = ++listTicket;
     let notes;
@@ -194,35 +234,64 @@ export function showNote(root, status, onLock, notice = '') {
       return;
     }
     if (ticket !== listTicket) return; // a newer refresh has started; this answer is old
-    noteList.replaceChildren(
-      ...notes.map((n) => {
-        const item = el('li');
-        const fallback = () => el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` });
-        if (n.icon?.startsWith('icon:')) {
-          const name = n.icon.slice(5);
-          item.append(hasPhosphorIcon(name) ? el('i', '', { className: `ph ph-${name}` }) : fallback(), ' ');
-        } else if (n.icon) {
-          const img = el('img', '', {
-            className: 'note-icon',
-            src: `media://localhost/note/${encodeURIComponent(n.icon)}`,
-            alt: '',
-            loading: 'lazy',
-          });
-          img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
-          item.append(img, ' ');
-        } else {
-          item.append(fallback(), ' ');
+    let tree;
+    try {
+      tree = await call('sidebar_tree');
+    } catch (e) {
+      setMessage(String(e));
+      tree = [{ kind: 'all' }];
+    }
+    if (ticket !== listTicket) return;
+
+    const poolById = new Map(notes.map((n) => [n.id, n]));
+    const mediaByTitle = new Map(notes.filter((n) => n.media && n.title).map((n) => [n.title, n.id]));
+    const resolveGroupIcon = (raw) => {
+      if (!raw) return null;
+      if (raw.startsWith('icon:')) return raw;
+      if (mediaByTitle.has(raw)) return mediaByTitle.get(raw);
+      return hasPhosphorIcon(raw) ? `icon:${raw}` : null;
+    };
+    const resolveNode = (node) => {
+      if (node.kind === 'all') return { kind: 'all' };
+      const children = (node.children || []).map(resolveNode);
+      const items = [];
+      for (const id of node.note_ids || []) {
+        const match = poolById.get(id);
+        if (match) {
+          poolById.delete(id);
+          items.push(match);
         }
-        if (n.id === note.id) {
-          item.append(el('strong', n.label));
-        } else {
-          const link = el('a', n.label, { href: '#' });
-          link.dataset.id = n.id;
-          item.append(link);
-        }
-        return item;
-      }),
-    );
+      }
+      const empty = items.length === 0 && children.every((c) => c.kind === 'group' && c.empty);
+      return { kind: 'group', name: node.name, icon: resolveGroupIcon(node.icon), items, children, empty };
+    };
+    const resolved = (Array.isArray(tree) && tree.length ? tree : [{ kind: 'all' }]).map(resolveNode);
+    const remaining = notes.filter((n) => poolById.has(n.id));
+
+    const renderGroupItem = (g, path) => {
+      const key = `${path}/${g.name}`;
+      const details = el('details', '', { className: g.empty ? 'sidebar-group sidebar-group-empty' : 'sidebar-group' });
+      details.open = !collapsedGroups.has(key);
+      details.addEventListener('toggle', () => {
+        if (details.open) collapsedGroups.delete(key);
+        else collapsedGroups.add(key);
+      });
+      const summary = el('summary');
+      appendNoteIcon(summary, { icon: g.icon }, () => document.createTextNode('@'));
+      summary.append(g.icon ? ` ${g.name}` : g.name);
+      const list = el('ul');
+      list.append(...g.items.map(renderNoteItem), ...g.children.map((c) => renderNode(c, key)).flat());
+      details.append(summary, list);
+      const groupItem = el('li', '', { className: 'sidebar-group-item' });
+      groupItem.append(details);
+      return groupItem;
+    };
+    const renderNode = (node, path = '') => {
+      if (node.kind === 'all') return remaining.map(renderNoteItem);
+      return [renderGroupItem(node, path)];
+    };
+
+    noteList.replaceChildren(...resolved.flatMap((n) => renderNode(n)));
   }
   aside.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('a[data-id]');
@@ -248,8 +317,16 @@ export function showNote(root, status, onLock, notice = '') {
     if (!web) return;
     e.preventDefault();
     if (e.type === 'auxclick') return;
+    const href = web.getAttribute('href') || '';
+    if (href.startsWith('#') && href.length > 1) {
+      const id = href.slice(1);
+      const container = web.closest('#stage-view') || viewEl;
+      const heading = container.querySelector(`[id="${id.replace(/"/g, '\\"')}"]`);
+      heading?.scrollIntoView({ block: 'start' });
+      return;
+    }
     // the backend opens web and mail addresses, and ignores any other link
-    call('open_external', { url: web.getAttribute('href') }).catch((err) => setMessage(String(err)));
+    call('open_external', { url: href }).catch((err) => setMessage(String(err)));
   };
   viewEl.addEventListener('click', onLinkClick);
   viewEl.addEventListener('auxclick', onLinkClick); // a middle click must not open a window either
@@ -266,11 +343,20 @@ export function showNote(root, status, onLock, notice = '') {
     promise = null;
     titleInput.value = note.title;
     if (saved.title === SETTINGS_TITLE) applySettings(saved.fields);
+    refreshThemeIfActive(saved);
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
   }
 
   // A task box in the page ticks itself in the text of the note it belongs to, which is saved
   // like any edit. A bound control saves the one property it shows. Then the page is redrawn.
+  viewEl.addEventListener('input', (e) => {
+    if (e.target.tagName !== 'INPUT' || e.target.type !== 'range') return;
+    const readout = e.target.nextElementSibling;
+    if (!readout || readout.tagName !== 'SPAN') return;
+    const suffix = e.target.dataset.bind?.endsWith('.size') || readout.textContent.endsWith('px') ? 'px' : '';
+    readout.textContent = `${e.target.value}${suffix}`;
+  });
+
   viewEl.addEventListener('change', (e) => {
     const task = taskOf(e.target.dataset);
     const bound = !task && e.target.dataset && bindingOf(e.target.dataset);
@@ -321,14 +407,24 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   // ---- modeline -----------------------------------------------------------
+  function setModelineParts(leftText, rightText) {
+    modeline.replaceChildren(
+      el('span', leftText, { className: 'modeline-left' }),
+      el('span', '  ‖  ', { className: 'modeline-sep' }),
+      el('span', rightText, { className: 'modeline-right' }),
+    );
+  }
+
   function paintModeline() {
     panel.refresh();
     if (staged) {
-      modeline.textContent = `${staged.entry.name}  ‖  file  ‖  ${scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight)}`;
+      setModelineParts(`${staged.entry.name}  ‖  file`, scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight));
       return;
     }
     let info;
+    let docText = note.content;
     if (mode === 'edit' && view) {
+      docText = view.state.doc.toString();
       const sel = view.state.selection.main;
       const line = view.state.doc.lineAt(sel.head);
       info = {
@@ -336,13 +432,14 @@ export function showNote(root, status, onLock, notice = '') {
         line: line.number,
         col: sel.head - line.from + 1,
         lines: view.state.doc.lines,
-        words: countWords(view.state.doc.toString()),
+        words: countWords(docText),
       };
     } else {
       info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(viewEl.scrollTop, viewEl.scrollHeight, viewEl.clientHeight) };
     }
-    const t = modelineText({ ...info, title: note.title, tags: note.tags, scratch });
-    modeline.textContent = `${t.left}  ‖  ${t.right}`;
+    const chatTokens = note.content_type === 'vnd.note-chat' ? chatTokenStats(docText) : null;
+    const t = modelineText({ ...info, title: note.title, tags: note.tags, scratch, chatTokens });
+    setModelineParts(t.left, t.right);
   }
 
   // ---- title, type, tags --------------------------------------------------
@@ -437,6 +534,29 @@ export function showNote(root, status, onLock, notice = '') {
     b.append(el('i', '', { className: `ph ${fmt.icon}` }));
     b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
     b.addEventListener('click', () => applyFormat(fmt));
+    toolbar.append(b, ' ');
+  }
+  toolbar.append(el('span', '', { className: 'toolbar-sep' }), ' ');
+  for (const fmt of INLINE_WIDGETS) {
+    const b = el('button', '', { type: 'button', title: formatTitle(fmt) });
+    b.setAttribute('aria-label', fmt.title);
+    b.append(el('i', '', { className: `ph ${fmt.icon}` }));
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
+    b.addEventListener('click', () => applyFormat(fmt));
+    toolbar.append(b, ' ');
+  }
+  for (const w of BLOCK_WIDGETS) {
+    const b = el('button', '', { type: 'button', title: widgetTitle(w) });
+    b.setAttribute('aria-label', w.title);
+    b.append(el('i', '', { className: `ph ${w.icon}` }));
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
+    b.addEventListener('click', () => {
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      const change = applyWidget(view.state.doc.toString(), from, to, w);
+      view.dispatch({ changes: change.changes, selection: change.selection });
+      view.focus();
+    });
     toolbar.append(b, ' ');
   }
 
@@ -552,6 +672,54 @@ export function showNote(root, status, onLock, notice = '') {
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
     addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
+    wireUiWidgets(target);
+  }
+
+  function wireUiWidgets(root) {
+    for (const tabs of root.querySelectorAll('.ui-tabs')) {
+      if (tabs.dataset.wired) continue;
+      tabs.dataset.wired = '1';
+      const activate = (btn) => {
+        const idx = btn.getAttribute('data-tab-index');
+        if (idx === null) return;
+        const bar = btn.parentElement;
+        if (bar) {
+          for (const b of bar.querySelectorAll('.ui-tab-btn')) {
+            const on = b === btn;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+          }
+        }
+        for (const p of tabs.children) {
+          if (p.classList?.contains('ui-tab-panel')) {
+            p.hidden = p.getAttribute('data-tab-panel') !== idx;
+          }
+        }
+      };
+      tabs.addEventListener('click', (e) => {
+        const btn = e.target.closest?.('.ui-tab-btn');
+        if (btn && tabs.contains(btn)) activate(btn);
+      });
+      tabs.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const btn = e.target.closest?.('.ui-tab-btn');
+        if (btn && tabs.contains(btn)) {
+          e.preventDefault();
+          activate(btn);
+        }
+      });
+    }
+    for (const sp of root.querySelectorAll('.ui-spoiler')) {
+      if (sp.dataset.wired) continue;
+      sp.dataset.wired = '1';
+      sp.addEventListener('click', () => sp.classList.toggle('revealed'));
+      sp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          sp.classList.toggle('revealed');
+        }
+      });
+    }
   }
 
   /** Enter in the box of an event log: the backend files the text under the current minute; this page follows. */
@@ -619,8 +787,12 @@ export function showNote(root, status, onLock, notice = '') {
   /** Let the stage go: end its reading, show again what was under it. */
   function closeStage() {
     if (!staged) return;
-    const { stop, session } = staged;
+    const { stop, session, entry, chunks } = staged;
+    const scrollTop = stageEl.scrollTop;
     staged = null;
+    call('set_last_viewed_file', {
+      file: { path: entry.path, name: entry.name, scroll_top: scrollTop, chunks: chunks || 0 },
+    }).catch(() => {});
     stop.abort();
     if (session !== null) call('view_close', { session }).catch(() => {});
     stageEl.hidden = true;
@@ -657,7 +829,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   /** A file from the Files tab on the stage; the backend says what it is. */
-  async function viewFile(entry) {
+  async function viewFile(entry, restore = null) {
     if (dialogEl.open) return;
     let viewed;
     try {
@@ -673,6 +845,25 @@ export function showNote(root, status, onLock, notice = '') {
     page.addEventListener('auxclick', onLinkClick);
     page.innerHTML = viewed.html;
     decorate(page);
+    let loadedChunks = 0;
+    let moreChunks = viewed.session !== null;
+    if (viewed.session !== null && restore?.chunks > 0) {
+      for (let i = 0; i < restore.chunks; i += 1) {
+        try {
+          const [html, more] = await call('view_more', { session: viewed.session });
+          const piece = el('div');
+          piece.innerHTML = html;
+          decorate(piece);
+          page.append(...piece.childNodes);
+          loadedChunks += 1;
+          moreChunks = more;
+          if (!more) break;
+        } catch {
+          moreChunks = false;
+          break;
+        }
+      }
+    }
     // positioned, and not the one that scrolls: the Annotate icon and form scroll along with the text
     const sheet = el('div', '', { className: 'staged' });
     // the title, and in its upper right corner the button that keeps the file in the vault (for the kinds that can be)
@@ -702,15 +893,15 @@ export function showNote(root, status, onLock, notice = '') {
     }
     sheet.append(head, page);
     stageEl.replaceChildren(sheet);
-    stageEl.scrollTop = 0;
     const stop = new AbortController();
-    staged = { stop, session: viewed.session, entry };
+    staged = { stop, session: viewed.session, entry, chunks: loadedChunks };
     setMessage('');
     if (document.activeElement) document.activeElement.blur();
     viewEl.hidden = true;
     editEl.hidden = true;
     stageEl.hidden = false;
-    if (viewed.session !== null) readOn(page, viewed.session, stop.signal);
+    stageEl.scrollTop = restore?.scrollTop ?? 0;
+    if (moreChunks) readOn(page, viewed.session, stop.signal, staged);
     if (viewed.quotable) quoteFrom(sheet, page, entry, stop.signal);
     paintModeline();
   }
@@ -723,19 +914,20 @@ export function showNote(root, status, onLock, notice = '') {
     watchSelection(page, sheet, {
       signal,
       onPick: async (text, at, released) => {
-        let citationTag = citationByPath.get(entry.path) ?? null;
-        if (!citationTag) {
+        let citation = citationByPath.get(entry.path) ?? null;
+        if (!citation) {
           try {
             const cite = await call('ensure_citation', { path: entry.path });
             if (cite?.title) {
-              citationTag = cite.title;
-              citationByPath.set(entry.path, citationTag);
+              citation = { title: cite.title, fields: cite.fields ?? null };
+              citationByPath.set(entry.path, citation);
               if (cite.created) void refreshSidebar();
             }
           } catch {
             // proceed without a citation tag if extraction is unavailable
           }
         }
+        const citationTag = citation?.title ?? null;
         let existing = null;
         const lastTitle = lastAnnotatedByPath.get(entry.path);
         if (lastTitle) {
@@ -752,6 +944,13 @@ export function showNote(root, status, onLock, notice = '') {
           at,
           existing,
           citationTag,
+          citationFields: citation?.fields ?? null,
+          onSaveCitation: citationTag
+            ? async (fields) => {
+                const saved = await call('update_citation_fields', { title: citationTag, fields });
+                if (citation) citation.fields = saved;
+              }
+            : null,
           commit: (n) => call('save_note', { note: n }),
           done: (savedTitle) => {
             lastAnnotatedByPath.set(entry.path, savedTitle);
@@ -768,7 +967,7 @@ export function showNote(root, status, onLock, notice = '') {
    * A long file is read as it is scrolled: when the end of what is shown comes near, the next piece is asked for and
    * added after it. What is added stays, so text can be selected across pieces. Ends with `signal`.
    */
-  function readOn(page, session, signal) {
+  function readOn(page, session, signal, state) {
     const end = el('div', '', { className: 'view-end' });
     page.append(end);
     let loading = false;
@@ -783,6 +982,7 @@ export function showNote(root, status, onLock, notice = '') {
           piece.innerHTML = html;
           decorate(piece);
           end.before(...piece.childNodes);
+          if (state) state.chunks += 1;
           if (!more) return finish();
         } catch (e) {
           if (signal.aborted) return;
@@ -827,34 +1027,33 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   const isLlmNote = () => note.content_type === 'vnd.note-chat';
+  let activeChatComposer = null;
 
   function paintLlmComposer() {
+    if (activeChatComposer) {
+      activeChatComposer.destroy();
+      activeChatComposer = null;
+    }
     viewEl.querySelector('.llm-composer')?.remove();
     const isChat = mode === 'view' && !staged && isLlmNote();
     viewEl.classList.toggle('llm-chat', isChat);
     if (!isChat) return;
-    const form = el('form', '', { className: 'llm-composer' });
-    const input = el('textarea', '', { rows: 2, placeholder: 'Message (Rana)… Enter to send, Shift+Enter for newline' });
-    const sendBtn = el('button', 'Send', { type: 'submit' });
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        form.requestSubmit();
-      }
+    activeChatComposer = buildChatComposer({
+      call,
+      getMediaNoteUrl: (title) => {
+        const hit = notes.find((n) => n.media && n.title === title);
+        return hit ? `media://localhost/note/${encodeURIComponent(hit.id)}` : null;
+      },
+      getContextWindow: () => {
+        const f = note.fields?.find((x) => x.name === 'context-window');
+        const n = f ? Number.parseInt(f.text, 10) : NaN;
+        return Number.isFinite(n) && n > 0 ? n : null;
+      },
+      onSubmit: (text) => enqueue(() => sendLlmMessage(text)),
+      onRefreshSidebar: () => refreshSidebar(),
+      setMessage,
     });
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const text = input.value;
-      if (!text.trim()) return;
-      input.value = '';
-      input.disabled = true;
-      sendBtn.disabled = true;
-      sendBtn.textContent = 'Thinking…';
-      enqueue(() => sendLlmMessage(text));
-    });
-    form.append(input, sendBtn);
-    viewEl.append(form);
+    viewEl.append(activeChatComposer.el);
   }
 
   async function sendLlmMessage(text) {
@@ -954,6 +1153,31 @@ export function showNote(root, status, onLock, notice = '') {
       }
     });
 
+    const unlistenApproval = await listen('llm:tool-approval', ({ payload }) => {
+      if (!active || !payload || payload.noteId !== targetId) return;
+      const dlg = el('dialog', '', { className: 'tool-approval-dialog' });
+      const title = el('h3', `Approve tool write: ${payload.toolName}`);
+      const desc = el('p', payload.summary || 'The tool requested to modify a note.');
+      const actions = el('div', '', { className: 'tool-approval-actions' });
+      const approveBtn = el('button', 'Approve', { type: 'button' });
+      const rejectBtn = el('button', 'Reject', { type: 'button' });
+      const finish = (approved) => {
+        dlg.close();
+        dlg.remove();
+        void call('resolve_tool_approval', { id: payload.id, approved });
+      };
+      approveBtn.addEventListener('click', () => finish(true));
+      rejectBtn.addEventListener('click', () => finish(false));
+      dlg.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        finish(false);
+      });
+      actions.append(approveBtn, ' ', rejectBtn);
+      dlg.append(title, desc, actions);
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+
     let updated;
     try {
       updated = await call('llm_chat', { noteId: targetId, prompt: text });
@@ -961,6 +1185,7 @@ export function showNote(root, status, onLock, notice = '') {
       active = false;
       if (renderTimer) clearTimeout(renderTimer);
       unlisten();
+      unlistenApproval();
       setMessage(String(e));
       await paintView();
       return;
@@ -968,6 +1193,7 @@ export function showNote(root, status, onLock, notice = '') {
     active = false;
     if (renderTimer) clearTimeout(renderTimer);
     unlisten();
+    unlistenApproval();
     if (updated.id === note.id) {
       applySaved(updated);
       if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
@@ -977,7 +1203,7 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
     void refreshSidebar();
     viewEl.scrollTop = viewEl.scrollHeight;
-    viewEl.querySelector('.llm-composer textarea')?.focus();
+    activeChatComposer?.focus();
   }
 
   /**
@@ -1066,6 +1292,32 @@ export function showNote(root, status, onLock, notice = '') {
     if (view) view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(on)) });
   }
 
+  async function insertClipboardImage(targetView, file = null) {
+    if (!targetView || mode !== 'edit' || vimMode !== 'insert') return;
+    const targetNoteId = note.id;
+    const from = targetView.state.selection.main.from;
+    const to = targetView.state.selection.main.to;
+    try {
+      let title = null;
+      if (file) {
+        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+        title = await call('import_pasted_image', { mime: file.type || 'image/png', bytes });
+      } else {
+        title = await call('import_clipboard_image');
+      }
+      if (!title || note.id !== targetNoteId || view !== targetView || mode !== 'edit') return;
+      const tag = `<image note="${title}"/>`;
+      targetView.dispatch({
+        changes: { from, to, insert: tag },
+        selection: { anchor: from + tag.length },
+      });
+      setMessage(`Kept ${title} in vault (image note remains if edit is undone)`);
+      void refreshSidebar();
+    } catch (err) {
+      setMessage(String(err));
+    }
+  }
+
   function makeEditor() {
     const blockNonInsert = (e) => {
       if (mode !== 'edit' || vimMode !== 'insert') {
@@ -1074,34 +1326,23 @@ export function showNote(root, status, onLock, notice = '') {
       }
       return false;
     };
-    const onPaste = (e, view) => {
+    const onPaste = (e, targetView) => {
       if (blockNonInsert(e)) return true;
       const items = [...(e.clipboardData?.items || [])];
       const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
       const file = imgItem?.getAsFile() || [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
-      if (!file) return false;
-      e.preventDefault();
-      const targetNoteId = currentId;
-      const from = view.state.selection.main.from;
-      const to = view.state.selection.main.to;
-      const mime = file.type || 'image/png';
-      void (async () => {
-        try {
-          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-          const title = await call('import_pasted_image', { mime, bytes });
-          if (currentId !== targetNoteId || !view || mode !== 'edit') return;
-          const tag = `<image note="${title}"/>`;
-          view.dispatch({
-            changes: { from, to, insert: tag },
-            selection: { anchor: from + tag.length },
-          });
-          setMessage(`Kept ${title} in vault (image note remains if edit is undone)`);
-          void refreshSidebar();
-        } catch (err) {
-          setMessage(String(err));
-        }
-      })();
-      return true;
+      if (file) {
+        e.preventDefault();
+        void insertClipboardImage(targetView, file);
+        return true;
+      }
+      const plain = e.clipboardData?.getData('text/plain') || '';
+      if (!plain) {
+        e.preventDefault();
+        void insertClipboardImage(targetView, null);
+        return true;
+      }
+      return false;
     };
     const state = EditorState.create({
       doc: note.content,
@@ -1110,12 +1351,14 @@ export function showNote(root, status, onLock, notice = '') {
         vim(),
         editable.of(EditorView.editable.of(mode === 'edit')),
         language.of(languageFor(note.content_type)),
-        EditorView.domEventHandlers({
-          beforeinput: blockNonInsert,
-          compositionstart: blockNonInsert,
-          paste: onPaste,
-          drop: blockNonInsert,
-        }),
+        Prec.highest(
+          EditorView.domEventHandlers({
+            beforeinput: blockNonInsert,
+            compositionstart: blockNonInsert,
+            paste: onPaste,
+            drop: blockNonInsert,
+          }),
+        ),
         keymap.of(
           INLINE_FORMATS.filter((f) => f.key).map((f) => ({
             key: f.key,
@@ -1138,18 +1381,11 @@ export function showNote(root, status, onLock, notice = '') {
       vimMode = e.mode + (e.subMode ? (e.subMode === 'linewise' ? ' line' : ' block') : '');
       paintModeline();
     });
-    // Esc, Esc as a double click. The first Esc is Vim's; a quick second one leaves the editor.
     // Alt, Alt toggles the symbols (lambda and λ) in the scripts of the note.
-    // (an image note has no editor, so its Esc, Esc is heard anywhere in the form)
     editEl.addEventListener(
       'keydown',
       (e) => {
         if (!note.media && !editorHost.contains(e.target)) return;
-        if (e.key === 'Escape' && doubleEsc.press()) {
-          e.preventDefault();
-          e.stopPropagation();
-          enqueue(exitEdit);
-        }
         if (e.key === 'Alt') {
           if (!e.repeat && doubleAlt.press()) {
             e.preventDefault();
@@ -1228,6 +1464,7 @@ export function showNote(root, status, onLock, notice = '') {
     editEl.hidden = true;
     viewEl.hidden = false;
     if (document.activeElement) document.activeElement.blur();
+    doubleEsc.reset();
     await paintView();
     paintModeline();
   }
@@ -1782,6 +2019,32 @@ export function showNote(root, status, onLock, notice = '') {
   const onScroll = () => {
     if (mode === 'view' || staged) paintModeline();
   };
+  const onEscape = (e) => {
+    if (e.key !== 'Escape') {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) doubleEsc.reset();
+      return;
+    }
+    if (dialogEl.open || !cmdForm.hidden || staged) return;
+    if (mode === 'edit') {
+      if (doubleEsc.press()) {
+        e.preventDefault();
+        e.stopPropagation();
+        enqueue(exitEdit);
+      }
+      return;
+    }
+    if (mode === 'view' && !isScratch() && doubleEsc.press()) {
+      e.preventDefault();
+      e.stopPropagation();
+      enqueue(async () => {
+        await loadScratch();
+        await paintView();
+        paintModeline();
+        doubleEsc.reset();
+      });
+    }
+  };
+  document.addEventListener('keydown', onEscape, true);
   document.addEventListener('keydown', onKey);
   stageEl.addEventListener('scroll', onScroll);
   viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
@@ -1801,11 +2064,19 @@ export function showNote(root, status, onLock, notice = '') {
   );
   const unlistenDeleteNote = listen('delete-note', fromMenu(deleteNote));
   const unlistenDeleteVault = listen('delete-vault', fromMenu(deleteVault));
+  const unlistenPasteImage = listen(
+    'paste-image',
+    fromMenu(async () => {
+      if (mode === 'edit' && vimMode === 'insert' && view) await insertClipboardImage(view, null);
+    }),
+  );
   teardown = () => {
     unlistenNew.then((off) => off());
     unlistenDeleteNote.then((off) => off());
     unlistenDeleteVault.then((off) => off());
+    unlistenPasteImage.then((off) => off());
     unlistenSave.then((off) => off());
+    document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('keydown', onPanelKey);
     viewEl.removeEventListener('scroll', onScroll);

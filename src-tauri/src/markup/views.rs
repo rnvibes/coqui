@@ -397,7 +397,10 @@ fn formatted(v: View) -> Node {
 
 /// A tag with no built-in view. Its body is read as `generic` reads it, and the tag
 /// and its attributes are kept for the resolve pass.
-fn custom(v: View) -> Node {
+fn custom(mut v: View) -> Node {
+    if v.tag.name == "citation" {
+        record(&mut v, "note");
+    }
     let mut attrs = vec![("tag".to_string(), v.tag.name.clone())];
     if v.block {
         attrs.push(("block".to_string(), "1".to_string()));
@@ -411,6 +414,8 @@ fn custom(v: View) -> Node {
     for a in &v.tag.attrs {
         if let Some(value) = &a.value {
             attrs.push((format!("x:{}", a.name), value.clone()));
+        } else if !matches!(a.name.as_str(), "inline" | "block" | "whitespace") {
+            attrs.push((format!("flag:{}", a.name), "1".to_string()));
         }
     }
     Node::Element { tag: "note-custom".into(), attrs, children: vec![generic(v)] }

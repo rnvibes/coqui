@@ -1123,3 +1123,218 @@ fn transcluding_list_items_into_a_list_merges_into_one_list() {
     let scripted = resolved("* 1\n<script>\n(ul (li \"2\") (li \"3\"))\n</script>\n* 4");
     assert_eq!(scripted, "<ul><li>1</li><li>2</li><li>3</li><li>4</li></ul>");
 }
+
+#[test]
+fn builtin_ui_primitives_render_in_pure_rust() {
+    // Callouts (static and foldable)
+    let callout_html = resolved("<callout type=\"warn\" title=\"Watch out\">\nCareful here.\n</callout>");
+    assert_eq!(
+        callout_html,
+        "<aside class=\"ui-callout ui-callout-warn\"><div class=\"ui-callout-title\"><span class=\"ui-callout-icon\">⚠</span><strong>Watch out</strong></div><div class=\"ui-callout-body\"><p>Careful here.</p></div></aside>"
+    );
+    let fold_html = resolved("<callout type=\"info\" fold open>\nDetails inside.\n</callout>");
+    assert_eq!(
+        fold_html,
+        "<details class=\"ui-callout ui-callout-info\" open=\"\"><summary class=\"ui-callout-title\"><span class=\"ui-callout-icon\">ℹ</span><strong>Info</strong></summary><div class=\"ui-callout-body\"><p>Details inside.</p></div></details>"
+    );
+
+    // Well, Card, Banner, Quote
+    assert_eq!(resolved("<well>\nInset text\n</well>"), "<div class=\"ui-well\"><p>Inset text</p></div>");
+    assert_eq!(
+        resolved("<card title=\"Card Title\" footer=\"Updated today\">\nBody\n</card>"),
+        "<div class=\"ui-card\"><header class=\"ui-card-header\"><strong class=\"ui-card-title\">Card Title</strong></header><div class=\"ui-card-body\"><p>Body</p></div><footer class=\"ui-card-footer\">Updated today</footer></div>"
+    );
+    assert_eq!(
+        resolved("<banner icon=\"★\" title=\"Announcement\">\nWelcome!\n</banner>"),
+        "<header class=\"ui-banner\"><span class=\"ui-banner-icon\">★</span><div class=\"ui-banner-content\"><strong class=\"ui-banner-title\">Announcement</strong><div class=\"ui-banner-body\"><p>Welcome!</p></div></div></header>"
+    );
+    assert_eq!(
+        resolved("<quote by=\"Vegeta\" cite=\"DBZ\">\nOver 9000!\n</quote>"),
+        "<blockquote class=\"ui-quote\"><div class=\"ui-quote-body\"><p>Over 9000!</p></div><footer class=\"ui-quote-footer\">— Vegeta, <cite>DBZ</cite></footer></blockquote>"
+    );
+
+    // Toggle, Columns, Tabs
+    assert_eq!(
+        resolved("<toggle title=\"More\" open>\nHidden text\n</toggle>"),
+        "<details class=\"ui-toggle\" open=\"\"><summary class=\"ui-toggle-summary\">More</summary><div class=\"ui-toggle-body\"><p>Hidden text</p></div></details>"
+    );
+    assert_eq!(
+        resolved("<columns>\n<col>\nLeft\n</col>\n<col span=\"2\">\nRight\n</col>\n</columns>"),
+        "<div class=\"ui-columns\"><div class=\"ui-col\"><p>Left</p></div><div class=\"ui-col\" style=\"flex: 2\"><p>Right</p></div></div>"
+    );
+    let tabs_html = resolved("<tabs>\n<tab label=\"First\">\nOne\n</tab>\n<tab label=\"Second\">\nTwo\n</tab>\n</tabs>");
+    assert!(tabs_html.contains("class=\"ui-tabs\""), "{tabs_html}");
+    assert!(tabs_html.contains("data-tab-index=\"0\" aria-selected=\"true\">First</span>"), "{tabs_html}");
+    assert!(tabs_html.contains("data-tab-index=\"1\" aria-selected=\"false\">Second</span>"), "{tabs_html}");
+    assert!(tabs_html.contains("data-tab-panel=\"1\" hidden=\"\""), "{tabs_html}");
+
+    // Inline / Micro-widgets: badge, pill, kbd, spoiler, progress, stat
+    assert_eq!(
+        resolved("Status: <badge color=\"green\">Active</badge> and <pill>v1.0</pill>"),
+        "<p>Status: <span class=\"ui-badge\" data-color=\"green\">Active</span> and <span class=\"ui-badge ui-pill\">v1.0</span></p>"
+    );
+    assert_eq!(
+        resolved("Press <kbd>Ctrl+K</kbd> to reveal <spoiler>the secret</spoiler>."),
+        "<p>Press <kbd class=\"ui-kbd\">Ctrl+K</kbd> to reveal <span class=\"ui-spoiler\" tabindex=\"0\" role=\"button\" aria-label=\"Spoiler\">the secret</span>.</p>"
+    );
+    assert_eq!(
+        resolved("Loading: <progress value=\"45\" max=\"100\" label=\"45%\"/>"),
+        "<p>Loading: <span class=\"ui-progress\"><span class=\"ui-progress-label\">45%</span><progress value=\"45\" max=\"100\"></progress></span></p>"
+    );
+    assert_eq!(
+        resolved("<stat label=\"Power\" value=\"9001\" unit=\"BP\"/>"),
+        "<div class=\"ui-stat\"><span class=\"ui-stat-label\">Power</span><strong class=\"ui-stat-value\">9001</strong><span class=\"ui-stat-unit\">BP</span></div>"
+    );
+
+    // TOC and Backlinks
+    let toc_html = resolved("<toc/>\n\n# Introduction\n\n## Details");
+    assert_eq!(
+        toc_html,
+        "<nav class=\"ui-toc\" aria-label=\"Table of contents\" data-toc-max=\"4\"><ul class=\"ui-toc-list\"><li class=\"ui-toc-item ui-toc-h1\"><a href=\"#introduction\">Introduction</a></li><li class=\"ui-toc-item ui-toc-h2\"><a href=\"#details\">Details</a></li></ul></nav><h1 id=\"introduction\">Introduction</h1><h2 id=\"details\">Details</h2>"
+    );
+    let backlinks_html = resolved("<backlinks title=\"Linked From\"/>");
+    assert_eq!(
+        backlinks_html,
+        "<nav class=\"ui-backlinks\" aria-label=\"Backlinks\"><strong class=\"ui-backlinks-title\">Linked From</strong><p class=\"ui-backlinks-empty\">No backlinks.</p></nav>"
+    );
+}
+
+#[test]
+fn builtin_ui_primitives_work_in_scheme() {
+    assert_eq!(
+        resolved("<script>\n(card :title \"foo\" :footer \"bar\" (p \"body\"))\n</script>"),
+        "<div class=\"ui-card\"><header class=\"ui-card-header\"><strong class=\"ui-card-title\">foo</strong></header><div class=\"ui-card-body\"><p>body</p></div><footer class=\"ui-card-footer\">bar</footer></div>"
+    );
+    assert_eq!(
+        resolved("<script>\n(callout :type \"warn\" :title \"Watch\" :fold #t (p \"Careful\"))\n</script>"),
+        "<details class=\"ui-callout ui-callout-warn\"><summary class=\"ui-callout-title\"><span class=\"ui-callout-icon\">⚠</span><strong>Watch</strong></summary><div class=\"ui-callout-body\"><p>Careful</p></div></details>"
+    );
+    assert_eq!(
+        resolved("<script>\n(columns (col (p \"A\")) (col :span 2 (p \"B\")))\n</script>"),
+        "<div class=\"ui-columns\"><div class=\"ui-col\"><p>A</p></div><div class=\"ui-col\" style=\"flex: 2\"><p>B</p></div></div>"
+    );
+    let tabs_html = resolved("<script>\n(tabs (tab :label \"One\" (p \"1\")) (tab :label \"Two\" (p \"2\")))\n</script>");
+    assert!(tabs_html.contains("class=\"ui-tabs\""), "{tabs_html}");
+    assert!(tabs_html.contains("data-tab-index=\"0\" aria-selected=\"true\">One</span>"), "{tabs_html}");
+    assert!(tabs_html.contains("data-tab-index=\"1\" aria-selected=\"false\">Two</span>"), "{tabs_html}");
+    assert_eq!(
+        resolved("<script>\n(p (badge :color \"green\" \"ok\") \" \" (pill \"v1\") \" \" (kbd \"Ctrl+K\") \" \" (spoiler \"secret\") \" \" (progress :value 50 :max 100 :label \"50%\"))\n</script>"),
+        "<p><span class=\"ui-badge\" data-color=\"green\">ok</span> <span class=\"ui-badge ui-pill\">v1</span> <kbd class=\"ui-kbd\">Ctrl+K</kbd> <span class=\"ui-spoiler\" tabindex=\"0\" role=\"button\" aria-label=\"Spoiler\">secret</span> <span class=\"ui-progress\"><span class=\"ui-progress-label\">50%</span><progress value=\"50\" max=\"100\"></progress></span></p>"
+    );
+    assert_eq!(
+        resolved("<script>\n(stat :label \"Power\" :value 9001 :unit \"BP\")\n</script>"),
+        "<div class=\"ui-stat\"><span class=\"ui-stat-label\">Power</span><strong class=\"ui-stat-value\">9001</strong><span class=\"ui-stat-unit\">BP</span></div>"
+    );
+    assert_eq!(
+        resolved("<script>\n(toc :max 3)\n</script>\n\n# Intro"),
+        "<nav class=\"ui-toc\" aria-label=\"Table of contents\" data-toc-max=\"3\"><ul class=\"ui-toc-list\"><li class=\"ui-toc-item ui-toc-h1\"><a href=\"#intro\">Intro</a></li></ul></nav><h1 id=\"intro\">Intro</h1>"
+    );
+}
+
+#[test]
+fn citation_primitive_renders_apa7_inline_reference_annotated_and_scheme() {
+    struct BibVault;
+    impl Vault for BibVault {
+        fn load(&self, title: &str) -> Option<Loaded> {
+            (title == "bhagat2003").then(|| Loaded {
+                id: "id-bhagat".into(),
+                content: String::new(),
+                content_type: crate::content_type::NOTE.into(),
+            })
+        }
+        fn value(&self, id: &str, prop: &str) -> Option<String> {
+            if id != "id-bhagat" {
+                return None;
+            }
+            let val = match prop {
+                "id" => "id-bhagat",
+                "title" => "bhagat2003",
+                "fields.bibtex-type" => "book",
+                "fields.bibtex-title" => "The story about occupy wall street",
+                "fields.bibtex-authors" => "Bhagat, E. and Floury, J.",
+                "fields.bibtex-year" => "2003",
+                "fields.bibtex-publisher" => "Etter & Jaynes",
+                "fields.bibtex-doi" => "10.1000/owsv1",
+                _ => return None,
+            };
+            Some(val.to_string())
+        }
+        fn note_data(&self, note_id: &str) -> Option<crate::script::NoteData> {
+            if note_id != "id-bhagat" {
+                return None;
+            }
+            let f = |name: &str, text: &str| (name.into(), vec![crate::script::Val::Text(text.into())]);
+            Some(crate::script::NoteData {
+                id: "id-bhagat".into(),
+                title: "bhagat2003".into(),
+                content: String::new(),
+                content_type: crate::content_type::NOTE.into(),
+                created: String::new(),
+                modified: String::new(),
+                tags: vec!["bibtex".into()],
+                fields: vec![
+                    f("bibtex-type", "book"),
+                    f("bibtex-title", "The story about occupy wall street"),
+                    f("bibtex-authors", "Bhagat, E. and Floury, J."),
+                    f("bibtex-year", "2003"),
+                    f("bibtex-publisher", "Etter & Jaynes"),
+                    f("bibtex-doi", "10.1000/owsv1"),
+                ],
+            })
+        }
+    }
+
+    let src = "See <citation note=\"bhagat2003\" format=\"apa7\" inline/>.\n\n<citation note=\"bhagat2003\" format=\"apa7\"/>\n\n<citation note=\"bhagat2003\" format=\"apa7\">\nRelevant summary.\n</citation>";
+    let mut parsed = parse_full(src);
+    assert!(parsed.links.iter().any(|l| l.target == "bhagat2003"), "{:?}", parsed.links);
+    resolve(&mut parsed.tree, &BibVault, None, &mut Vec::new());
+    let html = to_html(&parsed.tree);
+    assert!(html.contains("(Bhagat &amp; Floury, 2003)"), "{html}");
+    assert!(html.contains("Bhagat, E., &amp; Floury, J."), "{html}");
+    assert!(html.contains("<em>The story about occupy wall street</em>"), "{html}");
+    assert!(html.contains("Etter &amp; Jaynes."), "{html}");
+    assert!(html.contains("https://doi.org/10.1000/owsv1"), "{html}");
+    assert!(html.contains("class=\"ui-citation-annotation\""), "{html}");
+    assert!(html.contains("Relevant summary."), "{html}");
+
+    let scheme_src = "<script>\n(def-xml apa7 :inline #t :renders (lambda (_ . attrs)\n  (citation :note (if (pair? attrs) (cadr attrs) \"\") :format \"apa7\" :inline #t)))\n</script>\n\nInline <apa7 note=\"bhagat2003\"/>.";
+    let mut scheme_parsed = parse_full(scheme_src);
+    resolve(&mut scheme_parsed.tree, &BibVault, None, &mut Vec::new());
+    let scheme_html = to_html(&scheme_parsed.tree);
+    assert!(scheme_html.contains("(Bhagat &amp; Floury, 2003)"), "{scheme_html}");
+}
+
+#[test]
+fn note_backslash_shorthand_expands_content_and_fields_and_respects_escapes() {
+    let vault = TestVault(vec![("vegeta", "**Prince** of Saiyans")]);
+    let src = r"Who: \note{vegeta :powerLevel} — \note{vegeta} — literal \\note{vegeta} — code `\note{vegeta}`";
+    let mut parsed = parse_full(src);
+    let targets: Vec<&str> = parsed.links.iter().map(|l| l.target.as_str()).collect();
+    assert_eq!(targets, vec!["vegeta", "vegeta"]);
+
+    resolve(&mut parsed.tree, &vault, None, &mut Vec::new());
+    let html = to_html(&parsed.tree);
+    assert!(html.contains("fields.powerLevel@vegeta"), "{html}");
+    assert!(html.contains("<strong>Prince</strong> of Saiyans"), "{html}");
+    assert!(html.contains("literal \\note{vegeta}"), "{html}");
+    assert!(html.contains("<code>\\note{vegeta}</code>"), "{html}");
+}
+
+#[test]
+fn tool_backslash_shorthand_invokes_global_def_tool() {
+    struct ToolVault(std::sync::Arc<crate::script::GlobalScripts>);
+    impl Vault for ToolVault {
+        fn load(&self, _title: &str) -> Option<Loaded> { None }
+        fn value(&self, _note_id: &str, _prop: &str) -> Option<String> { None }
+        fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
+            std::sync::Arc::clone(&self.0)
+        }
+    }
+    let global = crate::script::global_scripts_from_sources(vec![
+        r#"(def-tool weather :description "Zip lookup" :zip "zip" (lambda (:zip zip) (format :string "zip:%s" zip)))"#.to_string(),
+    ]);
+    let vault = ToolVault(global);
+    let mut parsed = parse_full(r"Result: \tool:weather{zip=04462}");
+    resolve(&mut parsed.tree, &vault, None, &mut Vec::new());
+    assert_eq!(to_html(&parsed.tree), "<p>Result: zip:04462</p>");
+}

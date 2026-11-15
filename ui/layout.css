@@ -10,15 +10,28 @@
     box-sizing: border-box;
   }
 
-  html,
+  html {
+    margin: 0;
+    background: var(--bg-surface);
+    color: var(--text-main);
+  }
+
   body {
     margin: 0;
     background: var(--bg-surface);
     color: var(--text-main);
     font-family: var(--font-system);
-    font-size: var(--font-system-size, inherit);
-    line-height: var(--font-system-line-height, inherit);
-    font-weight: var(--font-system-weight, inherit);
+    font-size: var(--font-system-size, 1rem);
+    line-height: var(--font-system-line-height, normal);
+    font-weight: var(--font-system-weight, 400);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
   }
 }
 
@@ -84,17 +97,29 @@
   }
 
   /* the note page, recognised by its modeline (the login page has none) */
+  html:has(#app > #modeline),
+  body:has(> #app > #modeline) {
+    height: 100%;
+    margin: 0 !important;
+    overflow: hidden !important;
+  }
+
   #app:has(> #modeline) {
     display: grid;
-    grid-template-columns: fit-content(20em) minmax(0, 1fr);
+    grid-template-columns: var(--aside-width, clamp(12rem, 30vw, 60vw)) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto auto auto auto;
-    height: 100vh;
+    height: 100%;
+    max-height: 100%;
     min-height: 0;
+    overflow: hidden;
   }
 
   #app:has(> #modeline) > aside {
     grid-column: 1;
     grid-row: 1 / 4;
+    position: relative;
+    min-width: 0;
+    resize: none;
     /* the tab bar stays at the top; the page of the selected tab scrolls under it. The
        sidebar takes the height of its row and adds nothing to it, so a long list never
        stretches the page */
@@ -106,17 +131,41 @@
     overflow-wrap: anywhere;
   }
 
+  .aside-resizer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    z-index: 4;
+  }
+
   #app:has(> #modeline) > #note-view,
   #app:has(> #modeline) > #note-edit,
   #app:has(> #modeline) > #stage-view {
     grid-column: 2;
     grid-row: 1;
+    min-width: 0;
     min-height: 0;
     overflow-y: auto; /* the note scrolls here, not the page */
     font-family: var(--font-baseline);
-    font-size: var(--font-baseline-size, inherit);
-    line-height: var(--font-baseline-line-height, inherit);
-    font-weight: var(--font-baseline-weight, inherit);
+    font-size: var(--font-baseline-size, 1rem);
+    line-height: var(--font-baseline-line-height, normal);
+    font-weight: var(--font-baseline-weight, 400);
+  }
+
+  .cm-editor {
+    font-family: var(--font-mono);
+    font-size: var(--font-mono-size, 1rem);
+    line-height: var(--font-mono-line-height, normal);
+    font-weight: var(--font-mono-weight, 400);
+    -webkit-font-smoothing: var(--font-mono-smoothing, auto);
+  }
+
+  .cm-editor .cm-scroller {
+    font-family: inherit !important;
+    line-height: inherit !important;
   }
 
   code,
@@ -124,9 +173,9 @@
   kbd,
   samp {
     font-family: var(--font-mono);
-    font-size: var(--font-mono-size, inherit);
-    line-height: var(--font-mono-line-height, inherit);
-    font-weight: var(--font-mono-weight, inherit);
+    font-size: var(--font-mono-size, 1rem);
+    line-height: var(--font-mono-line-height, normal);
+    font-weight: var(--font-mono-weight, 400);
     -webkit-font-smoothing: var(--font-mono-smoothing, auto);
   }
 
@@ -144,6 +193,32 @@
   #modeline {
     grid-column: 1 / -1;
     grid-row: 5;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+
+  .modeline-left {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .modeline-sep {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: pre;
+  }
+
+  .modeline-right {
+    margin-left: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   /* an empty message line is not a part worth drawing */
@@ -187,6 +262,25 @@
     padding-left: 0;
   }
 
+  .file-explorer li > span,
+  .notes-list-aside li:not(.sidebar-group-item) {
+    display: flex;
+    align-items: center;
+    gap: 0.35em;
+    padding: 0.15em 0.4em;
+    border: 1px solid transparent;
+  }
+
+  .file-explorer li > span {
+    cursor: pointer;
+  }
+
+  .file-explorer li > span.active,
+  .notes-list-aside li:not(.sidebar-group-item):has(> strong) {
+    background: var(--file-active-bg, rgba(245, 190, 30, 0.22));
+    border-color: var(--file-active-border, #e06c00);
+  }
+
   /* the Notes tab: the list with no bullets and no indent; the links are left as links */
   .notes-list-aside ul {
     list-style: none;
@@ -200,6 +294,23 @@
     height: auto;
     object-fit: contain;
     vertical-align: middle;
+  }
+
+  .notes-list-aside .sidebar-group summary {
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .notes-list-aside .sidebar-group summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .notes-list-aside .sidebar-group ul {
+    padding-left: 0.75rem;
+  }
+
+  .notes-list-aside .sidebar-group.sidebar-group-empty summary {
+    opacity: 0.5;
   }
 
   /* the command panel: the full width, above the modeline; its body on the left, its tab strip on the right */
@@ -246,9 +357,9 @@
   #command-panel .panel-log .log-note {
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: var(--font-mono-size, inherit);
-    line-height: var(--font-mono-line-height, inherit);
-    font-weight: var(--font-mono-weight, inherit);
+    font-size: var(--font-mono-size, 1rem);
+    line-height: var(--font-mono-line-height, normal);
+    font-weight: var(--font-mono-weight, 400);
     -webkit-font-smoothing: var(--font-mono-smoothing, auto);
   }
 
@@ -260,9 +371,9 @@
     flex: 1;
     min-width: 0;
     font-family: var(--font-mono);
-    font-size: var(--font-mono-size, inherit);
-    line-height: var(--font-mono-line-height, inherit);
-    font-weight: var(--font-mono-weight, inherit);
+    font-size: var(--font-mono-size, 1rem);
+    line-height: var(--font-mono-line-height, normal);
+    font-weight: var(--font-mono-weight, 400);
     -webkit-font-smoothing: var(--font-mono-smoothing, auto);
   }
 
@@ -287,6 +398,12 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+
+  #note-view .settings-panel {
+    margin-top: 1rem;
+    overflow-y: visible;
   }
 
   /* the tab strip: the tabs stacked, the selected one marked by its left edge */
@@ -397,6 +514,39 @@
     border: 1px solid var(--border-subtle);
   }
 
+  .annotate-citation {
+    margin: 0.4rem 0;
+    padding: 0.35rem 0.45rem;
+    border: 1px solid var(--border-subtle);
+    font-size: 0.85rem;
+  }
+
+  .annotate-citation summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .annotate-citation-grid {
+    display: grid;
+    gap: 0.25rem;
+    margin-top: 0.35rem;
+  }
+
+  .annotate-citation-row {
+    display: grid;
+    grid-template-columns: 4.5rem 1fr;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .annotate-citation-row input,
+  .annotate-citation-row select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  #note-view table,
+  #note-view pre,
   .viewed table,
   .viewed pre {
     max-width: 100%;
@@ -644,12 +794,250 @@
     bottom: 100%;
     height: var(--composer-fade, 2.5rem);
     pointer-events: none;
-    background: linear-gradient(to bottom, transparent, var(--bg-surface));
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--bg-surface) 0%, transparent), var(--bg-surface));
   }
 
-  .llm-composer textarea {
+  .llm-composer-editor {
     flex: 1;
-    font: inherit;
+    min-width: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+  }
+
+  .llm-composer-editor .cm-editor {
+    max-height: 12rem;
+    min-height: 2.8rem;
+  }
+
+  .llm-composer-editor .cm-scroller {
+    overflow-y: auto;
+    padding: 0.3rem 0.45rem;
+  }
+
+  .llm-composer-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    align-items: stretch;
+  }
+
+  .llm-vim-toggle {
+    font-size: 0.75rem;
+    opacity: 0.65;
+    padding: 0.15rem 0.45rem;
+  }
+
+  .llm-vim-toggle.active {
+    opacity: 1;
+    font-weight: 600;
+    border-color: var(--border-strong);
+  }
+
+  .llm-inline-image-chip {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 2px 3px;
+  }
+
+  .llm-inline-thumb {
+    max-width: 128px;
+    max-height: 128px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .llm-note-error {
+    color: var(--color-danger);
+    font-weight: 700;
+  }
+
+  .llm-note-valid {
+    text-decoration: underline dotted var(--border-subtle);
+  }
+
+  dialog.paste-image-modal {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: var(--shadow-popup);
+    border-radius: 6px;
+    padding: 0.85rem 1rem;
+    max-width: min(36rem, 92vw);
+    width: 100%;
+  }
+
+  dialog.paste-image-modal::backdrop {
+    background: color-mix(in srgb, var(--color-black) 40%, transparent);
+  }
+
+  .paste-image-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .paste-image-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .paste-image-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .paste-image-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.45rem;
+  }
+
+  .paste-image-error {
+    color: var(--color-danger);
+    font-size: 0.85rem;
+  }
+
+  .paste-image-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .paste-image-title-row input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .paste-image-preview img {
+    max-width: 100%;
+    max-height: 16rem;
+    object-fit: contain;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+  }
+
+  .paste-image-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .paste-image-field-row,
+  .paste-image-field-add {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .paste-image-field-name {
+    min-width: 8.5rem;
+    font-size: 0.9rem;
+  }
+
+  .paste-image-field-row input,
+  .paste-image-field-add input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ui-columns {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+  }
+
+  .note-edit-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-surface);
+    padding: 0.25rem 0;
+    border-bottom: 1px solid var(--border-faint);
+  }
+
+  /* between the inline formats and the block widgets in the editor toolbar */
+  .toolbar-sep {
+    display: inline-block;
+    width: 1px;
+    height: 1em;
+    vertical-align: middle;
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .ui-col {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ui-tab-bar {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .ui-tab-btn {
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .ui-tab-btn.active {
+    font-weight: bold;
+    text-decoration: underline;
+  }
+
+  .ui-callout-title,
+  .ui-banner {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
+  .ui-stat {
+    display: inline-flex;
+    flex-direction: column;
+  }
+
+  .ui-progress {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .ui-spoiler:not(.revealed) {
+    background: currentColor;
+    color: transparent;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .ui-citation-ref {
+    margin: 0.45rem 0;
+    padding-left: 1.5rem;
+    text-indent: -1.5rem;
+  }
+
+  .ui-citation-entry {
+    font-style: normal;
+  }
+
+  .ui-citation-annotation {
+    margin-top: 0.25rem;
+    text-indent: 0;
+    opacity: 0.9;
+  }
+
+  .ui-citation-error {
+    color: var(--color-danger-bright);
+    font-weight: 600;
   }
 }
 

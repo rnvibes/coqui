@@ -13,6 +13,14 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::db;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LastViewedFile {
+    pub path: String,
+    pub name: String,
+    pub scroll_top: f64,
+    pub chunks: usize,
+}
+
 pub struct Session {
     pub conn: Connection,
     /// None for the scratch vault.
@@ -25,6 +33,8 @@ pub struct Session {
     pub tmp: crate::note::NoteIn,
     /// The scratch note as it was before the last `:w` that changed it, so that `undo` can give it back.
     pub tmp_undo: Option<(i64, crate::note::NoteIn)>,
+    /// The last file viewed from the Files tab and its scroll/chunk location.
+    pub last_viewed_file: Option<LastViewedFile>,
 }
 
 #[derive(Default)]
@@ -130,7 +140,7 @@ pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: None, pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None });
+    *session = Some(Session { conn, path: None, pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None });
     Ok(status_of(&session))
 }
 
@@ -140,7 +150,7 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String) ->
     let conn = db::open_vault(&p, &passphrase)?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: Some(p), pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None });
+    *session = Some(Session { conn, path: Some(p), pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None });
     Ok(status_of(&session))
 }
 
@@ -158,10 +168,28 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     }
     let conn = db::open_vault(&p, &passphrase)?;
     // the file is a copy of the same notes, so what is pending still applies
-    let (events, tmp, tmp_undo) = session.as_mut().map(|s| (std::mem::take(&mut s.events), s.tmp.clone(), s.tmp_undo.take())).unwrap_or_else(|| (Default::default(), crate::repl::fresh_tmp(), None));
-    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), events, tmp, tmp_undo });
+    let (events, tmp, tmp_undo, last_viewed_file) = session
+        .as_mut()
+        .map(|s| (std::mem::take(&mut s.events), s.tmp.clone(), s.tmp_undo.take(), s.last_viewed_file.take()))
+        .unwrap_or_else(|| (Default::default(), crate::repl::fresh_tmp(), None, None));
+    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), events, tmp, tmp_undo, last_viewed_file });
     remember(&app, &p)?;
     Ok(status_of(&session))
+}
+
+#[tauri::command]
+pub fn set_last_viewed_file(state: State<AppState>, file: Option<LastViewedFile>) -> Result<(), String> {
+    let mut session = state.session.lock().unwrap();
+    let s = session.as_mut().ok_or_else(|| "no vault is open".to_string())?;
+    s.last_viewed_file = file;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_last_viewed_file(state: State<AppState>) -> Result<Option<LastViewedFile>, String> {
+    let session = state.session.lock().unwrap();
+    let s = session.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    Ok(s.last_viewed_file.clone())
 }
 
 /// Delete a vault's file and the files SQLite keeps beside it. Nothing else is touched.

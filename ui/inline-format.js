@@ -18,6 +18,71 @@ export const INLINE_FORMATS = [
   { id: 'ins', icon: 'ph-plus', title: 'Inserted', open: '<ins>', close: '</ins>', key: null },
 ];
 
+// The built-in inline widgets: they wrap and unwrap like the tag formats above.
+export const INLINE_WIDGETS = [
+  { id: 'badge', icon: 'ph-seal', title: 'Badge', open: '<badge>', close: '</badge>', key: null },
+  { id: 'pill', icon: 'ph-pill', title: 'Pill', open: '<pill>', close: '</pill>', key: null },
+  { id: 'kbd', icon: 'ph-keyboard', title: 'Key', open: '<kbd>', close: '</kbd>', key: null },
+  { id: 'spoiler', icon: 'ph-eye-slash', title: 'Spoiler', open: '<spoiler>', close: '</spoiler>', key: null },
+];
+
+// The built-in block widgets. `kind` says what a button does with the selection:
+// `wrap` puts the selected lines inside the tag, on lines of their own; `insert` writes
+// `text` at the cursor (a widget with no body), on a line of its own when `block`.
+// In `text`, `|` is where the selection (or the cursor) goes.
+export const BLOCK_WIDGETS = [
+  { id: 'callout', icon: 'ph-info', title: 'Callout', kind: 'wrap', open: '<callout type="info" title="">', close: '</callout>' },
+  { id: 'well', icon: 'ph-square', title: 'Well', kind: 'wrap', open: '<well>', close: '</well>' },
+  { id: 'card', icon: 'ph-cards', title: 'Card', kind: 'wrap', open: '<card title="">', close: '</card>' },
+  { id: 'banner', icon: 'ph-flag-banner', title: 'Banner', kind: 'wrap', open: '<banner title="">', close: '</banner>' },
+  { id: 'quote', icon: 'ph-quotes', title: 'Quote', kind: 'wrap', open: '<quote by="">', close: '</quote>' },
+  { id: 'toggle', icon: 'ph-caret-circle-down', title: 'Toggle', kind: 'wrap', open: '<toggle title="">', close: '</toggle>' },
+  { id: 'columns', icon: 'ph-columns', title: 'Columns', kind: 'insert', block: true, text: '<columns>\n<col>\n|\n</col>\n<col>\n\n</col>\n</columns>' },
+  { id: 'tabs', icon: 'ph-tabs', title: 'Tabs', kind: 'insert', block: true, text: '<tabs>\n<tab label="One">\n|\n</tab>\n<tab label="Two">\n\n</tab>\n</tabs>' },
+  { id: 'progress', icon: 'ph-chart-bar-horizontal', title: 'Progress', kind: 'insert', block: false, text: '<progress value="|" max="100"/>' },
+  { id: 'stat', icon: 'ph-gauge', title: 'Stat', kind: 'insert', block: true, text: '<stat label="|" value="" unit=""/>' },
+  { id: 'toc', icon: 'ph-list-numbers', title: 'Table of contents', kind: 'insert', block: true, text: '<toc/>|' },
+  { id: 'backlinks', icon: 'ph-link-simple', title: 'Backlinks', kind: 'insert', block: true, text: '<backlinks/>|' },
+  { id: 'citation', icon: 'ph-book-bookmark', title: 'Cite', kind: 'insert', block: false, text: '<citation note="|" format="apa7"/>' },
+];
+
+/** What a block widget button says when pointed at. */
+export function widgetTitle(w) {
+  const shown = w.kind === 'wrap' ? `${w.open}…${w.close}` : w.text.replace('|', '');
+  return `${w.title} (${shown.split('\n')[0]}${w.kind === 'insert' && w.text.includes('\n') ? '…' : ''})`;
+}
+
+/**
+ * The change a block widget makes on the selection [from, to], in the same shape as
+ * `toggleInline`. A wrap takes whole lines: the tag opens on a line before the first
+ * selected line and closes on a line after the last.
+ */
+export function applyWidget(text, from, to, w) {
+  const lineStart = (p) => text.lastIndexOf('\n', p - 1) + 1;
+  const lineEnd = (p) => {
+    const e = text.indexOf('\n', p);
+    return e === -1 ? text.length : e;
+  };
+  if (w.kind === 'wrap') {
+    const a = lineStart(from);
+    // a selection ending at the very start of a line does not take that line
+    const b = to > from && to === lineStart(to) ? to - 1 : lineEnd(to);
+    const body = text.slice(a, b);
+    const insert = `${w.open}\n${body}\n${w.close}`;
+    const inner = a + w.open.length + 1;
+    return { changes: [{ from: a, to: b, insert }], selection: { anchor: inner, head: inner + body.length } };
+  }
+  const at = w.block ? lineStart(from) === from && lineEnd(to) === to : true;
+  const sel = text.slice(from, to);
+  const [before, after] = w.text.split('|');
+  // a block widget needs a line of its own: break the line around it when there is text beside it
+  const lead = w.block && !at && lineStart(from) !== from ? '\n' : '';
+  const tail = w.block && !at && lineEnd(to) !== to ? '\n' : '';
+  const insert = `${lead}${before}${sel}${after}${tail}`;
+  const anchor = from + lead.length + before.length;
+  return { changes: [{ from, to, insert }], selection: { anchor, head: anchor + sel.length } };
+}
+
 /** What a button says when pointed at: its name, what it writes, and its key. */
 export function formatTitle(fmt) {
   const parts = fmt.key ? fmt.key.replace('Mod', 'Cmd').split('-') : [];
