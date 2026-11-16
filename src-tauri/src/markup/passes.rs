@@ -605,6 +605,10 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 *node = super::eventlog::build(vault, scope, stack, &options, &jiff::Zoned::now());
                 return;
             }
+            if tag == "note-calendar" {
+                *node = crate::calendar::build_in_walk(vault, scope, stack);
+                return;
+            }
             if tag == "note-input" {
                 *node = super::bind::control(attrs, scope, vault);
                 return;

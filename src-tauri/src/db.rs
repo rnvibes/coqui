@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS note_field (
 );
 CREATE INDEX IF NOT EXISTS idx_note_field_name_text ON note_field(name, value_text);
 CREATE INDEX IF NOT EXISTS idx_note_field_name_num  ON note_field(name, value_num);
+CREATE INDEX IF NOT EXISTS idx_note_field_name_time ON note_field(name, value_time_start, value_time_end) WHERE value_type = 'time';
 
 -- What the RANA prompt changed, once its drafts were applied with :w. A batch is one :w. `event_log` is the audit trail
 -- (what was asked, in order); `event_image` is each touched note as it was before, so the batch can be undone, and is kept

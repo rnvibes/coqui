@@ -134,7 +134,7 @@ pub use align::align_table;
 pub use eventlog::is_time_key;
 pub(crate) use eventlog::accepts_input as event_log_accepts_input;
 pub use print::print;
-pub use show::cell;
+pub use show::{cell, view_content_block};
 pub use sheet::column_key;
 pub(crate) use views::expand_path;
 pub use tag::tag_name_problem;

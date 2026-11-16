@@ -1032,6 +1032,223 @@
     color: var(--color-danger-bright);
     font-weight: 600;
   }
+
+  /* ---- Calendar View (.ui-calendar) ---- */
+  .ui-calendar {
+    margin: 0.75rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .ui-calendar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .ui-calendar-nav,
+  .ui-calendar-modes {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .ui-calendar-title {
+    font-size: 1.1rem;
+    font-weight: 600;
+  }
+
+  .ui-cal-btn,
+  .ui-cal-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-family: var(--font-system, sans-serif);
+    font-size: 0.85rem;
+    cursor: pointer;
+    user-select: none;
+    background: var(--bg-surface);
+    color: var(--text-main);
+  }
+
+  .ui-cal-btn:hover,
+  .ui-cal-mode-btn:hover {
+    background: var(--bg-hatch);
+  }
+
+  .ui-cal-mode-btn.active {
+    background: var(--text-main);
+    color: var(--bg-surface);
+    border-color: var(--text-main);
+    font-weight: 600;
+  }
+
+  .ui-calendar-meta {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .ui-cal-month {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .ui-cal-weekday {
+    padding: 0.35rem 0.4rem;
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    border: 1px solid var(--border-faint);
+    background: var(--bg-hatch);
+  }
+
+  .ui-cal-cell {
+    vertical-align: top;
+    height: 7.5rem;
+    padding: 0.35rem;
+    border: 1px solid var(--border-faint);
+    overflow-y: auto;
+  }
+
+  .ui-cal-cell.ui-cal-outside {
+    opacity: 0.48;
+  }
+
+  .ui-cal-cell.ui-cal-today,
+  .ui-cal-week-day.ui-cal-today {
+    background: color-mix(in srgb, var(--bg-hatch) 65%, transparent);
+    border-color: var(--border-subtle);
+  }
+
+  .ui-cal-day-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.25rem;
+  }
+
+  .ui-cal-day-num {
+    display: inline-block;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 0.05rem 0.3rem;
+    border-radius: 3px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .ui-cal-day-num:hover {
+    background: var(--bg-hatch);
+    text-decoration: underline;
+  }
+
+  .ui-cal-day-events {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .ui-cal-week {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+
+  .ui-cal-week-day {
+    border: 1px solid var(--border-faint);
+    border-radius: 4px;
+    padding: 0.4rem;
+    min-height: 12rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .ui-cal-week-day-head {
+    border-bottom: 1px solid var(--border-faint);
+    padding-bottom: 0.25rem;
+    margin-bottom: 0.15rem;
+  }
+
+  .ui-cal-day-empty {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+  }
+
+  .ui-cal-day-view {
+    padding: 0.25rem 0;
+  }
+
+  .ui-cal-event {
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--border-strong);
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+    background: var(--bg-surface);
+    font-size: 0.88rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .ui-cal-event-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    font-weight: 600;
+  }
+
+  .ui-cal-event-time {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.78rem;
+    padding: 0.05rem 0.3rem;
+    border-radius: 3px;
+    background: var(--bg-hatch);
+    font-weight: 500;
+  }
+
+  .ui-cal-event-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .ui-cal-field-key {
+    font-family: var(--font-mono, monospace);
+    font-weight: 600;
+  }
+
+  .ui-cal-field-val {
+    color: var(--text-main);
+  }
+
+  .ui-cal-event-body {
+    margin-top: 0.15rem;
+    font-size: 0.86rem;
+  }
+
+  .ui-cal-event-body > p:first-child {
+    margin-top: 0;
+  }
+
+  .ui-cal-event-body > p:last-child {
+    margin-bottom: 0;
+  }
 }
 
 @layer utilities {

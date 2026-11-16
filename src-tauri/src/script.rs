@@ -483,13 +483,15 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
     let name = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
-            Some(v) => keyword(v).ok_or_else(|| format!("select-notes: {who} needs a field name, like :dose or \"dose\"")),
+            Some(SteelVal::SymbolV(s)) => Ok(s.strip_prefix("#:").unwrap_or(s.as_str()).to_string()),
+            Some(_) => Err(format!("select-notes: {who} needs a field name, like :dose or \"dose\"")),
             None => Err(format!("select-notes: {who} needs a field name")),
         }
     };
     let text = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
+            Some(SteelVal::SymbolV(s)) if !s.starts_with("#:") => Ok(s.to_string()),
             Some(other) => Err(format!("select-notes: {who} needs text, not {other}")),
             None => Err(format!("select-notes: {who} needs a value")),
         }
@@ -536,6 +538,14 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             }
             "above" => return Ok((Step::Cond(Cond::Above(name(a, ":above")?, number(b, ":above")?)), 3)),
             "below" => return Ok((Step::Cond(Cond::Below(name(a, ":below")?, number(b, ":below")?)), 3)),
+            "during" => {
+                let f = name(a, ":during")?;
+                let raw = text(b, ":during")?;
+                let crate::note::FieldValue::Time { start, end, .. } = crate::note::infer(&raw) else {
+                    return Err(format!("select-notes: :during needs a date or time like \"2027-01-17\", not \"{raw}\""));
+                };
+                return Ok((Step::Cond(Cond::TimeIntersects { field: f, start, end }), 3));
+            }
             "field" => {
                 let value = match b {
                     Some(SteelVal::StringV(s)) => Operand::Text(s.to_string()),
@@ -611,6 +621,27 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                         return Err("select-notes: not expects 1 condition".into());
                     }
                     return Ok(Cond::Not(Box::new(parse_cond(&items[1], keyword, name, text, number)?)));
+                }
+                "during" => {
+                    // (during (scheduled "2027-01-17"))
+                    let Some(SteelVal::ListV(pair)) = items.get(1) else {
+                        return Err("select-notes: during expects (field \"date\"), e.g. (during (scheduled \"2027-01-17\"))".into());
+                    };
+                    if pair.len() != 2 {
+                        return Err("select-notes: during expects (field \"date\")".into());
+                    }
+                    let f = name(pair.first(), "during")?;
+                    let raw = text(pair.get(1), "during")?;
+                    let crate::note::FieldValue::Time { start, end, .. } = crate::note::infer(&raw) else {
+                        return Err(format!("select-notes: during needs a date or time like \"2027-01-17\", not \"{raw}\""));
+                    };
+                    return Ok(Cond::TimeIntersects { field: f, start, end });
+                }
+                "tag" | "title" | "starts-with" | "ends-with" | "search" | "linked-to" | "linked-from" | "has" | "above" | "below" | "field" => {
+                    let (Step::Cond(c), _) = parse_step(sym.as_str(), items.get(1), items.get(2), keyword, name, text, number, false)? else {
+                        unreachable!();
+                    };
+                    return Ok(c);
                 }
                 _ => {}
             }
@@ -1993,6 +2024,101 @@ fn split_list_items(form: &str) -> Result<Vec<&str>, String> {
     let inner = &trimmed[1..trimmed.len() - 1];
     let spans = split_top_forms(inner)?;
     Ok(spans.into_iter().map(|(s, e)| &inner[s..e]).collect())
+}
+
+fn parse_query_token(raw: &str) -> Result<SteelVal, String> {
+    let t = raw.trim();
+    if let Some(rest) = t.strip_prefix('\'') {
+        let rest = rest.trim_start();
+        if (rest.starts_with('(') && rest.ends_with(')')) || (rest.starts_with('[') && rest.ends_with(']')) {
+            return parse_query_list(rest);
+        }
+        return Ok(SteelVal::SymbolV(rest.into()));
+    }
+    if (t.starts_with('(') && t.ends_with(')')) || (t.starts_with('[') && t.ends_with(']')) {
+        return parse_query_list(t);
+    }
+    if t.starts_with('"') && t.ends_with('"') && t.len() >= 2 {
+        let inner = &t[1..t.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => out.push(other),
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return Ok(SteelVal::StringV(out.into()));
+    }
+    if matches!(t, "#t" | "#true" | "true") {
+        return Ok(SteelVal::BoolV(true));
+    }
+    if matches!(t, "#f" | "#false" | "false") {
+        return Ok(SteelVal::BoolV(false));
+    }
+    if let Some(kw) = t.strip_prefix("#:").or_else(|| t.strip_prefix(':')) {
+        return Ok(SteelVal::SymbolV(format!("#:{kw}").into()));
+    }
+    if let Ok(i) = t.parse::<isize>() {
+        return Ok(SteelVal::IntV(i));
+    }
+    if let Ok(n) = t.parse::<f64>() {
+        if n.is_finite() {
+            return Ok(SteelVal::NumV(n));
+        }
+    }
+    let mapped = match t {
+        "q:and" => "and",
+        "q:or" => "or",
+        "q:not" => "not",
+        other => other,
+    };
+    Ok(SteelVal::SymbolV(mapped.into()))
+}
+
+fn parse_query_list(raw: &str) -> Result<SteelVal, String> {
+    let items = split_list_items(raw)?;
+    let mut vals = Vec::with_capacity(items.len());
+    for item in items {
+        vals.push(parse_query_token(item)?);
+    }
+    Ok(SteelVal::ListV(vals.into()))
+}
+
+/// Parse a `select-notes` query expression string (such as `:tag "appointment"` or
+/// `'(or (:tag "event") (:has :scheduled))`) directly into a `Query`.
+pub fn parse_query_source(src: &str) -> Result<Query, String> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() {
+        return Ok(Query::default());
+    }
+    let spans = split_top_forms(trimmed)?;
+    let forms: Vec<&str> = spans.into_iter().map(|(s, e)| trimmed[s..e].trim()).collect();
+    if forms.len() == 1 {
+        let f = forms[0];
+        if (f.starts_with('(') && f.ends_with(')')) || (f.starts_with('[') && f.ends_with(']')) {
+            let items = split_list_items(f)?;
+            if items.first().copied() == Some("select-notes") {
+                let start = if items.get(1).copied() == Some("*all-notes*") { 2 } else { 1 };
+                let mut vals = Vec::new();
+                for item in &items[start..] {
+                    vals.push(parse_query_token(item)?);
+                }
+                return parse_query(&vals);
+            }
+        }
+    }
+    let mut vals = Vec::with_capacity(forms.len());
+    for f in forms {
+        vals.push(parse_query_token(f)?);
+    }
+    parse_query(&vals)
 }
 
 enum GroupHead<'a> {

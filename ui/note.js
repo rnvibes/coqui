@@ -29,6 +29,7 @@ import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
+import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
 import { createModeline } from './modeline.js';
 
@@ -498,6 +499,12 @@ export function showNote(root, status, onLock, notice = '') {
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
     addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
     wireUiWidgets(target);
+    wireCalendars(target, {
+      getNote: () => ({ ...note, everSaved }),
+      call,
+      decorate,
+      setMessage,
+    });
   }
 
   function wireUiWidgets(root) {
@@ -1017,6 +1024,7 @@ export function showNote(root, status, onLock, notice = '') {
   async function exitEdit() {
     syncFromEditor();
     if (!(await save())) return; // stay in the editor if it could not be saved
+    setCalendarState(note.id, null);
     mode = 'view';
     setEditable(false);
     editEl.hidden = true;
@@ -1233,6 +1241,19 @@ export function showNote(root, status, onLock, notice = '') {
     await showLoaded(created);
     void refreshSidebar();
     viewEl.querySelector('.llm-composer textarea')?.focus();
+  }
+
+  async function openCalendar(title) {
+    syncFromEditor();
+    if (!(await save())) return;
+    let opened;
+    try {
+      opened = await call('open_calendar', { title: title || null });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    await showLoaded(opened);
+    void refreshSidebar();
   }
 
   /** `:journal` is today's journal, `:journal 2026-11-13` that day's: save this note, then show the day. */
@@ -1512,6 +1533,7 @@ export function showNote(root, status, onLock, notice = '') {
     else if (name === 'restore-initial-notes') await restoreInitialNotes();
     else if (name === 'o' || name === 'open') await openNote(args.join(' '));
     else if (name === 'journal') await openJournal(args[0] || '');
+    else if (name === 'calendar' || name === 'cal') await openCalendar(args.join(' '));
     else if (name === 'chat') await openChat();
     else if (name === 'mcp') await mcpCommand(args[0] || '');
     else if (name) setMessage(`Not an editor command: ${name}`);
@@ -1531,6 +1553,7 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('close', 'c', () => enqueue(() => runCommand('close')));
   Vim.defineEx('merge', 'merge', () => enqueue(() => runCommand('merge')));
   Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
+  Vim.defineEx('calendar', 'cal', (cm, params) => enqueue(() => runCommand(`calendar ${params.argString || ''}`)));
   Vim.defineEx('chat', 'chat', () => enqueue(() => runCommand('chat')));
 
   // `:` in view mode opens a small command line with the same commands.

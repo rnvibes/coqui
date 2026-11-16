@@ -3,6 +3,7 @@
 mod audience;
 mod bake;
 mod builtin;
+mod calendar;
 mod citation;
 mod content_type;
 mod db;
@@ -99,6 +100,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             journal::journal,
             journal::log_entry,
             journal::set_field_task,
+            calendar::open_calendar,
+            calendar::render_calendar,
             llm::open_chat,
             llm::llm_chat,
             llm::resolve_tool_approval,

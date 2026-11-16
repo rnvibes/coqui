@@ -257,7 +257,7 @@ const handlers = {
     M.closed = [...(M.closed || []), session];
     return null;
   },
-  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-script', 'Script'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat'] }),
+  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-calendar', 'Calendar'], ['vnd.note-script', 'Script'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat', 'vnd.note-calendar'] }),
   complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: ({ path }) => {
     const here = path || '/work';
@@ -308,6 +308,36 @@ const handlers = {
     return n;
   },
   resolve_tool_approval: () => null,
+  open_calendar: ({ title }) => {
+    const wanted = (title || 'Calendar').trim();
+    const existing = byTitle(wanted);
+    if (existing) return { ...existing };
+    const id = `cal-${M.notes.size + 1}`;
+    const n = {
+      id,
+      title: wanted,
+      content: '',
+      content_type: 'vnd.note-calendar',
+      tags: ['calendar'],
+      fields: [
+        { name: 'time-keywords', text: '(:scheduled)' },
+        { name: 'duration', text: 'month' },
+        { name: 'show-fields', text: '*' },
+        { name: 'visible', text: 'true' },
+      ],
+      media: false,
+      revision: 1,
+      created: '2026-11-16T00:00:00Z',
+      modified: '2026-11-16T00:00:00Z',
+    };
+    M.notes.set(id, n);
+    return n;
+  },
+  render_calendar: ({ noteId, mode, date }) => {
+    const m = mode || 'month';
+    const d = date || M.today || '2026-11-18';
+    return `<section class="ui-calendar" data-cal-mode="${esc(m)}" data-cal-date="${esc(d)}"${noteId ? ` data-cal-note="${esc(noteId)}"` : ''}><header class="ui-calendar-header"><strong class="ui-calendar-title">${esc(d)} (${esc(m)})</strong></header></section>`;
+  },
 };
 
 export async function invoke(cmd, args = {}) {

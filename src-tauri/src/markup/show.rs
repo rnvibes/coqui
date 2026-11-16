@@ -135,3 +135,10 @@ pub fn cell(vault: &dyn Vault, note_id: &str, key: &str) -> Node {
     let attrs = vec![("field".to_string(), key.to_string())];
     show(&attrs, vault, Some(note_id), &mut Vec::new())
 }
+
+/// A note's `content` as `<view note="..." block/>` shows it in place: its own scope,
+/// its own scripts and tags, and its own task boxes stamped with `note_id`.
+pub fn view_content_block(vault: &dyn Vault, note_id: &str, stack: &mut Vec<String>) -> Node {
+    let attrs = vec![("field".to_string(), "content".to_string()), ("block".to_string(), "1".to_string())];
+    show(&attrs, vault, Some(note_id), stack)
+}

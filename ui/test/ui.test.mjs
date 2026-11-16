@@ -310,3 +310,13 @@ test('findImageCommands and findNoteCommands match closed single-line spans', as
   ]);
   assert.deepEqual(findNoteCommands('\\note{vegeta'), []);
 });
+
+test('calendar state tracks ephemeral pagination per note id without mutating source', async () => {
+  const { getCalendarState, setCalendarState, clearCalendarState } = await import('../calendar.js');
+  clearCalendarState();
+  assert.equal(getCalendarState('cal-1'), null);
+  setCalendarState('cal-1', { mode: 'week', date: '2027-01-17' });
+  assert.deepEqual(getCalendarState('cal-1'), { mode: 'week', date: '2027-01-17' });
+  setCalendarState('cal-1', null);
+  assert.equal(getCalendarState('cal-1'), null);
+});

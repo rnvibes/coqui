@@ -7,7 +7,7 @@
 //! scripts to use them.
 #![allow(dead_code)]
 
-use jiff::{civil::Date, Span, Timestamp, Zoned};
+use jiff::{civil::{Date, Weekday}, Span, Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +48,19 @@ pub enum Recurrence {
     EveryDays {
         interval: u32,
     },
+    EveryWeeks {
+        interval: u32,
+        /// Monday=0 .. Sunday=6
+        weekdays: Vec<u8>,
+    },
+    EveryMonths {
+        interval: u32,
+        /// Optional `(nth, weekday_monday_zero)` pairs (1..=5, or -1 for last). Empty means same day-of-month as `starting`.
+        nth_weekdays: Vec<(i8, u8)>,
+    },
+    EveryYears {
+        interval: u32,
+    },
     YearlyGregorian {
         month: i8,
         day: i8,
@@ -82,7 +95,10 @@ impl<A> TimePoint<A> {
         let end = self.starting.checked_add(self.duration)?;
         Interval::new(self.starting.timestamp(), end.timestamp())?;
         match self.every {
-            Recurrence::EveryDays { interval: 0 } => Err(Error::ZeroFrequency),
+            Recurrence::EveryDays { interval: 0 }
+            | Recurrence::EveryWeeks { interval: 0, .. }
+            | Recurrence::EveryMonths { interval: 0, .. }
+            | Recurrence::EveryYears { interval: 0 } => Err(Error::ZeroFrequency),
             Recurrence::YearlyGregorian { month, day, .. }
                 if Date::new(2000, month, day).is_err() =>
             {
@@ -101,7 +117,7 @@ impl<A> TimePoint<A> {
         self.validate()?;
         Interval::new(from, to)?;
         let mut out = Vec::new();
-        match self.every {
+        match &self.every {
             Recurrence::Once => self.push_occurrence(self.starting.clone(), from, to, &mut out)?,
             Recurrence::EveryDays { interval } => {
                 let mut date = self.starting.date();
@@ -114,7 +130,87 @@ impl<A> TimePoint<A> {
                         break;
                     }
                     self.push_occurrence(start, from, to, &mut out)?;
-                    date = date.checked_add(Span::new().days(interval as i64))?;
+                    date = date.checked_add(Span::new().days(*interval as i64))?;
+                }
+            }
+            Recurrence::EveryWeeks { interval, weekdays } => {
+                let tz = self.starting.time_zone().clone();
+                let days: Vec<u8> = if weekdays.is_empty() {
+                    vec![self.starting.weekday().to_monday_zero_offset() as u8]
+                } else {
+                    weekdays.clone()
+                };
+                let start_date = self.starting.date();
+                let start_mon = start_date
+                    .checked_sub(Span::new().days(start_date.weekday().to_monday_zero_offset() as i64))?;
+                let last = to.to_zoned(tz.clone()).date();
+                let mut week_mon = start_mon;
+                while week_mon <= last {
+                    for off in 0..7i64 {
+                        let d = week_mon.checked_add(Span::new().days(off))?;
+                        if d > last {
+                            break;
+                        }
+                        if d < start_date || !days.contains(&(d.weekday().to_monday_zero_offset() as u8)) {
+                            continue;
+                        }
+                        let start = d.to_datetime(self.starting.time()).to_zoned(tz.clone())?;
+                        if self.past_until(&start) {
+                            return Ok(out);
+                        }
+                        self.push_occurrence(start, from, to, &mut out)?;
+                    }
+                    week_mon = week_mon.checked_add(Span::new().days((*interval as i64) * 7))?;
+                }
+            }
+            Recurrence::EveryMonths { interval, nth_weekdays } => {
+                let tz = self.starting.time_zone().clone();
+                let start_date = self.starting.date();
+                let last = to.to_zoned(tz.clone()).date();
+                let mut month_first = Date::new(start_date.year(), start_date.month(), 1)?;
+                while month_first <= last {
+                    let mut month_dates: Vec<Date> = Vec::new();
+                    if nth_weekdays.is_empty() {
+                        let days_in_month = month_first.days_in_month();
+                        let day = start_date.day().min(days_in_month);
+                        month_dates.push(Date::new(month_first.year(), month_first.month(), day)?);
+                    } else {
+                        for &(nth, wd) in nth_weekdays {
+                            if let Some(d) = nth_weekday_of_month(month_first.year(), month_first.month(), nth, wd)? {
+                                if !month_dates.contains(&d) {
+                                    month_dates.push(d);
+                                }
+                            }
+                        }
+                        month_dates.sort();
+                    }
+                    for d in month_dates {
+                        if d < start_date || d > last {
+                            continue;
+                        }
+                        let start = d.to_datetime(self.starting.time()).to_zoned(tz.clone())?;
+                        if self.past_until(&start) {
+                            return Ok(out);
+                        }
+                        self.push_occurrence(start, from, to, &mut out)?;
+                    }
+                    month_first = month_first.checked_add(Span::new().months(*interval as i64))?;
+                }
+            }
+            Recurrence::EveryYears { interval } => {
+                let tz = self.starting.time_zone().clone();
+                let start_date = self.starting.date();
+                let last_year = to.to_zoned(tz.clone()).year();
+                let mut year = start_date.year();
+                while year <= last_year {
+                    if let Some(d) = yearly_date(year, start_date.month(), start_date.day(), MissingDate::PreviousDay)? {
+                        let start = d.to_datetime(self.starting.time()).to_zoned(tz.clone())?;
+                        if self.past_until(&start) {
+                            break;
+                        }
+                        self.push_occurrence(start, from, to, &mut out)?;
+                    }
+                    year = year.saturating_add(*interval as i16);
                 }
             }
             Recurrence::YearlyGregorian {
@@ -124,7 +220,7 @@ impl<A> TimePoint<A> {
             } => {
                 let last = to.to_zoned(self.starting.time_zone().clone()).year();
                 for year in self.starting.year()..=last {
-                    let Some(date) = yearly_date(year, month, day, missing)? else {
+                    let Some(date) = yearly_date(year, *month, *day, *missing)? else {
                         continue;
                     };
                     let start = date
@@ -144,8 +240,8 @@ impl<A> TimePoint<A> {
                 // An offset can place an Easter-relative day in an adjacent
                 // Gregorian year, so include the neighboring rule years.
                 for year in self.starting.year().saturating_sub(1)..=last.saturating_add(1) {
-                    let date = easter_date(year, tradition)?
-                        .checked_add(Span::new().days(offset_days as i64))?;
+                    let date = easter_date(year, *tradition)?
+                        .checked_add(Span::new().days(*offset_days as i64))?;
                     let start = date
                         .to_datetime(self.starting.time())
                         .to_zoned(self.starting.time_zone().clone())?;
@@ -294,6 +390,214 @@ pub enum AllenRelation {
     StartedBy,
     Contains,
     FinishedBy,
+}
+
+fn nth_weekday_of_month(year: i16, month: i8, nth: i8, wd_mon0: u8) -> Result<Option<Date>> {
+    let first = Date::new(year, month, 1)?;
+    let last_day = first.days_in_month();
+    if nth == -1 {
+        let last = Date::new(year, month, last_day)?;
+        let diff = (last.weekday().to_monday_zero_offset() - wd_mon0 as i8).rem_euclid(7);
+        return Ok(Some(last.checked_sub(Span::new().days(diff as i64))?));
+    }
+    if nth <= 0 || nth > 5 {
+        return Ok(None);
+    }
+    let diff = (wd_mon0 as i8 - first.weekday().to_monday_zero_offset()).rem_euclid(7);
+    let day = 1 + diff + (nth - 1) * 7;
+    if day > last_day {
+        Ok(None)
+    } else {
+        Ok(Some(Date::new(year, month, day)?))
+    }
+}
+
+fn parse_weekday(s: &str) -> Option<u8> {
+    let wd = match s.trim().trim_start_matches("#:").trim_start_matches(':').to_ascii_lowercase().as_str() {
+        "mon" | "monday" => Weekday::Monday,
+        "tue" | "tuesday" => Weekday::Tuesday,
+        "wed" | "wednesday" => Weekday::Wednesday,
+        "thu" | "thursday" => Weekday::Thursday,
+        "fri" | "friday" => Weekday::Friday,
+        "sat" | "saturday" => Weekday::Saturday,
+        "sun" | "sunday" => Weekday::Sunday,
+        _ => return None,
+    };
+    Some(wd.to_monday_zero_offset() as u8)
+}
+
+fn tokenize_sexpr(src: &str) -> std::result::Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut chars = src.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if c == '(' || c == ')' {
+            tokens.push(c.to_string());
+            chars.next();
+        } else if c == '\'' {
+            chars.next();
+        } else {
+            let mut word = String::new();
+            while let Some(&ch) = chars.peek() {
+                if ch.is_whitespace() || ch == '(' || ch == ')' {
+                    break;
+                }
+                word.push(ch);
+                chars.next();
+            }
+            tokens.push(word);
+        }
+    }
+    Ok(tokens)
+}
+
+#[derive(Debug)]
+enum SExpr {
+    Atom(String),
+    List(Vec<SExpr>),
+}
+
+fn parse_sexpr(tokens: &[String], pos: &mut usize) -> std::result::Result<SExpr, String> {
+    let Some(tok) = tokens.get(*pos) else {
+        return Err("unexpected end of recurrence rule".into());
+    };
+    *pos += 1;
+    if tok == "(" {
+        let mut items = Vec::new();
+        while tokens.get(*pos).map(String::as_str) != Some(")") {
+            if *pos >= tokens.len() {
+                return Err("unclosed `(` in recurrence rule".into());
+            }
+            items.push(parse_sexpr(tokens, pos)?);
+        }
+        *pos += 1;
+        Ok(SExpr::List(items))
+    } else if tok == ")" {
+        Err("unexpected `)` in recurrence rule".into())
+    } else {
+        Ok(SExpr::Atom(tok.clone()))
+    }
+}
+
+fn parse_every_expr(expr: &SExpr, default_interval: u32) -> std::result::Result<Recurrence, String> {
+    match expr {
+        SExpr::Atom(a) => {
+            let clean = a.trim_start_matches("#:").trim_start_matches(':').to_ascii_lowercase();
+            if let Some(wd) = parse_weekday(&clean) {
+                return Ok(Recurrence::EveryWeeks { interval: default_interval, weekdays: vec![wd] });
+            }
+            match clean.as_str() {
+                "day" | "daily" => Ok(Recurrence::EveryDays { interval: default_interval }),
+                "week" | "weekly" => Ok(Recurrence::EveryWeeks { interval: default_interval, weekdays: vec![] }),
+                "month" | "monthly" => Ok(Recurrence::EveryMonths { interval: default_interval, nth_weekdays: vec![] }),
+                "year" | "yearly" => Ok(Recurrence::EveryYears { interval: default_interval }),
+                _ => Err(format!("unknown recurrence `{a}`")),
+            }
+        }
+        SExpr::List(items) => {
+            let Some(first) = items.first() else {
+                return Err("empty recurrence list".into());
+            };
+            let SExpr::Atom(head) = first else {
+                return Err("recurrence list must start with a unit or weekday".into());
+            };
+            let head_clean = head.trim_start_matches("#:").trim_start_matches(':').to_ascii_lowercase();
+            if head_clean == "other" {
+                if items.len() != 2 {
+                    return Err("`other` expects one inner rule, e.g. (other :day) or (other (month (1 :tue)))".into());
+                }
+                return parse_every_expr(&items[1], 2);
+            }
+            if parse_weekday(&head_clean).is_some() {
+                let mut weekdays = Vec::new();
+                for item in items {
+                    let SExpr::Atom(w) = item else {
+                        return Err("weekday list may only contain weekdays like (:mon :tue :wed)".into());
+                    };
+                    let Some(wd) = parse_weekday(w) else {
+                        return Err(format!("unknown weekday `{w}`"));
+                    };
+                    weekdays.push(wd);
+                }
+                return Ok(Recurrence::EveryWeeks { interval: default_interval, weekdays });
+            }
+            let mut idx = 1;
+            let mut interval = default_interval;
+            if let Some(SExpr::Atom(n_str)) = items.get(idx) {
+                if let Ok(n) = n_str.parse::<u32>() {
+                    if n == 0 {
+                        return Err("recurrence interval must be > 0".into());
+                    }
+                    interval = n;
+                    idx += 1;
+                }
+            }
+            match head_clean.as_str() {
+                "day" | "daily" => {
+                    if idx < items.len() {
+                        return Err("unexpected extra arguments in `(day ...)`".into());
+                    }
+                    Ok(Recurrence::EveryDays { interval })
+                }
+                "year" | "yearly" => {
+                    if idx < items.len() {
+                        return Err("unexpected extra arguments in `(year ...)`".into());
+                    }
+                    Ok(Recurrence::EveryYears { interval })
+                }
+                "week" | "weekly" => {
+                    let mut weekdays = Vec::new();
+                    for item in &items[idx..] {
+                        let SExpr::Atom(w) = item else {
+                            return Err("`(week ...)` expects weekdays like :mon :wed".into());
+                        };
+                        let Some(wd) = parse_weekday(w) else {
+                            return Err(format!("unknown weekday `{w}` in `(week ...)`"));
+                        };
+                        weekdays.push(wd);
+                    }
+                    Ok(Recurrence::EveryWeeks { interval, weekdays })
+                }
+                "month" | "monthly" => {
+                    let mut nth_weekdays = Vec::new();
+                    for item in &items[idx..] {
+                        let SExpr::List(pair) = item else {
+                            return Err("`(month ...)` expects `(N :weekday)` pairs like `(1 :tue)`".into());
+                        };
+                        if pair.len() != 2 {
+                            return Err("`(month ...)` pair must be `(N :weekday)`".into());
+                        }
+                        let (SExpr::Atom(n_s), SExpr::Atom(w_s)) = (&pair[0], &pair[1]) else {
+                            return Err("`(month ...)` pair must be `(N :weekday)`".into());
+                        };
+                        let nth: i8 = n_s.parse().map_err(|_| format!("invalid week number `{n_s}`"))?;
+                        let Some(wd) = parse_weekday(w_s) else {
+                            return Err(format!("unknown weekday `{w_s}`"));
+                        };
+                        nth_weekdays.push((nth, wd));
+                    }
+                    Ok(Recurrence::EveryMonths { interval, nth_weekdays })
+                }
+                _ => Err(format!("unknown recurrence `{head}`")),
+            }
+        }
+    }
+}
+
+/// Parse an `every` field value into a `Recurrence`.
+pub fn parse_every(raw: &str) -> std::result::Result<Recurrence, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty recurrence rule".into());
+    }
+    let tokens = tokenize_sexpr(trimmed)?;
+    let mut pos = 0;
+    let expr = parse_sexpr(&tokens, &mut pos)?;
+    if pos < tokens.len() {
+        return Err("unexpected trailing tokens in recurrence rule".into());
+    }
+    parse_every_expr(&expr, 1)
 }
 
 fn yearly_date(year: i16, month: i8, day: i8, missing: MissingDate) -> Result<Option<Date>> {

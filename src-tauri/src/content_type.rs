@@ -6,6 +6,7 @@ use crate::node::Node;
 
 pub const NOTE: &str = "text/vnd.coqui";
 pub const LLM: &str = "vnd.note-chat";
+pub const CALENDAR: &str = "vnd.note-calendar";
 pub const SCRIPT: &str = "vnd.note-script";
 pub const SYSTEM: &str = "vnd.note-system";
 pub const CSS: &str = "text/css";
@@ -13,7 +14,16 @@ pub const PLAIN: &str = "text/plain";
 pub const MARKDOWN: &str = "text/markdown";
 
 /// The types a note can have, with the name the editor shows for each.
-pub const ALL: &[(&str, &str)] = &[(NOTE, "Rana"), (LLM, "Chat"), (SCRIPT, "Script"), (SYSTEM, "System"), (CSS, "CSS"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")];
+pub const ALL: &[(&str, &str)] = &[
+    (NOTE, "Rana"),
+    (LLM, "Chat"),
+    (CALENDAR, "Calendar"),
+    (SCRIPT, "Script"),
+    (SYSTEM, "System"),
+    (CSS, "CSS"),
+    (MARKDOWN, "Markdown"),
+    (PLAIN, "Plain text"),
+];
 
 /// What the editor needs to know about types, for the page to ask once at the start.
 #[derive(serde::Serialize)]
@@ -32,8 +42,12 @@ pub fn is_llm(t: &str) -> bool {
     t == LLM
 }
 
+pub fn is_calendar(t: &str) -> bool {
+    t == CALENDAR
+}
+
 pub fn known(t: &str) -> bool {
-    ALL.iter().any(|(v, _)| *v == t) || is_llm(t)
+    ALL.iter().any(|(v, _)| *v == t) || is_llm(t) || is_calendar(t)
 }
 
 /// A note that is an image kept in the vault: its type is the image's own (`image/png`), its bytes are in the
@@ -45,7 +59,7 @@ pub fn is_media(t: &str) -> bool {
 /// Notes whose text is this app's markup: links in them are edges, a rename rewrites
 /// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {
-    t == NOTE || is_llm(t)
+    t == NOTE || is_llm(t) || is_calendar(t)
 }
 
 fn shown_as_typed(content: &str) -> Node {
@@ -61,7 +75,10 @@ pub fn page(content: &str, t: &str) -> Node {
 
 /// Like `page`, passing known global `:inline #t` custom tag names so they flow inline.
 pub fn page_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
-    if is_markup(t) {
+    if is_calendar(t) {
+        let prose = crate::markup::parse_with_inline(content, global_inline);
+        Node::Fragment(vec![prose, Node::el("note-calendar", vec![])])
+    } else if is_markup(t) {
         crate::markup::parse_with_inline(content, global_inline)
     } else if t == MARKDOWN {
         crate::markdown::to_node(content)
@@ -79,7 +96,10 @@ pub fn tree(content: &str, t: &str) -> Node {
 
 /// Like `tree`, passing known global `:inline #t` custom tag names.
 pub fn tree_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
-    if is_markup(t) {
+    if is_calendar(t) {
+        let prose = crate::markup::parse_full_with_inline(content, global_inline).tree;
+        Node::Fragment(vec![prose, Node::el("note-calendar", vec![])])
+    } else if is_markup(t) {
         crate::markup::parse_full_with_inline(content, global_inline).tree
     } else {
         shown_as_typed(content)
@@ -105,8 +125,20 @@ mod tests {
     fn the_editor_is_told_the_types_the_default_and_which_are_markup() {
         let t = content_types();
         assert_eq!(t.default, NOTE);
-        assert_eq!(t.types, vec![(NOTE, "Rana"), (LLM, "Chat"), (SCRIPT, "Script"), (SYSTEM, "System"), (CSS, "CSS"), (MARKDOWN, "Markdown"), (PLAIN, "Plain text")]);
-        assert_eq!(t.markup, vec![NOTE, LLM]);
+        assert_eq!(
+            t.types,
+            vec![
+                (NOTE, "Rana"),
+                (LLM, "Chat"),
+                (CALENDAR, "Calendar"),
+                (SCRIPT, "Script"),
+                (SYSTEM, "System"),
+                (CSS, "CSS"),
+                (MARKDOWN, "Markdown"),
+                (PLAIN, "Plain text")
+            ]
+        );
+        assert_eq!(t.markup, vec![NOTE, LLM, CALENDAR]);
         assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre>body { color: red; }</pre>");
         assert!(!is_markup(CSS));
         assert!(known(CSS));

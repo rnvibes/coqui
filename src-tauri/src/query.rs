@@ -41,6 +41,12 @@ pub enum Cond {
     /// A number field above / below this.
     Above(String, f64),
     Below(String, f64),
+    /// A time field whose span [value_time_start, value_time_end) intersects [start, end) in UTC.
+    TimeIntersects {
+        field: String,
+        start: String,
+        end: String,
+    },
     /// Has a field of this name.
     Has(String),
     /// Links to the note with this title.
@@ -135,11 +141,32 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
         Cond::Field(name, value) => {
             let n = add(Value::Text(name.clone()));
             let test = match value {
-                Operand::Text(s) => format!("f.value_type = 'text' AND f.value_text = ?{}", add(Value::Text(s.clone()))),
+                Operand::Text(s) => {
+                    if let crate::note::FieldValue::Time { start, end, .. } = crate::note::infer(s) {
+                        let t = add(Value::Text(s.clone()));
+                        let ts = add(Value::Text(start));
+                        let te = add(Value::Text(end));
+                        format!(
+                            "((f.value_type = 'text' AND f.value_text = ?{t}) OR \
+                             (f.value_type = 'time' AND f.value_time_start < ?{te} AND f.value_time_end > ?{ts}))"
+                        )
+                    } else {
+                        format!("f.value_type = 'text' AND f.value_text = ?{}", add(Value::Text(s.clone())))
+                    }
+                }
                 Operand::Number(x) => format!("f.value_type = 'number' AND f.value_num = ?{}", add(Value::Real(*x))),
                 Operand::Bool(b) => format!("f.value_type = 'boolean' AND f.value_bool = ?{}", add(Value::Integer(*b as i64))),
             };
             format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND {test})")
+        }
+        Cond::TimeIntersects { field, start, end } => {
+            let n = add(Value::Text(field.clone()));
+            let s = add(Value::Text(start.clone()));
+            let e = add(Value::Text(end.clone()));
+            format!(
+                "EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} \
+                 AND f.value_type = 'time' AND f.value_time_start < ?{e} AND f.value_time_end > ?{s})"
+            )
         }
         Cond::FieldWord(name, word) => {
             let n = add(Value::Text(name.clone()));
