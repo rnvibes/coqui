@@ -22,7 +22,7 @@ import { addBakeButtons } from './bake-button.js';
 import { addLogInputs } from './log-input.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
-import { openAnnotate, watchSelection } from './annotate.js';
+import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { SETTINGS_TITLE, applySettings, loadSettings, refreshThemeIfActive } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
@@ -30,27 +30,8 @@ import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
-
-let phosphorNames = null;
-function hasPhosphorIcon(name) {
-  if (!phosphorNames) {
-    phosphorNames = new Set();
-    for (const sheet of document.styleSheets) {
-      let rules;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        continue;
-      }
-      for (const rule of rules || []) {
-        const m = rule.selectorText?.match(/^\.ph\.ph-([a-z0-9-]+)::?before$/);
-        if (m) phosphorNames.add(m[1]);
-      }
-    }
-  }
-  return phosphorNames.size === 0 || phosphorNames.has(name);
-}
-import { chatTokenStats, countWords, modelineText, scrollLabel } from './modeline.js';
+import { createSidebar } from './sidebar.js';
+import { createModeline } from './modeline.js';
 
 let teardown = null;
 
@@ -114,14 +95,14 @@ export function showNote(root, status, onLock, notice = '') {
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
   editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, mediaEl, fieldsEl);
   const { aside, pages } = buildAside(
-    (entry) => enqueue(() => viewFile(entry)),
+    (entry) => enqueue(() => stage.viewFile(entry)),
     (tab) => {
-      if (tab === 'files' && !staged) {
+      if (tab === 'files' && !stage.current) {
         enqueue(async () => {
-          if (staged) return;
+          if (stage.current) return;
           const last = await call('get_last_viewed_file').catch(() => null);
-          if (last && !staged) {
-            await viewFile({ path: last.path, name: last.name }, { scrollTop: last.scroll_top, chunks: last.chunks });
+          if (last && !stage.current) {
+            await stage.viewFile({ path: last.path, name: last.name }, { scrollTop: last.scroll_top, chunks: last.chunks });
           }
         });
       }
@@ -137,7 +118,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** The note the prompt reads as `*self*`. With the scratch note on screen, or a file on the stage, it is none: the backend
    *  holds the scratch note, so what is typed in it is first given to the backend. */
   const focusedNote = async () => {
-    if (staged) return null;
+    if (stage.current) return null;
     syncFromEditor();
     if (isScratch()) {
       await keepScratch();
@@ -146,7 +127,7 @@ export function showNote(root, status, onLock, notice = '') {
     return { id: note.id, title: note.title, content: note.media ? '' : note.content, content_type: note.content_type, tags: note.tags, fields: note.fields };
   };
   // the prompt says RANA while `*self*` is the scratch note, and `@Title` while it is a note
-  const focusedTitle = () => (staged || note.title.trim() === '' || note.title === SCRATCH_TITLE ? '' : note.title);
+  const focusedTitle = () => (stage.current || note.title.trim() === '' || note.title === SCRATCH_TITLE ? '' : note.title);
   let lastPending = 0; // what the prompt last said was pending, so it says so when that changes
   const panel = buildPanel(async (text) => {
     // the prompt is Steel's: the value it sees, or why it could not
@@ -191,115 +172,15 @@ export function showNote(root, status, onLock, notice = '') {
   root.addEventListener('mousemove', hintEdge);
   root.addEventListener('mousedown', startResize);
 
-  // The sidebar lists every note; the one on show is named, the others are links.
-  let listTicket = 0;
-  const collapsedGroups = new Set();
-  const appendNoteIcon = (target, n, fallback) => {
-    if (n.icon?.startsWith('icon:')) {
-      const name = n.icon.slice(5);
-      target.append(hasPhosphorIcon(name) ? el('i', '', { className: `ph ph-${name}` }) : fallback());
-    } else if (n.icon) {
-      const img = el('img', '', {
-        className: 'note-icon',
-        src: `media://localhost/note/${encodeURIComponent(n.icon)}`,
-        alt: '',
-        loading: 'lazy',
-      });
-      img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
-      target.append(img);
-    } else {
-      target.append(fallback());
-    }
-  };
-  const renderNoteItem = (n) => {
-    const item = el('li');
-    appendNoteIcon(item, n, () => el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` }));
-    item.append(' ');
-    if (n.id === note.id) {
-      item.append(el('strong', n.label));
-    } else {
-      const link = el('a', n.label, { href: '#' });
-      link.dataset.id = n.id;
-      item.append(link);
-    }
-    return item;
-  };
-  async function refreshSidebar() {
-    const ticket = ++listTicket;
-    let notes;
-    try {
-      notes = await call('list_notes');
-    } catch (e) {
-      setMessage(String(e)); // with no vault open `call` has already taken over the window
-      return;
-    }
-    if (ticket !== listTicket) return; // a newer refresh has started; this answer is old
-    let tree;
-    try {
-      tree = await call('sidebar_tree');
-    } catch (e) {
-      setMessage(String(e));
-      tree = [{ kind: 'all' }];
-    }
-    if (ticket !== listTicket) return;
-
-    const poolById = new Map(notes.map((n) => [n.id, n]));
-    const mediaByTitle = new Map(notes.filter((n) => n.media && n.title).map((n) => [n.title, n.id]));
-    const resolveGroupIcon = (raw) => {
-      if (!raw) return null;
-      if (raw.startsWith('icon:')) return raw;
-      if (mediaByTitle.has(raw)) return mediaByTitle.get(raw);
-      return hasPhosphorIcon(raw) ? `icon:${raw}` : null;
-    };
-    const resolveNode = (node) => {
-      if (node.kind === 'all') return { kind: 'all' };
-      const children = (node.children || []).map(resolveNode);
-      const items = [];
-      for (const id of node.note_ids || []) {
-        const match = poolById.get(id);
-        if (match) {
-          poolById.delete(id);
-          items.push(match);
-        }
-      }
-      const empty = items.length === 0 && children.every((c) => c.kind === 'group' && c.empty);
-      return { kind: 'group', name: node.name, icon: resolveGroupIcon(node.icon), items, children, empty };
-    };
-    const resolved = (Array.isArray(tree) && tree.length ? tree : [{ kind: 'all' }]).map(resolveNode);
-    const remaining = notes.filter((n) => poolById.has(n.id));
-
-    const renderGroupItem = (g, path) => {
-      const key = `${path}/${g.name}`;
-      const details = el('details', '', { className: g.empty ? 'sidebar-group sidebar-group-empty' : 'sidebar-group' });
-      details.open = !collapsedGroups.has(key);
-      details.addEventListener('toggle', () => {
-        if (details.open) collapsedGroups.delete(key);
-        else collapsedGroups.add(key);
-      });
-      const summary = el('summary');
-      appendNoteIcon(summary, { icon: g.icon }, () => document.createTextNode('@'));
-      summary.append(g.icon ? ` ${g.name}` : g.name);
-      const list = el('ul');
-      list.append(...g.items.map(renderNoteItem), ...g.children.map((c) => renderNode(c, key)).flat());
-      details.append(summary, list);
-      const groupItem = el('li', '', { className: 'sidebar-group-item' });
-      groupItem.append(details);
-      return groupItem;
-    };
-    const renderNode = (node, path = '') => {
-      if (node.kind === 'all') return remaining.map(renderNoteItem);
-      return [renderGroupItem(node, path)];
-    };
-
-    noteList.replaceChildren(...resolved.flatMap((n) => renderNode(n)));
-  }
-  aside.addEventListener('click', (e) => {
-    const a = e.target.closest && e.target.closest('a[data-id]');
-    if (!a) return;
-    e.preventDefault();
-    const id = a.dataset.id;
-    enqueue(() => openById(id));
+  const sidebar = createSidebar({
+    aside,
+    noteList,
+    getCurrentId: () => note.id,
+    call,
+    setMessage: (text) => setMessage(text),
+    onOpen: (id) => enqueue(() => openById(id)),
   });
+  const refreshSidebar = () => sidebar.refresh();
 
   // A link to a note that exists opens it; one that does not says so. A link to the web opens
   // in the browser; no link is ever followed by the window itself.
@@ -407,40 +288,11 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   // ---- modeline -----------------------------------------------------------
-  function setModelineParts(leftText, rightText) {
-    modeline.replaceChildren(
-      el('span', leftText, { className: 'modeline-left' }),
-      el('span', '  ‖  ', { className: 'modeline-sep' }),
-      el('span', rightText, { className: 'modeline-right' }),
-    );
-  }
-
-  function paintModeline() {
-    panel.refresh();
-    if (staged) {
-      setModelineParts(`${staged.entry.name}  ‖  file`, scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight));
-      return;
-    }
-    let info;
-    let docText = note.content;
-    if (mode === 'edit' && view) {
-      docText = view.state.doc.toString();
-      const sel = view.state.selection.main;
-      const line = view.state.doc.lineAt(sel.head);
-      info = {
-        mode: vimMode,
-        line: line.number,
-        col: sel.head - line.from + 1,
-        lines: view.state.doc.lines,
-        words: countWords(docText),
-      };
-    } else {
-      info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(viewEl.scrollTop, viewEl.scrollHeight, viewEl.clientHeight) };
-    }
-    const chatTokens = note.content_type === 'vnd.note-chat' ? chatTokenStats(docText) : null;
-    const t = modelineText({ ...info, title: note.title, tags: note.tags, scratch, chatTokens });
-    setModelineParts(t.left, t.right);
-  }
+  const paintModeline = createModeline({
+    host: modeline,
+    refresh: () => panel.refresh(),
+    getState: () => ({ note, mode, vimMode, scratch, view, stage, stageEl, viewEl }),
+  });
 
   // ---- title, type, tags --------------------------------------------------
   typeSelect.addEventListener('change', () => {
@@ -782,227 +634,26 @@ export function showNote(root, status, onLock, notice = '') {
 
   // The stage: a file picked in the Files tab, shown where the note is. It is not a note (nothing of `note` is touched);
   // the note stays as it was underneath, and comes back when the stage is let go.
-  let staged = null; // { stop: AbortController, session, entry }
-
-  /** Let the stage go: end its reading, show again what was under it. */
-  function closeStage() {
-    if (!staged) return;
-    const { stop, session, entry, chunks } = staged;
-    const scrollTop = stageEl.scrollTop;
-    staged = null;
-    call('set_last_viewed_file', {
-      file: { path: entry.path, name: entry.name, scroll_top: scrollTop, chunks: chunks || 0 },
-    }).catch(() => {});
-    stop.abort();
-    if (session !== null) call('view_close', { session }).catch(() => {});
-    stageEl.hidden = true;
-    stageEl.replaceChildren();
-    viewEl.hidden = mode === 'edit';
-    editEl.hidden = mode !== 'edit';
-    paintModeline();
-  }
-
-  function currentStagedSection() {
-    const top = stageEl.getBoundingClientRect().top + 24;
-    let current = 1;
-    for (const h of stageEl.querySelectorAll('.viewed h2')) {
-      const m = /^(?:Page|Chapter) (\d+)/.exec(h.textContent.trim());
-      if (!m) continue;
-      if (h.getBoundingClientRect().top <= top) current = Number(m[1]);
-      else break;
-    }
-    return current;
-  }
-
-  /** The button on the stage: the file becomes a note in the vault, and that note is shown. */
-  async function importStaged(entry) {
-    syncFromEditor();
-    if (!(await save())) return;
-    let made;
-    try {
-      const args = /\.(?:pdf|epub)$/i.test(entry.path) ? { path: entry.path, page: currentStagedSection() } : { path: entry.path };
-      made = await call('import_file', args);
-    } catch (e) {
-      return setMessage(String(e));
-    }
-    await showLoaded(made); // lets the stage go
-  }
-
-  /** A file from the Files tab on the stage; the backend says what it is. */
-  async function viewFile(entry, restore = null) {
-    if (dialogEl.open) return;
-    let viewed;
-    try {
-      viewed = await call('view_file', { path: entry.path });
-    } catch (e) {
-      return setMessage(String(e));
-    }
-    if (viewed === null) return; // not a kind of file the viewer opens
-    closeStage(); // another file was on it
-    const page = el('div', '', { className: 'viewed' });
-    // a link in a viewed file opens in the browser like any other: the window never follows one itself
-    page.addEventListener('click', onLinkClick);
-    page.addEventListener('auxclick', onLinkClick);
-    page.innerHTML = viewed.html;
-    decorate(page);
-    let loadedChunks = 0;
-    let moreChunks = viewed.session !== null;
-    if (viewed.session !== null && restore?.chunks > 0) {
-      for (let i = 0; i < restore.chunks; i += 1) {
-        try {
-          const [html, more] = await call('view_more', { session: viewed.session });
-          const piece = el('div');
-          piece.innerHTML = html;
-          decorate(piece);
-          page.append(...piece.childNodes);
-          loadedChunks += 1;
-          moreChunks = more;
-          if (!more) break;
-        } catch {
-          moreChunks = false;
-          break;
-        }
-      }
-    }
-    // positioned, and not the one that scrolls: the Annotate icon and form scroll along with the text
-    const sheet = el('div', '', { className: 'staged' });
-    // the title, and in its upper right corner the button that keeps the file in the vault (for the kinds that can be)
-    const head = el('div', '', { className: 'stage-head' });
-    head.append(el('h4', entry.name));
-    const kept = viewed.kept;
-    if (kept && kept.same) {
-      // this very file is in the vault already: the corner says so, and opens that note
-      const open = el('button', '', { type: 'button', className: 'stage-import stage-kept', title: `Already in the vault as "${kept.title}": open it` });
-      open.setAttribute('aria-label', 'Open in vault');
-      open.append(icon('check-circle'));
-      open.addEventListener('click', () => enqueue(() => openById(kept.id)));
-      head.append(open);
-    } else if (viewed.importable) {
-      // a file that changed since it was kept is a new note; say which one it was kept as before
-      if (kept) head.insertBefore(el('span', `An earlier version is kept as ${kept.title}`, { className: 'stage-hint' }), null);
-      const title = /\.pdf$/i.test(entry.path)
-        ? 'Keep current page in the vault as a note'
-        : /\.epub$/i.test(entry.path)
-          ? 'Keep current chapter in the vault as a note'
-          : 'Keep this file in the vault as a note';
-      const keep = el('button', '', { type: 'button', className: 'stage-import', title });
-      keep.setAttribute('aria-label', 'Keep in vault');
-      keep.append(icon('box-arrow-down'));
-      keep.addEventListener('click', () => enqueue(() => importStaged(entry)));
-      head.append(keep);
-    }
-    sheet.append(head, page);
-    stageEl.replaceChildren(sheet);
-    const stop = new AbortController();
-    staged = { stop, session: viewed.session, entry, chunks: loadedChunks };
-    setMessage('');
-    if (document.activeElement) document.activeElement.blur();
-    viewEl.hidden = true;
-    editEl.hidden = true;
-    stageEl.hidden = false;
-    stageEl.scrollTop = restore?.scrollTop ?? 0;
-    if (moreChunks) readOn(page, viewed.session, stop.signal, staged);
-    if (viewed.quotable) quoteFrom(sheet, page, entry, stop.signal);
-    paintModeline();
-  }
-
-  const lastAnnotatedByPath = new Map();
-  const citationByPath = new Map();
-
-  /** Selected text in a viewed file can be kept as a quote in a note: an icon at the end of the selection opens the form. */
-  function quoteFrom(sheet, page, entry, signal) {
-    watchSelection(page, sheet, {
-      signal,
-      onPick: async (text, at, released) => {
-        let citation = citationByPath.get(entry.path) ?? null;
-        if (!citation) {
-          try {
-            const cite = await call('ensure_citation', { path: entry.path });
-            if (cite?.title) {
-              citation = { title: cite.title, fields: cite.fields ?? null };
-              citationByPath.set(entry.path, citation);
-              if (cite.created) void refreshSidebar();
-            }
-          } catch {
-            // proceed without a citation tag if extraction is unavailable
-          }
-        }
-        const citationTag = citation?.title ?? null;
-        let existing = null;
-        const lastTitle = lastAnnotatedByPath.get(entry.path);
-        if (lastTitle) {
-          try {
-            existing = await call('open_note', { title: lastTitle });
-          } catch {
-            lastAnnotatedByPath.delete(entry.path);
-          }
-        }
-        openAnnotate(sheet, {
-          text,
-          path: entry.path,
-          name: entry.name,
-          at,
-          existing,
-          citationTag,
-          citationFields: citation?.fields ?? null,
-          onSaveCitation: citationTag
-            ? async (fields) => {
-                const saved = await call('update_citation_fields', { title: citationTag, fields });
-                if (citation) citation.fields = saved;
-              }
-            : null,
-          commit: (n) => call('save_note', { note: n }),
-          done: (savedTitle) => {
-            lastAnnotatedByPath.set(entry.path, savedTitle);
-            document.getSelection().removeAllRanges();
-            void refreshSidebar();
-          },
-          closed: released,
-        });
-      },
-    });
-  }
-
-  /**
-   * A long file is read as it is scrolled: when the end of what is shown comes near, the next piece is asked for and
-   * added after it. What is added stays, so text can be selected across pieces. Ends with `signal`.
-   */
-  function readOn(page, session, signal, state) {
-    const end = el('div', '', { className: 'view-end' });
-    page.append(end);
-    let loading = false;
-    const watch = new IntersectionObserver(
-      async (seen) => {
-        if (loading || !seen.some((s) => s.isIntersecting)) return;
-        loading = true;
-        try {
-          const [html, more] = await call('view_more', { session });
-          if (signal.aborted) return; // the stage was let go while this was on its way
-          const piece = el('div');
-          piece.innerHTML = html;
-          decorate(piece);
-          end.before(...piece.childNodes);
-          if (state) state.chunks += 1;
-          if (!more) return finish();
-        } catch (e) {
-          if (signal.aborted) return;
-          setMessage(String(e));
-          return finish();
-        }
-        loading = false;
-        // still in sight after the add (a short piece): look again
-        watch.unobserve(end);
-        watch.observe(end);
-      },
-      { root: stageEl, rootMargin: '0px 0px 1500px 0px' },
-    );
-    function finish() {
-      watch.disconnect();
-      end.remove();
-    }
-    signal.addEventListener('abort', () => watch.disconnect(), { once: true });
-    watch.observe(end);
-  }
+  const stage = createStage({
+    stageEl,
+    viewEl,
+    editEl,
+    isDialogOpen: () => dialogEl.open,
+    getMode: () => mode,
+    enqueue,
+    call,
+    decorate,
+    onLinkClick,
+    syncAndSave: async () => {
+      syncFromEditor();
+      return save();
+    },
+    showLoaded,
+    openById,
+    refreshSidebar,
+    paintModeline,
+    setMessage,
+  });
 
   let paintTicket = 0;
   async function paintView() {
@@ -1019,7 +670,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     await paintPreview();
     paintLlmComposer();
-    if (mode === 'view' && !viewEl.hidden && !staged) {
+    if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
       if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
@@ -1035,7 +686,7 @@ export function showNote(root, status, onLock, notice = '') {
       activeChatComposer = null;
     }
     viewEl.querySelector('.llm-composer')?.remove();
-    const isChat = mode === 'view' && !staged && isLlmNote();
+    const isChat = mode === 'view' && !stage.current && isLlmNote();
     viewEl.classList.toggle('llm-chat', isChat);
     if (!isChat) return;
     activeChatComposer = buildChatComposer({
@@ -1212,7 +863,7 @@ export function showNote(root, status, onLock, notice = '') {
    */
   async function paintPreview() {
     viewEl.querySelector('.tmp-preview')?.remove();
-    if (mode !== 'view' || staged || isScratch() || note.media || !panel.isOpen()) return;
+    if (mode !== 'view' || stage.current || isScratch() || note.media || !panel.isOpen()) return;
     let held;
     let html;
     try {
@@ -1222,7 +873,7 @@ export function showNote(root, status, onLock, notice = '') {
     } catch {
       return; // the preview is a convenience: it never gets in the way
     }
-    if (mode !== 'view' || staged || isScratch() || !panel.isOpen() || viewEl.querySelector('.tmp-preview')) return;
+    if (mode !== 'view' || stage.current || isScratch() || !panel.isOpen() || viewEl.querySelector('.tmp-preview')) return;
     const box = el('div', '', { className: 'tmp-preview' });
     const rule = el('div', '', { className: 'repl-rule' });
     const merge = el('button', 'Merge', { type: 'button', title: `Append this to the note and empty ${SCRATCH_TITLE} (or :w)` });
@@ -1250,7 +901,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** The scratch note, appended to the note on show and emptied, in one `:w`. */
   async function mergeScratch() {
-    if (isScratch() || staged) {
+    if (isScratch() || stage.current) {
       report('There is nothing to merge into: open a note first.');
       return;
     }
@@ -1592,7 +1243,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** Show a blank note, in view mode, with nothing saved behind it. */
   async function showBlank() {
     prefab = null;
-    closeStage();
+    stage.close();
     everSaved = false;
     promise = null;
     try {
@@ -1690,7 +1341,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     if (opened.saved) return showLoaded(opened.note);
     // a day with no note yet: shown, and kept only once something is written in it
-    closeStage();
+    stage.close();
     const n = opened.note;
     note.id = n.id;
     note.title = n.title;
@@ -1738,7 +1389,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
     prefab = null;
-    closeStage();
+    stage.close();
     note.id = n.id;
     note.title = n.title;
     note.content_type = n.content_type || noteType();
@@ -1766,7 +1417,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** Start the note a missing link promises: a blank draft with that title, in the editor. */
   async function promiseNote(title) {
     prefab = null;
-    closeStage();
+    stage.close();
     syncFromEditor();
     if (!(await save())) return;
     note.id = crypto.randomUUID();
@@ -1786,7 +1437,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
   async function newNote() {
     prefab = null;
-    closeStage();
+    stage.close();
     syncFromEditor();
     if (!(await save())) return;
     note.id = crypto.randomUUID();
@@ -1831,7 +1482,7 @@ export function showNote(root, status, onLock, notice = '') {
    * it back. Says whether it did.
    */
   async function reloadIfTouched(notes) {
-    if (mode !== 'view' || staged || !notes.some((n) => n.id === note.id)) return false;
+    if (mode !== 'view' || stage.current || !notes.some((n) => n.id === note.id)) return false;
     const fresh = await call('get_note', { id: note.id });
     if (!fresh) return false;
     await showLoaded(fresh);
@@ -1985,17 +1636,75 @@ export function showNote(root, status, onLock, notice = '') {
   });
 
   // ---- keys in view mode --------------------------------------------------
+  let lastGAt = 0;
+  function handleVimScroll(e, target) {
+    if (e.metaKey || e.altKey) return false;
+    if (e.ctrlKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'd' || k === 'u' || k === 'f' || k === 'b') {
+        e.preventDefault();
+        const factor = k === 'd' || k === 'u' ? 0.5 : 0.9;
+        const dir = k === 'd' || k === 'f' ? 1 : -1;
+        target.scrollTop += dir * Math.max(60, Math.round(target.clientHeight * factor));
+        lastGAt = 0;
+        return true;
+      }
+      return false;
+    }
+    if (e.key === 'j') {
+      e.preventDefault();
+      target.scrollTop += 60;
+    } else if (e.key === 'k') {
+      e.preventDefault();
+      target.scrollTop -= 60;
+    } else if (e.key === 'h') {
+      e.preventDefault();
+      target.scrollLeft -= 60;
+    } else if (e.key === 'l') {
+      e.preventDefault();
+      target.scrollLeft += 60;
+    } else if (e.key === 'd') {
+      e.preventDefault();
+      target.scrollTop += Math.max(60, Math.round(target.clientHeight * 0.5));
+    } else if (e.key === 'u') {
+      e.preventDefault();
+      target.scrollTop -= Math.max(60, Math.round(target.clientHeight * 0.5));
+    } else if (e.key === 'G') {
+      e.preventDefault();
+      target.scrollTop = target.scrollHeight;
+    } else if (e.key === 'g') {
+      const now = Date.now();
+      if (now - lastGAt <= 400) {
+        e.preventDefault();
+        target.scrollTop = 0;
+        lastGAt = 0;
+      } else {
+        lastGAt = now;
+      }
+      return true;
+    } else {
+      lastGAt = 0;
+      return false;
+    }
+    lastGAt = 0;
+    return true;
+  }
+
   const onKey = (e) => {
-    if (staged) {
+    if (stage.current) {
       // Esc gives the stage up (an open Annotate form takes its own Esc first)
       if (e.key === 'Escape' && !dialogEl.open) {
         e.preventDefault();
-        closeStage();
+        stage.close();
+        return;
       }
+      if (e.target.closest && e.target.closest('input, textarea, select, dialog, .cm-editor')) return;
+      handleVimScroll(e, stageEl);
       return;
     }
     if (mode !== 'view') return;
-    if (e.target.closest && e.target.closest('input, textarea, dialog, .cm-editor')) return;
+    if (e.target.closest && e.target.closest('input, textarea, select, dialog, .cm-editor')) return;
+    if (handleVimScroll(e, viewEl)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'i') {
       e.preventDefault();
@@ -2017,14 +1726,14 @@ export function showNote(root, status, onLock, notice = '') {
   };
   document.addEventListener('keydown', onPanelKey);
   const onScroll = () => {
-    if (mode === 'view' || staged) paintModeline();
+    if (mode === 'view' || stage.current) paintModeline();
   };
   const onEscape = (e) => {
     if (e.key !== 'Escape') {
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) doubleEsc.reset();
       return;
     }
-    if (dialogEl.open || !cmdForm.hidden || staged) return;
+    if (dialogEl.open || !cmdForm.hidden || stage.current) return;
     if (mode === 'edit') {
       if (doubleEsc.press()) {
         e.preventDefault();
@@ -2080,7 +1789,7 @@ export function showNote(root, status, onLock, notice = '') {
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('keydown', onPanelKey);
     viewEl.removeEventListener('scroll', onScroll);
-    closeStage();
+    stage.close();
     root.removeEventListener('mousemove', hintEdge);
     root.removeEventListener('mousedown', startResize);
     root.style.cursor = '';

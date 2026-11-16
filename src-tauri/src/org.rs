@@ -387,6 +387,7 @@ fn parse(src: &str) -> ParsedOrg {
                     ordered,
                     depth,
                     checked,
+                    value: None,
                     inlines: parse_inline(&text),
                 })
                 .collect();

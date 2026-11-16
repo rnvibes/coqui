@@ -133,6 +133,7 @@ fn push_paragraph_block(
             ordered: false,
             depth: list_depth,
             checked: None,
+            value: None,
             inlines,
         };
         if let Some(DocBlock::List(items)) = blocks.last_mut() {

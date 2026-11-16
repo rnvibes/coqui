@@ -320,6 +320,7 @@ fn parse_wikitext(src: &str) -> Vec<DocBlock> {
                         ordered,
                         depth,
                         checked: None,
+                        value: None,
                         inlines: parse_inline(text),
                     });
                     i += 1;

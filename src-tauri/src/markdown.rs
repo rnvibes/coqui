@@ -473,6 +473,7 @@ pub fn to_rana(src: &str) -> String {
                                 ordered,
                                 depth,
                                 checked,
+                                value: None,
                                 inlines: item_inlines,
                             });
                             items.extend(subitems);

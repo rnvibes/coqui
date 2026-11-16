@@ -435,8 +435,22 @@ fn collapse_ws(s: &str) -> String {
     out
 }
 
+fn is_pagebreak(attrs: &[(String, String)]) -> bool {
+    attr_of(attrs, "epub:type")
+        .is_some_and(|v| v.split_whitespace().any(|t| t.eq_ignore_ascii_case("pagebreak")))
+        || attr_of(attrs, "role")
+            .is_some_and(|v| v.split_whitespace().any(|t| t.eq_ignore_ascii_case("doc-pagebreak")))
+        || attr_of(attrs, "class").is_some_and(|v| {
+            v.split_whitespace()
+                .any(|c| c.eq_ignore_ascii_case("pagebreak") || c.eq_ignore_ascii_case("page-break"))
+        })
+}
+
 fn node_to_blocks(node: &HtmlNode, out: &mut Vec<DocBlock>) {
-    let HtmlNode::El { tag, children, .. } = node else { return };
+    let HtmlNode::El { tag, attrs, children } = node else { return };
+    if is_pagebreak(attrs) {
+        return;
+    }
     match tag.as_str() {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
             let level = tag[1..].parse::<usize>().unwrap_or(1);
@@ -478,10 +492,16 @@ fn node_to_blocks(node: &HtmlNode, out: &mut Vec<DocBlock>) {
 }
 
 fn collect_list_items(node: &HtmlNode, depth: usize, out: &mut Vec<DocListItem>) {
-    let HtmlNode::El { tag, children, .. } = node else { return };
+    let HtmlNode::El { tag, attrs, children } = node else { return };
     let ordered = tag == "ol";
+    let ol_start = if ordered {
+        attr_of(attrs, "start").and_then(|s| s.trim().parse::<i64>().ok())
+    } else {
+        None
+    };
+    let mut first = true;
     for child in children {
-        if let HtmlNode::El { tag: li_tag, children: li_kids, .. } = child {
+        if let HtmlNode::El { tag: li_tag, attrs: li_attrs, children: li_kids } = child {
             if li_tag == "li" {
                 let mut inlines = Vec::new();
                 let mut nested = Vec::new();
@@ -492,10 +512,18 @@ fn collect_list_items(node: &HtmlNode, depth: usize, out: &mut Vec<DocListItem>)
                     }
                 }
                 if !inlines.is_empty() {
+                    let li_value = if ordered {
+                        attr_of(li_attrs, "value").and_then(|s| s.trim().parse::<i64>().ok())
+                    } else {
+                        None
+                    };
+                    let value = li_value.or_else(|| if first { ol_start } else { None });
+                    first = false;
                     out.push(DocListItem {
                         ordered,
                         depth,
                         checked: None,
+                        value,
                         inlines,
                     });
                 }
@@ -570,7 +598,11 @@ fn html_to_inlines(node: &HtmlNode) -> Vec<DocInline> {
             let s = collapse_ws(t);
             if s.is_empty() { Vec::new() } else { vec![DocInline::Text(s)] }
         }
-        HtmlNode::El { tag, attrs, children } => match tag.as_str() {
+        HtmlNode::El { tag, attrs, children } => {
+            if is_pagebreak(attrs) {
+                return Vec::new();
+            }
+            match tag.as_str() {
             "b" | "strong" => vec![DocInline::Bold(children_to_inlines(children))],
             "i" | "em" => vec![DocInline::Italic(children_to_inlines(children))],
             "u" => vec![DocInline::Underline(children_to_inlines(children))],
@@ -603,7 +635,8 @@ fn html_to_inlines(node: &HtmlNode) -> Vec<DocInline> {
                 }
             }
             _ => children_to_inlines(children),
-        },
+            }
+        }
     }
 }
 
@@ -644,5 +677,15 @@ mod tests {
         let combined: String = cuts.windows(2).map(|w| to_html(&to_node(&s[w[0]..w[1]], None))).collect();
         assert!(combined.contains("Paragraph 0"));
         assert!(combined.contains("Paragraph 29"));
+    }
+
+    #[test]
+    fn skips_epub_pagebreaks_and_preserves_ol_start() {
+        let html_src = "<p>2017). <span epub:type=\"pagebreak\" id=\"p76\">76</span>There is much work where <span role=\"doc-pagebreak\">77</span>the expectation.</p><ol start=\"6\"><li>New Zealand</li><li value=\"9\">France</li></ol>";
+        let rendered = to_html(&to_node(html_src, None));
+        assert!(!rendered.contains("76There"), "{rendered}");
+        assert!(!rendered.contains("77the"), "{rendered}");
+        assert!(rendered.contains("2017). There is much work where the expectation."), "{rendered}");
+        assert!(rendered.contains("<ol start=\"6\"><li>New Zealand</li><li value=\"9\">France</li></ol>"), "{rendered}");
     }
 }

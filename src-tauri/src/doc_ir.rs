@@ -26,6 +26,7 @@ pub struct DocListItem {
     pub ordered: bool,
     pub depth: usize,
     pub checked: Option<bool>,
+    pub value: Option<i64>,
     pub inlines: Vec<DocInline>,
 }
 
@@ -121,6 +122,7 @@ fn build_list_node(items: &[DocListItem], base: Option<&Path>) -> Node {
     ) -> Node {
         let ordered = items[*start].ordered;
         let tag = if ordered { "ol" } else { "ul" };
+        let start_attr = if ordered { items[*start].value.filter(|&v| v != 1) } else { None };
         let mut lis = Vec::new();
         while *start < items.len() {
             let lvl = level_of(items[*start].depth);
@@ -128,6 +130,7 @@ fn build_list_node(items: &[DocListItem], base: Option<&Path>) -> Node {
                 break;
             }
             let item = &items[*start];
+            let is_first = lis.is_empty();
             *start += 1;
             let mut li_kids = Vec::new();
             if let Some(checked) = item.checked {
@@ -143,9 +146,19 @@ fn build_list_node(items: &[DocListItem], base: Option<&Path>) -> Node {
                 let next_lvl = level_of(items[*start].depth);
                 li_kids.push(render_slice(items, start, next_lvl, level_of, base));
             }
+            if ordered && !is_first {
+                if let Some(v) = item.value {
+                    lis.push(Node::el_attrs("li", vec![("value", v.to_string())], li_kids));
+                    continue;
+                }
+            }
             lis.push(Node::el("li", li_kids));
         }
-        Node::el(tag, lis)
+        if let Some(v) = start_attr {
+            Node::el_attrs(tag, vec![("start", v.to_string())], lis)
+        } else {
+            Node::el(tag, lis)
+        }
     }
 
     let mut idx = 0;

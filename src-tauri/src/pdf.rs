@@ -444,6 +444,7 @@ pub(crate) fn normalize_page_lines(lines: &[PdfLine], median_size: f32) -> Vec<D
                         ordered,
                         depth: 0,
                         checked: None,
+                        value: None,
                         inlines,
                     });
                     i += 1;

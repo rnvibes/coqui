@@ -1,6 +1,5 @@
-// The status line: the Vim mode, the note's title and tags on the left; words,
-// line and column, and how far down you are on the right. This file only
-// decides what to show.
+// The status line: status data, DOM rendering, and visual segments live here.
+import { el } from './dom.js';
 
 export const MODE_LABELS = {
   view: 'VIEW',
@@ -71,4 +70,70 @@ export function modelineText({ mode = 'view', title = '', tags = [], scratch = f
   if (mode !== 'view') right.push(`Ln ${line}, Col ${col}`);
   right.push(mode === 'view' ? scroll : scrollPercent(line, lines));
   return { left: left.join(' ▸ '), right: right.join(' ◂ ') };
+}
+
+/** Build a modeline painter bound to its host and the page's live state. */
+export function createModeline({ host, getState, refresh = () => {} }) {
+  const renderSegments = (parent, segments, side) => {
+    const children = [];
+    segments.forEach((segment, index) => {
+      if (index) children.push(el('span', side === 'left' ? ' ▸ ' : ' ◂ ', { className: 'modeline-sep' }));
+      children.push(el('span', segment.text, {
+        className: `modeline-segment modeline-${side}-${segment.kind}`,
+        ...(index === 0 ? { 'data-first': '' } : {}),
+        ...(index === segments.length - 1 ? { 'data-last': '' } : {}),
+      }));
+    });
+    parent.replaceChildren(...children);
+  };
+
+  return function paintModeline() {
+    refresh();
+    const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl } = getState();
+    if (stage?.current) {
+      const left = [{ kind: 'mode', text: 'FILE' }, { kind: 'title', text: stage.current.entry.name }];
+      const right = [{ kind: 'scroll', text: scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight) }];
+      host.replaceChildren();
+      const leftEl = el('span', '', { className: 'modeline-left' });
+      const rightEl = el('span', '', { className: 'modeline-right' });
+      renderSegments(leftEl, left, 'left');
+      renderSegments(rightEl, right, 'right');
+      host.append(leftEl, el('span', '  ‖  ', { className: 'modeline-sep' }), rightEl);
+      return;
+    }
+
+    let info;
+    let docText = note.content;
+    if (mode === 'edit' && view) {
+      docText = view.state.doc.toString();
+      const sel = view.state.selection.main;
+      const line = view.state.doc.lineAt(sel.head);
+      info = { mode: vimMode, line: line.number, col: sel.head - line.from + 1, lines: view.state.doc.lines, words: countWords(docText) };
+    } else {
+      info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(viewEl.scrollTop, viewEl.scrollHeight, viewEl.clientHeight) };
+    }
+
+    const title = note.title.trim() || 'Untitled Note';
+    const left = [
+      { kind: 'mode', text: MODE_LABELS[info.mode] || MODE_LABELS.normal },
+      { kind: 'title', text: title },
+      ...note.tags.map((tag) => ({ kind: 'tag', text: tag })),
+      ...(scratch ? [{ kind: 'scratch', text: 'scratch' }] : []),
+    ];
+    const right = [];
+    if (note.content_type === 'vnd.note-chat') {
+      const tokens = chatTokenStats(docText);
+      right.push({ kind: 'tokens', text: `note(${formatTokens(tokens.note)} tok) think(${formatTokens(tokens.think)} tok)` });
+    }
+    right.push({ kind: 'words', text: `${info.words} ${info.words === 1 ? 'word' : 'words'}` });
+    if (info.mode !== 'view') right.push({ kind: 'position', text: `Ln ${info.line}, Col ${info.col}` });
+    right.push({ kind: 'scroll', text: info.mode === 'view' ? info.scroll : scrollPercent(info.line, info.lines) });
+
+    host.replaceChildren();
+    const leftEl = el('span', '', { className: 'modeline-left' });
+    const rightEl = el('span', '', { className: 'modeline-right' });
+    renderSegments(leftEl, left, 'left');
+    renderSegments(rightEl, right, 'right');
+    host.append(leftEl, el('span', '  ‖  ', { className: 'modeline-sep' }), rightEl);
+  };
 }
