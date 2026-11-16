@@ -3,25 +3,117 @@
 //! overwritten, and renaming it does not bring the original back.
 
 use rusqlite::{Connection, OptionalExtension};
+use tauri::State;
 
-use crate::note::{write_note, NoteIn};
+use crate::note::{write_note, FieldIn, NoteIn};
 
 pub struct Builtin {
     pub id: &'static str,
     pub title: &'static str,
     pub content: &'static str,
+    /// A MIME type from `content_type::ALL`.
+    pub content_type: &'static str,
+    /// Fields the note starts with, as (name, text).
+    pub fields: &'static [(&'static str, &'static str)],
+    /// Tags the note starts with.
+    pub tags: &'static [&'static str],
 }
+
+/// The tag that marks a note as a font setting.
+pub const FONT_SETTING_TAG: &str = "font-setting";
 
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:how-to-write",
         title: "How to write a note",
         content: include_str!("../../examples/how-to-write.coqui"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[],
     },
     Builtin {
         id: "builtin:settings",
         title: "@:/settings",
         content: include_str!("../../examples/settings.coqui"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[],
+    },
+    // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
+    // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
+    Builtin {
+        id: "builtin:font-system",
+        title: "@:/ui/fonts/system",
+        content: include_str!("../../examples/font-system.coqui"),
+        content_type: crate::content_type::NOTE,
+        fields: &[("role", "system"), ("label", "System Font")],
+        tags: &[FONT_SETTING_TAG],
+    },
+    // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
+    // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
+    Builtin {
+        id: "builtin:font-baseline",
+        title: "@:/ui/fonts/baseline",
+        content: include_str!("../../examples/font-baseline.coqui"),
+        content_type: crate::content_type::NOTE,
+        fields: &[("role", "baseline"), ("label", "Baseline Font")],
+        tags: &[FONT_SETTING_TAG],
+    },
+    // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
+    // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
+    Builtin {
+        id: "builtin:font-mono",
+        title: "@:/ui/fonts/mono",
+        content: include_str!("../../examples/font-mono.coqui"),
+        content_type: crate::content_type::NOTE,
+        fields: &[("role", "mono"), ("label", "Fixed Width Font")],
+        tags: &[FONT_SETTING_TAG],
+    },
+    // The default theme, light: a `text/css` note marked `coqui:theme`. The page uses it when no other theme is chosen
+    // (`DEFAULT_THEME` in ui/settings.js is this title).
+    Builtin {
+        id: "builtin:theme-default",
+        title: "@:/ui/styles/coqui-default",
+        content: include_str!("../../examples/coqui-default.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:theme", "true"), ("label", "Coqui Default")],
+        tags: &[],
+    },
+    // The dark counterpart: the same widgets and type, dark tokens. Chosen in Settings -> Theme.
+    Builtin {
+        id: "builtin:theme-dark",
+        title: "@:/ui/styles/coqui-dark",
+        content: include_str!("../../examples/coqui-dark.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:theme", "true"), ("label", "Coqui Dark")],
+        tags: &[],
+    },
+    // Tomorrow, after Chris Kempson's palette: the same widgets and type with its colors, in a day and a night note.
+    Builtin {
+        id: "builtin:theme-tomorrow-day",
+        title: "@:/ui/styles/tomorrow-day",
+        content: include_str!("../../examples/tomorrow-day.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:theme", "true"), ("label", "Tomorrow Day")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-tomorrow-night",
+        title: "@:/ui/styles/tomorrow-night",
+        content: include_str!("../../examples/tomorrow-night.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:theme", "true"), ("label", "Tomorrow Night")],
+        tags: &[],
+    },
+    // A hand-written theme in a different spirit: flat black and white, two signal colors, hard shadows. It does not
+    // share the other themes' body, so it is not part of that test.
+    Builtin {
+        id: "builtin:theme-raw-telemetry",
+        title: "@:/ui/styles/raw-telemetry",
+        content: include_str!("../../examples/brutalist.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:theme", "true"), ("label", "Raw Telemetry")],
+        tags: &[],
     },
 ];
 
@@ -56,12 +148,111 @@ pub fn seed(conn: &Connection) -> Result<(), String> {
         if title_taken.is_some() {
             continue;
         }
-        write_note(
-            conn,
-            &NoteIn { id: b.id.into(), title: b.title.into(), content: b.content.into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() },
-        )?;
+        let mut note = as_note(b);
+        if b.tags.contains(&FONT_SETTING_TAG) {
+            note.fields.extend(legacy_font_fields(conn, b.fields.iter().find(|(n, _)| *n == "role").map_or("", |(_, r)| r))?);
+        }
+        write_note(conn, &note)?;
     }
     Ok(())
+}
+
+/// The font settings an older vault kept on `@:/settings` (`font.system`, `font.system.size`, and so on), as the fields
+/// of that role's font-setting note. They are copied when the note is first seeded, so nothing already chosen is lost.
+fn legacy_font_fields(conn: &Connection, role: &str) -> Result<Vec<FieldIn>, String> {
+    let Some(id): Option<String> = conn
+        .query_row("SELECT id FROM notes WHERE title = '@:/settings'", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(vec![]);
+    };
+    let Some(settings) = crate::note::load_note(conn, &id)? else { return Ok(vec![]) };
+    let key = format!("font.{role}");
+    let mut out = vec![];
+    for (suffix, name) in [("", "font.family"), (".size", "font.size"), (".line-height", "font.line-height"), (".weight", "font.weight"), (".smoothing", "font.smoothing")] {
+        // the smoothing was one setting, for the fixed-width font only
+        let from = if suffix == ".smoothing" { if role == "mono" { "font.mono.smoothing".to_string() } else { continue } } else { format!("{key}{suffix}") };
+        if let Some(f) = settings.fields.iter().find(|f| f.name == from && !f.text.trim().is_empty()) {
+            out.push(FieldIn { name: name.into(), text: f.text.clone() });
+        }
+    }
+    Ok(out)
+}
+
+/// The font-setting notes (those with the `font-setting` tag), for the page to apply.
+pub fn font_settings_in(conn: &Connection) -> Result<Vec<crate::note::NoteOut>, String> {
+    let ids: Vec<String> = conn
+        .prepare("SELECT note_id FROM note_tag WHERE tag = ?1 ORDER BY note_id")
+        .map_err(|e| e.to_string())?
+        .query_map([FONT_SETTING_TAG], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut out = vec![];
+    for id in ids {
+        if let Some(n) = crate::note::load_note(conn, &id)? {
+            out.push(n);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn list_font_settings(state: State<'_, crate::vault::AppState>) -> Result<Vec<crate::note::NoteOut>, String> {
+    let guard = state.session.lock().unwrap();
+    let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
+    font_settings_in(&s.conn)
+}
+
+fn as_note(b: &Builtin) -> NoteIn {
+    NoteIn {
+        id: b.id.into(),
+        title: b.title.into(),
+        content: b.content.into(),
+        tags: b.tags.iter().map(|t| (*t).to_string()).collect(),
+        fields: b.fields.iter().map(|(name, text)| FieldIn { name: (*name).into(), text: (*text).into() }).collect(),
+        content_type: b.content_type.into(),
+    }
+}
+
+/// What `restore` did: the ids it wrote, and the titles it left alone because another note holds them.
+#[derive(serde::Serialize, Default, Debug, PartialEq)]
+pub struct Restored {
+    pub restored: Vec<(String, String)>,
+    pub skipped: Vec<String>,
+}
+
+/// Put every built-in note back as the app ships it: a deleted one comes back, an edited one is replaced. The mark that
+/// stops a deleted note being re-seeded is cleared. A built-in whose title another note holds is skipped, and named.
+pub fn restore(conn: &Connection) -> Result<Restored, String> {
+    let mut out = Restored::default();
+    for b in BUILTINS {
+        let other: Option<String> = conn
+            .query_row("SELECT id FROM notes WHERE title = ?1 AND id != ?2", rusqlite::params![b.title, b.id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if other.is_some() {
+            out.skipped.push(b.title.into());
+            continue;
+        }
+        conn.execute("DELETE FROM meta WHERE key = ?1", [deleted_key(b.id)]).map_err(|e| e.to_string())?;
+        write_note(conn, &as_note(b))?;
+        out.restored.push((b.id.into(), b.title.into()));
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn restore_initial_notes(state: State<'_, crate::vault::AppState>) -> Result<Restored, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().unwrap();
+        let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
+        restore(&s.conn)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -82,6 +273,126 @@ mod tests {
         assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, guide().content);
         // a unique prefix works too
         assert_eq!(find_note_id(&conn, "How to").unwrap(), guide().id);
+    }
+
+    #[test]
+    fn the_default_theme_is_a_css_note_marked_as_a_theme() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let theme = BUILTINS.iter().find(|b| b.id == "builtin:theme-default").unwrap();
+        let note = load_note(&conn, theme.id).unwrap().unwrap();
+        assert_eq!(note.content_type, crate::content_type::CSS);
+        assert!(note.fields.iter().any(|f| f.name == "coqui:theme" && f.text == "true"));
+        assert!(note.content.contains(".ui-callout"));
+        assert!(!note.content.contains("prefers-color-scheme"), "light and dark are separate notes");
+    }
+
+    #[test]
+    fn the_shipped_themes_share_everything_but_their_tokens() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let tail = |c: &str| c[c.find("/* 2. Type").unwrap()..].to_string();
+        let themes: Vec<_> = BUILTINS.iter().filter(|b| b.id.starts_with("builtin:theme-") && b.id != "builtin:theme-raw-telemetry").collect();
+        assert_eq!(themes.len(), 4);
+        let base = tail(load_note(&conn, "builtin:theme-default").unwrap().unwrap().content.as_str());
+        for b in themes {
+            let n = load_note(&conn, b.id).unwrap().unwrap();
+            assert_eq!(n.content_type, crate::content_type::CSS, "{}", b.title);
+            assert!(n.fields.iter().any(|f| f.name == "coqui:theme" && f.text == "true"), "{}", b.title);
+            assert!(!n.content.contains("prefers-color-scheme"), "{}: light and dark are separate notes", b.title);
+            assert_eq!(tail(&n.content), base, "{} drifted from the shared sections", b.title);
+            for token in ["--status-info-ink", "--on-status", "--syn-heading", "--accent", "--on-accent"] {
+                assert!(n.content.contains(token), "{} lacks {token}", b.title);
+            }
+        }
+        let scheme = |id: &str| load_note(&conn, id).unwrap().unwrap().content.contains("color-scheme: dark;");
+        assert!(!scheme("builtin:theme-default") && scheme("builtin:theme-dark"));
+        assert!(!scheme("builtin:theme-tomorrow-day") && scheme("builtin:theme-tomorrow-night"));
+    }
+
+    #[test]
+    fn restoring_brings_back_deleted_and_edited_builtins_and_clears_the_mark() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let theme = BUILTINS.iter().find(|b| b.id == "builtin:theme-default").unwrap();
+        crate::note::remove_note(&conn, theme.id).unwrap();
+        write_note(&conn, &NoteIn { content: "my own version".into(), ..as_note(guide()) }).unwrap();
+        seed(&conn).unwrap();
+        assert!(load_note(&conn, theme.id).unwrap().is_none(), "a delete sticks until a restore");
+
+        let r = restore(&conn).unwrap();
+        assert_eq!(r.restored.len(), BUILTINS.len());
+        assert!(r.skipped.is_empty());
+        assert_eq!(load_note(&conn, guide().id).unwrap().unwrap().content, guide().content);
+        let back = load_note(&conn, theme.id).unwrap().unwrap();
+        assert_eq!(back.content_type, crate::content_type::CSS);
+        assert!(back.fields.iter().any(|f| f.name == "coqui:theme"));
+        // the mark is gone, so a later delete works the same way again
+        let marks: i64 = conn.query_row("SELECT count(*) FROM meta WHERE key LIKE 'builtin_deleted:%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(marks, 0);
+    }
+
+    #[test]
+    fn restoring_leaves_a_note_that_holds_a_builtins_title_and_names_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn { id: "mine".into(), title: "How to write a note".into(), content: "x".into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() },
+        )
+        .unwrap();
+        let r = restore(&conn).unwrap();
+        assert_eq!(r.skipped, vec!["How to write a note".to_string()]);
+        assert_eq!(load_note(&conn, "mine").unwrap().unwrap().content, "x");
+    }
+
+    #[test]
+    fn the_font_settings_are_three_tagged_notes_found_by_role() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let notes = font_settings_in(&conn).unwrap();
+        let mut roles: Vec<String> = notes.iter().map(|n| n.fields.iter().find(|f| f.name == "role").unwrap().text.clone()).collect();
+        roles.sort();
+        assert_eq!(roles, ["baseline", "mono", "system"]);
+        assert!(notes.iter().all(|n| n.tags == [FONT_SETTING_TAG] && n.fields.iter().all(|f| f.name == "role" || f.name == "label")), "empty: nothing is set until you choose");
+    }
+
+    #[test]
+    fn a_vault_with_old_font_settings_keeps_them_in_the_new_notes() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                id: "old-settings".into(),
+                title: "@:/settings".into(),
+                content: "".into(),
+                tags: vec![],
+                fields: [("font.baseline", "Georgia, serif"), ("font.baseline.size", "17"), ("font.mono.smoothing", "antialiased"), ("font.system.weight", "")]
+                    .iter()
+                    .map(|(n, t)| FieldIn { name: (*n).into(), text: (*t).into() })
+                    .collect(),
+                content_type: crate::content_type::NOTE.into(),
+            },
+        )
+        .unwrap();
+        seed(&conn).unwrap();
+        let field = |role: &str, name: &str| {
+            font_settings_in(&conn).unwrap().into_iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).and_then(|n| n.fields.into_iter().find(|f| f.name == name)).map(|f| f.text)
+        };
+        assert_eq!(field("baseline", "font.family").as_deref(), Some("Georgia, serif"));
+        assert_eq!(field("baseline", "font.size").as_deref(), Some("17"));
+        assert_eq!(field("mono", "font.smoothing").as_deref(), Some("antialiased"));
+        assert_eq!(field("system", "font.weight"), None, "an empty old value is not copied");
+        assert_eq!(field("baseline", "font.smoothing"), None, "smoothing was for the fixed-width font only");
+    }
+
+    #[test]
+    fn raw_telemetry_is_a_seeded_theme_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let n = load_note(&conn, "builtin:theme-raw-telemetry").unwrap().unwrap();
+        assert_eq!(n.content_type, crate::content_type::CSS);
+        assert!(n.fields.iter().any(|f| f.name == "coqui:theme" && f.text == "true"));
+        assert!(n.content.contains("--current-bg") && n.content.contains(".ui-callout"));
     }
 
     #[test]

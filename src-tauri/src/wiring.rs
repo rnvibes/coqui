@@ -87,7 +87,7 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
 
     let listed = ok("list_notes", json!({}));
     let labels: Vec<&str> = listed.as_array().unwrap().iter().map(|n| n["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["@:/settings", "Dune", "How to write a note", "Other"], "builtins are in every vault");
+    assert_eq!(labels, ["@:/settings", "Baseline Font", "Coqui Dark", "Coqui Default", "Dune", "Fixed Width Font", "How to write a note", "Other", "Raw Telemetry", "System Font", "Tomorrow Day", "Tomorrow Night"], "builtins are in every vault");
     assert_eq!(ok("get_note", json!({ "id": "n1" }))["tags"], json!(["book"]));
     assert_eq!(ok("open_note", json!({ "title": "Dun" }))["id"], "n1");
     assert_eq!(ok("note_label", json!({ "id": "abcdef123456", "title": "" })), "Untitled (abcdef12)");

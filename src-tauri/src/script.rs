@@ -2523,6 +2523,16 @@ mod tests {
     }
 
     #[test]
+    fn a_bound_control_can_name_the_note_it_is_bound_to() {
+        let here = html("(html:input :bind \"dose\")").unwrap();
+        assert!(here.contains("data-note=\"a\"") && here.contains("data-bind=\"fields.dose\""), "{here}");
+        let there = html("(html:select :note \"Bromide\" :bind \"dose\" (html:option :value \"1\" \"one\"))").unwrap();
+        assert!(there.contains("data-note=\"b\"") && there.contains("data-bind=\"fields.dose\""), "{there}");
+        assert!(html("(html:input :note \"Nowhere\" :bind \"dose\")").unwrap_err().contains("no note titled \"Nowhere\""));
+        assert!(html("(html:input :note \"Bromide\")").unwrap_err().contains("needs :bind"));
+    }
+
+    #[test]
     fn a_script_cannot_make_unbounded_nodes() {
         let e = html("(define (go n) (if (> n 0) (cons (p \"x\") (go (- n 1))) '())) (go 100000)").unwrap_err();
         assert!(e.contains("more than"), "{e}");

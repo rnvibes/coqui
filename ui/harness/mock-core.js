@@ -72,6 +72,7 @@ const handlers = {
     M.notes.clear();
     return { mode: 'scratch', path: null };
   },
+  list_font_settings: () => [],
   list_notes: () => {
     const all = [...M.notes.values()];
     const iconOf = (n) => {

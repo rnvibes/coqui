@@ -234,17 +234,6 @@ test('a media path being typed is found at the end of the line, and nowhere else
   assert.equal(pathBeingTyped('plain /Users/me'), null);
 });
 
-test('the prompt names a folder and the one above it, and ~ for what is before them', async () => {
-  const { shortPath } = await import('../panel.js');
-  assert.equal(shortPath('/Users/al/Projects/coqui/src-tauri'), '~/coqui/src-tauri/');
-  assert.equal(shortPath('/Users/al/Projects/coqui'), '~/Projects/coqui/');
-  assert.equal(shortPath('/Users/al/Projects'), '~/Projects/');
-  assert.equal(shortPath('/Users/al'), '~/');
-  assert.equal(shortPath('/usr/local'), '/usr/local/');
-  assert.equal(shortPath('/'), '/');
-  assert.equal(shortPath('/var/log/nginx/old'), '~/nginx/old/');
-});
-
 test('the scratch note is blank until it is given a title of its own', async () => {
   const { isBlankDraft, SCRATCH_TITLE } = await import('../draft.js');
   const note = (title, content = '') => ({ title, content, tags: [], fields: [] });
@@ -254,8 +243,7 @@ test('the scratch note is blank until it is given a title of its own', async () 
 });
 
 test('settings fields merge, update, and clear cleanly while preserving other fields', async () => {
-  const { mergeSettingFields, FONT_SETTINGS } = await import('../settings.js');
-  assert.deepEqual(FONT_SETTINGS.map((s) => s.key), ['font.system', 'font.baseline', 'font.mono']);
+  const { mergeSettingFields } = await import('../settings.js');
   const init = [{ name: 'other.pref', text: 'keep' }, { name: 'font.system', text: 'Inter' }];
   const updated = mergeSettingFields(init, { 'font.system': '', 'font.baseline': 'Georgia, serif', 'font.mono': 'JetBrains Mono' });
   assert.deepEqual(updated, [
@@ -263,6 +251,25 @@ test('settings fields merge, update, and clear cleanly while preserving other fi
     { name: 'font.baseline', text: 'Georgia, serif' },
     { name: 'font.mono', text: 'JetBrains Mono' },
   ]);
+});
+
+test('font-setting notes ask for custom properties by role, and an empty field asks for nothing', async () => {
+  const { fontVars, FONT_ROLES, isFontSetting } = await import('../settings.js');
+  assert.deepEqual(Object.keys(FONT_ROLES), ['system', 'baseline', 'mono']);
+  const note = (role, fields) => ({ tags: ['font-setting'], fields: [{ name: 'role', text: role }, ...Object.entries(fields).map(([name, text]) => ({ name, text }))] });
+  assert.deepEqual(fontVars([note('baseline', { 'font.family': 'Georgia, serif', 'font.size': '17', 'font.line-height': '1.6', 'font.weight': '300' })]), {
+    '--font-baseline': 'Georgia, serif',
+    '--font-baseline-size': '17px',
+    '--font-baseline-line-height': '1.6',
+    '--font-baseline-weight': '300',
+  });
+  // empty means the theme's font: nothing is set, so --font-sans and --font-monospace-default show through
+  assert.deepEqual(fontVars([note('system', { 'font.family': '', 'font.size': ' ' }), note('mono', {})]), {});
+  assert.deepEqual(fontVars([note('mono', { 'font.smoothing': 'antialiased', 'font.size': '13px' })]), { '--font-mono-smoothing': 'antialiased', '--font-mono-size': '13px' });
+  // smoothing is the fixed-width font's only; a note with no known role is ignored
+  assert.deepEqual(fontVars([note('system', { 'font.smoothing': 'none' }), note('weird', { 'font.family': 'x' }), { fields: [] }]), {});
+  assert.equal(isFontSetting({ tags: ['font-setting', 'x'] }), true);
+  assert.equal(isFontSetting({ tags: ['x'] }), false);
 });
 
 test('appendQuoteContent appends a new quote after <hr />', async () => {

@@ -56,9 +56,7 @@ become their symbols, or the reverse:
 
 | Keys | Where | Does |
 |---|---|---|
-| `:` | view | open a command line: `:w` (applies the prompt's pending writes first, see [PROMPT.md](PROMPT.md)), `:discard`, `:undo`, `:c` / `:close`, `:merge`, `:saveas`, `:lock`, `:open Title`, `:journal [date]`, `:mcp [on\|off]` |
-| `~` | view | show the command panel (hidden until then) and put the cursor in its RANA prompt; Esc in the prompt hides it again |
-| Ctrl+`` ` `` or `:panel` | anywhere | show or hide the command panel (RANA is a Steel prompt in the RANA dialect, `(+ 1 2 3)` gives `=> 6`; the other tabs say UNIMPLEMENTED) |
+| `:` | view | open a command line: `:w` (applies the prompt's pending writes first, see [PROMPT.md](PROMPT.md)), `:discard`, `:undo`, `:c` / `:close`, `:saveas`, `:lock`, `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:open Title`, `:journal [date]`, `:mcp [on\|off]` |
 | `:w`, `:saveas`, `:lock`, `:open Title`, `:journal [date]`, `:mcp [on\|off]` | editor (Vim) | the same commands |
 | Esc | command line | close it |
 | Cmd+N | anywhere | new note, in the editor, cursor on the title |

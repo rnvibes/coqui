@@ -112,6 +112,8 @@ fn parts(args: &[SteelVal]) -> SteelResult<(Vec<(String, String)>, Vec<Node>)> {
 fn element(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
     let (mut attrs, kids) = parts(args)?;
     let mut bind_prop: Option<String> = None;
+    // `:note "Title"` on a bound control: the control is bound to that note's field, not to the note the script is in
+    let mut bind_note: Option<String> = None;
     let is_form_control = matches!(tag, "input" | "select");
     let mut i = 0;
     while i < attrs.len() {
@@ -125,6 +127,15 @@ fn element(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
             attrs.remove(i);
             continue;
         }
+        if is_form_control && name == "note" {
+            let title = value.trim();
+            if title.is_empty() {
+                return fail(format!("<{tag}> :note needs the title of a note"));
+            }
+            bind_note = Some(title.to_string());
+            attrs.remove(i);
+            continue;
+        }
         if !attr_ok(name) {
             return fail(format!("<{tag}> has no attribute `{name}`"));
         }
@@ -133,14 +144,24 @@ fn element(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
         }
         i += 1;
     }
+    if bind_note.is_some() && bind_prop.is_none() {
+        return fail(format!("<{tag}> :note names the note a :bind field belongs to, so it needs :bind too"));
+    }
     if let Some(prop) = bind_prop {
+        let note_id = match &bind_note {
+            Some(title) => match crate::script::load_note_by_title(title).map(|n| n.id).filter(|id| !id.is_empty()) {
+                Some(id) => id,
+                None => return fail(format!("no note titled \"{title}\"")),
+            },
+            None => crate::script::current_note_id().unwrap_or_default(),
+        };
         let data_bind = if matches!(prop.as_str(), "title" | "content") {
             prop
         } else {
             format!("fields.{prop}")
         };
         attrs.push(("data-bind".into(), data_bind));
-        attrs.push(("data-note".into(), crate::script::current_note_id().unwrap_or_default()));
+        attrs.push(("data-note".into(), note_id));
     }
     if VOID.contains(&tag) && !kids.is_empty() {
         return fail(format!("<{tag}> holds nothing, so it takes no content"));

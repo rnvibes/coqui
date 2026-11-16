@@ -1,7 +1,6 @@
 import { isBlankDraft, SCRATCH_TITLE, TMP_ID } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
-import { buildPanel } from './panel.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
 import katex from 'katex';
@@ -24,7 +23,7 @@ import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
-import { SETTINGS_TITLE, applySettings, loadSettings, refreshThemeIfActive } from './settings.js';
+import { SETTINGS_TITLE, applySettings, isFontSetting, loadFontSettings, loadSettings, refreshThemeIfActive } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -112,41 +111,9 @@ export function showNote(root, status, onLock, notice = '') {
   const noteList = el('ul');
   pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
   pages.notes.firstChild.append(noteList);
-  // the note `*self*` is for the prompt: the one on screen, as it is shown (unsaved text and all), and with a file on the
-  // stage, which is no note, the empty scratch note `@:/tmp/repl`
+  // the scratch note `@:/tmp/repl`: the empty note the app opens on
   const isScratch = () => note.id === TMP_ID && note.title === SCRATCH_TITLE;
-  /** The note the prompt reads as `*self*`. With the scratch note on screen, or a file on the stage, it is none: the backend
-   *  holds the scratch note, so what is typed in it is first given to the backend. */
-  const focusedNote = async () => {
-    if (stage.current) return null;
-    syncFromEditor();
-    if (isScratch()) {
-      await keepScratch();
-      return null;
-    }
-    return { id: note.id, title: note.title, content: note.media ? '' : note.content, content_type: note.content_type, tags: note.tags, fields: note.fields };
-  };
-  // the prompt says RANA while `*self*` is the scratch note, and `@Title` while it is a note
-  const focusedTitle = () => (stage.current || note.title.trim() === '' || note.title === SCRATCH_TITLE ? '' : note.title);
-  let lastPending = 0; // what the prompt last said was pending, so it says so when that changes
-  const panel = buildPanel(async (text) => {
-    // the prompt is Steel's: the value it sees, or why it could not
-    try {
-      const { value, commands, pending, output } = await invoke('rana_eval', { source: text, note: await focusedNote() });
-      // the commands it asked for run, in order, once Steel is done
-      for (const [name, args] of commands) enqueue(() => runCommandWith(name, args));
-      const notes = [];
-      if (pending !== lastPending) notes.push(pending ? `${plural(pending, 'write')} pending: w applies them, discard drops them` : '');
-      lastPending = pending;
-      if (output) await afterOutput();
-      return { text: commands.length && value === '#<void>' ? '' : `=> ${value}`, notes: notes.filter(Boolean) };
-    } catch (e) {
-      return String(e);
-    }
-  }, () => focusedTitle(), () => {
-    if (mode === 'view') void paintPreview();
-  });
-  root.append(aside, viewEl, editEl, stageEl, cmdForm, message, panel.el, modeline);
+  root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
   // grid follows. The 4px slack makes the thin border easy to catch.
@@ -212,6 +179,13 @@ export function showNote(root, status, onLock, notice = '') {
   viewEl.addEventListener('click', onLinkClick);
   viewEl.addEventListener('auxclick', onLinkClick); // a middle click must not open a window either
 
+  /** A note that holds a setting was saved (from its editor, or by a control on another note's page): apply it now. */
+  function appliedSetting(saved) {
+    if (saved.title === SETTINGS_TITLE) applySettings(saved.fields);
+    if (isFontSetting(saved)) void loadFontSettings();
+    refreshThemeIfActive(saved);
+  }
+
   /** This note was changed in the vault under us: take the saved version. */
   function applySaved(saved) {
     note.title = saved.title;
@@ -223,8 +197,7 @@ export function showNote(root, status, onLock, notice = '') {
     everSaved = true;
     promise = null;
     titleInput.value = note.title;
-    if (saved.title === SETTINGS_TITLE) applySettings(saved.fields);
-    refreshThemeIfActive(saved);
+    appliedSetting(saved);
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
   }
 
@@ -234,7 +207,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (e.target.tagName !== 'INPUT' || e.target.type !== 'range') return;
     const readout = e.target.nextElementSibling;
     if (!readout || readout.tagName !== 'SPAN') return;
-    const suffix = e.target.dataset.bind?.endsWith('.size') || readout.textContent.endsWith('px') ? 'px' : '';
+    const suffix = /(^|\.)size$/.test(e.target.dataset.bind || '') || readout.textContent.endsWith('px') ? 'px' : '';
     readout.textContent = `${e.target.value}${suffix}`;
   });
 
@@ -265,6 +238,7 @@ export function showNote(root, status, onLock, notice = '') {
           : await call('set_task', { noteId: task.noteId, at: task.at, done })
         : await call('set_bound', { noteId: bound.noteId, prop: bound.prop, control });
       if (saved.id === note.id) applySaved(saved);
+      else appliedSetting(saved);
       setMessage('');
     } catch (err) {
       setMessage(String(err));
@@ -290,7 +264,6 @@ export function showNote(root, status, onLock, notice = '') {
   // ---- modeline -----------------------------------------------------------
   const paintModeline = createModeline({
     host: modeline,
-    refresh: () => panel.refresh(),
     getState: () => ({ note, mode, vimMode, scratch, view, stage, stageEl, viewEl }),
   });
 
@@ -668,7 +641,6 @@ export function showNote(root, status, onLock, notice = '') {
       viewEl.textContent = '';
       setMessage(String(e));
     }
-    await paintPreview();
     paintLlmComposer();
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
@@ -857,75 +829,10 @@ export function showNote(root, status, onLock, notice = '') {
     activeChatComposer?.focus();
   }
 
-  /**
-   * While the prompt is open, the scratch note is shown at the end of the note on show, fenced, with the button that merges it
-   * in. It is drawn here and kept nowhere: it is not part of the note's text, so it cannot be saved, searched or shared.
-   */
-  async function paintPreview() {
-    viewEl.querySelector('.tmp-preview')?.remove();
-    if (mode !== 'view' || stage.current || isScratch() || note.media || !panel.isOpen()) return;
-    let held;
-    let html;
-    try {
-      held = await call('tmp_get');
-      if (!held.content.trim()) return;
-      html = await call('render', { content: held.content, contentType: held.content_type, noteId: null });
-    } catch {
-      return; // the preview is a convenience: it never gets in the way
-    }
-    if (mode !== 'view' || stage.current || isScratch() || !panel.isOpen() || viewEl.querySelector('.tmp-preview')) return;
-    const box = el('div', '', { className: 'tmp-preview' });
-    const rule = el('div', '', { className: 'repl-rule' });
-    const merge = el('button', 'Merge', { type: 'button', title: `Append this to the note and empty ${SCRATCH_TITLE} (or :w)` });
-    merge.addEventListener('click', () => enqueue(mergeScratch));
-    rule.append(el('span', 'REPL-OUTPUT'), merge);
-    const body = el('div');
-    body.innerHTML = html;
-    box.append(rule, body);
-    viewEl.append(box);
-  }
-
-  /** The prompt put a value at the end of the scratch note: show it, in the scratch note or under the note on show. */
-  async function afterOutput() {
-    if (isScratch()) {
-      await loadScratch();
-      if (mode === 'edit') paintFields();
-      else await paintView();
-      paintModeline();
-    } else {
-      await paintPreview();
-    }
-  }
-
-  const previewShown = () => Boolean(viewEl.querySelector('.tmp-preview'));
-
-  /** The scratch note, appended to the note on show and emptied, in one `:w`. */
-  async function mergeScratch() {
-    if (isScratch() || stage.current) {
-      report('There is nothing to merge into: open a note first.');
-      return;
-    }
-    if (mode !== 'view') {
-      report('Leave the editor (Esc Esc) first.');
-      return;
-    }
-    try {
-      await invoke('rana_eval', {
-        // the output goes after the note's text as paragraphs of its own, and the divider is not part of it
-        source: `(coqui:write (string-append (coqui:read) (if (equal? (coqui:read) "") "" "\\n\\n") (coqui:read :note "${SCRATCH_TITLE}"))) (coqui:clear-note "${SCRATCH_TITLE}")`,
-        note: await focusedNote(),
-      });
-    } catch (e) {
-      report(String(e));
-      return;
-    }
-    await applyPending();
-  }
-
   /** The note on screen has been closed: save it, and show the scratch note. */
   async function closeNote() {
     if (isScratch()) {
-      panel.note('This is the scratch note already.');
+      setMessage('This is the scratch note already.');
       return;
     }
     syncFromEditor();
@@ -1471,10 +1378,7 @@ export function showNote(root, status, onLock, notice = '') {
   // The prompt's writes (`coqui:write` and the rest) are queued by the backend and applied together by `:w`.
   // What the app says about what it did goes in the prompt's log, set apart. With the prompt closed there is nowhere to
   // read it, so it is shown on the message line instead: a refusal or an error must not be lost.
-  const report = (text) => {
-    if (panel.isOpen()) panel.note(text);
-    else setMessage(text);
-  };
+  const report = (text) => setMessage(text);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   /**
    * After the vault changed under the page: show the note on screen again, as the vault has it now (only when it is not
@@ -1508,11 +1412,10 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline();
   }
 
-  /** The backend's scratch note was changed (by a `:w` or an undo): show it if it is on screen, else redraw the preview of it. */
+  /** The backend's scratch note was changed (by a `:w` or an undo): show it if it is on screen. */
   async function afterScratchChanged(held) {
     if (!held) return;
     if (isScratch()) await applyScreenDraft(held);
-    else await paintPreview();
   }
 
   /** `:w` with writes pending applies them. Returns whether there were any, in which case `:w` has done all it does. */
@@ -1552,7 +1455,7 @@ export function showNote(root, status, onLock, notice = '') {
       const names = [...r.notes.map((n) => `${n.title} (${n.before} → ${n.after} characters)`), ...r.screen.map((n) => n.title)];
       const said = `Applied ${plural(r.events, 'write')} to ${plural(names.length, 'note')}: ${names.join(', ')}.${r.notes.length ? ' undo puts them back.' : ''}`;
       // the note on screen shows what changed: that is the answer. The prompt's log keeps the record, and nothing else is said.
-      panel.note(said);
+      setMessage(said);
     } catch (e) {
       report(String(e));
     }
@@ -1561,7 +1464,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   async function discardPending() {
     try {
-      panel.note(`Discarded ${plural(await invoke('events_discard'), 'pending write')}.`);
+      setMessage(`Discarded ${plural(await invoke('events_discard'), 'pending write')}.`);
     } catch (e) {
       report(String(e));
     }
@@ -1573,29 +1476,44 @@ export function showNote(root, status, onLock, notice = '') {
       await reloadIfTouched(r.notes);
       await afterScratchChanged(r.tmp);
       const said = `Undid ${plural(r.events, 'write')} to ${plural(r.notes.length, 'note')}: ${r.notes.map((n) => n.title).join(', ')}.`;
-      panel.note(said);
+      setMessage(said);
     } catch (e) {
       report(String(e));
+    }
+  }
+
+  /** `:restore-initial-notes`: the notes that ship with the app are put back as shipped, whether deleted or edited. */
+  async function restoreInitialNotes() {
+    try {
+      const r = await invoke('restore_initial_notes');
+      for (const [id, title] of r.restored) {
+        const fresh = await call('get_note', { id });
+        if (!fresh) continue;
+        appliedSetting(fresh);
+        await reloadIfTouched([{ id }]);
+      }
+      await refreshSidebar();
+      const skipped = r.skipped.length ? ` Left alone, since another note has the title: ${r.skipped.join(', ')}.` : '';
+      setMessage(`Restored ${plural(r.restored.length, 'initial note')}: ${r.restored.map(([, t]) => t).join(', ')}.${skipped}`);
+    } catch (e) {
+      setMessage(String(e));
     }
   }
 
   /** Run a command with the arguments it was given. Each command takes what it needs and ignores the rest. */
   async function runCommandWith(name, args = []) {
     if (name === 'w' || name === 'write') {
-      // with the scratch note showing at the end of this note, `:w` is the merge
-      if (previewShown()) await mergeScratch();
-      else if (!(await applyPending())) await save();
+      if (!(await applyPending())) await save();
     } else if (name === 'c' || name === 'close') await closeNote();
-    else if (name === 'merge') await mergeScratch();
     else if (name === 'discard') await discardPending();
     else if (name === 'undo') await undoWrites();
     else if (name === 'saveas' || name === 'sav') openSaveAs();
     else if (name === 'lock') await lockVault();
+    else if (name === 'restore-initial-notes') await restoreInitialNotes();
     else if (name === 'o' || name === 'open') await openNote(args.join(' '));
     else if (name === 'journal') await openJournal(args[0] || '');
     else if (name === 'chat') await openChat();
     else if (name === 'mcp') await mcpCommand(args[0] || '');
-    else if (name === 'panel') panel.toggle();
     else if (name) setMessage(`Not an editor command: ${name}`);
   }
 
@@ -1712,19 +1630,8 @@ export function showNote(root, status, onLock, notice = '') {
     } else if (e.key === ':') {
       e.preventDefault();
       openCmd();
-    } else if (e.key === '~') {
-      e.preventDefault();
-      panel.focus();
     }
   };
-  // Ctrl+` shows or hides the command panel, from anywhere on the page
-  const onPanelKey = (e) => {
-    if (e.ctrlKey && e.key === '`') {
-      e.preventDefault();
-      panel.toggle();
-    }
-  };
-  document.addEventListener('keydown', onPanelKey);
   const onScroll = () => {
     if (mode === 'view' || stage.current) paintModeline();
   };
@@ -1787,7 +1694,6 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenSave.then((off) => off());
     document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
-    document.removeEventListener('keydown', onPanelKey);
     viewEl.removeEventListener('scroll', onScroll);
     stage.close();
     root.removeEventListener('mousemove', hintEdge);
