@@ -1,96 +1,27 @@
-// Application settings stored as fields on the `@:/settings` note.
+// Application settings: the theme and sidebar icon size are fields on the `@:/settings` note; each font setting is a note of
+// its own, tagged `font-setting` (see `fontVars`).
 
 import { invoke } from '@tauri-apps/api/core';
-import { el } from './dom.js';
 
 export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'ui.theme';
+export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
+/** The theme used when none is chosen: the note the app seeds (see src-tauri/src/builtin.rs). */
+export const DEFAULT_THEME = '@:/ui/styles/coqui-default';
 export const THEME_FIELD = 'coqui:theme';
 export const THEME_STYLE_ID = 'coqui-theme';
-export const MONO_SMOOTHING_KEY = 'font.mono.smoothing';
-export const MONO_SMOOTHING_OPTIONS = [
-  ['', 'Default (auto)'],
-  ['antialiased', 'Antialiased'],
-  ['none', 'Aliased (none)'],
-];
+/** The tag that marks a note as a font setting; its `role` field says which one. */
+export const FONT_SETTING_TAG = 'font-setting';
 
-export const SANS_FONTS = [
-  ['', 'Default (Barlow Semi Condensed)'],
-  ['"Barlow Semi Condensed", sans-serif', 'Barlow Semi Condensed'],
-  ['system-ui, sans-serif', 'System UI'],
-  ['-apple-system, BlinkMacSystemFont, sans-serif', 'San Francisco (macOS)'],
-  ['Georgia, serif', 'Georgia'],
-  ['"Times New Roman", serif', 'Times New Roman'],
-  ['"Helvetica Neue", Arial, sans-serif', 'Helvetica Neue'],
-  ['Inter, system-ui, sans-serif', 'Inter'],
-];
-
-export const MONO_FONTS = [
-  ['', 'Default (System Monospace)'],
-  ['ui-monospace, monospace', 'System Monospace'],
-  ['"SF Mono", Menlo, monospace', 'SF Mono'],
-  ['Menlo, monospace', 'Menlo'],
-  ['Monaco, monospace', 'Monaco'],
-  ['Consolas, monospace', 'Consolas'],
-  ['"JetBrains Mono", monospace', 'JetBrains Mono'],
-  ['"Fira Code", monospace', 'Fira Code'],
-  ['"Courier New", monospace', 'Courier New'],
-];
-
-export const FONT_WEIGHTS = [
-  ['', 'Default'],
-  ['100', '100 Thin'],
-  ['200', '200 ExtraLight'],
-  ['300', '300 Light'],
-  ['400', '400 Regular'],
-  ['500', '500 Medium'],
-  ['600', '600 SemiBold'],
-  ['700', '700 Bold'],
-  ['800', '800 ExtraBold'],
-  ['900', '900 Black'],
-];
-
-export const FONT_SETTINGS = [
-  {
-    key: 'font.system',
-    sizeKey: 'font.system.size',
-    lineHeightKey: 'font.system.line-height',
-    weightKey: 'font.system.weight',
-    varName: '--font-system',
-    sizeVarName: '--font-system-size',
-    lineHeightVarName: '--font-system-line-height',
-    weightVarName: '--font-system-weight',
-    label: 'System Font',
-    hint: 'Terminal and Coqui app',
-    options: SANS_FONTS,
-  },
-  {
-    key: 'font.baseline',
-    sizeKey: 'font.baseline.size',
-    lineHeightKey: 'font.baseline.line-height',
-    weightKey: 'font.baseline.weight',
-    varName: '--font-baseline',
-    sizeVarName: '--font-baseline-size',
-    lineHeightVarName: '--font-baseline-line-height',
-    weightVarName: '--font-baseline-weight',
-    label: 'Baseline Font',
-    hint: 'Default font for notes',
-    options: SANS_FONTS,
-  },
-  {
-    key: 'font.mono',
-    sizeKey: 'font.mono.size',
-    lineHeightKey: 'font.mono.line-height',
-    weightKey: 'font.mono.weight',
-    varName: '--font-mono',
-    sizeVarName: '--font-mono-size',
-    lineHeightVarName: '--font-mono-line-height',
-    weightVarName: '--font-mono-weight',
-    label: 'Fixed Width Font',
-    hint: 'Code, editor, REPL, and monospace',
-    options: MONO_FONTS,
-  },
-];
+/**
+ * The three font settings and the custom properties each one sets. Empty means "use the theme's": the property is
+ * left unset, so the theme (`--font-sans`, `--font-monospace-default`) or the app's own default shows through.
+ */
+export const FONT_ROLES = {
+  system: { family: '--font-system', size: '--font-system-size', lineHeight: '--font-system-line-height', weight: '--font-system-weight' },
+  baseline: { family: '--font-baseline', size: '--font-baseline-size', lineHeight: '--font-baseline-line-height', weight: '--font-baseline-weight' },
+  mono: { family: '--font-mono', size: '--font-mono-size', lineHeight: '--font-mono-line-height', weight: '--font-mono-weight', smoothing: '--font-mono-smoothing' },
+};
 
 function formatSize(raw) {
   const s = (raw || '').trim();
@@ -98,34 +29,61 @@ function formatSize(raw) {
   return /^\d+(?:\.\d+)?$/.test(s) ? `${s}px` : s;
 }
 
+/**
+ * The custom properties the font-setting notes ask for: `{ '--font-baseline-size': '17px', ... }`. A note counts by its
+ * `role` field; one with no role, or a role that is not one of the three, is ignored. A field left empty asks for nothing.
+ */
+export function fontVars(notes = []) {
+  const vars = {};
+  for (const note of notes) {
+    const field = (name) => ((note.fields || []).find((f) => f.name === name)?.text ?? '').toString().trim();
+    const props = FONT_ROLES[field('role')];
+    if (!props) continue;
+    const want = {
+      [props.family]: field('font.family'),
+      [props.size]: formatSize(field('font.size')),
+      [props.lineHeight]: field('font.line-height'),
+      [props.weight]: field('font.weight'),
+    };
+    if (props.smoothing) want[props.smoothing] = field('font.smoothing');
+    for (const [name, value] of Object.entries(want)) if (value) vars[name] = value;
+  }
+  return vars;
+}
+
+/** Set the font custom properties from the font-setting notes, and clear the ones they no longer ask for. */
+export function applyFontSettings(notes = []) {
+  if (typeof document === 'undefined') return;
+  const rootStyle = document.documentElement.style;
+  const vars = fontVars(notes);
+  for (const props of Object.values(FONT_ROLES)) {
+    for (const name of Object.values(props)) {
+      if (vars[name]) rootStyle.setProperty(name, vars[name]);
+      else rootStyle.removeProperty(name);
+    }
+  }
+}
+
+/** Read the font-setting notes (the ones tagged `font-setting`) from the vault and apply them. */
+export async function loadFontSettings() {
+  try {
+    applyFontSettings(await invoke('list_font_settings'));
+  } catch {
+    // no vault yet: the fonts are the theme's
+  }
+}
+
+/** Whether a saved note is one of the font settings, so that the page should read them again. */
+export const isFontSetting = (note) => Array.isArray(note?.tags) && note.tags.includes(FONT_SETTING_TAG);
+
 /** Apply settings fields from `@:/settings` to the document root CSS custom properties. */
 export function applySettings(fields = []) {
   if (typeof document === 'undefined') return;
   const rootStyle = document.documentElement.style;
   const byKey = new Map(fields.map((f) => [f.name, f.text ?? '']));
-  for (const { key, sizeKey, lineHeightKey, weightKey, varName, sizeVarName, lineHeightVarName, weightVarName } of FONT_SETTINGS) {
-    const val = (byKey.get(key) || '').trim();
-    if (val) rootStyle.setProperty(varName, val);
-    else rootStyle.removeProperty(varName);
-
-    const sizeVal = formatSize(byKey.get(sizeKey));
-    if (sizeVal) rootStyle.setProperty(sizeVarName, sizeVal);
-    else rootStyle.removeProperty(sizeVarName);
-
-    const lineHeightVal = (byKey.get(lineHeightKey) || '').trim();
-    if (lineHeightVal) rootStyle.setProperty(lineHeightVarName, lineHeightVal);
-    else rootStyle.removeProperty(lineHeightVarName);
-
-    const weightVal = (byKey.get(weightKey) || '').trim();
-    if (weightVal) rootStyle.setProperty(weightVarName, weightVal);
-    else rootStyle.removeProperty(weightVarName);
-  }
-  const smoothing = (byKey.get(MONO_SMOOTHING_KEY) || '').trim();
-  if (smoothing) {
-    rootStyle.setProperty('--font-mono-smoothing', smoothing);
-  } else {
-    rootStyle.removeProperty('--font-mono-smoothing');
-  }
+  const iconSize = formatSize(byKey.get(SIDEBAR_ICON_KEY));
+  if (iconSize) rootStyle.setProperty('--sidebar-icon-size', iconSize);
+  else rootStyle.removeProperty('--sidebar-icon-size');
   void applyThemeByTitle(byKey.get(THEME_KEY) || '');
 }
 
@@ -155,13 +113,9 @@ let activeThemeTitle = '';
 let activeThemeRequestId = 0;
 
 async function applyThemeByTitle(rawTitle) {
-  const title = (rawTitle || '').trim();
+  const title = (rawTitle || '').trim() || DEFAULT_THEME;
   activeThemeTitle = title;
   const reqId = ++activeThemeRequestId;
-  if (!title) {
-    setThemeCss('');
-    return;
-  }
   try {
     const note = await invoke('open_note', { title });
     if (reqId !== activeThemeRequestId) return;
@@ -199,6 +153,7 @@ export async function loadSettings() {
   try {
     const note = await invoke('open_note', { title: SETTINGS_TITLE });
     applySettings(note.fields);
+    await loadFontSettings();
     return note;
   } catch {
     return null;
@@ -228,197 +183,4 @@ export async function saveSettings(updates) {
   });
   applySettings(saved.fields);
   return saved;
-}
-
-/** Build the Settings tab body inside `section` and return a `refresh()` callback. */
-export function mountSettingsPanel(section, { onSaved } = {}) {
-  section.classList.add('settings-panel');
-  const form = el('form', '');
-  const grid = el('div', '', { className: 'settings-grid' });
-  const controls = {};
-
-  for (const spec of FONT_SETTINGS) {
-    const id = `setting-${spec.key.replace(/\./g, '-')}`;
-    const label = el('label', spec.label, { htmlFor: id, title: spec.hint });
-    const select = el('select', '', { id, name: spec.key, title: spec.hint });
-    for (const [value, text] of spec.options) {
-      select.append(el('option', text, { value }));
-    }
-    const size = el('input', '', {
-      type: 'number',
-      name: spec.sizeKey,
-      min: '8',
-      max: '48',
-      step: '1',
-      placeholder: 'px',
-      'aria-label': `${spec.label} size (px)`,
-    });
-    const lineHeight = el('input', '', {
-      type: 'number',
-      name: spec.lineHeightKey,
-      min: '0.8',
-      max: '4',
-      step: '0.05',
-      placeholder: 'lh',
-      'aria-label': `${spec.label} line height`,
-    });
-    const weight = el('select', '', {
-      name: spec.weightKey,
-      'aria-label': `${spec.label} weight`,
-    });
-    for (const [value, text] of FONT_WEIGHTS) {
-      weight.append(el('option', text, { value }));
-    }
-    controls[spec.key] = select;
-    controls[spec.sizeKey] = size;
-    controls[spec.lineHeightKey] = lineHeight;
-    controls[spec.weightKey] = weight;
-    grid.append(label, select, size, lineHeight, weight);
-  }
-
-  const smoothingId = 'setting-font-mono-smoothing';
-  const smoothingLabel = el('label', 'Fixed Width Smoothing', { htmlFor: smoothingId });
-  const smoothingSelect = el('select', '', { id: smoothingId, name: MONO_SMOOTHING_KEY });
-  for (const [value, text] of MONO_SMOOTHING_OPTIONS) {
-    smoothingSelect.append(el('option', text, { value }));
-  }
-  grid.append(smoothingLabel, smoothingSelect);
-
-  const themeId = 'setting-ui-theme';
-  const themeLabel = el('label', 'Theme', {
-    htmlFor: themeId,
-    title: 'Active text/css note with coqui:theme = true',
-  });
-  const themeSelect = el('select', '', {
-    id: themeId,
-    name: THEME_KEY,
-    title: 'Active text/css note with coqui:theme = true',
-  });
-  themeSelect.append(el('option', 'Default', { value: '' }));
-  grid.append(themeLabel, themeSelect);
-
-  const actions = el('div', '', { className: 'settings-actions' });
-  const saveBtn = el('button', 'Save', { type: 'submit' });
-  const resetBtn = el('button', 'Reset', { type: 'button' });
-  const status = el('span', `Stored on ${SETTINGS_TITLE}`);
-  actions.append(saveBtn, resetBtn, status);
-  form.append(grid, actions);
-  section.append(form);
-
-  const fill = (note) => {
-    const byKey = new Map((note?.fields || []).map((f) => [f.name, f.text ?? '']));
-    for (const spec of FONT_SETTINGS) {
-      const val = (byKey.get(spec.key) || '').trim();
-      const select = controls[spec.key];
-      if (val && ![...select.options].some((o) => o.value === val)) {
-        select.append(el('option', val, { value: val }));
-      }
-      select.value = val;
-      const rawSize = (byKey.get(spec.sizeKey) || '').trim().replace(/px$/i, '');
-      controls[spec.sizeKey].value = rawSize;
-      controls[spec.lineHeightKey].value = (byKey.get(spec.lineHeightKey) || '').trim();
-      controls[spec.weightKey].value = (byKey.get(spec.weightKey) || '').trim();
-    }
-    smoothingSelect.value = (byKey.get(MONO_SMOOTHING_KEY) || '').trim();
-    const themeVal = (byKey.get(THEME_KEY) || '').trim();
-    if (themeVal && ![...themeSelect.options].some((o) => o.value === themeVal)) {
-      themeSelect.append(el('option', themeVal, { value: themeVal }));
-    }
-    themeSelect.value = themeVal;
-  };
-
-  const commit = async (updates) => {
-    status.textContent = 'Saving…';
-    try {
-      const saved = await saveSettings(updates);
-      fill(saved);
-      onSaved?.(saved);
-      status.textContent = `Saved to ${SETTINGS_TITLE}`;
-    } catch (e) {
-      status.textContent = String(e);
-    }
-  };
-
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const updates = {
-      [MONO_SMOOTHING_KEY]: smoothingSelect.value,
-      [THEME_KEY]: themeSelect.value,
-    };
-    for (const spec of FONT_SETTINGS) {
-      updates[spec.key] = controls[spec.key].value;
-      updates[spec.sizeKey] = controls[spec.sizeKey].value;
-      updates[spec.lineHeightKey] = controls[spec.lineHeightKey].value;
-      updates[spec.weightKey] = controls[spec.weightKey].value;
-    }
-    void commit(updates);
-  });
-
-  resetBtn.addEventListener('click', () => {
-    smoothingSelect.value = '';
-    themeSelect.value = '';
-    const updates = {
-      [MONO_SMOOTHING_KEY]: '',
-      [THEME_KEY]: '',
-    };
-    for (const spec of FONT_SETTINGS) {
-      controls[spec.key].value = '';
-      controls[spec.sizeKey].value = '';
-      controls[spec.lineHeightKey].value = '';
-      controls[spec.weightKey].value = '';
-      updates[spec.key] = '';
-      updates[spec.sizeKey] = '';
-      updates[spec.lineHeightKey] = '';
-      updates[spec.weightKey] = '';
-    }
-    void commit(updates);
-  });
-
-  let systemFontsLoaded = false;
-  const loadSystemFontOptions = async () => {
-    if (systemFontsLoaded) return;
-    systemFontsLoaded = true;
-    try {
-      const names = await invoke('system_fonts');
-      if (!Array.isArray(names) || names.length === 0) return;
-      for (const spec of FONT_SETTINGS) {
-        const select = controls[spec.key];
-        const fallback = spec.key === 'font.mono' ? 'monospace' : 'sans-serif';
-        const group = el('optgroup', '', { label: 'System Fonts' });
-        const existingLabels = new Set([...select.options].map((o) => o.textContent));
-        for (const name of names) {
-          if (existingLabels.has(name)) continue;
-          const quoted = `"${name.replace(/"/g, '\\"')}", ${fallback}`;
-          group.append(el('option', name, { value: quoted }));
-        }
-        if (group.children.length > 0) select.append(group);
-      }
-    } catch {
-      // mock or unsupported platform: keep curated options
-    }
-  };
-
-  const loadThemeOptions = async () => {
-    const current = themeSelect.value;
-    themeSelect.replaceChildren(el('option', 'Default', { value: '' }));
-    try {
-      const themes = await invoke('list_themes');
-      if (Array.isArray(themes)) {
-        for (const t of themes) {
-          if (t?.title) themeSelect.append(el('option', t.label || t.title, { value: t.title }));
-        }
-      }
-    } catch {
-      // mock or offline: keep Default option
-    }
-    if (current && ![...themeSelect.options].some((o) => o.value === current)) {
-      themeSelect.append(el('option', current, { value: current }));
-    }
-    themeSelect.value = current;
-  };
-
-  return async () => {
-    const [, , note] = await Promise.all([loadSystemFontOptions(), loadThemeOptions(), loadSettings()]);
-    fill(note);
-  };
 }

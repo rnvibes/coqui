@@ -118,6 +118,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::save_scratch,
             vault::lock,
             note::save_note,
+            builtin::restore_initial_notes,
+            builtin::list_font_settings,
             note::get_note,
             note::render,
             note::rana_eval,

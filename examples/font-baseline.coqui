@@ -1,0 +1,14 @@
+# Baseline Font
+
+The font of notes: what a rendered note and its headings are set in.
+
+Change it in **Settings**, or edit the fields on this note. A field left empty means "use the theme's font": the theme sets `--font-sans`, and with no theme the app uses its own.
+
+| Field | Holds |
+|---|---|
+| `font.family` | A CSS font stack, such as `Inter, system-ui, sans-serif` |
+| `font.size` | Size in px |
+| `font.line-height` | A number, such as 1.55 |
+| `font.weight` | 100 to 900 |
+
+`role` says which setting this is. Rename the note if you like: the app finds it by the `font-setting` tag and its `role` field, not by title.

@@ -84,36 +84,39 @@ const markupData = { closeBrackets: { brackets: ['(', '['] } };
 
 export const coquiMarkup = LRLanguage.define({ parser: markup, languageData: markupData, name: 'rana' });
 
-/** Colours for the tags above, readable on a light page and a dark one. */
+/** A colour the theme can set: `--syn-<role>`, with the colour that suits a light page when it does not. */
+const syn = (role, fallback) => `var(--syn-${role}, ${fallback})`;
+
+/** Colours for the tags above. Themes restyle them with the `--syn-*` custom properties (see Coqui Default). */
 export const coquiHighlight = HighlightStyle.define([
-  { tag: t.heading, fontWeight: 'bold', color: '#1d5fa8' },
-  { tag: t.processingInstruction, color: '#8a8f98' },
-  { tag: t.quote, color: '#6a737d', fontStyle: 'italic' },
-  { tag: t.list, color: '#b4541a', fontWeight: 'bold' },
-  { tag: t.atom, color: '#b4541a' },
-  { tag: t.separator, color: '#8a8f98' },
+  { tag: t.heading, fontWeight: 'bold', color: syn('heading', '#1d5fa8') },
+  { tag: t.processingInstruction, color: syn('punct', '#8a8f98') },
+  { tag: t.quote, color: syn('comment', '#6a737d'), fontStyle: 'italic' },
+  { tag: t.list, color: syn('accent', '#b4541a'), fontWeight: 'bold' },
+  { tag: t.atom, color: syn('accent', '#b4541a') },
+  { tag: t.separator, color: syn('punct', '#8a8f98') },
   { tag: t.strong, fontWeight: 'bold' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.link, textDecoration: 'underline' },
   { tag: t.strikethrough, textDecoration: 'line-through' },
-  { tag: t.monospace, color: '#a3441f' },
-  { tag: t.escape, color: '#8a8f98' },
-  { tag: t.operator, color: '#8a8f98' },
-  { tag: t.tagName, color: '#1d7a5a' },
-  { tag: t.angleBracket, color: '#1d7a5a' },
-  { tag: t.attributeName, color: '#7b4fb3' },
-  { tag: t.attributeValue, color: '#a3441f' },
-  { tag: t.definitionOperator, color: '#8a8f98' },
-  { tag: t.special(t.string), color: '#a3441f' },
-  { tag: t.keyword, color: '#1d5fa8', fontWeight: 'bold' },
-  { tag: t.propertyName, color: '#7b4fb3' },
+  { tag: t.monospace, color: syn('string', '#a3441f') },
+  { tag: t.escape, color: syn('punct', '#8a8f98') },
+  { tag: t.operator, color: syn('punct', '#8a8f98') },
+  { tag: t.tagName, color: syn('tag', '#1d7a5a') },
+  { tag: t.angleBracket, color: syn('tag', '#1d7a5a') },
+  { tag: t.attributeName, color: syn('attr', '#7b4fb3') },
+  { tag: t.attributeValue, color: syn('string', '#a3441f') },
+  { tag: t.definitionOperator, color: syn('punct', '#8a8f98') },
+  { tag: t.special(t.string), color: syn('string', '#a3441f') },
+  { tag: t.keyword, color: syn('keyword', '#1d5fa8'), fontWeight: 'bold' },
+  { tag: t.propertyName, color: syn('prop', '#7b4fb3') },
   { tag: t.variableName, color: 'inherit' },
-  { tag: t.string, color: '#a3441f' },
-  { tag: t.number, color: '#1d7a5a' },
-  { tag: t.bool, color: '#1d7a5a' },
-  { tag: t.character, color: '#1d7a5a' },
-  { tag: [t.lineComment, t.blockComment], color: '#6a737d', fontStyle: 'italic' },
-  { tag: [t.paren, t.squareBracket, t.punctuation], color: '#8a8f98' },
+  { tag: t.string, color: syn('string', '#a3441f') },
+  { tag: t.number, color: syn('number', '#1d7a5a') },
+  { tag: t.bool, color: syn('number', '#1d7a5a') },
+  { tag: t.character, color: syn('number', '#1d7a5a') },
+  { tag: [t.lineComment, t.blockComment], color: syn('comment', '#6a737d'), fontStyle: 'italic' },
+  { tag: [t.paren, t.squareBracket, t.punctuation], color: syn('punct', '#8a8f98') },
 ]);
 
 /** The extensions that highlight a note of this content type. Other types are shown as typed. */

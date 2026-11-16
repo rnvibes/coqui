@@ -2308,10 +2308,15 @@ fn builtin_settings_renders_bound_controls_and_lists_themes() {
     let settings = load_note(&conn, "builtin:settings").unwrap().unwrap();
     let html = shown(&conn, &settings.id, &settings.content);
     assert!(!html.contains("script error"), "{html}");
-    assert!(html.contains(r#"data-bind="fields.font.system""#), "{html}");
-    assert!(html.contains(r#"data-bind="fields.font.system.size""#), "{html}");
-    assert!(html.contains(r#"data-bind="fields.font.mono""#), "{html}");
+    // each font setting is bound to its own note's fields: a control for the field, inside that note's id
+    let font_note = |role: &str| crate::builtin::font_settings_in(&conn).unwrap().into_iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).unwrap().id;
+    for (role, field) in [("system", "font.family"), ("system", "font.size"), ("baseline", "font.line-height"), ("mono", "font.weight"), ("mono", "font.smoothing")] {
+        let control = format!(r#"data-bind="fields.{field}""#);
+        let id = format!(r#"data-note="{}""#, font_note(role));
+        assert!(html.split('<').any(|tag| tag.contains(&control) && tag.contains(&id)), "no {field} control bound to the {role} note: {html}");
+    }
     assert!(html.contains(r#"data-bind="fields.ui.theme""#), "{html}");
+    assert!(html.contains(r#"data-bind="fields.ui.sidebar-icon-size""#), "{html}");
     assert!(html.contains(r#"data-note="builtin:settings""#), "{html}");
     assert!(html.contains(r#"<option value="warm-paper.css">Warm Paper</option>"#), "{html}");
     assert!(html.contains(r#"<option value="Slate">Slate</option>"#), "{html}");

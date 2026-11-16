@@ -48,37 +48,48 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
     ("antialiased" "Antialiased")
     ("none" "Aliased (none)")))
 
-(def (font-select bind-key presets fallback)
-  (let* ((cur (setting (string-append ":" bind-key)))
-         (cur-kw (if (equal? bind-key "font.system") :font.system
-                     (if (equal? bind-key "font.baseline") :font.baseline :font.mono)))
-         (cur (setting cur-kw))
+(def (font-note role)
+  (let ((found (select-notes :tag "font-setting" :field :role role)))
+    (if (null? found) #f (car found))))
+
+(def (note-setting n key)
+  (let ((v (field key :note n)))
+    (if v (format :string "%s" v) "")))
+
+(def (font-select n presets fallback)
+  (let* ((cur (note-setting n :font.family))
          (sys (map %(list (string-append "\"" _ "\", " fallback) _) (system-fonts)))
          (all (append presets sys))
          (known (any %(equal? (car _) cur) all))
          (opts (map %(opt (car _) (cadr _) cur) all)))
-    (html:select :bind bind-key
+    (html:select :note (note-title n) :bind "font.family"
       opts
       (if (and (not (equal? cur "")) (not known))
           (opt cur cur cur)
           '()))))
 
-(def (weight-select bind-key cur-kw)
-  (let ((cur (setting cur-kw)))
-    (html:select :bind bind-key
+(def (weight-select n)
+  (let ((cur (note-setting n :font.weight)))
+    (html:select :note (note-title n) :bind "font.weight"
       (map %(opt (car _) (cadr _) cur) font-weights))))
 
-(def (font-row label family-key family-kw size-key size-kw lh-key lh-kw weight-key weight-kw presets fallback)
-  (let ((sz (setting size-kw))
-        (lh (setting lh-kw)))
-    (tr
-      (td label)
-      (td (font-select family-key presets fallback))
-      (td (html:input :type "range" :bind size-key :min "8" :max "48" :step "1" :value (if (equal? sz "") "16" sz))
-          " " (span (if (equal? sz "") "default" (string-append sz "px"))))
-      (td (html:input :type "range" :bind lh-key :min "0.8" :max "4" :step "0.05" :value (if (equal? lh "") "1.4" lh))
-          " " (span (if (equal? lh "") "default" lh)))
-      (td (weight-select weight-key weight-kw)))))
+(def (font-row label role presets fallback)
+  (let ((n (font-note role)))
+    (if n
+        (let ((sz (note-setting n :font.size))
+              (lh (note-setting n :font.line-height)))
+          (tr
+            (td label)
+            (td (font-select n presets fallback))
+            (td (html:input :note (note-title n) :type "range" :bind "font.size" :min "8" :max "48" :step "1" :value (if (equal? sz "") "16" sz))
+                " " (span (if (equal? sz "") "default" (string-append sz "px"))))
+            (td (html:input :note (note-title n) :type "range" :bind "font.line-height" :min "0.8" :max "4" :step "0.05" :value (if (equal? lh "") "1.4" lh))
+                " " (span (if (equal? lh "") "default" lh)))
+            (td (weight-select n))))
+        (tr
+          (td label)
+          (td "Missing: run :restore-initial-notes")
+          (td) (td) (td)))))
 
 (def (theme-label n)
   (let ((lbl (field :label :note n)))
@@ -105,14 +116,23 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
   (thead
     (tr (th "Setting") (th "Value") (th "Size (px)") (th "Line Height") (th "Weight")))
   (tbody
-    (font-row "System Font" "font.system" :font.system "font.system.size" :font.system.size "font.system.line-height" :font.system.line-height "font.system.weight" :font.system.weight sans-fonts "sans-serif")
-    (font-row "Baseline Font" "font.baseline" :font.baseline "font.baseline.size" :font.baseline.size "font.baseline.line-height" :font.baseline.line-height "font.baseline.weight" :font.baseline.weight sans-fonts "sans-serif")
-    (font-row "Fixed Width Font" "font.mono" :font.mono "font.mono.size" :font.mono.size "font.mono.line-height" :font.mono.line-height "font.mono.weight" :font.mono.weight mono-fonts "monospace")
+    (font-row "System Font" "system" sans-fonts "sans-serif")
+    (font-row "Baseline Font" "baseline" sans-fonts "sans-serif")
+    (font-row "Fixed Width Font" "mono" mono-fonts "monospace")
     (tr
       (td "Fixed Width Smoothing")
-      (td (let ((cur (setting :font.mono.smoothing)))
-            (html:select :bind "font.mono.smoothing"
-              (map %(opt (car _) (cadr _) cur) smoothing-options))))
+      (td (let ((n (font-note "mono")))
+            (if n
+                (let ((cur (note-setting n :font.smoothing)))
+                  (html:select :note (note-title n) :bind "font.smoothing"
+                    (map %(opt (car _) (cadr _) cur) smoothing-options)))
+                "")))
+      (td) (td) (td))
+    (tr
+      (td "Sidebar Icon Size")
+      (td (let ((isz (setting :ui.sidebar-icon-size)))
+            (list (html:input :type "range" :bind "ui.sidebar-icon-size" :min "12" :max "48" :step "1" :value (if (equal? isz "") "16" isz))
+                  " " (span (if (equal? isz "") "default" (string-append isz "px"))))))
       (td) (td) (td))
     (tr
       (td "Theme")

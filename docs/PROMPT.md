@@ -1,6 +1,9 @@
 # The RANA prompt
 
-`~` in view mode opens the command panel on its prompt. What you type is Scheme (Steel, in the RANA dialect), run
+> The command panel (`~`, Ctrl+`, `:panel`) and the **Merge** preview (`REPL-OUTPUT`, `:merge`) are tabled for now; the scratch
+> note `@:/tmp/repl` stays. What follows describes the prompt as it was, and is not reachable from the UI at present.
+
+The prompt: what you type is Scheme (Steel, in the RANA dialect), run
 with the note on screen as `*self*` (or the empty `@:/tmp/repl` when none is), and the answer is the value Steel sees.
 Each input has an engine of its own: a name defined in one input is not there in the next.
 
