@@ -80,6 +80,7 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[
             ("label", "Chat Template"),
             ("coqui:creates", crate::content_type::LLM),
+            ("icon", "icon:chat-dots"),
             ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
             ("context-window", "16384"),
             ("max-tokens", "8192"),
@@ -126,7 +127,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/template/journal",
         content: "# {heading}\n\n<event-log date=\"{date}\"/>\n",
         content_type: crate::content_type::TEMPLATE,
-        fields: &[("label", "Journal Template"), ("coqui:creates", crate::content_type::NOTE)],
+        fields: &[("label", "Journal Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:notebook")],
         tags: &[crate::template::TEMPLATE_TAG, "Journal"],
     },
     // An event on the calendar: the day it was made on goes in `scheduled`.
@@ -704,6 +705,9 @@ mod tests {
         // an annotation made from its template shows an open book; the template's own icon is the dashed file
         let a = crate::template::prefab_in(&conn, "@:/template/annotation", "x", &Default::default()).unwrap();
         assert!(a.fields.iter().any(|f| f.name == "icon" && f.text == "icon:book-open-text"));
+        let icon_of = |template: &str| crate::template::prefab_in(&conn, template, "x", &Default::default()).unwrap().fields.into_iter().find(|f| f.name == "icon").map(|f| f.text);
+        assert_eq!(icon_of("@:/template/journal").as_deref(), Some("icon:notebook"));
+        assert_eq!(icon_of("@:/template/chat").as_deref(), Some("icon:chat-dots"));
         assert!(!a.fields.iter().any(|f| f.name == "label"), "a template's label is the template's, not the note's");
     }
 

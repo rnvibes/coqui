@@ -188,6 +188,7 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
             name: FIELD_MMPROJ.to_string(),
             text: DEFAULT_MMPROJ.to_string(),
         },
+        FieldIn { name: "icon".to_string(), text: "icon:chat-dots".to_string() },
     ];
     write_note(
         conn,

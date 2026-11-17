@@ -309,10 +309,10 @@ A new vault has these, under `@:/template/`:
 
 | Template | Makes | Starts with |
 |---|---|---|
-| `chat` | a chat | the model and the settings a new chat begins with |
+| `chat` | a chat | the model and the settings a new chat begins with; the icon `chat-dots` |
 | `annotation` | a quote kept from a file you are viewing | tags `annotation` and the reference's title (or the file's name); the file's path in `coqui:captured-path`; the icon `book-open-text` |
 | `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the `bibtex-*` fields and a table of them |
-| `journal` | a day of the journal (`:journal`) | the day's heading and its `<event-log/>` |
+| `journal` | a day of the journal (`:journal`) | the day's heading and its `<event-log/>`; the icon `notebook` |
 | `event` | an event, from a click on a day of a calendar | a `scheduled` field with that day, and empty `every` and `until` |
 
 A template shows the dashed-file icon in the sidebar, and its own label (such as "Journal Template") names it in lists: neither is copied onto the notes it makes.

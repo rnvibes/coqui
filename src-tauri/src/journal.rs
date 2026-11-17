@@ -61,7 +61,7 @@ fn prefab(conn: &Connection, date: Date, title: String) -> NoteOut {
         content_type: crate::content_type::NOTE.to_string(),
         media: false,
         tags: vec![TAG.to_string()],
-        fields: vec![],
+        fields: vec![crate::note::FieldOut::new("icon".to_string(), "icon:notebook".to_string())],
     }
 }
 
