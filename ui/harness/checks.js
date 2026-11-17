@@ -646,6 +646,29 @@ export async function runChecks() {
   M().vaultGone = false;
   await import('../main.js?repl'); // the window was the full-screen error: start the app again
   await wait(300);
+  // a turn started from a REPL writes what the model has given so far into the chat note and says so (`chat:updated`): a chat
+  // page that has the note open shows it, in the same box, so what is typed there stays
+  seed('SC', 'Streaming chat', '> q');
+  M().notes.get('SC').content_type = 'vnd.note-chat';
+  await command('open Streaming chat');
+  await wait(300);
+  const chatBox = $('#note-view .llm-composer');
+  const chatSay = (payload) => Promise.all((window.__listeners['chat:updated'] || []).map((f) => f({ payload })));
+  M().notes.get('SC').content = '> q\n\n<thought>\nstill thinking about it\n</thought>';
+  await chatSay({ noteId: M().notes.get('SC').id });
+  await wait(400);
+  check(
+    'chat: a chat page shows what a REPL-started turn has written into the note so far, and keeps its own box',
+    view().includes('still thinking about it') && chatBox && $('#note-view .llm-composer') === chatBox,
+    { view: view().slice(-120), sameBox: $('#note-view .llm-composer') === chatBox },
+  );
+  M().notes.get('SC').content = '> q\n\n<thought>\nstill thinking about it\n</thought>\n\nthe answer';
+  await chatSay({ noteId: M().notes.get('SC').id });
+  await wait(300);
+  check('chat: and the next update, the answer', view().includes('the answer'), view().slice(-80));
+  await chatSay({ noteId: 'some other note' });
+  await wait(100);
+
   // Edit > Remove Thought Blocks: in a chat note, what the model thought goes; in any other note nothing changes
   seed('TC', 'Thinking chat', '> q\n\n<thought>\nhmm\n</thought>\n\nanswer');
   M().notes.get('TC').content_type = 'vnd.note-chat';

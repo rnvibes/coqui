@@ -33,6 +33,9 @@ pub const FIELD_MMPROJ: &str = "mmproj-model";
 /// On a chat a REPL made: the id of that REPL, so the REPL asks its next question in the same chat. Not an official field: a
 /// note of your own, with a name of your own, that this only reads.
 pub const FIELD_OWNER: &str = "repl.owner";
+/// On a chat note (and the chat template): whether the model thinks before it answers, `on` or `off`. Absent is `on`. A
+/// question asked from a REPL can say otherwise for that one turn: `(chat "..." :thinking #f)`.
+pub const FIELD_THINKING: &str = "thinking";
 
 /// What a turn is doing, as far as someone watching it needs to know.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,6 +53,13 @@ pub struct TurnHooks {
     pub cancel: Option<Arc<AtomicBool>>,
     /// Told of each piece the model gives, with how many pieces of that kind there have been (about a token each).
     pub on_phase: Option<Arc<dyn Fn(Phase, usize) + Send + Sync>>,
+    /// Whether the model thinks for this turn, over what the chat note says.
+    pub thinking: Option<bool>,
+    /// Write what the model has given so far into the chat note about once a second, so that the note shows it as it comes
+    /// (the chat page streams its own turns; a turn started from a REPL has no one watching but the note).
+    pub stream_to_note: bool,
+    /// Told what the model has thought and answered so far, about once a second (set by `chat_turn_blocking`).
+    pub(crate) on_text: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
 }
 
 /// What a new chat note is set to, instead of what the chat template says.
@@ -231,6 +241,7 @@ fn default_chat_in(conn: &Connection, title: &str) -> Result<NoteOut, String> {
             name: FIELD_MMPROJ.to_string(),
             text: DEFAULT_MMPROJ.to_string(),
         },
+        FieldIn { name: FIELD_THINKING.to_string(), text: "on".to_string() },
         FieldIn { name: "icon".to_string(), text: "icon:chat-dots".to_string() },
     ];
     write_note(
@@ -334,6 +345,27 @@ fn field_str<'a>(note: &'a NoteOut, name: &str) -> &'a str {
         .find(|f| f.name == name)
         .map(|f| f.text.as_str())
         .unwrap_or("")
+}
+
+/// Whether a chat note says the model thinks: `off`, `false`, `no` or `0` say it does not; anything else, or nothing, says it does.
+pub fn thinking_of(note: &NoteOut) -> bool {
+    !matches!(field_str(note, FIELD_THINKING).trim().to_ascii_lowercase().as_str(), "off" | "false" | "no" | "0")
+}
+
+/// What the model has given so far, as the chat note holds an answer: its thinking in a `<thought>` block, then the reply.
+fn partial_post(thought: &str, reply: &str) -> String {
+    match (thought.trim().is_empty(), reply.trim().is_empty()) {
+        (true, _) => reply.trim().to_string(),
+        (false, true) => format!("<thought>\n{}\n</thought>", thought.trim()),
+        (false, false) => format!("<thought>\n{}\n</thought>\n\n{}", thought.trim(), reply.trim()),
+    }
+}
+
+/// The chat note with what the model has given so far after `base` (the note as it was when the user's post was added).
+fn write_partial(conn: &Connection, note_id: &str, base: &str, thought: &str, reply: &str) -> Result<(), String> {
+    let note = load_note(conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
+    write_note(conn, &note_to_in(&note, append_assistant_post(base, &partial_post(thought, reply))))?;
+    Ok(())
 }
 
 fn parse_u32_field(note: &NoteOut, name: &str, default: u32, min: u32) -> u32 {
@@ -957,6 +989,13 @@ fn load_cached_model(model_path: &str, cfg: &Config) -> Result<Arc<Model>, Strin
     Ok(model)
 }
 
+/// A chat note changed under the page (a turn started from a REPL wrote into it): read it again.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatUpdated {
+    note_id: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LlmStreamEvent {
@@ -1199,6 +1238,7 @@ fn run_completion<R: Runtime>(
     prompt: &str,
     prompt_images: Vec<String>,
     tools: Vec<crate::script::ToolDef>,
+    thinking: bool,
     hooks: &TurnHooks,
 ) -> Result<(String, String, Vec<ToolCallRecord>), String> {
     if model_path.is_empty() {
@@ -1226,6 +1266,7 @@ fn run_completion<R: Runtime>(
         context_window
     };
     params.max_tokens = max_tokens;
+    params.thinking = thinking;
     params.system_prompt = system_prompt.trim().to_string();
 
     let chat = Chat::create(Arc::clone(&model), params).map_err(|e| e.to_string())?;
@@ -1245,9 +1286,16 @@ fn run_completion<R: Runtime>(
     let mut thought = String::new();
     let mut reply = String::new();
     let (mut thought_pieces, mut reply_pieces) = (0usize, 0usize);
+    let mut last_flush = std::time::Instant::now();
     while let Some(event) = turn.next() {
         if hooks.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
             turn.cancel();
+        }
+        if let Some(flush) = &hooks.on_text {
+            if last_flush.elapsed() >= Duration::from_secs(1) && (!thought.is_empty() || !reply.is_empty()) {
+                flush(&thought, &reply);
+                last_flush = std::time::Instant::now();
+            }
         }
         match event {
             ChatEvent::Thought(text) => {
@@ -1385,7 +1433,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
 
-    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools) = {
+    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, base_content) = {
         let guard = session_slot.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let note = load_note(&session.conn, note_id)?
@@ -1424,9 +1472,29 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         let prompt_for_llm = expand_tool_commands(&session.conn, &prompt_with_notes, context_window);
         let tools = ConnVault::new(&session.conn).global_scripts().tools.clone();
         let with_user = append_user_post(&note.content, &expanded_prompt);
-        write_note(&session.conn, &note_to_in(&note, with_user))?;
-        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools)
+        write_note(&session.conn, &note_to_in(&note, with_user.clone()))?;
+        // whether it thinks: what this turn says, else what the note says
+        let thinking = hooks.thinking.unwrap_or_else(|| thinking_of(&note));
+        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, with_user)
     };
+
+    // a turn that has no one watching it but the note writes what the model has given so far into the note as it comes, and
+    // tells any chat page that has the note open to read it again
+    let mut hooks = hooks.clone();
+    if hooks.stream_to_note {
+        let (slot, app, id, base) = (Arc::clone(session_slot), app.clone(), note_id.to_string(), base_content.clone());
+        hooks.on_text = Some(Arc::new(move |thought: &str, reply: &str| {
+            if let Ok(guard) = slot.lock() {
+                if let Some(s) = guard.as_ref() {
+                    if let Err(e) = write_partial(&s.conn, &id, &base, thought, reply) {
+                        eprintln!("could not write what the model has given so far into its chat: {e}");
+                    }
+                }
+            }
+            let _ = app.emit("chat:updated", ChatUpdated { note_id: id.clone() });
+        }));
+    }
+    let hooks = &hooks;
 
     let (thought, md_reply, tool_records) = run_completion(
         app,
@@ -1440,6 +1508,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         &prompt_for_llm,
         prompt_images,
         tools,
+        thinking,
         hooks,
     )?;
 
@@ -1472,9 +1541,15 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     let note = load_note(&session.conn, note_id)?
         .ok_or_else(|| "chat note not found".to_string())?;
-    let with_assistant = append_assistant_post(&note.content, &assistant_body);
+    // after what was there when the user's post was added: the note may hold what the model had given so far, which this
+    // answer replaces
+    let from = if hooks.stream_to_note { base_content.as_str() } else { note.content.as_str() };
+    let with_assistant = append_assistant_post(from, &assistant_body);
     write_note(&session.conn, &note_to_in(&note, with_assistant))?;
     let updated = load_note(&session.conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
+    if hooks.stream_to_note {
+        let _ = app.emit("chat:updated", ChatUpdated { note_id: note_id.to_string() });
+    }
     Ok((updated, answer.trim().to_string()))
 }
 
@@ -1497,6 +1572,51 @@ pub async fn llm_chat<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_note_says_whether_the_model_thinks() {
+        let conn = crate::db::open_scratch().unwrap();
+        let note = open_chat_in(&conn).unwrap();
+        assert_eq!(field_str(&note, FIELD_THINKING), "on");
+        assert!(thinking_of(&note), "on is on");
+        let with = |text: &str| {
+            let mut n = open_chat_in(&conn).unwrap();
+            n.fields.retain(|f| f.name != FIELD_THINKING);
+            if !text.is_empty() {
+                n.fields.push(crate::note::FieldOut::new(FIELD_THINKING, text.to_string()));
+            }
+            n
+        };
+        assert!(thinking_of(&with("")), "a note with none thinks");
+        for off in ["off", "OFF", " false ", "no", "0"] {
+            assert!(!thinking_of(&with(off)), "{off}");
+        }
+        for on in ["on", "true", "yes", "1", "sometimes"] {
+            assert!(thinking_of(&with(on)), "{on}");
+        }
+    }
+
+    #[test]
+    fn what_the_model_has_given_so_far_is_written_after_the_users_post_and_replaced_by_the_answer() {
+        let conn = crate::db::open_scratch().unwrap();
+        let chat = open_chat_in(&conn).unwrap();
+        let base = append_user_post("", "Why is the sky blue?");
+        write_note(&conn, &note_to_in(&chat, base.clone())).unwrap();
+        assert_eq!(partial_post("", ""), "");
+        assert_eq!(partial_post("hm", ""), "<thought>\nhm\n</thought>");
+        assert_eq!(partial_post("hm", "Because"), "<thought>\nhm\n</thought>\n\nBecause");
+        assert_eq!(partial_post("", "Because"), "Because");
+        write_partial(&conn, &chat.id, &base, "Let me think about", "").unwrap();
+        let mid = load_note(&conn, &chat.id).unwrap().unwrap().content;
+        assert_eq!(mid, "> Why is the sky blue?\n\n<thought>\nLet me think about\n</thought>");
+        write_partial(&conn, &chat.id, &base, "Let me think about scattering.", "Because of Rayleigh").unwrap();
+        assert!(load_note(&conn, &chat.id).unwrap().unwrap().content.ends_with("</thought>\n\nBecause of Rayleigh"));
+        // each write is after the user's post, never after the last partial, so the note holds one partial answer; the
+        // final answer is written the same way, after the same base
+        let fin = append_assistant_post(&base, "<thought>\ndone\n</thought>\n\nBecause of Rayleigh scattering.");
+        assert_eq!(fin.matches("<thought>").count(), 1);
+        assert!(fin.starts_with("> Why is the sky blue?\n\n<thought>"));
+    }
 
     #[test]
     fn opens_chat_note_with_expected_defaults() {

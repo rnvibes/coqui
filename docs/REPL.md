@@ -127,7 +127,7 @@ to another note: it is there when you come back.)
 
 | Call | Does |
 |---|---|
-| `(chat "prompt" ...)` | ask in this REPL's chat and start it; gives a handle. The first time, a chat is made; after that the same one is used, so the conversation goes on (see below). `:new-note #t` starts another chat, and `:new-note "Title"` starts one with that title. `:max-tokens`, `:context-window`, `:system-prompt` and `:model` set a **new** chat note's fields instead of the template's. `:note "Title"` asks in a chat that exists, whoever made it, and then the settings are the note's own |
+| `(chat "prompt" ...)` | ask in this REPL's chat and start it; gives a handle. The first time, a chat is made; after that the same one is used, so the conversation goes on (see below). `:new-note #t` starts another chat, and `:new-note "Title"` starts one with that title. `:max-tokens`, `:context-window`, `:system-prompt` and `:model` set a **new** chat note's fields instead of the template's. `:note "Title"` asks in a chat that exists, whoever made it, and then the settings are the note's own. `:thinking #f` makes the model answer without thinking for **this question only**, and `:thinking #t` makes it think; it works on a chat that exists too, and changes nothing in the note |
 | `(get h)` | the answer, once there is one (a string: Rana, without the thinking), and before that a status symbol, below |
 | `(why h)` or `(why? h)` | the reason a chat failed, as text |
 | `(cancel h)` | stop a chat that has not finished; `#true` if there was one to stop |
@@ -169,6 +169,16 @@ adds it again.
 - **No one can approve a write** from a chat started here, so a write the model asks for is refused at once.
 - **Cancel** stops the model at its next token. A chat that was still queued never starts.
 - A chat lives until the app closes: after a restart a handle is unknown, though the chat note is still there.
+
+**Thinking.** A chat note has a field `thinking`, `on` or `off` (none is `on`), and so does the chat template, which sets it for
+every new chat. It is the default; `:thinking` over it, for one question, wins. A model that is told not to think goes
+straight to its answer, which is much quicker and usually less careful. It is the template variable `enable_thinking` that
+carries it, so it works with a model whose template reads it (the Qwen3 family does).
+
+**Watching it work.** While the model thinks and answers, what it has given so far is written into the chat note about once a
+second, so opening the chat shows the thinking as it comes (a `<thought>` block, then the reply). A chat page that has the
+note open shows it live, and keeps what you are typing in its box. When the turn is over the answer replaces what was written. If
+you cancel, or the turn fails, what had been written stays in the note, cut off.
 
 ## Limits
 

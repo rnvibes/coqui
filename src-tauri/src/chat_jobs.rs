@@ -71,6 +71,8 @@ pub struct ChatRequest {
     pub reused: bool,
     /// It would have asked in the REPL's chat, but that was nearly full, so this is a new one.
     pub rolled_over: bool,
+    /// `:thinking`: whether the model thinks for this turn, over what the chat note says.
+    pub thinking: Option<bool>,
 }
 
 /// Make a job (queued) for a request, and say it is the newest of its REPL.
@@ -206,6 +208,8 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
         let (say_phase, last_phase) = (say.clone(), last.clone());
         let hooks = crate::llm::TurnHooks {
             no_approval: true,
+            thinking: req.thinking,
+            stream_to_note: true,
             cancel: Some(cancel.clone()),
             on_phase: Some(Arc::new(move |p, pieces| {
                 let (status, word, code) = match p {
@@ -222,6 +226,7 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
                     say_phase(word, pieces.to_string());
                 }
             })),
+            ..Default::default()
         };
         let result = crate::llm::chat_turn_blocking(&app, &session, &req.chat_note_id, &req.prompt, &hooks);
         let status = match result {
@@ -260,7 +265,7 @@ mod tests {
     use super::*;
 
     fn req(h: &str, repl: &str) -> ChatRequest {
-        ChatRequest { handle: h.into(), chat_note_id: format!("chat-{h}"), chat_note_title: "Chat".into(), prompt: "hi".into(), repl_note_id: repl.into(), reused: false, rolled_over: false }
+        ChatRequest { handle: h.into(), chat_note_id: format!("chat-{h}"), chat_note_title: "Chat".into(), prompt: "hi".into(), repl_note_id: repl.into(), reused: false, rolled_over: false, thinking: None }
     }
 
     #[test]

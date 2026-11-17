@@ -835,6 +835,40 @@ export function showNote(root, status, onLock, notice = '') {
     viewEl.append(activeChatComposer.el);
   }
 
+  // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
+  // the chat note, and tells the page (`chat:updated`) to read it again, keeping the box where you are typing.
+  let llmSending = false;
+  let chatRefresh = null; // the refresh in progress, and whether another was asked for meanwhile
+  async function refreshChatFromBackend() {
+    if (chatRefresh) {
+      chatRefresh.again = true;
+      return;
+    }
+    chatRefresh = { again: false };
+    try {
+      do {
+        chatRefresh.again = false;
+        if (llmSending || !isLlmNote() || mode !== 'view' || stage.current) return;
+        const id = note.id;
+        const fresh = await call('get_note', { id });
+        if (!fresh || llmSending || note.id !== id || mode !== 'view') return;
+        const composer = viewEl.querySelector('.llm-composer');
+        const atEnd = viewEl.scrollHeight - viewEl.scrollTop - viewEl.clientHeight < 120;
+        applySaved(fresh);
+        const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+        if (llmSending || note.id !== id) return;
+        viewEl.innerHTML = html;
+        decorate(viewEl);
+        if (composer) viewEl.append(composer); // the same box, so what is typed in it stays
+        if (atEnd) viewEl.scrollTop = viewEl.scrollHeight;
+      } while (chatRefresh.again);
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      chatRefresh = null;
+    }
+  }
+
   async function sendLlmMessage(text) {
     syncFromEditor();
     if (!(await save())) return;
@@ -871,6 +905,7 @@ export function showNote(root, status, onLock, notice = '') {
     let rendering = false;
     let needsRender = false;
     let active = true;
+    llmSending = true;
 
     async function flushStreamRender() {
       if (!active || rendering) {
@@ -962,6 +997,7 @@ export function showNote(root, status, onLock, notice = '') {
       updated = await call('llm_chat', { noteId: targetId, prompt: text });
     } catch (e) {
       active = false;
+      llmSending = false;
       if (renderTimer) clearTimeout(renderTimer);
       unlisten();
       unlistenApproval();
@@ -970,6 +1006,7 @@ export function showNote(root, status, onLock, notice = '') {
       return;
     }
     active = false;
+    llmSending = false;
     if (renderTimer) clearTimeout(renderTimer);
     unlisten();
     unlistenApproval();
@@ -1741,6 +1778,9 @@ export function showNote(root, status, onLock, notice = '') {
   const unlistenNew = listen('new-note', fromMenu(newNote));
   const unlistenReplChat = listen('repl:chat', ({ payload }) => enqueue(() => onReplChat(payload)));
   const unlistenThoughts = listen('remove-thought-blocks', fromMenu(removeThoughts));
+  const unlistenChatUpdated = listen('chat:updated', ({ payload }) => {
+    if (payload && payload.noteId === note.id) void refreshChatFromBackend();
+  });
   // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
   const unlistenSave = listen(
     'save',
@@ -1762,6 +1802,7 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenNew.then((off) => off());
     unlistenReplChat.then((off) => off());
     unlistenThoughts.then((off) => off());
+    unlistenChatUpdated.then((off) => off());
     unlistenDeleteNote.then((off) => off());
     unlistenDeleteVault.then((off) => off());
     unlistenPasteImage.then((off) => off());

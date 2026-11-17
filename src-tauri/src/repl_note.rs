@@ -294,7 +294,7 @@ fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> 
             None => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, false),
         },
     };
-    Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string(), reused, rolled_over })
+    Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string(), reused, rolled_over, thinking: call.thinking })
 }
 
 /// Whether a definition starts work (a write, a chat) when it runs, which it would again before every input if it were
@@ -816,6 +816,31 @@ mod tests {
         let again = full(&conn, "own2", "(chat \"hi\")").unwrap().chats.remove(0);
         assert_ne!(again.chat_note_id, gone.chat_note_id);
         assert!(!again.reused);
+    }
+
+    #[test]
+    fn thinking_can_be_said_for_one_turn_and_never_changes_the_chat_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "th1");
+        let first = full(&conn, "th1", "(chat \"one\")").unwrap().chats.remove(0);
+        assert_eq!(first.thinking, None, "not said: the note decides");
+        // the same chat, asked again with thinking off, and then on
+        let off = full(&conn, "th1", "(chat \"two\" :thinking #f)").unwrap().chats.remove(0);
+        assert_eq!((off.chat_note_id.as_str(), off.thinking, off.reused), (first.chat_note_id.as_str(), Some(false), true));
+        let on = full(&conn, "th1", "(chat \"three\" :thinking #t)").unwrap().chats.remove(0);
+        assert_eq!(on.thinking, Some(true));
+        // it is not a setting of the note: the note still says what the template said
+        let chat = note::load_note(&conn, &first.chat_note_id).unwrap().unwrap();
+        assert_eq!(field(&chat, "thinking"), "on");
+        // and it is allowed where the other settings are not: on a chat that exists, and with :note
+        assert_eq!(full(&conn, "th1", "(chat \"x\" :note (note-title (note \"REPL th1\")) :thinking #f)").is_err(), true, "REPL th1 is not a chat");
+        let named = full(&conn, "th1", &format!("(chat \"x\" :note \"{}\" :thinking #f)", first.chat_note_title)).unwrap().chats.remove(0);
+        assert_eq!(named.thinking, Some(false));
+        // a new chat takes the template's default for the note, and the turn says its own
+        let fresh = full(&conn, "th1", "(chat \"new\" :new-note #t :thinking #f)").unwrap().chats.remove(0);
+        assert_eq!(fresh.thinking, Some(false));
+        assert_eq!(field(&note::load_note(&conn, &fresh.chat_note_id).unwrap().unwrap(), "thinking"), "on");
     }
 
     #[test]

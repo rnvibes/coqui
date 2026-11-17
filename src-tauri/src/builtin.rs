@@ -85,6 +85,7 @@ pub const BUILTINS: &[Builtin] = &[
             ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
             ("context-window", "16384"),
             ("max-tokens", "8192"),
+            ("thinking", "on"),
             ("coqui:llm-model", crate::llm::DEFAULT_MODEL),
             ("mmproj-model", crate::llm::DEFAULT_MMPROJ),
         ],

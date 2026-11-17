@@ -752,12 +752,13 @@ const PROMPT_PRELUDE: &str = r##"
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
 (define (__opt x) (if x (if (string? x) x (number->string x)) ""))
-(define (chat prompt #:note [n #f] #:new-note [nn #f] #:max-tokens [mt #f] #:context-window [cw #f] #:system-prompt [sp #f] #:model [m #f])
+(define (chat prompt #:note [n #f] #:new-note [nn #f] #:max-tokens [mt #f] #:context-window [cw #f] #:system-prompt [sp #f] #:model [m #f] #:thinking [th 'unset])
   (list 'chat-handle
         (__chat prompt (list (if n (if (string? n) n (note-title n)) "")
                              (if (string? nn) nn "")
                              (if nn "1" "")
-                             (__opt mt) (__opt cw) (__opt sp) (__opt m)))))
+                             (__opt mt) (__opt cw) (__opt sp) (__opt m)
+                             (cond [(eq? th #f) "off"] [(eq? th #t) "on"] [else ""])))))
 (define (__chat-id h)
   (if (and (list? h) (= (length h) 2) (eq? (list-ref h 0) 'chat-handle))
       (list-ref h 1)
@@ -789,14 +790,16 @@ pub struct ChatCall {
     pub note: Option<String>,
     /// `:new-note`: start another chat, and not the one this REPL already has.
     pub new_chat: bool,
+    /// `:thinking`: whether the model thinks for this one turn (`None`: as the chat note says).
+    pub thinking: Option<bool>,
     /// The title of that new chat note, if `:new-note` gave one.
     pub title: Option<String>,
     pub overrides: crate::llm::ChatOverrides,
 }
 
 /// `(__chat prompt opts)`: `opts` is the note, the title of a new chat, whether it is new (`"1"`), `max-tokens`,
-/// `context-window`, the system prompt and the model, as text, an empty one for each that was left out. Asks for the chat
-/// and gives its handle.
+/// `context-window`, the system prompt and the model, then `on` or `off` for thinking, as text, an empty one for each that
+/// was left out. Asks for the chat and gives its handle.
 fn chat_request(prompt: String, opts: Vec<String>) -> steel::rvals::Result<String> {
     let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
     let opt = |i: usize| opts.get(i).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -811,12 +814,18 @@ fn chat_request(prompt: String, opts: Vec<String>) -> steel::rvals::Result<Strin
     }
     let overrides = crate::llm::ChatOverrides { max_tokens: number(3, ":max-tokens")?, context_window: number(4, ":context-window")?, system_prompt: opt(5), model: opt(6) };
     let (note, title, new_chat) = (opt(0), opt(1), opt(2).is_some());
+    let thinking = match opt(7).as_deref() {
+        None => None,
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        Some(other) => return Err(fail(format!("chat: :thinking is #t or #f, not {other}"))),
+    };
     if note.is_some() && (new_chat || !overrides.is_empty()) {
         return Err(fail("chat: with :note the chat is the one that exists, so :new-note and the settings belong to its note, not to this call".into()));
     }
     let handle = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
     if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
-        let _ = tx.send(Msg::Chat(ChatCall { handle: handle.clone(), prompt, note, new_chat, title, overrides }));
+        let _ = tx.send(Msg::Chat(ChatCall { handle: handle.clone(), prompt, note, new_chat, thinking, title, overrides }));
     }
     Ok(handle)
 }
