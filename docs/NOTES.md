@@ -80,7 +80,7 @@ The *Type* dropdown says how the text is read:
 |---|---|
 | **Rana** (the default) | Coqui's markup language, described below. Links in it connect notes |
 | **Markdown** | Markdown, shown and nothing more: no links between notes, no tags, no scripts |
-| **REPL** | The log of a REPL, read as Rana (each input is a fenced block). Its fields are its environment: `prompt` is printed before an input (text, or Scheme when it starts with `(`), `prelude` is Scheme run before every input, and every other field is a variable of that name |
+| **REPL** | The log of a REPL, read as Rana (each input is a block of its own). Its fields are its environment: `prompt`, `prelude`, and every other field is a variable of that name. See [REPL.md](REPL.md) |
 | **Scheme** | Scheme source, as typed. Another script loads it with `(require "Title")`; it is also how global script declarations are kept |
 | **Plain text** | Exactly as typed: no marks, no links |
 
@@ -349,4 +349,4 @@ fields) the app makes the note as it always did. `:restore-initial-notes` brings
 - [SCRIPTS.md](SCRIPTS.md): notes that read other notes, query the vault and build tables.
 - [HOTKEYS.md](HOTKEYS.md): the keys, and what Delete does.
 - [MCP.md](MCP.md): sharing notes read-only with an AI client.
-- [PROMPT.md](PROMPT.md): the RANA prompt, and writing notes from it.
+- [REPL.md](REPL.md): the REPL note, a log you type into, and writing notes from it.

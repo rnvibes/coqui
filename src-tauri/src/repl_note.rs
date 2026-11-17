@@ -172,6 +172,17 @@ fn with_definition(prelude: &str, form: &str) -> String {
     if out.is_empty() { form.to_string() } else { format!("{out}\n{form}") }
 }
 
+/// An input that starts with a backslash and an opening bracket or quote is prose that would otherwise be read as code:
+/// the text without that backslash, and without the backslash of any `\(` or `\)` in it.
+fn escaped_prose(input: &str) -> Option<String> {
+    let t = input.trim_start();
+    let rest = t.strip_prefix('\\')?;
+    if !rest.starts_with(['(', '[', '\'', '`']) {
+        return None;
+    }
+    Some(rest.replace("\\(", "(").replace("\\)", ")"))
+}
+
 /// A block that shows `body` as typed: a fence longer than any run of backticks inside it.
 fn fenced(body: &str) -> String {
     let mut longest = 0;
@@ -226,8 +237,18 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     let mut after = String::new();
     let mut keep: Vec<String> = Vec::new();
     let mut body = format!("{shown_prompt}{input}");
-    match crate::script::inspect(&setup, input, &note::ConnVault::new(conn), Some(id)) {
-        Ok(done) => {
+    // a backslash before an opening bracket says it is prose: `\(lenght x\)` is the text `(lenght x)`, not code
+    let escaped = escaped_prose(input);
+    let scheme = escaped.is_none().then(|| crate::script::inspect(&setup, input, &note::ConnVault::new(conn), Some(id)));
+    match scheme {
+        None => {
+            let text = escaped.unwrap_or_default();
+            if let Some(d) = crate::markup::parse_full(&text).errors.first() {
+                return Err(format!("not Rana (line {}: {})", d.line, d.msg));
+            }
+            after = text;
+        }
+        Some(Ok(done)) => {
             crate::writes::apply(conn, done.edits)?;
             keep = top_forms(input).into_iter().filter(|f| is_definition(f)).collect();
             let value = done.value.trim_end();
@@ -239,8 +260,8 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
         }
         // what opens like code is code, so its failure is the answer; anything else may be Rana, which is kept as written
         // (and drawn by the page) unless Rana finds it malformed too
-        Err(e) if looks_like_code(input) => return Err(e),
-        Err(e) => {
+        Some(Err(e)) if looks_like_code(input) => return Err(e),
+        Some(Err(e)) => {
             // a prelude that does not run would make every input look like Rana: say so instead
             if let Err(pe) = crate::script::inspect(&setup, "#t", &note::ConnVault::new(conn), Some(id)) {
                 return Err(format!("the prelude does not run: {pe}"));
@@ -400,6 +421,20 @@ mod tests {
         let n = run(&conn, "(define dose 5)");
         assert!(n.content.ends_with("(define dose 5)\n```"));
         assert!(run(&conn, "dose").content.ends_with("rana> dose\n=> 5\n```"));
+    }
+
+    #[test]
+    fn prose_that_opens_like_code_is_escaped_with_a_backslash() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        // unescaped it is code, and its failure is the error
+        assert!(run_input(&conn, "r", "(lenght x)", None, now()).is_err());
+        let n = run(&conn, "\\(lenght x\\) is a typo");
+        assert_eq!(n.content, "```\nrana> \\(lenght x\\) is a typo\n```\n\n(lenght x) is a typo");
+        let n = run(&conn, "\\'quoted' words");
+        assert!(n.content.ends_with("\n\n'quoted' words"), "{}", n.content);
+        assert_eq!(escaped_prose("(a)"), None);
+        assert_eq!(escaped_prose("\\x"), None, "a backslash before anything else is not this");
     }
 
     #[test]

@@ -1,0 +1,120 @@
+# The REPL
+
+A REPL is a note you type into. What you type is run, and what it gave is added to the note, so the note is the log of the
+session, as a terminal's scrollback is. `:repl` makes one from the template `@:/template/repl`; it is a note like any other,
+kept in the vault, found in the sidebar under **REPL**, and still there when you come back.
+
+```
+rana> (+ 1 2 3)
+=> 6
+rana> (field :dose :note "Gohan")
+=> 9001
+```
+
+## The page
+
+The text of the note is the log, read as Rana. Each input is a block of its own: the prompt and what you typed, then
+`=> value`. The page draws it as a terminal does: one monospace page, the prompt on the line after the last answer, and a
+click anywhere on the page puts you in the input.
+
+| Key | Does |
+|---|---|
+| Enter | run the input |
+| Shift+Enter | start another line |
+| Up, Down | the previous and next input, from the first or last line of the box |
+| Alt+P, Alt+N | the same, from anywhere in the box |
+
+If an input does not run, the reason is shown in a small box above the prompt, and the input stays where it is to be edited.
+Nothing is added to the log, written or kept.
+
+## What an input is
+
+An input is tried in this order:
+
+1. **Scheme** (Steel, in the Rana dialect, the same as in a note's scripts). A value is added as `=> value`: a string as its
+   text without quotes, a number or a list as Steel writes it, a field as it is. An input that gives nothing adds only its
+   prompt line. A page (`(h1 "Report")`) is written as Rana after the block, and the page draws it with its formatting.
+2. **Rana**, if it is not Scheme and does not open like code (`(`, `[`, `'` or a backtick). It is added to the log as you
+   wrote it, and the page draws it: `**bold** and [[a link]]` is bold, with a link. If the Rana is malformed too, that is the
+   error.
+3. **An error.** An input that opens like code and fails is an error in code, never prose: `(lenght x)` says so. Prose
+   that has to open with a bracket or a quote is written with a backslash before it: `\(lenght x\)` is the text
+   `(lenght x)`. A backslash before an opening bracket or quote means prose; the backslash before `(` and `)` inside it is
+   taken off.
+
+A name that is defined is its value, so `dose` is the number when the note has a field `dose`, and the word otherwise.
+
+## The environment
+
+The fields of the note are its environment.
+
+| Field | Is |
+|---|---|
+| `prompt` | what is printed before an input: text as it is, or Scheme if it starts with `(`, run each time (`now` is the time, and the note's fields are there). With none, `rana> ` |
+| `prelude` | Scheme run before every input. A name it defines is there in every input |
+| any other field of your own | a variable of that name: `dose` for a field `dose`. A number or a boolean keeps its type, anything else is text. A field that is not a Scheme name, or starts with `coqui:`, is not bound |
+
+Also there: `now` (the time, as text `format :time` takes), `*self*` (the REPL note), and `*last-note*` (the note that was open
+before the REPL, or `#f`).
+
+Each input runs on an engine of its own, so the only state kept between inputs is the prelude. A `define`, `def`, `struct`
+or `require` that works is added to it, one definition for each name, the newest last, so a name can be defined again.
+A prelude that does not run is named as the problem instead of being mistaken for prose.
+
+### Libraries
+
+A note of type **Scheme** is a library. `(require "@:/lib/units")` loads it by title, as if it were a file; it brings in the
+names the note `provide`s. Put the `require` in `prelude` and it is there for every input. See [SCRIPTS.md](SCRIPTS.md).
+
+## Reading
+
+`(coqui:read-field :dose)` is what `(field :dose)` is short for, and `(coqui:read)` is the text of the note. Both take
+`:note` (a note, or a title in quotes) and read the REPL note itself when it is left out: `(field :dose :note "Gohan")`.
+`(note "Title")`, `(select-notes :tag "x")`, `note-title`, `note-tags` and the rest of the functions of a note's scripts are
+there too. A REPL sees every note.
+
+| Call | Gives |
+|---|---|
+| `(coqui:note-exists? note)` | whether the note exists |
+| `(coqui:field-exists? field :note n)` | whether it has the field (a built-in property always counts) |
+| `(coqui:tag-exists? tag :note n)` | whether it has the tag |
+| `(coqui:note-tags [note])` | its tags |
+| `(coqui:note-links [note])` | the titles it links to, computed links included |
+| `(coqui:note-backlinks [note])` | the titles that link to it |
+| `(coqui:note-age [note])` | seconds since it was made |
+
+## Writing
+
+Only a REPL (and the tools a chat's scripts define) can write. The data comes first, and the note and the field are keywords.
+
+| Call | Does |
+|---|---|
+| `(coqui:write "text")` | replace the text of the note |
+| `(coqui:append "text")` | add to the end of the note's text |
+| `(coqui:write-field 5 :book.dose)` | set a field (one value for each field name) |
+| `(coqui:rename-field :book.dose :book.mg)` | give a field of your own another name, keeping its value |
+
+Each takes `:note` for another note: `(coqui:write "text" :note "Gohan")`. **Left out, the note is the REPL note itself**,
+so `(coqui:write "x")` replaces the log: name the note you mean. A field is named by a keyword, a string or a quoted symbol:
+`:book.dose`, `"book.dose"`, `'book.dose`. A field keeps its type: `5` is a number, `#t` a boolean, and the string `"5"`
+stays text. Because the data is first, a partial application reads either way:
+
+```
+(def write-to-gohan %(coqui:write _ :note "Gohan"))
+(write-to-gohan "Goku is gone again.")
+```
+
+- **A write is applied when the input has run**, in one transaction with the input's others: all of it or none. If one is
+  wrong, none is applied, and the input is an error.
+- **There is no undo.** What the input wrote is in the log, and the notes are as it left them. A write to
+  `coqui:permissions` is applied like any other.
+- Not written: the field `title` (a rename rewrites links in other notes), `created` and the other built-in properties; a field
+  that is not your own cannot be renamed (`coqui:` fields are the app's); an image note cannot be written to.
+- A write and a read of the same note in one input do not see each other: the read is of the note as it was.
+- At most 10,000 writes and 10 MB of text in one input.
+
+## Limits
+
+- An input runs for at most two seconds, in the same sandbox as a note's scripts: no files, no processes, no network.
+- The log is kept to 10 MB; past that the oldest entries are dropped.
+- App commands (`:open` and the rest) are not available from a REPL.

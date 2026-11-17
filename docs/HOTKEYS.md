@@ -56,7 +56,7 @@ become their symbols, or the reverse:
 
 | Keys | Where | Does |
 |---|---|---|
-| `:` | view | open a command line: `:w` (applies the prompt's pending writes first, see [PROMPT.md](PROMPT.md)), `:discard`, `:undo`, `:c` / `:close`, `:saveas`, `:lock`, `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:open Title`, `:journal [date]`, `:mcp [on\|off]` |
+| `:` | view | open a command line: `:w` (save), `:c` / `:close`, `:saveas`, `:lock`, `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:open Title`, `:journal [date]`, `:repl` (a new REPL, see [REPL.md](REPL.md)), `:mcp [on\|off]` |
 | `:w`, `:saveas`, `:lock`, `:open Title`, `:journal [date]`, `:mcp [on\|off]` | editor (Vim) | the same commands |
 | Esc | command line | close it |
 | Cmd+N | anywhere | new note, in the editor, cursor on the title |
