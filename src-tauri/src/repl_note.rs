@@ -188,6 +188,25 @@ fn escaped_prose(input: &str) -> Option<String> {
     Some(rest.replace("\\(", "(").replace("\\)", ")"))
 }
 
+/// The log with one more entry at its end (entries are a blank line apart), and the oldest dropped past the cap.
+fn add_entry(log: &str, entry: &str) -> String {
+    let joined = if log.trim().is_empty() { entry.to_string() } else { format!("{}\n\n{entry}", log.trim_end()) };
+    trim_log(&joined, LOG_CAP)
+}
+
+/// A chat started from this REPL has answered: its answer is added to the log, as Rana (it is Rana already: what the chat
+/// note holds), as if the input that asked for it had returned it.
+pub fn append_result(conn: &Connection, id: &str, answer: &str) -> Result<(), String> {
+    let current = load_repl(conn, id)?;
+    if answer.trim().is_empty() {
+        return Ok(());
+    }
+    let mut out = as_in(&current);
+    out.content = add_entry(&out.content, answer.trim_end());
+    note::write_note_refreshing(conn, &out)?;
+    Ok(())
+}
+
 /// A block that shows `body` as typed: a fence longer than any run of backticks inside it.
 fn fenced(body: &str) -> String {
     let mut longest = 0;
@@ -346,8 +365,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
         entry.push_str(after.trim_end());
     }
     if !entry.is_empty() {
-        out.content = if out.content.trim().is_empty() { entry } else { format!("{}\n\n{entry}", out.content.trim_end()) };
-        out.content = trim_log(&out.content, LOG_CAP);
+        out.content = add_entry(&out.content, &entry);
     }
     if !keep.is_empty() {
         let mut prelude = field(&current, PRELUDE).to_string();
@@ -390,6 +408,14 @@ pub fn repl_prompt(state: tauri::State<crate::vault::AppState>, id: String, last
 pub struct RunOut {
     pub note: NoteOut,
     pub notice: Option<String>,
+    /// The chat the input started last, if it started one: the page keeps its notice up until the chat is done.
+    pub chat: Option<RunChat>,
+}
+
+#[derive(serde::Serialize)]
+pub struct RunChat {
+    pub handle: String,
+    pub title: String,
 }
 
 /// Run an input in a REPL note. Chats the input asked for are started once the vault is free.
@@ -406,10 +432,11 @@ pub fn repl_run<R: tauri::Runtime>(
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         run_input_full(&session.conn, &id, &input, last_note.as_deref(), jiff::Timestamp::now())?
     };
+    let chat = out.chats.last().map(|r| RunChat { handle: r.handle.clone(), title: r.chat_note_title.clone() });
     for req in out.chats {
         crate::chat_jobs::start(app.clone(), state.session.clone(), req);
     }
-    Ok(RunOut { note: out.note, notice: out.notice })
+    Ok(RunOut { note: out.note, notice: out.notice, chat })
 }
 
 #[cfg(test)]
@@ -775,6 +802,18 @@ mod tests {
         assert!(prelude.contains("(define y 5)") && !prelude.contains("chat"), "{prelude}");
         assert!(out.notice.as_deref().unwrap().contains("not kept for the next input"), "{:?}", out.notice);
         assert!(full(&conn, "rc5", "y").unwrap().chats.is_empty(), "the next input starts nothing");
+    }
+
+    #[test]
+    fn a_chat_answer_is_added_to_the_log_as_rana() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl_as(&conn, "rc6");
+        append_result(&conn, "rc6", "# Hello\n\nUse `:new`.\n").unwrap();
+        append_result(&conn, "rc6", "   ").unwrap();
+        run_input_full(&conn, "rc6", "(+ 1 2)", None, now()).unwrap();
+        append_result(&conn, "rc6", "Second **answer**").unwrap();
+        assert_eq!(note::load_note(&conn, "rc6").unwrap().unwrap().content, "# Hello\n\nUse `:new`.\n\n```\n3\n```\n\nSecond **answer**");
+        assert!(append_result(&conn, "nope", "x").is_err());
     }
 
     #[test]

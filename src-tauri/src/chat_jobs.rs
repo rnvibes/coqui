@@ -7,7 +7,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex, OnceLock};
+
+use tauri::Emitter;
 
 /// What a job is doing.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,25 +167,54 @@ pub fn is_model_missing(err: &str) -> bool {
     err.starts_with("model file not found") || err.starts_with("mmproj file not found") || err.starts_with("no coqui:llm-model set")
 }
 
-/// Run a request's turn in the background: wait for the model, run the chat note's turn, and keep what it came to.
+/// What the page is told as a chat started from a REPL goes on (`repl:chat`): its status, and with `done` nothing more is
+/// needed, since the answer is already in the REPL's log; with a failure, the reason.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplChatEvent {
+    repl_note_id: String,
+    handle: String,
+    status: &'static str,
+    text: String,
+}
+
+/// Run a request's turn in the background: wait for the model, run the chat note's turn, and keep what it came to. A chat
+/// that answers has its answer added to the REPL's log, as if the input that asked had returned it, and the page is told at
+/// each step.
 pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Option<crate::vault::Session>>>, req: ChatRequest) {
     let cancel = register(&req);
+    let say = {
+        let (app, repl, handle) = (app.clone(), req.repl_note_id.clone(), req.handle.clone());
+        move |status: &'static str, text: String| {
+            let _ = app.emit("repl:chat", ReplChatEvent { repl_note_id: repl.clone(), handle: handle.clone(), status, text });
+        }
+    };
+    say("queued", String::new());
     tauri::async_runtime::spawn_blocking(move || {
         let _model = model_turn();
         if cancel.load(Ordering::Relaxed) {
             set(&req.handle, Status::Cancelled);
+            say("cancelled", String::new());
             return;
         }
         set(&req.handle, Status::Thinking);
+        say("thinking", String::new());
         let handle = req.handle.clone();
+        // the page is told when the phase changes, not for every token
+        let last = Arc::new(AtomicU8::new(1));
+        let (say_phase, last_phase) = (say.clone(), last.clone());
         let hooks = crate::llm::TurnHooks {
             no_approval: true,
             cancel: Some(cancel.clone()),
             on_phase: Some(Arc::new(move |p| {
-                set(&handle, match p {
-                    crate::llm::Phase::Thinking => Status::Thinking,
-                    crate::llm::Phase::Responding => Status::Responding,
-                })
+                let (status, word, code) = match p {
+                    crate::llm::Phase::Thinking => (Status::Thinking, "thinking", 1),
+                    crate::llm::Phase::Responding => (Status::Responding, "responding", 2),
+                };
+                set(&handle, status);
+                if last_phase.swap(code, Ordering::Relaxed) != code {
+                    say_phase(word, String::new());
+                }
             })),
         };
         let result = crate::llm::chat_turn_blocking(&app, &session, &req.chat_note_id, &req.prompt, &hooks);
@@ -195,9 +227,25 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
         // a finished job is not changed by `set`, so this is the last word
         with(|t| {
             if let Some(j) = t.jobs.get_mut(&req.handle) {
-                j.status = status;
+                j.status = status.clone();
             }
         });
+        match status {
+            Status::Done(answer) => {
+                // the answer goes in the REPL's log before the page is told, so the page reads it from there
+                if let Ok(guard) = session.lock() {
+                    if let Some(s) = guard.as_ref() {
+                        if let Err(e) = crate::repl_note::append_result(&s.conn, &req.repl_note_id, &answer) {
+                            eprintln!("could not add a chat's answer to its REPL: {e}");
+                        }
+                    }
+                }
+                say("done", String::new());
+            }
+            Status::NotFound(why) => say("not-found", why),
+            Status::Error(why) => say("error", why),
+            _ => say("cancelled", String::new()),
+        }
     });
 }
 

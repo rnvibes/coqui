@@ -433,6 +433,9 @@ export function showNote(root, status, onLock, notice = '') {
   async function save() {
     syncFromEditor();
     if (!everSaved && isBlank()) return true; // nothing was written: there is nothing to keep
+    // a REPL note that is only being viewed has nothing of the page's to save: its log is written by the backend, and a
+    // chat may have added to it since the page last read it, which saving what the page holds would undo
+    if (everSaved && mode === 'view' && note.content_type === 'vnd.note-repl') return true;
     try {
       const saved = await call('save_note', {
         note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
@@ -667,6 +670,50 @@ export function showNote(root, status, onLock, notice = '') {
       onSubmit: (text) => enqueue(() => runRepl(text)),
     });
     viewEl.append(activeReplComposer.el);
+    showChatNotice(); // a chat still going on is said again when the page is drawn again
+  }
+
+  // The chat this REPL started last, while it goes on: its notice stays above the prompt, follows what the model is doing,
+  // and goes when the chat answers, which the backend has by then added to the log (see chat_jobs.rs).
+  let replChat = null; // { handle, title, replNoteId, status }
+  const CHAT_WORDS = { queued: 'waiting for the model', thinking: 'thinking…', responding: 'answering…' };
+  function showChatNotice() {
+    if (!replChat || !activeReplComposer || replChat.replNoteId !== note.id) return;
+    activeReplComposer.notice(`chat "${replChat.title}": ${CHAT_WORDS[replChat.status] || replChat.status}`, { stay: true });
+  }
+
+  /** What the backend says of a chat a REPL started. */
+  async function onReplChat({ handle, replNoteId, status, text }) {
+    if (!replChat || replChat.handle !== handle) return;
+    if (status === 'done') {
+      replChat = null;
+      if (!isReplNote() || note.id !== replNoteId || mode !== 'view') {
+        activeReplComposer?.clearNotice();
+        return;
+      }
+      // the answer is in the log now: read it, and draw the page again around what was being typed
+      const typed = activeReplComposer?.value() ?? '';
+      const fresh = await call('get_note', { id: note.id });
+      if (fresh) {
+        applySaved(fresh);
+        await paintView();
+        paintModeline();
+        viewEl.scrollTop = viewEl.scrollHeight;
+        activeReplComposer?.setValue(typed);
+        activeReplComposer?.focus();
+      }
+      activeReplComposer?.clearNotice();
+    } else if (status === 'not-found' || status === 'error') {
+      const title = replChat.title;
+      replChat = null;
+      activeReplComposer?.error(`chat "${title}": ${status === 'not-found' ? 'the model was not found: ' : ''}${text}`);
+    } else if (status === 'cancelled') {
+      replChat = null;
+      activeReplComposer?.clearNotice();
+    } else {
+      replChat.status = status;
+      showChatNotice();
+    }
   }
 
   // anywhere on a REPL note's page is the input, as in a terminal (but not a link, or text being selected)
@@ -680,6 +727,8 @@ export function showNote(root, status, onLock, notice = '') {
   async function runRepl(text) {
     syncFromEditor();
     if (!(await save())) return 'The note could not be saved first.';
+    // (`save` leaves a REPL note that is only being viewed alone: its log is written by the backend, and a chat may have
+    // added to it since the page last read it)
     let result;
     try {
       result = await call('repl_run', { id: note.id, input: text, lastNote: lastTitle });
@@ -694,7 +743,13 @@ export function showNote(root, status, onLock, notice = '') {
     viewEl.scrollTop = viewEl.scrollHeight;
     activeReplComposer?.focus();
     // something the REPL says that is not part of the log: a chat started, or what the model is doing
-    if (result.notice) activeReplComposer?.notice(result.notice);
+    if (result.chat) {
+      // a chat that goes on keeps its notice up until it answers
+      replChat = { handle: result.chat.handle, title: result.chat.title, replNoteId: note.id, status: 'queued' };
+      showChatNotice();
+    } else if (result.notice) {
+      activeReplComposer?.notice(result.notice);
+    }
     return null;
   }
 
@@ -1647,6 +1702,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!dialogEl.open) enqueue(action);
   };
   const unlistenNew = listen('new-note', fromMenu(newNote));
+  const unlistenReplChat = listen('repl:chat', ({ payload }) => enqueue(() => onReplChat(payload)));
   // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
   const unlistenSave = listen(
     'save',
@@ -1666,6 +1722,7 @@ export function showNote(root, status, onLock, notice = '') {
   );
   teardown = () => {
     unlistenNew.then((off) => off());
+    unlistenReplChat.then((off) => off());
     unlistenDeleteNote.then((off) => off());
     unlistenDeleteVault.then((off) => off());
     unlistenPasteImage.then((off) => off());

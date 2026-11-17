@@ -53,18 +53,25 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     .catch(() => {});
 
   let toastTimer = null;
+  let sticky = false;
   const hideToast = () => {
     clearTimeout(toastTimer);
+    sticky = false;
     toast.hidden = true;
   };
-  /** `kind` is 'error' (an input that did not run) or 'notice' (something the REPL says that is not part of the log). */
-  const showToast = (text, kind = 'error') => {
+  /**
+   * `kind` is 'error' (an input that did not run) or 'notice' (something the REPL says that is not part of the log). A
+   * toast stays for ten seconds and goes when you type; a `stay` one is about something still going on (a chat), so it
+   * stays until the page takes it away.
+   */
+  const showToast = (text, kind = 'error', stay = false) => {
     toast.textContent = text;
     toast.className = kind === 'notice' ? 'repl-toast notice' : 'repl-toast';
     toast.setAttribute('role', kind === 'notice' ? 'status' : 'alert');
     toast.hidden = false;
+    sticky = stay;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, 10000);
+    if (!stay) toastTimer = setTimeout(hideToast, 10000);
   };
   /** Go to the previous (-1) or next (1) input. */
   const walk = (dir) => {
@@ -78,7 +85,7 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
 
   input.addEventListener('input', () => {
     fit();
-    hideToast();
+    if (!sticky) hideToast();
   });
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
@@ -124,7 +131,16 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     el: form,
     focus: () => input.focus(),
     /** Say something above the prompt that is not an error and not part of the log (a chat started, what the model is doing). */
-    notice: (text) => showToast(text, 'notice'),
+    notice: (text, { stay = false } = {}) => showToast(text, 'notice', stay),
+    /** An error that is not about the input in the box (a chat that failed), kept until you type or it is cleared. */
+    error: (text) => showToast(text, 'error', false),
+    /** Take away what is being said (a chat that is done). */
+    clearNotice: hideToast,
+    /** What is typed in the box, and put something there: the page is drawn again around the box when a chat answers. */
+    value: () => input.value,
+    setValue: (text) => {
+      if (text) show(text);
+    },
     destroy: () => form.remove(),
   };
 }

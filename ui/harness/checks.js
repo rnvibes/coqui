@@ -708,10 +708,31 @@ export async function runChecks() {
   await wait(400);
   const said = $('#note-view .repl-toast');
   check(
-    'repl: a chat started is said above the prompt as a notice, and is not in the log',
-    said && !said.hidden && said.classList.contains('notice') && /chat started/.test(said.textContent) && logged().length === 2 && replBox().value === '',
+    'repl: a chat started is said above the prompt as a notice that stays, and is not in the log',
+    said && !said.hidden && said.classList.contains('notice') && /Chat X.*waiting for the model/.test(said.textContent) && logged().length === 2 && replBox().value === '',
     { text: said?.textContent, cls: said?.className, logged: logged() },
   );
+  const fire = (payload) => Promise.all((window.__listeners['repl:chat'] || []).map((f) => f({ payload })));
+  const replId = [...M().notes.values()].find((n) => n.content_type === 'vnd.note-repl').id;
+  replBox().value = 'half typed';
+  replBox().dispatchEvent(new Event('input', { bubbles: true }));
+  check('repl: typing does not put a chat notice away', !$('#note-view .repl-toast').hidden, null);
+  await fire({ replNoteId: replId, handle: 'h1', status: 'responding', text: '' });
+  await wait(100);
+  check('repl: the notice follows what the model is doing', /answering/.test($('#note-view .repl-toast').textContent) && !$('#note-view .repl-toast').hidden, $('#note-view .repl-toast').textContent);
+  // the answer is in the log by the time the page is told it is done: the notice goes, the log shows it, and what was being typed stays
+  const repl = M().notes.get(replId);
+  repl.content = `${repl.content}\\n\\nThe **answer** is here`;
+  await fire({ replNoteId: replId, handle: 'h1', status: 'done', text: '' });
+  await wait(400);
+  check(
+    'repl: when the chat answers the notice goes, the answer is in the page, and the box keeps what was typed',
+    $('#note-view .repl-toast').hidden && view().includes('The **answer** is here') && replBox().value === 'half typed',
+    { hidden: $('#note-view .repl-toast').hidden, box: replBox()?.value, view: view().slice(-80) },
+  );
+  replBox().value = '';
+  await fire({ replNoteId: replId, handle: 'other', status: 'error', text: 'ignored' });
+  check('repl: what another chat says is not shown', $('#note-view .repl-toast').hidden, null);
   replBox().value = '(get *last-chat*)';
   key(replBox(), 'Enter');
   await wait(400);

@@ -116,7 +116,11 @@ stays text. Because the data is first, a partial application reads either way:
 
 `(chat "How do I create a note?")` makes a chat note, as `:chat` does (a clone of `@:/template/chat`), starts the model on
 your prompt in the background, and gives back a **handle**. The model's whole answer, with its thinking and tool calls, is in
-the chat note as usual. The handle is not logged; the REPL says above the prompt that the chat started.
+the chat note as usual. The handle is not logged. Instead a notice stays above the prompt while the chat goes on
+(`chat "Chat 2026-11-17-09:14": thinking…`, then `answering…`). **When the chat answers, the notice goes and the answer is
+added to the log as Rana**, as if the input that asked for it had returned it. Anything you were typing stays in the box.
+If the chat fails, the notice becomes the reason, and nothing is added. (The answer reaches the log even if you have gone
+to another note: it is there when you come back.)
 
 | Call | Does |
 |---|---|
@@ -139,9 +143,11 @@ What `(get h)` says before there is an answer is a symbol, so it is never mistak
 | `model-error` | it failed; `(why h)` says how |
 | `model-cancelled` | it was cancelled |
 
-A status is shown above the prompt and not added to the log, so asking again and again leaves nothing behind. The answer,
-once there, is an ordinary value: a string, so it is logged as it is. To have it drawn as Rana, say so with `(rana text)`,
-which reads Rana source into a page: `(rana (get *last-chat*))`.
+A status from `get` is shown above the prompt for a few seconds and not added to the log, so asking again and again leaves
+nothing behind. The answer from `get` is an ordinary value: a string, so it is logged as it is, in a block (the answer
+that arrives by itself, above, is written as Rana instead). To have `get`'s answer drawn as Rana, say so with `(rana text)`,
+which reads Rana source into a page: `(rana (get *last-chat*))`. Asking for an answer that was already added to the log
+adds it again.
 
 - **A chat starts when its input has finished.** Asking for it in the same input is an error; ask in the next one.
 - **A definition that starts a chat is not kept.** `(define h (chat "..."))` is used for its input and left out of the
