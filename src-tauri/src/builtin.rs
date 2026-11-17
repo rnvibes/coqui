@@ -80,6 +80,7 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[
             ("label", "Chat Template"),
             ("coqui:creates", crate::content_type::LLM),
+            ("coqui:title", "(string-append \"Chat \" (format :time \"%Y-%m-%d-%H:%M\" now))"),
             ("icon", "icon:chat-dots"),
             ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
             ("context-window", "16384"),

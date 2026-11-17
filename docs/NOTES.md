@@ -324,8 +324,13 @@ The app fills in what it knows where the template has `{name}`: `{quote}`, `{pat
 for an annotation; `{type}`, `{title}`, `{authors}`, `{year}`, `{publisher}`, `{venue}`, `{doi}`, `{path}` and
 `{table}` for a reference; `{date}`, `{yyyy}`, `{mm}`, `{dd}` and `{heading}` for a journal day; `{date}` for an
 event. A `{word}` the app does not know is left as written. A tag or a field that is empty once filled is dropped.
-A template can also have `coqui:title`, a title written with these (`@:/notes/{yyyy}/{mm}`), used when no title is
-given.
+A template can have `coqui:title`, which says how a note made from it is titled when no title is given. Text that
+starts with `(` is Scheme, run like a note's script with `now` (the time) and each input by name, and the text it
+gives is the title: `(string-append "Chat " (format :time "%Y-%m-%d-%H:%M" now))`, or a counter,
+`(string-append "Task " (number->string (+ 1 (length (select-notes :tag "task")))))`. Any other text is the title as
+written, with its `{name}` inputs filled. If the title is taken, `/1`, `/2` and so on are added: `blah blah`,
+`blah blah/1`, `blah blah/2`. A program that fails or gives nothing stops the note from being made, and says why. The
+shipped chat template titles chats this way.
 
 A template is shown as the example it is, not as the note it makes. Each `{name}` in its text is a badge, `input:
 {name}`, and a tag that complains about one (an `<event-log>` given `{date}` instead of a day) shows the badge, with the

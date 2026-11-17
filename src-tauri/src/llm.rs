@@ -157,7 +157,8 @@ pub fn chat_title_now() -> String {
 
 /// Open (or create) the `Chat YYYY-MM-DD-HH:MM` note with `vnd.coqui-llm` and default chat fields.
 pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
-    let title = chat_title_now();
+    // the chat template's `coqui:title` says how a new chat is titled; without one (or if it fails) it is `Chat <time>`
+    let title = crate::template::title_for(conn, CHAT_TEMPLATE).ok().flatten().unwrap_or_else(chat_title_now);
     if let Ok(id) = find_note_id(conn, &title) {
         return load_note(conn, &id)?.ok_or_else(|| "chat note is gone".to_string());
     }
