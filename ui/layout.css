@@ -1005,6 +1005,23 @@
     gap: 0.4rem;
   }
 
+  /* an input of a template, written {name}: the app fills it in when it makes a note from the template */
+  .ui-template-input {
+    display: inline-block;
+    padding: 0 0.4em;
+    border: 1px dashed currentColor;
+    border-radius: 999px;
+    font-size: 0.85em;
+    line-height: 1.5;
+    opacity: 0.8;
+    white-space: nowrap;
+  }
+  div.ui-template-input {
+    display: block;
+    width: fit-content;
+    margin: 0.2rem 0;
+  }
+
   .ui-spoiler:not(.revealed) {
     background: currentColor;
     color: transparent;

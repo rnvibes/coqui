@@ -327,6 +327,11 @@ event. A `{word}` the app does not know is left as written. A tag or a field tha
 A template can also have `coqui:title`, a title written with these (`@:/notes/{yyyy}/{mm}`), used when no title is
 given.
 
+A template is shown as the example it is, not as the note it makes. Each `{name}` in its text is a badge, `input:
+{name}`, and a tag that complains about one (an `<event-log>` given `{date}` instead of a day) shows the badge, with the
+complaint as its hover text, instead of an error. Other mistakes are listed as errors as usual. The badges come from
+reading the template each time it is shown; nothing about them is stored.
+
 If a template is deleted or damaged (a journal without its `<event-log/>`, a reference without its `bibtex-*`
 fields) the app makes the note as it always did. `:restore-initial-notes` brings the shipped ones back.
 

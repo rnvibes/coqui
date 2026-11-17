@@ -706,4 +706,12 @@ mod tests {
         assert!(a.fields.iter().any(|f| f.name == "icon" && f.text == "icon:book-open-text"));
         assert!(!a.fields.iter().any(|f| f.name == "label"), "a template's label is the template's, not the note's");
     }
+
+    #[test]
+    fn no_shipped_template_shows_an_error_when_it_is_viewed() {
+        for b in BUILTINS.iter().filter(|b| crate::content_type::is_template(b.content_type)) {
+            let html = crate::note::render_page(None, b.content, b.content_type, None);
+            assert!(!html.contains("class=\"error\""), "{}: {html}", b.title);
+        }
+    }
 }

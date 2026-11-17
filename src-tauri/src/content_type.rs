@@ -98,6 +98,8 @@ pub fn page_with_inline(content: &str, t: &str, global_inline: &std::collections
     if is_calendar(t) {
         let prose = crate::markup::parse_with_inline(content, global_inline);
         Node::Fragment(vec![prose, Node::el("note-calendar", vec![])])
+    } else if is_template(t) {
+        crate::markup::parse_template_with_inline(content, global_inline)
     } else if is_markup(t) {
         crate::markup::parse_with_inline(content, global_inline)
     } else if t == MARKDOWN {

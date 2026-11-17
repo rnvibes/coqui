@@ -182,6 +182,70 @@ pub fn parse_with_inline(src: &str, global_inline: &std::collections::HashSet<St
     Node::Fragment(out)
 }
 
+/// The page of a template, which is read as the example it is and not as the note it makes: where it has `{name}` for the
+/// app to fill in, that is an input, shown as a badge `input: {name}`. A mistake that is only that (a tag that wants a
+/// day and was given `{date}`) is shown as the badge too, not as an error; its message is the badge's hover text. Which
+/// names there are is worked out from the text each time the template is shown, and kept nowhere.
+pub fn parse_template_with_inline(src: &str, global_inline: &std::collections::HashSet<String>) -> Node {
+    let p = parse_full_with_inline(src, global_inline);
+    let names = crate::template::placeholders(src);
+    if names.is_empty() {
+        return parse_with_inline(src, global_inline);
+    }
+    let mut tree = p.tree;
+    badge_inputs(&mut tree, &names);
+    let mut out: Vec<Node> = p
+        .errors
+        .iter()
+        .map(|e| match names.iter().find(|n| e.msg.contains(&format!("{{{n}}}"))) {
+            Some(n) => Node::el_attrs(
+                "div",
+                vec![("class", "ui-template-input".into()), ("title", e.msg.clone())],
+                vec![Node::text(format!("line {}: input: {{{n}}}", e.line))],
+            ),
+            None => Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(format!("line {}: {}", e.line, e.msg))]),
+        })
+        .collect();
+    out.push(tree);
+    Node::Fragment(out)
+}
+
+/// Replace each `{name}` of `names` in the text of `node` with a badge. Code is shown as written.
+fn badge_inputs(node: &mut Node, names: &[String]) {
+    match node {
+        Node::Element { tag, children, .. } => {
+            if tag != "code" && tag != "pre" {
+                children.iter_mut().for_each(|c| badge_inputs(c, names));
+            }
+        }
+        Node::Fragment(children) => children.iter_mut().for_each(|c| badge_inputs(c, names)),
+        Node::Text(s) => {
+            if !names.iter().any(|n| s.contains(&format!("{{{n}}}"))) {
+                return;
+            }
+            let mut parts: Vec<Node> = Vec::new();
+            let mut rest = s.as_str();
+            while let Some(open) = rest.find('{') {
+                let after = &rest[open + 1..];
+                let hit = after.find('}').filter(|&c| names.iter().any(|n| n == &after[..c]));
+                match hit {
+                    Some(close) => {
+                        parts.push(Node::text(&rest[..open]));
+                        parts.push(Node::el_attrs("span", vec![("class", "ui-template-input".into())], vec![Node::text(format!("input: {{{}}}", &after[..close]))]));
+                        rest = &after[close + 1..];
+                    }
+                    None => {
+                        parts.push(Node::text(&rest[..open + 1]));
+                        rest = after;
+                    }
+                }
+            }
+            parts.push(Node::text(rest));
+            *node = Node::Fragment(parts);
+        }
+    }
+}
+
 /// The page, with any errors listed above it.
 pub fn parse(src: &str) -> Node {
     let empty = std::collections::HashSet::new();

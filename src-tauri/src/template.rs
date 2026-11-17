@@ -24,6 +24,26 @@ pub const TITLE: &str = "coqui:title";
 /// to have braces in it is not damaged.
 pub type Vars = std::collections::HashMap<String, String>;
 
+/// The names written `{name}` in `text`, each once, in the order they first appear. A name is letters, digits, `_` and `-`:
+/// the same words `fill` replaces.
+pub fn placeholders(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        match after.find('}') {
+            Some(close) if close > 0 && after[..close].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') => {
+                if !out.iter().any(|n| n == &after[..close]) {
+                    out.push(after[..close].to_string());
+                }
+                rest = &after[close + 1..];
+            }
+            _ => rest = after,
+        }
+    }
+    out
+}
+
 pub fn fill(text: &str, vars: &Vars) -> String {
     if vars.is_empty() || !text.contains('{') {
         return text.to_string();
@@ -184,6 +204,28 @@ mod tests {
         assert_eq!(n.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [("coqui:captured-path", "/a/b.pdf")]);
         assert_eq!(prefab_in(&conn, "@:/template/x", "Mine", &vars).unwrap().title, "Mine");
         assert!(prefab_in(&conn, "@:/template/missing", "", &vars).is_none());
+    }
+
+    #[test]
+    fn a_template_shows_its_inputs_as_badges_and_not_as_errors() {
+        let page = |content: &str| crate::note::render_page(None, content, crate::content_type::TEMPLATE, None);
+        // a tag that wants a day and was given {date}: a badge with the complaint as its hover text, no error
+        let html = page("# {heading}\n\n<event-log date=\"{date}\"/>\n");
+        assert!(html.contains("<span class=\"ui-template-input\">input: {heading}</span>"), "{html}");
+        assert!(html.contains("<div class=\"ui-template-input\" title=\"") && html.contains("input: {date}"), "{html}");
+        assert!(!html.contains("class=\"error\""), "{html}");
+        // a mistake that is not about an input is still an error, and braces that are no input are left alone
+        let html = page("{keep this} <event-log date=\"nope\"/> and {quote}");
+        assert!(html.contains("class=\"error\"") && html.contains("{keep this}"), "{html}");
+        assert!(html.contains("input: {quote}"), "{html}");
+        // code is shown as written
+        let html = page("`{quote}` and {quote}");
+        assert!(html.contains("<code>{quote}</code>") && html.matches("ui-template-input").count() == 1, "{html}");
+        // only a template is read this way: another note keeps its braces
+        let html = crate::note::render_page(None, "{quote}", crate::content_type::NOTE, None);
+        assert!(html.contains("{quote}") && !html.contains("ui-template-input"), "{html}");
+        // what the names are is worked out from the text
+        assert_eq!(placeholders("{a} x {b-c} {a} {not one} {} {1_2}"), ["a", "b-c", "1_2"]);
     }
 
     #[test]
