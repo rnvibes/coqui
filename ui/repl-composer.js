@@ -37,9 +37,20 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
   let draft = '';
   let busy = false;
 
+  // as tall as what is typed is once it wraps to the box (a long line is several lines, not one); the css caps it
   const fit = () => {
-    input.rows = Math.min(10, Math.max(1, input.value.split('\n').length));
+    input.style.height = 'auto';
+    if (input.scrollHeight > 0) input.style.height = `${input.scrollHeight}px`;
   };
+  // and again when the box changes width (the window, the sidebar, a prompt that is longer than it was)
+  if (typeof ResizeObserver !== 'undefined') {
+    let width = 0;
+    new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      fit();
+    }).observe(input);
+  }
   const show = (text) => {
     input.value = text;
     fit();

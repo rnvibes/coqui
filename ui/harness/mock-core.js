@@ -323,7 +323,8 @@ const handlers = {
     if (input.startsWith('(chat')) return { note: n, notice: 'chat started in "Chat X": ask (get *last-chat*) in the next input', chat: { handle: 'h1', title: 'Chat X' } };
     if (input.startsWith('(get')) return { note: n, notice: 'model-thinking', chat: null };
     const sum = /^\(\+ (\d+) (\d+)\)$/.exec(input.trim());
-    const value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';
+    let value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';
+    if (input === '(long)') value = `${'the quick brown fox jumps over the lazy dog '.repeat(12)}${'x'.repeat(400)}`;
     n.content = [n.content.trim(), '<code>\n' + value + '\n</code>'].filter(Boolean).join('\n\n');
     n.revision += 1;
     return { note: n, notice: null, chat: null };

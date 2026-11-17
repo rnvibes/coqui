@@ -777,6 +777,8 @@
     cursor: text;
   }
 
+  /* a long line wraps at the edge, at a space where there is one and in the middle of a word where there is not, and
+     what is indented or spaced stays as it is */
   #note-view.repl-note pre {
     margin: 0;
     padding: 0;
@@ -784,12 +786,19 @@
     border-radius: 0;
     background: transparent;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     overflow-x: visible;
   }
 
   #note-view.repl-note pre code {
     padding: 0;
     background: transparent;
+    white-space: inherit;
+    overflow-wrap: inherit;
+  }
+
+  #note-view.repl-note {
+    overflow-wrap: anywhere;
   }
 
   .repl-composer {
@@ -836,7 +845,11 @@
     flex: 1;
     min-width: 0;
     resize: none;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    max-height: 15rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     font: inherit;
     line-height: inherit;
     color: inherit;

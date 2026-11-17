@@ -694,13 +694,32 @@ export async function runChecks() {
   key(replBox(), 'ArrowDown');
   key(replBox(), 'ArrowDown');
   check('repl: Down comes back to the empty line', replBox().value === '', replBox().value);
+  // long lines wrap at the edge: in the log (a word, and a word of 400 letters) and in the box as it is typed
+  replBox().value = '(long)';
+  key(replBox(), 'Enter');
+  await wait(400);
+  const longPre = $$('#note-view pre').pop();
+  const pageBox = $('#note-view').getBoundingClientRect();
+  const oneLine = parseFloat(getComputedStyle(longPre).lineHeight) || 16;
+  check(
+    'repl: a long line in the log wraps, and does not run past the page',
+    longPre.scrollWidth <= longPre.clientWidth + 1 && longPre.getBoundingClientRect().right <= pageBox.right + 1 && longPre.getBoundingClientRect().height > oneLine * 3,
+    { scrollWidth: longPre.scrollWidth, clientWidth: longPre.clientWidth, height: longPre.getBoundingClientRect().height, oneLine },
+  );
+  replBox().value = 'a long input that goes on and on '.repeat(14);
+  replBox().dispatchEvent(new Event('input', { bubbles: true }));
+  const boxLine = parseFloat(getComputedStyle(replBox()).lineHeight) || 16;
+  check('repl: a long input grows the box to show all of it, wrapped', replBox().offsetHeight > boxLine * 2 && replBox().scrollWidth <= replBox().clientWidth + 1, { height: replBox().offsetHeight, boxLine, sw: replBox().scrollWidth, cw: replBox().clientWidth });
+  replBox().value = '';
+  replBox().dispatchEvent(new Event('input', { bubbles: true }));
+  check('repl: and shrinks again when it is cleared', replBox().offsetHeight < boxLine * 2, replBox().offsetHeight);
   replBox().value = '(car 1)';
   key(replBox(), 'Enter');
   await wait(400);
   const toast = $('#note-view .repl-toast');
   check(
     'repl: an input that fails stays in the box, with the reason in a toast and nothing added to the log',
-    replBox().value === '(car 1)' && !replBox().disabled && toast && !toast.hidden && /car expects a pair/.test(toast.textContent) && logged().length === 2,
+    replBox().value === '(car 1)' && !replBox().disabled && toast && !toast.hidden && /car expects a pair/.test(toast.textContent) && logged().length === 3,
     { value: replBox()?.value, toast: toast?.textContent, hidden: toast?.hidden },
   );
   replBox().value = '(chat "hi")';
@@ -709,7 +728,7 @@ export async function runChecks() {
   const said = $('#note-view .repl-toast');
   check(
     'repl: a chat started is said above the prompt as a notice that stays, and is not in the log',
-    said && !said.hidden && said.classList.contains('notice') && /Chat X.*waiting for the model/.test(said.textContent) && logged().length === 2 && replBox().value === '',
+    said && !said.hidden && said.classList.contains('notice') && /Chat X.*waiting for the model/.test(said.textContent) && logged().length === 3 && replBox().value === '',
     { text: said?.textContent, cls: said?.className, logged: logged() },
   );
   const fire = (payload) => Promise.all((window.__listeners['repl:chat'] || []).map((f) => f({ payload })));
@@ -736,7 +755,7 @@ export async function runChecks() {
   replBox().value = '(get *last-chat*)';
   key(replBox(), 'Enter');
   await wait(400);
-  check('repl: what the model is doing is a notice too', /model-thinking/.test($('#note-view .repl-toast')?.textContent || '') && logged().length === 2, $('#note-view .repl-toast')?.textContent);
+  check('repl: what the model is doing is a notice too', /model-thinking/.test($('#note-view .repl-toast')?.textContent || '') && logged().length === 3, $('#note-view .repl-toast')?.textContent);
   replBox().value = 'x';
   replBox().dispatchEvent(new Event('input', { bubbles: true }));
   check('repl: typing again puts the toast away', $('#note-view .repl-toast').hidden, null);
@@ -752,7 +771,7 @@ export async function runChecks() {
   replBox().value = 'one';
   key(replBox(), 'Enter', { shiftKey: true });
   await wait(100);
-  check('repl: Shift+Enter does not run it', logged().length === 2, logged());
+  check('repl: Shift+Enter does not run it', logged().length === 3, logged());
   await command('open Previous');
   await wait(200);
   check('repl: another kind of note has no REPL box', !$('#note-view .repl-composer'), $('#note-view')?.className);
