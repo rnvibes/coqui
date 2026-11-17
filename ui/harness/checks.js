@@ -1,4 +1,4 @@
-// Checks for the bugs in BUGS.md that are about the page: each one starts from the page as it is, makes
+// Checks for known bugs that are about the page: each one starts from the page as it is, makes
 // the fake backend slow or failing, and says what it expects. A check is `[name, passed, detail]`.
 
 import { EditorView } from 'codemirror';

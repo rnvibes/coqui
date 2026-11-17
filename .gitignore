@@ -3,3 +3,11 @@ ui/dist
 src-tauri/target
 src-tauri/gen
 .DS_Store
+.env
+.env.*
+*.gguf
+*.coqui-vault
+.claude/settings.local.json
+
+# working notes, kept out of the public repo
+docs/internal/

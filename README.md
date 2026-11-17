@@ -15,6 +15,18 @@ Tauri 2, Rust, a plain-JS frontend (Vite, CodeMirror 6 with Vim keys).
 - [docs/PROMPT.md](docs/PROMPT.md): the RANA prompt, and writing notes from it
 - [docs/MCP.md](docs/MCP.md): sharing notes read-only with an AI client
 
+## Building
+
+Coqui's local chat is built on [teke](../teke), a separate AGPL-licensed engine over llama.cpp. For now
+`src-tauri/Cargo.toml` finds it as a sibling checkout (`../../teke` from `src-tauri/`), so clone both
+side by side. You need stable Rust, Node 22, pnpm 10, CMake, a C/C++ toolchain, libclang and
+[what Tauri 2 needs on your platform](https://tauri.app/start/prerequisites/).
+
+```
+git clone --recurse-submodules <teke-repo-url> teke
+git clone <coqui-repo-url> coqui
+```
+
 ## Run
 
 ```
@@ -84,5 +96,16 @@ Its last value is shown: text as text, nodes as a page.
 | `ui/` | the page: editor, view, sidebar |
 | `docs/` | the end-user documentation |
 | `MARKUP_SPEC.md` | the language, in full |
-| `examples/how-to-write.coqui` | the guide note every new vault gets |
-| `DIALECT_WISHLIST.md` | the script dialect, agreed and proposed |
+| `examples/how-to-write.rana` | the guide note every new vault gets |
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions are accepted under the [CLA](CLA.md).
+Report security problems as [SECURITY.md](SECURITY.md) says.
+
+## License
+
+Coqui is free software under the [GNU Affero General Public License, version 3 or any later
+version](LICENSE) (`AGPL-3.0-or-later`). See [COPYING.md](COPYING.md) for what is covered, the
+third-party components and their licenses, and the network-use clause. Coqui ships no model weights;
+a model you load keeps its own license.

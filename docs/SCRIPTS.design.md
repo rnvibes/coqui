@@ -279,7 +279,7 @@ deferred, closer: "own note only" is enough for scripts, not for an agent.
 - **Writes are proposals.** They are staged and accepted by the user, then go through the writer.
 - **Notes written by an agent arrive inert**: marked with provenance (which agent, which model,
   when), and their scripts do not run until the user trusts them (this is the "provenance-gated
-  execution" idea in `DIALECT_WISHLIST.md`).
+  execution" idea).
 - **Policies are system notes the agent cannot write**, so it cannot widen its own access.
 - **An audit trail** of every read and write by a principal (who, what selector, when), kept as
   volatile, append-only data.
