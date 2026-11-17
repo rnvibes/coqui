@@ -67,6 +67,10 @@ pub struct ChatRequest {
     pub prompt: String,
     /// The REPL note that asked, whose `*last-chat*` this becomes.
     pub repl_note_id: String,
+    /// It asks in a chat that already existed (its conversation goes on), not a new one.
+    pub reused: bool,
+    /// It would have asked in the REPL's chat, but that was nearly full, so this is a new one.
+    pub rolled_over: bool,
 }
 
 /// Make a job (queued) for a request, and say it is the newest of its REPL.
@@ -248,7 +252,7 @@ mod tests {
     use super::*;
 
     fn req(h: &str, repl: &str) -> ChatRequest {
-        ChatRequest { handle: h.into(), chat_note_id: format!("chat-{h}"), chat_note_title: "Chat".into(), prompt: "hi".into(), repl_note_id: repl.into() }
+        ChatRequest { handle: h.into(), chat_note_id: format!("chat-{h}"), chat_note_title: "Chat".into(), prompt: "hi".into(), repl_note_id: repl.into(), reused: false, rolled_over: false }
     }
 
     #[test]

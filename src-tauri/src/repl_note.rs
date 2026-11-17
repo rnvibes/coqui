@@ -267,19 +267,29 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     run_input_full(conn, id, input, last_note, now).map(|o| o.note)
 }
 
-/// The chat a `(chat ...)` call is for: the note it names (which must be a chat), or a new one.
+/// The chat a `(chat ...)` call is for: the note it names (which must be a chat); else, with `:new-note`, a new one; else the
+/// chat this REPL last made (`repl.owner`), and a new one if there is none or it is nearly full. A chat this REPL makes is
+/// stamped with its id, so the next question goes there.
 fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> Result<crate::chat_jobs::ChatRequest, String> {
-    let chat = match &call.note {
+    let (chat, reused, rolled_over) = match &call.note {
         Some(title) => {
             let found = note::find_note_id(conn, title).and_then(|cid| note::load_note(conn, &cid)?.ok_or_else(|| "that note is gone".to_string()))?;
             if !crate::content_type::is_llm(&found.content_type) {
                 return Err(format!("\"{title}\" is not a chat"));
             }
-            found
+            (found, true, false)
         }
-        None => crate::llm::new_chat_in(conn, call.title.as_deref(), &call.overrides)?,
+        None if call.new_chat => (crate::llm::new_chat_in(conn, call.title.as_deref(), &call.overrides, Some(repl_id))?, false, false),
+        None => match crate::llm::owned_chat(conn, repl_id)? {
+            Some(owned) if crate::llm::is_nearly_full(&owned) => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, true),
+            Some(owned) if !call.overrides.is_empty() => {
+                return Err(format!("this REPL already has the chat \"{}\": give :new-note to start another with these settings", owned.title));
+            }
+            Some(owned) => (owned, true, false),
+            None => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, false),
+        },
     };
-    Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string() })
+    Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string(), reused, rolled_over })
 }
 
 /// Whether a definition starts work (a write, a chat) when it runs, which it would again before every input if it were
@@ -384,7 +394,13 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     }
     note::write_note_refreshing(conn, &out)?;
     if let Some(last) = chats.last() {
-        let started = format!("chat started in \"{}\": ask (get *last-chat*) in the next input", last.chat_note_title);
+        let started = if last.rolled_over {
+            format!("\"{}\" is a new chat, since the last one was nearly full: ask (get *last-chat*) in the next input", last.chat_note_title)
+        } else if last.reused {
+            format!("asking again in \"{}\": ask (get *last-chat*) in the next input", last.chat_note_title)
+        } else {
+            format!("chat started in \"{}\": ask (get *last-chat*) in the next input", last.chat_note_title)
+        };
         notice = Some(match notice {
             Some(n) => format!("{n}; {started}"),
             None => started,
@@ -421,6 +437,9 @@ pub struct RunOut {
 pub struct RunChat {
     pub handle: String,
     pub title: String,
+    /// The chat goes on in one that existed (`:note`, or this REPL's own), and a new one: the last was nearly full.
+    pub reused: bool,
+    pub rolled_over: bool,
 }
 
 /// Run an input in a REPL note. Chats the input asked for are started once the vault is free.
@@ -437,7 +456,7 @@ pub fn repl_run<R: tauri::Runtime>(
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         run_input_full(&session.conn, &id, &input, last_note.as_deref(), jiff::Timestamp::now())?
     };
-    let chat = out.chats.last().map(|r| RunChat { handle: r.handle.clone(), title: r.chat_note_title.clone() });
+    let chat = out.chats.last().map(|r| RunChat { handle: r.handle.clone(), title: r.chat_note_title.clone(), reused: r.reused, rolled_over: r.rolled_over });
     for req in out.chats {
         crate::chat_jobs::start(app.clone(), state.session.clone(), req);
     }
@@ -717,7 +736,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
         repl_as(&conn, "rc1");
-        let out = full(&conn, "rc1", "(chat \"How do I create a note?\" :max-tokens 64 :title \"Q and A\")").unwrap();
+        let out = full(&conn, "rc1", "(chat \"How do I create a note?\" :max-tokens 64 :new-note \"Q and A\")").unwrap();
         assert_eq!(out.note.content, "", "the handle is not logged");
         assert_eq!(out.chats.len(), 1);
         let req = &out.chats[0];
@@ -728,8 +747,8 @@ mod tests {
         assert_eq!(field(&chat, "context-window"), "16384", "and the rest is the template's");
         assert!(out.notice.as_deref().unwrap().contains("chat started in \"Q and A\""), "{:?}", out.notice);
         // without a title, the template's makes one, and a second chat gets another
-        let a = full(&conn, "rc1", "(chat \"one\")").unwrap().chats.remove(0);
-        let b = full(&conn, "rc1", "(chat \"two\")").unwrap().chats.remove(0);
+        let a = full(&conn, "rc1", "(chat \"one\" :new-note #t)").unwrap().chats.remove(0);
+        let b = full(&conn, "rc1", "(chat \"two\" :new-note #t)").unwrap().chats.remove(0);
         assert!(a.chat_note_title.starts_with("Chat 20") && a.chat_note_id != b.chat_note_id && a.chat_note_title != b.chat_note_title);
     }
 
@@ -739,16 +758,67 @@ mod tests {
         crate::builtin::seed(&conn).unwrap();
         repl_as(&conn, "rc2");
         plain(&conn, "p", "Prose", "", crate::content_type::NOTE);
-        let first = full(&conn, "rc2", "(chat \"one\" :title \"Talk\")").unwrap().chats.remove(0);
+        let first = full(&conn, "rc2", "(chat \"one\" :new-note \"Talk\")").unwrap().chats.remove(0);
         let again = full(&conn, "rc2", "(chat \"two\" :note \"Talk\")").unwrap().chats.remove(0);
         assert_eq!(again.chat_note_id, first.chat_note_id);
         let e = |src: &str| full(&conn, "rc2", src).unwrap_err();
         assert!(e("(chat \"x\" :note \"Prose\")").contains("not a chat"));
         assert!(e("(chat \"x\" :note \"Talk\" :max-tokens 5)").contains("belong to its note"));
-        assert!(e("(chat \"x\" :title \"Talk\")").contains("already a note titled"));
+        assert!(e("(chat \"x\" :new-note \"Talk\")").contains("already a note titled"));
+        assert!(e("(chat \"x\" :note \"Talk\" :new-note #t)").contains("belong to its note"));
         assert!(e("(chat \"  \")").contains("prompt is empty"));
         assert!(e("(chat \"x\" :max-tokens 0)").contains("whole number"));
         assert!(e("(chat \"x\" :note \"Nowhere\")").len() > 0);
+    }
+
+    #[test]
+    fn a_repl_asks_its_next_question_in_the_chat_it_made() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "own1");
+        repl_as(&conn, "own2");
+        let first = full(&conn, "own1", "(chat \"one\")").unwrap().chats.remove(0);
+        assert!(!first.reused);
+        let chat = note::load_note(&conn, &first.chat_note_id).unwrap().unwrap();
+        assert_eq!(field(&chat, "repl.owner"), "own1", "the chat says whose it is");
+        // the next question goes to the same chat, and the notice says so
+        let second = full(&conn, "own1", "(chat \"two\")").unwrap();
+        assert_eq!(second.chats[0].chat_note_id, first.chat_note_id);
+        assert!(second.chats[0].reused && second.notice.as_deref().unwrap().contains("asking again in"), "{:?}", second.notice);
+        // another REPL has a chat of its own
+        let other = full(&conn, "own2", "(chat \"hi\")").unwrap().chats.remove(0);
+        assert_ne!(other.chat_note_id, first.chat_note_id);
+        // :new-note starts another, which is then the one asked in
+        let fresh = full(&conn, "own1", "(chat \"new\" :new-note \"Fresh\")").unwrap().chats.remove(0);
+        assert_ne!(fresh.chat_note_id, first.chat_note_id);
+        assert_eq!(fresh.chat_note_title, "Fresh");
+        assert_eq!(full(&conn, "own1", "(chat \"again\")").unwrap().chats[0].chat_note_id, fresh.chat_note_id);
+        // settings are for a new chat: on one that exists they are an error that says what to do
+        let e = full(&conn, "own1", "(chat \"x\" :max-tokens 5)").unwrap_err();
+        assert!(e.contains("already has the chat \"Fresh\"") && e.contains(":new-note"), "{e}");
+        assert_eq!(full(&conn, "own1", "(chat \"x\" :new-note #t :max-tokens 5)").unwrap().chats.len(), 1);
+        // a chat that was deleted is made again
+        let gone = full(&conn, "own2", "(chat \"hi\")").unwrap().chats.remove(0);
+        crate::note::remove_note(&conn, &gone.chat_note_id).unwrap();
+        let again = full(&conn, "own2", "(chat \"hi\")").unwrap().chats.remove(0);
+        assert_ne!(again.chat_note_id, gone.chat_note_id);
+        assert!(!again.reused);
+    }
+
+    #[test]
+    fn a_chat_that_is_nearly_full_is_left_for_a_new_one() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "full1");
+        let first = full(&conn, "full1", "(chat \"one\" :context-window 512)").unwrap().chats.remove(0);
+        // 512 tokens is about 1500 characters of conversation, and 70% of it is the line
+        let mut chat = note::load_note(&conn, &first.chat_note_id).unwrap().unwrap();
+        assert!(!crate::llm::is_nearly_full(&chat));
+        chat.content = "x".repeat(1100);
+        note::write_note(&conn, &as_in(&chat)).unwrap();
+        let next = full(&conn, "full1", "(chat \"two\")").unwrap();
+        assert!(next.chats[0].rolled_over && !next.chats[0].reused && next.chats[0].chat_note_id != first.chat_note_id);
+        assert!(next.notice.as_deref().unwrap().contains("nearly full"), "{:?}", next.notice);
     }
 
     #[test]

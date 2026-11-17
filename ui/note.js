@@ -679,7 +679,9 @@ export function showNote(root, status, onLock, notice = '') {
   const CHAT_WORDS = { queued: 'waiting for the model', thinking: 'thinking…', responding: 'answering…' };
   function showChatNotice() {
     if (!replChat || !activeReplComposer || replChat.replNoteId !== note.id) return;
-    activeReplComposer.notice(`chat "${replChat.title}": ${CHAT_WORDS[replChat.status] || replChat.status}`, { stay: true });
+    // a question asked in a chat that goes on says so, and so does a new chat made because the last was nearly full
+    const which = replChat.rolledOver ? ' (new: the last was nearly full)' : replChat.reused ? ' (same conversation)' : '';
+    activeReplComposer.notice(`chat "${replChat.title}"${which}: ${CHAT_WORDS[replChat.status] || replChat.status}`, { stay: true });
   }
 
   /** What the backend says of a chat a REPL started. */
@@ -745,7 +747,7 @@ export function showNote(root, status, onLock, notice = '') {
     // something the REPL says that is not part of the log: a chat started, or what the model is doing
     if (result.chat) {
       // a chat that goes on keeps its notice up until it answers
-      replChat = { handle: result.chat.handle, title: result.chat.title, replNoteId: note.id, status: 'queued' };
+      replChat = { handle: result.chat.handle, title: result.chat.title, reused: Boolean(result.chat.reused), rolledOver: Boolean(result.chat.rolled_over), replNoteId: note.id, status: 'queued' };
       showChatNotice();
     } else if (result.notice) {
       activeReplComposer?.notice(result.notice);

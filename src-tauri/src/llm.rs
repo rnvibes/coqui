@@ -30,6 +30,9 @@ pub const FIELD_CONTEXT_WINDOW: &str = "context-window";
 pub const FIELD_MAX_TOKENS: &str = "max-tokens";
 pub const FIELD_MODEL: &str = "coqui:llm-model";
 pub const FIELD_MMPROJ: &str = "mmproj-model";
+/// On a chat a REPL made: the id of that REPL, so the REPL asks its next question in the same chat. Not an official field: a
+/// note of your own, with a name of your own, that this only reads.
+pub const FIELD_OWNER: &str = "repl.owner";
 
 /// What a turn is doing, as far as someone watching it needs to know.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -243,9 +246,35 @@ fn default_chat_in(conn: &Connection, title: &str) -> Result<NoteOut, String> {
     load_note(conn, &id)?.ok_or_else(|| "chat note is gone".to_string())
 }
 
+/// The newest chat a REPL made (the one with its id in `repl.owner`), if it is still there.
+pub fn owned_chat(conn: &Connection, owner: &str) -> Result<Option<NoteOut>, String> {
+    use rusqlite::OptionalExtension;
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT n.id FROM notes n JOIN note_field f ON f.note_id = n.id
+             WHERE n.content_type = ?1 AND f.name = ?2 AND f.value_text = ?3 ORDER BY n.modified DESC, n.created DESC LIMIT 1",
+            rusqlite::params![crate::content_type::LLM, FIELD_OWNER, owner],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match id {
+        Some(id) => load_note(conn, &id),
+        None => Ok(None),
+    }
+}
+
+/// Whether a chat's conversation fills most of its context window, so that asking in it again would soon not fit: about
+/// three characters of the note for a token, against 70% of `context-window`. The note holds the thinking and tool calls as
+/// well as the conversation, so this errs on the side of an earlier new chat.
+pub fn is_nearly_full(chat: &NoteOut) -> bool {
+    let window = parse_u32_field(chat, FIELD_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, 512) as usize;
+    chat.content.chars().count() / 3 > window * 7 / 10
+}
+
 /// A new chat note, always a fresh one: a clone of the chat template (or the shipped values, if it is gone), titled `title`
 /// or as the template's `coqui:title` says (made unique), and set to what `overrides` give.
-pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverrides) -> Result<NoteOut, String> {
+pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverrides, owner: Option<&str>) -> Result<NoteOut, String> {
     let title = match title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(given) => {
             if find_note_id(conn, given).is_ok() {
@@ -259,7 +288,7 @@ pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverr
         }
     };
     let made = if find_note_id(conn, CHAT_TEMPLATE).is_ok() { crate::template::new_from_template_in(conn, CHAT_TEMPLATE, &title)? } else { default_chat_in(conn, &title)? };
-    if overrides.is_empty() {
+    if overrides.is_empty() && owner.is_none() {
         return Ok(made);
     }
     let mut fields: Vec<FieldIn> = made.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
@@ -278,6 +307,9 @@ pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverr
     }
     if let Some(m) = &overrides.model {
         set(FIELD_MODEL, m.clone());
+    }
+    if let Some(o) = owner {
+        set(FIELD_OWNER, o.to_string());
     }
     write_note(conn, &NoteIn { id: made.id.clone(), title: made.title.clone(), content: made.content.clone(), content_type: made.content_type.clone(), tags: made.tags.clone(), fields })?;
     load_note(conn, &made.id)?.ok_or_else(|| "chat note is gone".to_string())

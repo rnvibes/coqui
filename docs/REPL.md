@@ -124,13 +124,23 @@ to another note: it is there when you come back.)
 
 | Call | Does |
 |---|---|
-| `(chat "prompt" ...)` | make a chat and start it; gives a handle. `:title "T"` names the new chat note. `:max-tokens`, `:context-window`, `:system-prompt` and `:model` set that chat note's fields instead of the template's. `:note "Title"` asks in a chat that exists (its history goes with it), and then the settings are the note's own |
+| `(chat "prompt" ...)` | ask in this REPL's chat and start it; gives a handle. The first time, a chat is made; after that the same one is used, so the conversation goes on (see below). `:new-note #t` starts another chat, and `:new-note "Title"` starts one with that title. `:max-tokens`, `:context-window`, `:system-prompt` and `:model` set a **new** chat note's fields instead of the template's. `:note "Title"` asks in a chat that exists, whoever made it, and then the settings are the note's own |
 | `(get h)` | the answer, once there is one (a string: Rana, without the thinking), and before that a status symbol, below |
 | `(why h)` or `(why? h)` | the reason a chat failed, as text |
 | `(cancel h)` | stop a chat that has not finished; `#true` if there was one to stop |
 | `(thinking? h)`, `(responding? h)` | the same as `(eq? (get h) 'model-thinking)` and `'model-responding` |
 
 `*last-chat*` is the handle of the last chat this REPL started, so `(get *last-chat*)` needs no `define`.
+
+**The REPL's chat.** A chat the REPL makes carries a field `repl.owner` holding the id of that REPL (a field of your own, not
+an official one: the app only reads it). The next `(chat ...)` from the same REPL asks in the newest chat that has it, so the
+model remembers the earlier questions, and the notice says `(same conversation)`. Another REPL has a chat of its own.
+- **A new conversation:** `(chat "..." :new-note #t)`. The new chat becomes the one the next question goes to.
+- **Settings only for a new chat.** `(chat "..." :max-tokens 64)` when the REPL already has a chat is an error that says to
+  add `:new-note`. Change a chat's settings by editing its note.
+- **When it is nearly full** (the note holds about 70% of `context-window`, at three characters to a token), the next
+  question starts a new chat instead and says so, since the model would soon not fit the history, and each turn reads all of it.
+- A chat you delete is made again. The `repl.owner` field can be removed from a chat to leave it for good.
 
 What `(get h)` says before there is an answer is a symbol, so it is never mistaken for one:
 

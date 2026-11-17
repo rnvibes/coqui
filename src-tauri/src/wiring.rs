@@ -179,7 +179,7 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
     assert_eq!(ok("get_note", json!({ "id": id }))["content"], text);
 
     // a chat whose model is not there: the job runs for real until it looks for the file
-    let out = run("(chat \"hello there\" :title \"Hi chat\" :model \"no-such-model.gguf\")").unwrap();
+    let out = run("(chat \"hello there\" :new-note \"Hi chat\" :model \"no-such-model.gguf\")").unwrap();
     assert!(out["chat"]["handle"].is_string() && out["chat"]["title"] == "Hi chat", "{out}");
     assert_eq!(out["note"]["content"], text, "the handle is not logged");
     let handle = out["chat"]["handle"].as_str().unwrap().to_string();
