@@ -316,7 +316,7 @@ A new vault has these, under `@:/template/`:
 | `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the `bibtex-*` fields and a table of them |
 | `journal` | a day of the journal (`:journal`) | the day's heading and its `<event-log/>`; the icon `notebook` |
 | `event` | an event, from a click on a day of a calendar | a `scheduled` field with that day, and empty `every` and `until` |
-| `repl` | a REPL: a log of what you typed, run as Scheme | the fields `prompt` (`rana> `) and `prelude`; the icon `terminal` |
+| `repl` | a REPL: a log of what you typed, run as Scheme (`:repl` makes one) | the fields `prompt` (`rana> `) and `prelude`; the icon `terminal` |
 
 A template shows the dashed-file icon in the sidebar, and its own label (such as "Journal Template") names it in lists: neither is copied onto the notes it makes.
 

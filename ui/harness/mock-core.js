@@ -257,7 +257,7 @@ const handlers = {
     M.closed = [...(M.closed || []), session];
     return null;
   },
-  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-calendar', 'Calendar'], ['vnd.note-script', 'Script'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat', 'vnd.note-calendar'] }),
+  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-repl', 'REPL'], ['vnd.note-calendar', 'Calendar'], ['text/x-scheme', 'Scheme'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat', 'vnd.note-repl', 'vnd.note-calendar'] }),
   complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: ({ path }) => {
     const here = path || '/work';
@@ -304,6 +304,25 @@ const handlers = {
     emitStream('thought', 'thinking...');
     emitStream('delta', 'Mock reply.');
     n.content = [n.content.trim(), `> ${prompt.trim()}`, '<thought>\nthinking...\n</thought>\n\nMock reply.'].filter(Boolean).join('\n\n');
+    n.revision += 1;
+    return n;
+  },
+  // a REPL note: the log is its text, and what the fake runs is `(+ a b)` and anything else as "(mock)"
+  new_from_template: ({ template }) => {
+    if (template !== '@:/template/repl') throw `no template titled "${template}"`;
+    const id = `repl-${M.notes.size + 1}`;
+    const f = (name, text) => ({ name, text, value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false });
+    const n = { id, title: `REPL 2026-11-18-${M.notes.size}`, content: '', content_type: 'vnd.note-repl', tags: [], fields: [f('prompt', 'rana> '), f('prelude', '; Scheme that runs before every input.')], media: false, revision: 1, created: '2026-11-18T09:00:00Z', modified: '2026-11-18T09:00:00Z' };
+    M.notes.set(id, n);
+    return n;
+  },
+  repl_prompt: ({ id }) => M.notes.get(id)?.fields.find((x) => x.name === 'prompt')?.text ?? 'rana> ',
+  repl_run: ({ id, input, lastNote }) => {
+    const n = M.notes.get(id);
+    if (!n) throw 'no such note';
+    const sum = /^\(\+ (\d+) (\d+)\)$/.exec(input.trim());
+    const value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';
+    n.content = [n.content.trim(), '```\n' + `rana> ${input}\n=> ${value}\n` + '```'].filter(Boolean).join('\n\n');
     n.revision += 1;
     return n;
   },

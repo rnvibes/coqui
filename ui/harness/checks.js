@@ -643,5 +643,40 @@ export async function runChecks() {
   check('start: a failed start is a full-screen error saying no vault, with the error', full && full.textContent === 'No vaultno disk', full && full.textContent);
   M().fail = {};
   M().vaultGone = false;
+  await import('../main.js?repl'); // the window was the full-screen error: start the app again
+  await wait(300);
+  // a REPL note: `:repl` makes one, the box runs an input, the log gets its entry, and the arrows walk back through inputs
+  seed('prev', 'Previous', 'a note that was open before');
+  await command('open Previous');
+  await wait(150);
+  await command('repl');
+  await wait(300);
+  const replBox = () => $('#note-view .repl-composer textarea');
+  check('repl: :repl makes a REPL note with the box under its log', title().startsWith('REPL ') && replBox(), { title: title() });
+  check('repl: the prompt is shown before the box', $('#note-view .repl-prompt')?.textContent === 'rana> ', $('#note-view .repl-prompt')?.textContent);
+  replBox().value = '(+ 1 2)';
+  key(replBox(), 'Enter');
+  await wait(400);
+  check('repl: Enter runs the input and the log gets its entry', view().includes('rana> (+ 1 2)') && view().includes('=> 3'), view());
+  check('repl: the box is empty and ready again', replBox() && replBox().value === '' && !replBox().disabled, replBox()?.value);
+  replBox().value = '*last-note*';
+  key(replBox(), 'Enter');
+  await wait(400);
+  check('repl: *last-note* is the note that was open before', view().includes('=> Previous'), view());
+  key(replBox(), 'ArrowUp');
+  check('repl: Up brings back the last input', replBox().value === '*last-note*', replBox().value);
+  key(replBox(), 'ArrowUp');
+  check('repl: and Up again the one before', replBox().value === '(+ 1 2)', replBox().value);
+  key(replBox(), 'ArrowDown');
+  key(replBox(), 'ArrowDown');
+  check('repl: Down comes back to the empty line', replBox().value === '', replBox().value);
+  replBox().value = 'one';
+  key(replBox(), 'Enter', { shiftKey: true });
+  await wait(100);
+  check('repl: Shift+Enter does not run it', !view().includes('rana> one'), view());
+  await command('open Previous');
+  await wait(200);
+  check('repl: another kind of note has no REPL box', !$('#note-view .repl-composer'), $('#note-view')?.className);
+
   return out;
 }

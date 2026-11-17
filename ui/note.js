@@ -29,6 +29,7 @@ import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
+import { buildReplComposer } from './repl-composer.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
 import { createModeline } from './modeline.js';
@@ -651,11 +652,70 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage(String(e));
     }
     paintLlmComposer();
+    paintReplComposer();
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
       if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
     }
+  }
+
+  // A REPL note: its text is the log, and the box under it runs an input (see repl_note.rs). What was run is kept here,
+  // by note, so the up arrow still finds it after the page repaints. `lastTitle` is the note that was open before.
+  const isReplNote = () => note.content_type === 'vnd.note-repl';
+  const replHistory = new Map();
+  let activeReplComposer = null;
+  let lastTitle = null;
+
+  function paintReplComposer() {
+    activeReplComposer?.destroy();
+    activeReplComposer = null;
+    viewEl.querySelector('.repl-composer')?.remove();
+    const isRepl = mode === 'view' && !stage.current && isReplNote();
+    viewEl.classList.toggle('repl-note', isRepl);
+    if (!isRepl) return;
+    if (!replHistory.has(note.id)) replHistory.set(note.id, []);
+    activeReplComposer = buildReplComposer({
+      getPrompt: () => call('repl_prompt', { id: note.id, lastNote: lastTitle }),
+      history: replHistory.get(note.id),
+      onSubmit: (text) => enqueue(() => runRepl(text)),
+    });
+    viewEl.append(activeReplComposer.el);
+  }
+
+  async function runRepl(text) {
+    syncFromEditor();
+    if (!(await save())) return;
+    let updated;
+    try {
+      updated = await call('repl_run', { id: note.id, input: text, lastNote: lastTitle });
+    } catch (e) {
+      setMessage(String(e));
+      await paintView();
+      return;
+    }
+    applySaved(updated);
+    setMessage('');
+    await paintView();
+    paintModeline();
+    void refreshSidebar();
+    viewEl.scrollTop = viewEl.scrollHeight;
+    activeReplComposer?.focus();
+  }
+
+  /** `:repl`: a new REPL note, made from the template `@:/template/repl`. */
+  async function openRepl() {
+    syncFromEditor();
+    if (!(await save())) return;
+    let created;
+    try {
+      created = await call('new_from_template', { template: '@:/template/repl', title: '' });
+    } catch (e) {
+      return setMessage(`Could not make a REPL: ${e} (its template is @:/template/repl; :restore-initial-notes brings it back)`);
+    }
+    await showLoaded(created);
+    void refreshSidebar();
+    activeReplComposer?.focus();
   }
 
   const isLlmNote = () => note.content_type === 'vnd.note-chat';
@@ -1318,6 +1378,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
+    if (note.id && note.id !== n.id && note.title && !isReplNote()) lastTitle = note.title;
     prefab = null;
     stage.close();
     note.id = n.id;
@@ -1537,6 +1598,7 @@ export function showNote(root, status, onLock, notice = '') {
     else if (name === 'journal') await openJournal(args[0] || '');
     else if (name === 'calendar' || name === 'cal') await openCalendar(args.join(' '));
     else if (name === 'chat') await openChat();
+    else if (name === 'repl') await openRepl();
     else if (name === 'mcp') await mcpCommand(args[0] || '');
     else if (name) setMessage(`Not an editor command: ${name}`);
   }
@@ -1557,6 +1619,7 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
   Vim.defineEx('calendar', 'cal', (cm, params) => enqueue(() => runCommand(`calendar ${params.argString || ''}`)));
   Vim.defineEx('chat', 'chat', () => enqueue(() => runCommand('chat')));
+  Vim.defineEx('repl', 'repl', () => enqueue(() => runCommand('repl')));
 
   // `:` in view mode opens a small command line with the same commands.
   function openCmd() {
