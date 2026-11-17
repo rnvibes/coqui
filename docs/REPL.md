@@ -34,6 +34,12 @@ An input is tried in this order:
 1. **Scheme** (Steel, in the Rana dialect, the same as in a note's scripts). The value is added: a string as its text
    without quotes, a number or a list as Steel writes it, a field as it is. An input that gives nothing (a `define`, a
    write) adds nothing. A page (`(h1 "Report")`) is written as Rana, and the page draws it with its formatting.
+   **What the input prints** (`display`, `displayln`, `write`, `print`, `println`, `write-string`, `write-char`,
+   `newline`) is logged first, as one verbatim block of its own, then the value in another:
+   `(begin (display "a") (newline) (display "b") 42)` logs a block holding `a` and `b`, then a block holding `42`.
+   `display` shows a string as it is and `write` and `print` with its quotes; a trailing newline is dropped; a port
+   argument is ignored. A prelude's printing is not the input's and is not logged. Past 1 MB the rest is dropped and the block
+   says so. If the input fails, what it had printed goes with it. Nothing a script prints reaches the app's console.
 2. **Rana**, if it is not Scheme and does not open like code (`(`, `[`, `'` or a backtick). It is the answer: it is added to
    the log as you wrote it, and the page draws it: `**bold** and [[a link]]` is bold, with a link. If the Rana is malformed too, that is the
    error.

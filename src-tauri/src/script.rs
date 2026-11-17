@@ -112,6 +112,10 @@ enum Msg {
     Edit(crate::writes::Request),
     /// A REPL asked for a chat: it is made and started once the input has run.
     Chat(ChatCall),
+    /// A script printed something (`display` and its kin): kept for the REPL to log, and dropped by anything else.
+    Output(String),
+    /// What was printed so far is not the input's (the prelude's): forget it.
+    OutputClear,
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String, bool),
     /// A script defined a tool via `def-tool`.
@@ -1451,6 +1455,64 @@ impl steel::compiler::modules::SourceModuleResolver for SchemeNotes {
     }
 }
 
+/// The most a script may print in one input (`display` and its kin); the rest is dropped.
+pub const MAX_OUTPUT: usize = 1_000_000;
+
+/// Steel's `display`, `print` and the rest write to the app's own console. Here they write to the script's output instead,
+/// which a REPL logs (and a page's script drops): a script reaches no console and no file.
+fn emit_output(text: String) -> steel::rvals::Result<SteelVal> {
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Output(text));
+    }
+    Ok(SteelVal::Void)
+}
+
+/// What the arguments print as: a string or character as it is (`display`) or as a reader would write it (`print`, `write`).
+/// A port argument (`(display x (current-output-port))`) is not printed.
+fn printed(args: &[SteelVal], as_written: bool) -> String {
+    let mut out = String::new();
+    for arg in args {
+        match arg {
+            SteelVal::PortV(_) => {}
+            SteelVal::StringV(s) if !as_written => out.push_str(s),
+            SteelVal::CharV(c) if !as_written => out.push(*c),
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    out
+}
+
+fn out_display(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    emit_output(printed(args, false))
+}
+fn out_displayln(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    emit_output(format!("{}\n", printed(args, false)))
+}
+fn out_write(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    emit_output(printed(args, true))
+}
+fn out_writeln(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    emit_output(format!("{}\n", printed(args, true)))
+}
+fn out_newline(_: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    emit_output("\n".into())
+}
+
+fn register_printing(engine: &mut Engine) {
+    for (name, f) in [
+        ("display", out_display as fn(&[SteelVal]) -> steel::rvals::Result<SteelVal>),
+        ("write-string", out_display),
+        ("write-char", out_display),
+        ("displayln", out_displayln),
+        ("print", out_write),
+        ("write", out_write),
+        ("println", out_writeln),
+        ("newline", out_newline),
+    ] {
+        engine.register_value(name, SteelVal::FuncV(f));
+    }
+}
+
 /// A thread that runs scripts on an engine it builds (about 70 ms, so not while a page waits).
 /// Steel engines cannot cross threads, and engines cloned from one share more than they
 /// should: a script that defines a name the engine already has, such as `a`, `map` or `+`,
@@ -1464,6 +1526,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     let mut built = Engine::new_sandboxed();
     built.register_source_module_resolver(SchemeNotes);
     crate::html::register(&mut built);
+    register_printing(&mut built);
     built.register_fn("__self", || ask(None));
     built.register_fn("__load", |title: String| ask(Some(title)));
     built.register_fn("__select", select_notes);
@@ -1553,6 +1616,10 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                     // `setup` runs as a program of its own first, so what the input defines may redefine what it defined
                     run(e, PROMPT_PRELUDE)
                         .and_then(|_| if setup.trim().is_empty() { Ok(SteelVal::Void) } else { run(e, &crate::dialect::rewrite(&setup)) })
+                        .inspect(|_| {
+                            // what the prelude printed is not the input's
+                            let _ = reply.send(Msg::OutputClear);
+                        })
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
                         .map(|v| {
                             let (log, note) = echo(&v);
@@ -1740,6 +1807,9 @@ pub struct Session<'v> {
     /// Whether it was a symbol.
     note_is_symbol: bool,
     chats: Vec<ChatCall>,
+    /// What the input printed, and whether it printed more than `MAX_OUTPUT`.
+    output: String,
+    output_cut: bool,
     limit: Duration,
 }
 
@@ -1762,6 +1832,8 @@ impl<'v> Session<'v> {
             note_is_page: false,
             note_is_symbol: false,
             chats: Vec::new(),
+            output: String::new(),
+            output_cut: false,
             limit: Duration::from_secs(2),
         }
     }
@@ -1787,6 +1859,8 @@ impl<'v> Session<'v> {
             note_is_page: false,
             note_is_symbol: false,
             chats: Vec::new(),
+            output: String::new(),
+            output_cut: false,
             limit: Duration::from_secs(2),
         }
     }
@@ -1839,6 +1913,8 @@ impl<'v> Session<'v> {
         self.note_is_page = false;
         self.note_is_symbol = false;
         self.chats.clear();
+        self.output.clear();
+        self.output_cut = false;
         let worker = self.engine()?;
         let (setup, source) = (setup.to_string(), source.to_string());
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { setup, source, reply });
@@ -1911,6 +1987,25 @@ impl<'v> Session<'v> {
                     self.note_is_symbol = symbol;
                 }
                 Ok(Msg::Chat(call)) => self.chats.push(call),
+                Ok(Msg::OutputClear) => {
+                    self.output.clear();
+                    self.output_cut = false;
+                }
+                Ok(Msg::Output(text)) => {
+                    if !self.output_cut {
+                        let room = MAX_OUTPUT.saturating_sub(self.output.len());
+                        if text.len() <= room {
+                            self.output.push_str(&text);
+                        } else {
+                            let mut at = room;
+                            while !text.is_char_boundary(at) {
+                                at -= 1;
+                            }
+                            self.output.push_str(&text[..at]);
+                            self.output_cut = true;
+                        }
+                    }
+                }
                 Ok(Msg::Select(q, reply)) => {
                     let found = self.vault.select(&q).map(|notes| notes.into_iter().filter(|n| self.vault.visible(&n.id)).collect());
                     let _ = reply.send(found);
@@ -2461,6 +2556,9 @@ pub struct Inspected {
     pub page: bool,
     /// Whether the value was a symbol.
     pub symbol: bool,
+    /// What the input printed with `display` and its kin, and whether it printed more than `MAX_OUTPUT`.
+    pub output: String,
+    pub output_cut: bool,
     /// The chats it asked for, in order.
     pub chats: Vec<ChatCall>,
 }
@@ -2470,7 +2568,7 @@ pub struct Inspected {
 pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(setup, source)?;
-    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats) })
+    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats), output: std::mem::take(&mut session.output), output_cut: session.output_cut })
 }
 
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.

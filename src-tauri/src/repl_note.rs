@@ -317,6 +317,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     let mut chats: Vec<crate::chat_jobs::ChatRequest> = Vec::new();
     let mut keep: Vec<String> = Vec::new();
     let mut body = String::new();
+    let mut printed = String::new();
     // a backslash before an opening bracket says it is prose: `\(lenght x\)` is the text `(lenght x)`, not code
     let escaped = escaped_prose(input);
     let scheme = escaped.is_none().then(|| crate::script::inspect(&setup, input, &note::ConnVault::new(conn), Some(id)));
@@ -342,6 +343,11 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
                 if !drop.is_empty() {
                     unkept = Some(format!("not kept for the next input, since it starts work each time it runs: {}", drop.join(" ")));
                 }
+            }
+            // what the input printed (`display` and its kin) is logged as it was written, before what it gave
+            printed = done.output.trim_end_matches('\n').to_string();
+            if done.output_cut {
+                printed.push_str(&format!("\n… (more than {} KB printed; the rest is dropped)", crate::script::MAX_OUTPUT / 1000));
             }
             let value = done.value.trim_end();
             if done.page {
@@ -375,8 +381,14 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     // the log holds what an input gave and nothing else: no echo of the input, no prompt. A value is a block that shows it
     // as it is; a page, or Rana, is written as it is for the page to draw. An input that gave nothing adds nothing.
     let mut entry = String::new();
+    if !printed.trim().is_empty() {
+        entry = code_block(&printed);
+    }
     if !body.is_empty() {
-        entry = code_block(&body);
+        if !entry.is_empty() {
+            entry.push_str("\n\n");
+        }
+        entry.push_str(&code_block(&body));
     }
     if !after.trim().is_empty() {
         if !entry.is_empty() {
@@ -931,6 +943,47 @@ mod tests {
         append_result(&conn, "rc6", "Second **answer**").unwrap();
         assert_eq!(note::load_note(&conn, "rc6").unwrap().unwrap().content, "# Hello\n\nUse `:new`.\n\n<code>\n3\n</code>\n\nSecond **answer**");
         assert!(append_result(&conn, "nope", "x").is_err());
+    }
+
+    #[test]
+    fn what_an_input_prints_is_logged_as_a_block_before_what_it_gives() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        assert_eq!(run(&conn, "(display \"hello *there* [[x]]\")").content, "<code>\nhello *there* [[x]]\n</code>");
+        let n = run(&conn, "(begin (display \"a\") (newline) (display \"b\") 42)");
+        assert!(n.content.ends_with("\n\n<code>\na\nb\n</code>\n\n<code>\n42\n</code>"), "{}", n.content);
+        // a trailing newline is not a blank line in the log; numbers and lists print as they read
+        let n = run(&conn, "(begin (displayln \"x\") (display 5) (display \" \") (display '(1 \"two\")))");
+        // (a list prints as Steel prints it: the strings inside it keep their quotes)
+        assert!(n.content.ends_with("<code>\nx\n5 (1 \"two\")\n</code>"), "{}", n.content);
+        // write and print keep the quotes of a string
+        let n = run(&conn, "(begin (write \"w\") (print \"p\") (println 1))");
+        assert!(n.content.ends_with("<code>\n\"w\"\"p\"1\n</code>"), "{}", n.content);
+        // a port argument is not printed
+        let n = run(&conn, "(display \"to a port\" (current-output-port))");
+        assert!(n.content.ends_with("<code>\nto a port\n</code>"), "{}", n.content);
+    }
+
+    #[test]
+    fn printing_that_fails_part_way_logs_nothing_and_the_prelude_printing_is_not_the_inputs() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[("prelude", "(display \"from the prelude\")")]);
+        let before = note::load_note(&conn, "r").unwrap().unwrap().content;
+        assert!(run_input(&conn, "r", "(begin (display \"half\") (car '()))", None, now()).is_err());
+        assert_eq!(note::load_note(&conn, "r").unwrap().unwrap().content, before);
+        let n = run(&conn, "(+ 1 2)");
+        assert_eq!(n.content, "<code>\n3\n</code>", "what the prelude printed is not in the log");
+        let n = run(&conn, "(display \"mine\")");
+        assert!(n.content.ends_with("<code>\nmine\n</code>") && !n.content.contains("prelude"), "{}", n.content);
+    }
+
+    #[test]
+    fn a_loop_that_prints_too_much_is_cut() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let n = run(&conn, "(let loop ([i 0]) (if (< i 150000) (begin (display \"0123456789\") (loop (+ i 1))) 0))");
+        assert!(n.content.contains("more than 1000 KB printed"), "{}", &n.content[n.content.len().saturating_sub(200)..]);
+        assert!(n.content.len() < 1_100_000, "{}", n.content.len());
     }
 
     #[test]
