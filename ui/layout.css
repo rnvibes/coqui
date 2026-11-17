@@ -822,6 +822,12 @@
     overflow-wrap: anywhere;
   }
 
+  /* not an error: a chat started, or what the model is doing */
+  .repl-toast.notice {
+    color: inherit;
+    border-color: var(--border-subtle);
+  }
+
   .repl-toast[hidden] {
     display: none;
   }

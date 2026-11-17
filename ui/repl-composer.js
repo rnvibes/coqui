@@ -57,8 +57,11 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     clearTimeout(toastTimer);
     toast.hidden = true;
   };
-  const showToast = (text) => {
+  /** `kind` is 'error' (an input that did not run) or 'notice' (something the REPL says that is not part of the log). */
+  const showToast = (text, kind = 'error') => {
     toast.textContent = text;
+    toast.className = kind === 'notice' ? 'repl-toast notice' : 'repl-toast';
+    toast.setAttribute('role', kind === 'notice' ? 'status' : 'alert');
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, 10000);
@@ -120,6 +123,8 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
   return {
     el: form,
     focus: () => input.focus(),
+    /** Say something above the prompt that is not an error and not part of the log (a chat started, what the model is doing). */
+    notice: (text) => showToast(text, 'notice'),
     destroy: () => form.remove(),
   };
 }

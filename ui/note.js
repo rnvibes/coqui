@@ -675,19 +675,21 @@ export function showNote(root, status, onLock, notice = '') {
   async function runRepl(text) {
     syncFromEditor();
     if (!(await save())) return 'The note could not be saved first.';
-    let updated;
+    let result;
     try {
-      updated = await call('repl_run', { id: note.id, input: text, lastNote: lastTitle });
+      result = await call('repl_run', { id: note.id, input: text, lastNote: lastTitle });
     } catch (e) {
       return String(e);
     }
-    applySaved(updated);
+    applySaved(result.note);
     setMessage('');
     await paintView();
     paintModeline();
     void refreshSidebar();
     viewEl.scrollTop = viewEl.scrollHeight;
     activeReplComposer?.focus();
+    // something the REPL says that is not part of the log: a chat started, or what the model is doing
+    if (result.notice) activeReplComposer?.notice(result.notice);
     return null;
   }
 

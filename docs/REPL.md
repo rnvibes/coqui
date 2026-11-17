@@ -112,6 +112,45 @@ stays text. Because the data is first, a partial application reads either way:
 - A write and a read of the same note in one input do not see each other: the read is of the note as it was.
 - At most 10,000 writes and 10 MB of text in one input.
 
+## Chats
+
+`(chat "How do I create a note?")` makes a chat note, as `:chat` does (a clone of `@:/template/chat`), starts the model on
+your prompt in the background, and gives back a **handle**. The model's whole answer, with its thinking and tool calls, is in
+the chat note as usual. The handle is not logged; the REPL says above the prompt that the chat started.
+
+| Call | Does |
+|---|---|
+| `(chat "prompt" ...)` | make a chat and start it; gives a handle. `:title "T"` names the new chat note. `:max-tokens`, `:context-window`, `:system-prompt` and `:model` set that chat note's fields instead of the template's. `:note "Title"` asks in a chat that exists (its history goes with it), and then the settings are the note's own |
+| `(get h)` | the answer, once there is one (a string: Rana, without the thinking), and before that a status symbol, below |
+| `(why h)` or `(why? h)` | the reason a chat failed, as text |
+| `(cancel h)` | stop a chat that has not finished; `#true` if there was one to stop |
+| `(thinking? h)`, `(responding? h)` | the same as `(eq? (get h) 'model-thinking)` and `'model-responding` |
+
+`*last-chat*` is the handle of the last chat this REPL started, so `(get *last-chat*)` needs no `define`.
+
+What `(get h)` says before there is an answer is a symbol, so it is never mistaken for one:
+
+| Symbol | Means |
+|---|---|
+| `model-queued` | waiting for the model, which another chat is using (one chat runs at a time) |
+| `model-thinking` | the model is thinking |
+| `model-responding` | the model is writing its answer |
+| `model-not-found` | the model (or its projector) is not where the chat says it is; `(why h)` says which |
+| `model-error` | it failed; `(why h)` says how |
+| `model-cancelled` | it was cancelled |
+
+A status is shown above the prompt and not added to the log, so asking again and again leaves nothing behind. The answer,
+once there, is an ordinary value: a string, so it is logged as it is. To have it drawn as Rana, say so with `(rana text)`,
+which reads Rana source into a page: `(rana (get *last-chat*))`.
+
+- **A chat starts when its input has finished.** Asking for it in the same input is an error; ask in the next one.
+- **A definition that starts a chat is not kept.** `(define h (chat "..."))` is used for its input and left out of the
+  prelude, which runs before every input and would start the chat again each time. The REPL says so. The same goes for a
+  definition that writes.
+- **No one can approve a write** from a chat started here, so a write the model asks for is refused at once.
+- **Cancel** stops the model at its next token. A chat that was still queued never starts.
+- A chat lives until the app closes: after a restart a handle is unknown, though the chat note is still there.
+
 ## Limits
 
 - An input runs for at most two seconds, in the same sandbox as a note's scripts: no files, no processes, no network.

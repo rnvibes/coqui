@@ -36,6 +36,7 @@ mod note;
 mod pages;
 mod pdf;
 mod query;
+mod chat_jobs;
 mod repl_note;
 mod tid;
 #[cfg(test)]

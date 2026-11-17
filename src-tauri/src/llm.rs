@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -29,6 +30,38 @@ pub const FIELD_CONTEXT_WINDOW: &str = "context-window";
 pub const FIELD_MAX_TOKENS: &str = "max-tokens";
 pub const FIELD_MODEL: &str = "coqui:llm-model";
 pub const FIELD_MMPROJ: &str = "mmproj-model";
+
+/// What a turn is doing, as far as someone watching it needs to know.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    Thinking,
+    Responding,
+}
+
+/// How a turn is watched and held back when it is not the chat page's own: by whom it is cancelled, what hears its phases,
+/// and whether a write it asks for can be put to someone (a chat started from a REPL has no one to ask, so such a write is
+/// refused at once).
+#[derive(Clone, Default)]
+pub struct TurnHooks {
+    pub no_approval: bool,
+    pub cancel: Option<Arc<AtomicBool>>,
+    pub on_phase: Option<Arc<dyn Fn(Phase) + Send + Sync>>,
+}
+
+/// What a new chat note is set to, instead of what the chat template says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatOverrides {
+    pub max_tokens: Option<u32>,
+    pub context_window: Option<u32>,
+    pub system_prompt: Option<String>,
+    pub model: Option<String>,
+}
+
+impl ChatOverrides {
+    pub fn is_empty(&self) -> bool {
+        *self == ChatOverrides::default()
+    }
+}
 
 static BACKEND: OnceLock<Backend> = OnceLock::new();
 static MODEL_CACHE: OnceLock<Mutex<Option<(String, Arc<Model>)>>> = OnceLock::new();
@@ -167,6 +200,11 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
     if find_note_id(conn, CHAT_TEMPLATE).is_ok() {
         return crate::template::new_from_template_in(conn, CHAT_TEMPLATE, &title);
     }
+    default_chat_in(conn, &title)
+}
+
+/// A chat made from the shipped values, for a vault where the chat template was deleted.
+fn default_chat_in(conn: &Connection, title: &str) -> Result<NoteOut, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let fields = vec![
         FieldIn {
@@ -195,7 +233,7 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
         conn,
         &NoteIn {
             id: id.clone(),
-            title,
+            title: title.to_string(),
             content: String::new(),
             content_type: crate::content_type::LLM.to_string(),
             tags: vec!["llm".to_string()],
@@ -203,6 +241,46 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
         },
     )?;
     load_note(conn, &id)?.ok_or_else(|| "chat note is gone".to_string())
+}
+
+/// A new chat note, always a fresh one: a clone of the chat template (or the shipped values, if it is gone), titled `title`
+/// or as the template's `coqui:title` says (made unique), and set to what `overrides` give.
+pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverrides) -> Result<NoteOut, String> {
+    let title = match title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(given) => {
+            if find_note_id(conn, given).is_ok() {
+                return Err(format!("there is already a note titled \"{given}\""));
+            }
+            given.to_string()
+        }
+        None => {
+            let base = crate::template::title_for(conn, CHAT_TEMPLATE).ok().flatten().unwrap_or_else(chat_title_now);
+            crate::template::unique_title(conn, &base)?
+        }
+    };
+    let made = if find_note_id(conn, CHAT_TEMPLATE).is_ok() { crate::template::new_from_template_in(conn, CHAT_TEMPLATE, &title)? } else { default_chat_in(conn, &title)? };
+    if overrides.is_empty() {
+        return Ok(made);
+    }
+    let mut fields: Vec<FieldIn> = made.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+    let mut set = |name: &str, text: String| match fields.iter_mut().find(|f| f.name == name) {
+        Some(f) => f.text = text,
+        None => fields.push(FieldIn { name: name.to_string(), text }),
+    };
+    if let Some(n) = overrides.max_tokens {
+        set(FIELD_MAX_TOKENS, n.to_string());
+    }
+    if let Some(n) = overrides.context_window {
+        set(FIELD_CONTEXT_WINDOW, n.to_string());
+    }
+    if let Some(t) = &overrides.system_prompt {
+        set(FIELD_SYSTEM_PROMPT, t.clone());
+    }
+    if let Some(m) = &overrides.model {
+        set(FIELD_MODEL, m.clone());
+    }
+    write_note(conn, &NoteIn { id: made.id.clone(), title: made.title.clone(), content: made.content.clone(), content_type: made.content_type.clone(), tags: made.tags.clone(), fields })?;
+    load_note(conn, &made.id)?.ok_or_else(|| "chat note is gone".to_string())
 }
 
 #[tauri::command]
@@ -957,6 +1035,7 @@ fn register_vault_tools<R: Runtime>(
     tools: &[crate::script::ToolDef],
     context_window: u32,
     records: &Arc<Mutex<Vec<ToolCallRecord>>>,
+    no_approval: bool,
 ) -> Result<(), String> {
     let max_chars = max_note_command_bytes(context_window);
     for tool in tools {
@@ -1010,6 +1089,13 @@ fn register_vault_tools<R: Runtime>(
                 };
 
                 if let Some(summary) = needs_approval_summary {
+                    if no_approval {
+                        let msg = "write refused: this chat was started from a REPL, where no one can approve it".to_string();
+                        if let Ok(mut recs) = records.lock() {
+                            recs.push(ToolCallRecord { name: tool_name.clone(), args: args_summary, output: msg.clone() });
+                        }
+                        return Ok(ToolOutcome::failed(msg));
+                    }
                     let approval_id = uuid::Uuid::new_v4().to_string();
                     let (tx, rx) = std::sync::mpsc::channel();
                     if let Ok(mut map) = approvals_map().lock() {
@@ -1080,6 +1166,7 @@ fn run_completion<R: Runtime>(
     prompt: &str,
     prompt_images: Vec<String>,
     tools: Vec<crate::script::ToolDef>,
+    hooks: &TurnHooks,
 ) -> Result<(String, String, Vec<ToolCallRecord>), String> {
     if model_path.is_empty() {
         return Err("no coqui:llm-model set and no .gguf model found in ~/Models".to_string());
@@ -1111,7 +1198,7 @@ fn run_completion<R: Runtime>(
     let chat = Chat::create(Arc::clone(&model), params).map_err(|e| e.to_string())?;
     let records = Arc::new(Mutex::new(Vec::new()));
     if !tools.is_empty() {
-        register_vault_tools(&chat, app, note_id, &tools, context_window, &records)?;
+        register_vault_tools(&chat, app, note_id, &tools, context_window, &records, hooks.no_approval)?;
     }
     if !history.is_empty() {
         chat.seed(history).map_err(|e| e.to_string())?;
@@ -1124,9 +1211,15 @@ fn run_completion<R: Runtime>(
     let mut turn = chat.send(req).map_err(|e| e.to_string())?;
     let mut thought = String::new();
     let mut reply = String::new();
-    for event in turn.by_ref() {
+    while let Some(event) = turn.next() {
+        if hooks.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+            turn.cancel();
+        }
         match event {
             ChatEvent::Thought(text) => {
+                if let Some(on) = &hooks.on_phase {
+                    on(Phase::Thinking);
+                }
                 thought.push_str(&text);
                 let _ = app.emit(
                     "llm:stream",
@@ -1138,6 +1231,9 @@ fn run_completion<R: Runtime>(
                 );
             }
             ChatEvent::Delta(text) => {
+                if let Some(on) = &hooks.on_phase {
+                    on(Phase::Responding);
+                }
                 reply.push_str(&text);
                 let _ = app.emit(
                     "llm:stream",
@@ -1238,22 +1334,25 @@ fn note_to_in(note: &NoteOut, content: String) -> NoteIn {
     }
 }
 
-#[tauri::command]
-pub async fn llm_chat<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, AppState>,
-    note_id: String,
-    prompt: String,
-) -> Result<NoteOut, String> {
+/// One turn of a chat note, start to finish, on this thread: the context is built and the user's post is written, the
+/// model runs with no lock held, and the answer is written to the note. Gives the note as it is after, and the answer as
+/// Rana (what the note holds, without the thinking and the tool calls).
+pub(crate) fn chat_turn_blocking<R: Runtime>(
+    app: &AppHandle<R>,
+    session_slot: &Arc<Mutex<Option<crate::vault::Session>>>,
+    note_id: &str,
+    prompt: &str,
+    hooks: &TurnHooks,
+) -> Result<(NoteOut, String), String> {
     let prompt_trimmed = prompt.trim().to_string();
     if prompt_trimmed.is_empty() {
         return Err("prompt is empty".to_string());
     }
 
     let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools) = {
-        let guard = state.session.lock().unwrap();
+        let guard = session_slot.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-        let note = load_note(&session.conn, &note_id)?
+        let note = load_note(&session.conn, note_id)?
             .ok_or_else(|| "chat note not found".to_string())?;
         let context_window = parse_u32_field(&note, FIELD_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, 512);
         let system_prompt_with_notes = expand_note_commands(&session.conn, field_str(&note, FIELD_SYSTEM_PROMPT), context_window);
@@ -1293,24 +1392,20 @@ pub async fn llm_chat<R: Runtime>(
         (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools)
     };
 
-    let note_id_for_task = note_id.clone();
-    let (thought, md_reply, tool_records) = tauri::async_runtime::spawn_blocking(move || {
-        run_completion(
-            &app,
-            &note_id_for_task,
-            &model_path,
-            &mmproj_path,
-            &system_prompt,
-            context_window,
-            max_tokens,
-            &history,
-            &prompt_for_llm,
-            prompt_images,
-            tools,
-        )
-    })
-    .await
-    .map_err(|e| format!("llm task failed: {e}"))??;
+    let (thought, md_reply, tool_records) = run_completion(
+        app,
+        note_id,
+        &model_path,
+        &mmproj_path,
+        &system_prompt,
+        context_window,
+        max_tokens,
+        &history,
+        &prompt_for_llm,
+        prompt_images,
+        tools,
+        hooks,
+    )?;
 
     let rana_reply = crate::markdown::to_rana(&md_reply);
     let body = if rana_reply.trim().is_empty() {
@@ -1318,6 +1413,7 @@ pub async fn llm_chat<R: Runtime>(
     } else {
         rana_reply
     };
+    let answer = body.clone();
     let tool_md = format_tool_calls_markdown(&tool_records);
     let body_with_tools = if tool_md.is_empty() {
         body
@@ -1336,13 +1432,30 @@ pub async fn llm_chat<R: Runtime>(
         format!("<thought>\n{thought_body}\n</thought>\n\n{body_with_tools}")
     };
 
-    let guard = state.session.lock().unwrap();
+    let guard = session_slot.lock().unwrap();
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    let note = load_note(&session.conn, &note_id)?
+    let note = load_note(&session.conn, note_id)?
         .ok_or_else(|| "chat note not found".to_string())?;
     let with_assistant = append_assistant_post(&note.content, &assistant_body);
     write_note(&session.conn, &note_to_in(&note, with_assistant))?;
-    load_note(&session.conn, &note_id)?.ok_or_else(|| "chat note not found".to_string())
+    let updated = load_note(&session.conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
+    Ok((updated, answer.trim().to_string()))
+}
+
+#[tauri::command]
+pub async fn llm_chat<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    note_id: String,
+    prompt: String,
+) -> Result<NoteOut, String> {
+    if prompt.trim().is_empty() {
+        return Err("prompt is empty".to_string());
+    }
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || chat_turn_blocking(&app, &session, &note_id, &prompt, &TurnHooks::default()).map(|(note, _)| note))
+        .await
+        .map_err(|e| format!("llm task failed: {e}"))?
 }
 
 #[cfg(test)]

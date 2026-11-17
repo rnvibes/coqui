@@ -311,11 +311,14 @@ const handlers = {
     const n = M.notes.get(id);
     if (!n) throw 'no such note';
     if (input.includes('(car')) throw 'Error: car expects a pair';
+    // a chat is started, or a status asked after: said above the prompt, not logged
+    if (input.startsWith('(chat')) return { note: n, notice: 'chat started in "Chat 2026-11-18-01:00": ask (get *last-chat*) in the next input' };
+    if (input.startsWith('(get')) return { note: n, notice: 'model-thinking' };
     const sum = /^\(\+ (\d+) (\d+)\)$/.exec(input.trim());
     const value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';
     n.content = [n.content.trim(), '```\n' + value + '\n```'].filter(Boolean).join('\n\n');
     n.revision += 1;
-    return n;
+    return { note: n, notice: null };
   },
   resolve_tool_approval: () => null,
   open_calendar: ({ title }) => {

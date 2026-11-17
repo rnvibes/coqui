@@ -107,9 +107,11 @@ enum Msg {
     /// Of these tags (each the title of a note, if there is one), the ones the asker may see.
     VisibleTags(Vec<String>, Sender<Vec<String>>),
     /// What an input of the prompt gives, as it goes in the scratch note.
-    NoteText(String, bool),
+    NoteText(String, bool, bool),
     /// The RANA prompt asked for a write: it is queued, with the input's others, once the input has run.
     Edit(crate::writes::Request),
+    /// A REPL asked for a chat: it is made and started once the input has run.
+    Chat(ChatCall),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String, bool),
     /// A script defined a tool via `def-tool`.
@@ -749,7 +751,69 @@ const PROMPT_PRELUDE: &str = r##"
 (define (coqui:rename-field from to #:note [n *self*])
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
+(define (__opt x) (if x (if (string? x) x (number->string x)) ""))
+(define (chat prompt #:note [n #f] #:title [t #f] #:max-tokens [mt #f] #:context-window [cw #f] #:system-prompt [sp #f] #:model [m #f])
+  (list 'chat-handle
+        (__chat prompt (list (if n (if (string? n) n (note-title n)) "") (__opt t) (__opt mt) (__opt cw) (__opt sp) (__opt m)))))
+(define (__chat-id h)
+  (if (and (list? h) (= (length h) 2) (eq? (list-ref h 0) 'chat-handle))
+      (list-ref h 1)
+      (error! "not a chat: (chat \"...\") gives one")))
+(define (get h)
+  (let* ([r (__chat_get (__chat-id h))] [kind (list-ref r 0)])
+    (cond [(equal? kind "answer") (list-ref r 1)]
+          [(equal? kind "thinking") 'model-thinking]
+          [(equal? kind "responding") 'model-responding]
+          [(equal? kind "queued") 'model-queued]
+          [(equal? kind "not-found") 'model-not-found]
+          [(equal? kind "cancelled") 'model-cancelled]
+          [(equal? kind "unknown") (error! "no such chat: a chat starts when the input that asked for it has finished, so ask in the next input")]
+          [else 'model-error])))
+(define (why h) (__chat_why (__chat-id h)))
+(define why? why)
+(define (cancel h) (__chat_cancel (__chat-id h)))
+(define (thinking? h) (eq? (get h) 'model-thinking))
+(define (responding? h) (eq? (get h) 'model-responding))
 "##;
+
+/// What a REPL asked of `(chat ...)`. The chat is made and started once the input has run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatCall {
+    /// The handle `(chat ...)` gave back.
+    pub handle: String,
+    pub prompt: String,
+    /// An existing chat note to ask in, by title: otherwise a new one is made.
+    pub note: Option<String>,
+    /// The title of the new chat note.
+    pub title: Option<String>,
+    pub overrides: crate::llm::ChatOverrides,
+}
+
+/// `(__chat prompt opts)`: `opts` is the note, the title, `max-tokens`, `context-window`, the system prompt and the model, as
+/// text, an empty one for each that was left out. Asks for the chat and gives its handle.
+fn chat_request(prompt: String, opts: Vec<String>) -> steel::rvals::Result<String> {
+    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
+    let opt = |i: usize| opts.get(i).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let number = |i: usize, name: &str| -> steel::rvals::Result<Option<u32>> {
+        match opt(i) {
+            None => Ok(None),
+            Some(t) => t.parse::<u32>().ok().filter(|n| *n > 0).map(Some).ok_or_else(|| fail(format!("chat: {name} needs a whole number above 0, not {t}"))),
+        }
+    };
+    if prompt.trim().is_empty() {
+        return Err(fail("chat: the prompt is empty".into()));
+    }
+    let overrides = crate::llm::ChatOverrides { max_tokens: number(2, ":max-tokens")?, context_window: number(3, ":context-window")?, system_prompt: opt(4), model: opt(5) };
+    let (note, title) = (opt(0), opt(1));
+    if note.is_some() && (title.is_some() || !overrides.is_empty()) {
+        return Err(fail("chat: with :note the chat is the one that exists, so :title and the settings belong to its note, not to this call".into()));
+    }
+    let handle = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Chat(ChatCall { handle: handle.clone(), prompt, note, title, overrides }));
+    }
+    Ok(handle)
+}
 
 /// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
 /// field's number or boolean keeps its type, and a string that reads as one is kept as text.
@@ -1463,13 +1527,21 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 Some(e) => {
                     // only this engine, which is used once and then let go, can ask for writes
                     e.register_fn("__edit", edit_request);
+                    e.register_fn("__chat", chat_request);
+                    e.register_fn("__chat_get", |id: String| {
+                        let (kind, text) = crate::chat_jobs::report(&id);
+                        vec![kind.to_string(), text]
+                    });
+                    e.register_fn("__chat_why", |id: String| crate::chat_jobs::why(&id));
+                    e.register_fn("__chat_cancel", |id: String| crate::chat_jobs::cancel(&id));
+                    e.register_fn("rana", |text: String| crate::html::NodeVal(crate::markup::parse_full(&text).tree));
                     // `setup` runs as a program of its own first, so what the input defines may redefine what it defined
                     run(e, PROMPT_PRELUDE)
                         .and_then(|_| if setup.trim().is_empty() { Ok(SteelVal::Void) } else { run(e, &crate::dialect::rewrite(&setup)) })
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
                         .map(|v| {
                             let (log, note) = echo(&v);
-                            let _ = reply.send(Msg::NoteText(note, crate::html::as_node(&v).is_some()));
+                            let _ = reply.send(Msg::NoteText(note, crate::html::as_node(&v).is_some(), matches!(v, SteelVal::SymbolV(_))));
                             Shown::Text(log)
                         })
                 }
@@ -1650,6 +1722,9 @@ pub struct Session<'v> {
     note_text: String,
     /// Whether the last input's value was a page (a node), whose note text is markup, not escaped prose.
     note_is_page: bool,
+    /// Whether it was a symbol.
+    note_is_symbol: bool,
+    chats: Vec<ChatCall>,
     limit: Duration,
 }
 
@@ -1670,6 +1745,8 @@ impl<'v> Session<'v> {
             edits: Vec::new(),
             note_text: String::new(),
             note_is_page: false,
+            note_is_symbol: false,
+            chats: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1693,6 +1770,8 @@ impl<'v> Session<'v> {
             edits: Vec::new(),
             note_text: String::new(),
             note_is_page: false,
+            note_is_symbol: false,
+            chats: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1743,6 +1822,8 @@ impl<'v> Session<'v> {
         self.edits.clear();
         self.note_text.clear();
         self.note_is_page = false;
+        self.note_is_symbol = false;
+        self.chats.clear();
         let worker = self.engine()?;
         let (setup, source) = (setup.to_string(), source.to_string());
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { setup, source, reply });
@@ -1809,10 +1890,12 @@ impl<'v> Session<'v> {
                 }
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Edit(request)) => self.edits.push(request),
-                Ok(Msg::NoteText(text, page)) => {
+                Ok(Msg::NoteText(text, page, symbol)) => {
                     self.note_text = text;
                     self.note_is_page = page;
+                    self.note_is_symbol = symbol;
                 }
+                Ok(Msg::Chat(call)) => self.chats.push(call),
                 Ok(Msg::Select(q, reply)) => {
                     let found = self.vault.select(&q).map(|notes| notes.into_iter().filter(|n| self.vault.visible(&n.id)).collect());
                     let _ = reply.send(found);
@@ -2361,6 +2444,10 @@ pub struct Inspected {
     pub note: String,
     /// Whether the value was a page, so `note` is markup.
     pub page: bool,
+    /// Whether the value was a symbol.
+    pub symbol: bool,
+    /// The chats it asked for, in order.
+    pub chats: Vec<ChatCall>,
 }
 
 /// The engine is never a shared one, so the writes exist here and in no note's scripts.
@@ -2368,7 +2455,7 @@ pub struct Inspected {
 pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(setup, source)?;
-    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page })
+    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats) })
 }
 
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.

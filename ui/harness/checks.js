@@ -680,16 +680,29 @@ export async function runChecks() {
     replBox().value === '(car 1)' && !replBox().disabled && toast && !toast.hidden && /car expects a pair/.test(toast.textContent) && logged().length === 2,
     { value: replBox()?.value, toast: toast?.textContent, hidden: toast?.hidden },
   );
+  replBox().value = '(chat "hi")';
+  key(replBox(), 'Enter');
+  await wait(400);
+  const said = $('#note-view .repl-toast');
+  check(
+    'repl: a chat started is said above the prompt as a notice, and is not in the log',
+    said && !said.hidden && said.classList.contains('notice') && /chat started/.test(said.textContent) && logged().length === 2 && replBox().value === '',
+    { text: said?.textContent, cls: said?.className, logged: logged() },
+  );
+  replBox().value = '(get *last-chat*)';
+  key(replBox(), 'Enter');
+  await wait(400);
+  check('repl: what the model is doing is a notice too', /model-thinking/.test($('#note-view .repl-toast')?.textContent || '') && logged().length === 2, $('#note-view .repl-toast')?.textContent);
   replBox().value = 'x';
   replBox().dispatchEvent(new Event('input', { bubbles: true }));
   check('repl: typing again puts the toast away', $('#note-view .repl-toast').hidden, null);
   replBox().value = '';
   key(replBox(), 'p', { altKey: true, code: 'KeyP' });
-  check('repl: Alt+P brings back the last input that ran (not the one that failed)', replBox().value === '*last-note*', replBox().value);
+  check('repl: Alt+P brings back the last input that ran (not the one that failed)', replBox().value === '(get *last-chat*)', replBox().value);
   key(replBox(), 'p', { altKey: true, code: 'KeyP' });
-  check('repl: and again the one before', replBox().value === '(+ 1 2)', replBox().value);
+  check('repl: and again the one before', replBox().value === '(chat "hi")', replBox().value);
   key(replBox(), 'n', { altKey: true, code: 'KeyN' });
-  check('repl: Alt+N goes forward', replBox().value === '*last-note*', replBox().value);
+  check('repl: Alt+N goes forward', replBox().value === '(get *last-chat*)', replBox().value);
   key(replBox(), 'n', { altKey: true, code: 'KeyN' });
   replBox().value = '';
   replBox().value = 'one';

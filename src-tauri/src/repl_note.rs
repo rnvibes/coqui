@@ -29,7 +29,7 @@ fn number(n: f64) -> String {
 }
 
 /// What every input starts with: `now` (UTC text, as in a template's title), `*last-note*` (the note that was open before,
-/// or `#f`), and one `(define name value)` for each field of the note that can be a name. A number or a boolean keeps its
+/// or `#f`), `*last-chat*` (the chat this REPL started last, or `#f`), and one `(define name value)` for each field of the note that can be a name. A number or a boolean keeps its
 /// type; anything else is text. Fields the app relies on (`coqui:`) are not bound.
 fn header(note: &NoteOut, now: jiff::Timestamp, last_note: Option<&str>) -> Result<String, String> {
     let now = jiff::Timestamp::from_second(now.as_second()).map_err(|e| e.to_string())?;
@@ -37,6 +37,11 @@ fn header(note: &NoteOut, now: jiff::Timestamp, last_note: Option<&str>) -> Resu
     match last_note {
         Some(t) if !t.trim().is_empty() => out.push_str(&format!("(define *last-note* (note {}))\n", quote(t))),
         _ => out.push_str("(define *last-note* #f)\n"),
+    }
+    // the newest chat this REPL started, as `(chat ...)` gave it
+    match crate::chat_jobs::last_of(&note.id) {
+        Some(h) => out.push_str(&format!("(define *last-chat* (list 'chat-handle {}))\n", quote(&h))),
+        None => out.push_str("(define *last-chat* #f)\n"),
     }
     for f in &note.fields {
         if !is_name(&f.name) {
@@ -224,7 +229,42 @@ fn as_in(n: &NoteOut) -> NoteIn {
 /// open like code, it is Rana, and is logged as written for the page to draw. An input that fails is an `Err` with the
 /// reason, and nothing is logged, written or kept: the page shows the reason and leaves the input to be edited.
 /// Gives the note as it is now.
+/// What an input came to: the note as it is, a short message for the page to show above the prompt without logging it (a
+/// chat started, or the state of one), and the chats to start now that the vault is no longer held.
+#[derive(Debug)]
+pub struct Outcome {
+    pub note: NoteOut,
+    pub notice: Option<String>,
+    pub chats: Vec<crate::chat_jobs::ChatRequest>,
+}
+
+/// `run_input_full`, for the note alone.
 pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&str>, now: jiff::Timestamp) -> Result<NoteOut, String> {
+    run_input_full(conn, id, input, last_note, now).map(|o| o.note)
+}
+
+/// The chat a `(chat ...)` call is for: the note it names (which must be a chat), or a new one.
+fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> Result<crate::chat_jobs::ChatRequest, String> {
+    let chat = match &call.note {
+        Some(title) => {
+            let found = note::find_note_id(conn, title).and_then(|cid| note::load_note(conn, &cid)?.ok_or_else(|| "that note is gone".to_string()))?;
+            if !crate::content_type::is_llm(&found.content_type) {
+                return Err(format!("\"{title}\" is not a chat"));
+            }
+            found
+        }
+        None => crate::llm::new_chat_in(conn, call.title.as_deref(), &call.overrides)?,
+    };
+    Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string() })
+}
+
+/// Whether a definition starts work (a write, a chat) when it runs, which it would again before every input if it were
+/// kept in the prelude. A definition that cannot be tried on its own (it uses what an earlier one defined) is taken as not.
+fn starts_work(conn: &Connection, id: &str, setup: &str, form: &str) -> bool {
+    crate::script::inspect(setup, form, &note::ConnVault::new(conn), Some(id)).is_ok_and(|d| !d.edits.is_empty() || !d.chats.is_empty())
+}
+
+pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Option<&str>, now: jiff::Timestamp) -> Result<Outcome, String> {
     let input = input.trim_end();
     if input.trim().is_empty() {
         return Err("nothing to run".into());
@@ -233,6 +273,9 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     let setup = format!("{}{}\n", header(&note, now, last_note)?, field(&note, PRELUDE));
 
     let mut after = String::new();
+    let mut notice: Option<String> = None;
+    let mut unkept: Option<String> = None;
+    let mut chats: Vec<crate::chat_jobs::ChatRequest> = Vec::new();
     let mut keep: Vec<String> = Vec::new();
     let mut body = String::new();
     // a backslash before an opening bracket says it is prose: `\(lenght x\)` is the text `(lenght x)`, not code
@@ -247,11 +290,27 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
             after = text;
         }
         Some(Ok(done)) => {
+            let worked = !done.edits.is_empty() || !done.chats.is_empty();
             crate::writes::apply(conn, done.edits)?;
+            for call in done.chats {
+                chats.push(chat_for(conn, id, call)?);
+            }
             keep = top_forms(input).into_iter().filter(|f| is_definition(f)).collect();
+            if worked {
+                // a definition that starts work would start it again before every input: it is used now, and not kept
+                let (stay, drop): (Vec<String>, Vec<String>) = keep.into_iter().partition(|f| !starts_work(conn, id, &setup, f));
+                keep = stay;
+                if !drop.is_empty() {
+                    unkept = Some(format!("not kept for the next input, since it starts work each time it runs: {}", drop.join(" ")));
+                }
+            }
             let value = done.value.trim_end();
             if done.page {
                 after = done.note;
+            } else if done.symbol && value.starts_with("model-") {
+                notice = Some(value.to_string());
+            } else if value.starts_with("(chat-handle ") && !chats.is_empty() {
+                // the handle is for `get`, not for the log
             } else if !value.is_empty() && value != "#<void>" {
                 body = value.to_string();
             }
@@ -301,7 +360,20 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
         }
     }
     note::write_note_refreshing(conn, &out)?;
-    load_repl(conn, id)
+    if let Some(last) = chats.last() {
+        let started = format!("chat started in \"{}\": ask (get *last-chat*) in the next input", last.chat_note_title);
+        notice = Some(match notice {
+            Some(n) => format!("{n}; {started}"),
+            None => started,
+        });
+    }
+    if let Some(u) = unkept {
+        notice = Some(match notice {
+            Some(n) => format!("{n}; {u}"),
+            None => u,
+        });
+    }
+    Ok(Outcome { note: load_repl(conn, id)?, notice, chats })
 }
 
 /// The prompt of a REPL note, for the page to show before the box.
@@ -313,12 +385,31 @@ pub fn repl_prompt(state: tauri::State<crate::vault::AppState>, id: String, last
     prompt_of(&session.conn, &note, last_note.as_deref(), jiff::Timestamp::now())
 }
 
-/// Run an input in a REPL note; gives the note as it is after.
+/// What `repl_run` gives the page: the note as it is, and a short message to show above the prompt, if there is one.
+#[derive(serde::Serialize)]
+pub struct RunOut {
+    pub note: NoteOut,
+    pub notice: Option<String>,
+}
+
+/// Run an input in a REPL note. Chats the input asked for are started once the vault is free.
 #[tauri::command]
-pub fn repl_run(state: tauri::State<crate::vault::AppState>, id: String, input: String, last_note: Option<String>) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
-    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    run_input(&session.conn, &id, &input, last_note.as_deref(), jiff::Timestamp::now())
+pub fn repl_run<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<crate::vault::AppState>,
+    id: String,
+    input: String,
+    last_note: Option<String>,
+) -> Result<RunOut, String> {
+    let out = {
+        let guard = state.session.lock().unwrap();
+        let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+        run_input_full(&session.conn, &id, &input, last_note.as_deref(), jiff::Timestamp::now())?
+    };
+    for req in out.chats {
+        crate::chat_jobs::start(app.clone(), state.session.clone(), req);
+    }
+    Ok(RunOut { note: out.note, notice: out.notice })
 }
 
 #[cfg(test)]
@@ -574,6 +665,116 @@ mod tests {
         assert!(run_input(&conn, "p", "1", None, now()).unwrap_err().contains("not a REPL note"));
         repl(&conn, &[]);
         assert!(run_input(&conn, "r", "  \n", None, now()).is_err());
+    }
+
+    fn repl_as(conn: &Connection, id: &str) {
+        let n = NoteIn { id: id.into(), title: format!("REPL {id}"), content: String::new(), content_type: crate::content_type::REPL.into(), tags: vec![], fields: vec![] };
+        note::write_note(conn, &n).unwrap();
+    }
+
+    fn full(conn: &Connection, id: &str, input: &str) -> Result<Outcome, String> {
+        run_input_full(conn, id, input, None, now())
+    }
+
+    #[test]
+    fn a_chat_makes_a_chat_note_and_asks_for_it_to_be_started_without_logging_the_handle() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "rc1");
+        let out = full(&conn, "rc1", "(chat \"How do I create a note?\" :max-tokens 64 :title \"Q and A\")").unwrap();
+        assert_eq!(out.note.content, "", "the handle is not logged");
+        assert_eq!(out.chats.len(), 1);
+        let req = &out.chats[0];
+        assert_eq!((req.prompt.as_str(), req.chat_note_title.as_str(), req.repl_note_id.as_str()), ("How do I create a note?", "Q and A", "rc1"));
+        let chat = note::load_note(&conn, &req.chat_note_id).unwrap().unwrap();
+        assert_eq!(chat.content_type, crate::content_type::LLM);
+        assert_eq!(field(&chat, "max-tokens"), "64", "what the call gave is what the chat is set to");
+        assert_eq!(field(&chat, "context-window"), "16384", "and the rest is the template's");
+        assert!(out.notice.as_deref().unwrap().contains("chat started in \"Q and A\""), "{:?}", out.notice);
+        // without a title, the template's makes one, and a second chat gets another
+        let a = full(&conn, "rc1", "(chat \"one\")").unwrap().chats.remove(0);
+        let b = full(&conn, "rc1", "(chat \"two\")").unwrap().chats.remove(0);
+        assert!(a.chat_note_title.starts_with("Chat 20") && a.chat_note_id != b.chat_note_id && a.chat_note_title != b.chat_note_title);
+    }
+
+    #[test]
+    fn a_chat_can_continue_a_chat_that_exists_and_says_what_it_cannot_do() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "rc2");
+        plain(&conn, "p", "Prose", "", crate::content_type::NOTE);
+        let first = full(&conn, "rc2", "(chat \"one\" :title \"Talk\")").unwrap().chats.remove(0);
+        let again = full(&conn, "rc2", "(chat \"two\" :note \"Talk\")").unwrap().chats.remove(0);
+        assert_eq!(again.chat_note_id, first.chat_note_id);
+        let e = |src: &str| full(&conn, "rc2", src).unwrap_err();
+        assert!(e("(chat \"x\" :note \"Prose\")").contains("not a chat"));
+        assert!(e("(chat \"x\" :note \"Talk\" :max-tokens 5)").contains("belong to its note"));
+        assert!(e("(chat \"x\" :title \"Talk\")").contains("already a note titled"));
+        assert!(e("(chat \"  \")").contains("prompt is empty"));
+        assert!(e("(chat \"x\" :max-tokens 0)").contains("whole number"));
+        assert!(e("(chat \"x\" :note \"Nowhere\")").len() > 0);
+    }
+
+    #[test]
+    fn get_says_what_the_model_is_doing_and_then_the_answer() {
+        use crate::chat_jobs::{register, set, Status};
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "rc3");
+        let req = full(&conn, "rc3", "(chat \"hi\")").unwrap().chats.remove(0);
+        // asking in the same input is too early: the chat starts when the input is over
+        assert!(full(&conn, "rc3", "(get (chat \"x\"))").unwrap_err().contains("no such chat"));
+        register(&req);
+        let status = |src: &str| {
+            let o = full(&conn, "rc3", src).unwrap();
+            (o.notice, o.note.content)
+        };
+        assert_eq!(status("(get *last-chat*)"), (Some("model-queued".into()), String::new()), "a status is shown, not logged");
+        set(&req.handle, Status::Thinking);
+        assert_eq!(status("(get *last-chat*)").0.as_deref(), Some("model-thinking"));
+        assert_eq!(status("(thinking? *last-chat*)").1, "```\n#true\n```");
+        set(&req.handle, Status::Responding);
+        assert_eq!(status("(get *last-chat*)").0.as_deref(), Some("model-responding"));
+        set(&req.handle, Status::Done("# Hello\n\nUse `:new`.".into()));
+        let before = status("(why? *last-chat*)").1;
+        assert!(before.contains("it has not failed: it is done"), "{before}");
+        let answered = full(&conn, "rc3", "(get *last-chat*)").unwrap();
+        assert_eq!(answered.notice, None);
+        assert!(answered.note.content.ends_with("```\n# Hello\n\nUse `:new`.\n```"), "an answer is a value: fenced, as it is\n{}", answered.note.content);
+        // as Rana, if you say so
+        let rana = full(&conn, "rc3", "(rana (get *last-chat*))").unwrap();
+        assert!(rana.note.content.ends_with("\n\n# Hello\n\nUse `:new`."), "{}", rana.note.content);
+    }
+
+    #[test]
+    fn why_and_cancel_work_on_a_handle() {
+        use crate::chat_jobs::{register, set, Status};
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "rc4");
+        let req = full(&conn, "rc4", "(chat \"hi\")").unwrap().chats.remove(0);
+        register(&req);
+        set(&req.handle, Status::NotFound("model file not found: x.gguf".into()));
+        assert_eq!(full(&conn, "rc4", "(get *last-chat*)").unwrap().notice.as_deref(), Some("model-not-found"));
+        assert!(full(&conn, "rc4", "(why *last-chat*)").unwrap().note.content.contains("model file not found: x.gguf"));
+        let req2 = full(&conn, "rc4", "(chat \"again\")").unwrap().chats.remove(0);
+        register(&req2);
+        assert!(full(&conn, "rc4", "(cancel *last-chat*)").unwrap().note.content.ends_with("#true\n```"));
+        assert_eq!(full(&conn, "rc4", "(get *last-chat*)").unwrap().notice.as_deref(), Some("model-cancelled"));
+        assert!(full(&conn, "rc4", "(cancel 5)").unwrap_err().contains("not a chat"));
+    }
+
+    #[test]
+    fn a_definition_that_starts_a_chat_is_used_once_and_not_kept() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "rc5");
+        let out = full(&conn, "rc5", "(define y 5) (define h (chat \"hi\")) y").unwrap();
+        assert_eq!(out.chats.len(), 1, "it ran once, for this input");
+        let prelude = field(&out.note, PRELUDE);
+        assert!(prelude.contains("(define y 5)") && !prelude.contains("chat"), "{prelude}");
+        assert!(out.notice.as_deref().unwrap().contains("not kept for the next input"), "{:?}", out.notice);
+        assert!(full(&conn, "rc5", "y").unwrap().chats.is_empty(), "the next input starts nothing");
     }
 
     #[test]
