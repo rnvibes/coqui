@@ -80,6 +80,7 @@ The *Type* dropdown says how the text is read:
 |---|---|
 | **Rana** (the default) | Coqui's markup language, described below. Links in it connect notes |
 | **Markdown** | Markdown, shown and nothing more: no links between notes, no tags, no scripts |
+| **REPL** | The log of a REPL, read as Rana (each input is a fenced block). Its fields are its environment: `prompt` is printed before an input (text, or Scheme when it starts with `(`), `prelude` is Scheme run before every input, and every other field is a variable of that name |
 | **Scheme** | Scheme source, as typed. Another script loads it with `(require "Title")`; it is also how global script declarations are kept |
 | **Plain text** | Exactly as typed: no marks, no links |
 
@@ -315,6 +316,7 @@ A new vault has these, under `@:/template/`:
 | `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the `bibtex-*` fields and a table of them |
 | `journal` | a day of the journal (`:journal`) | the day's heading and its `<event-log/>`; the icon `notebook` |
 | `event` | an event, from a click on a day of a calendar | a `scheduled` field with that day, and empty `every` and `until` |
+| `repl` | a REPL: a log of what you typed, run as Scheme | the fields `prompt` (`rana> `) and `prelude`; the icon `terminal` |
 
 A template shows the dashed-file icon in the sidebar, and its own label (such as "Journal Template") names it in lists: neither is copied onto the notes it makes.
 

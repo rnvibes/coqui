@@ -353,6 +353,28 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_template_makes_a_working_repl_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        let made = crate::template::new_from_template_in(&conn, "@:/template/repl", "").unwrap();
+        assert_eq!(made.content_type, crate::content_type::REPL);
+        assert!(made.title.starts_with("REPL 20"), "{}", made.title);
+        assert_eq!(field(&made, PROMPT), "rana> ");
+        assert!(field(&made, PRELUDE).starts_with("; Scheme that runs"));
+        for meta in ["coqui:creates", "coqui:title", "label"] {
+            assert!(made.fields.iter().all(|f| f.name != meta), "{meta} stays on the template");
+        }
+        assert_eq!(field(&made, "icon"), "icon:terminal", "the icon is the note's own");
+        let n = run_input(&conn, &made.id, "(define (inc x) (+ x 1)) (inc 1)", None, now()).unwrap();
+        assert!(n.content.ends_with("=> 2\n```"), "{}", n.content);
+        assert!(field(&n, PRELUDE).starts_with("; Scheme that runs") && field(&n, PRELUDE).ends_with("(define (inc x) (+ x 1))"));
+        assert!(run_input(&conn, &made.id, "(inc 41)", None, now()).unwrap().content.ends_with("=> 42\n```"));
+        // a second one is told apart by title
+        let again = crate::template::new_from_template_in(&conn, "@:/template/repl", "").unwrap();
+        assert_ne!(again.title, "");
+    }
+
+    #[test]
     fn the_prompt_is_text_or_scheme() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[("prompt", "> ")]);

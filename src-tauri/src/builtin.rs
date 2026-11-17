@@ -90,6 +90,24 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         tags: &[crate::template::TEMPLATE_TAG, "llm"],
     },
+    // What a new REPL starts as (see repl_note.rs). `prompt` is what is printed before an input: text, or Scheme if it
+    // starts with `(`. `prelude` is Scheme that runs before every input; a definition that works at the prompt is added to
+    // it. Any other field you add is a variable of that name in every input.
+    Builtin {
+        id: "builtin:template-repl",
+        title: "@:/template/repl",
+        content: "",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[
+            ("label", "REPL Template"),
+            ("coqui:creates", crate::content_type::REPL),
+            ("coqui:title", "(string-append \"REPL \" (format :time \"%Y-%m-%d-%H:%M\" now))"),
+            ("icon", "icon:terminal"),
+            ("prompt", "rana> "),
+            ("prelude", "; Scheme that runs before every input. A definition typed at the prompt is added here."),
+        ],
+        tags: &[crate::template::TEMPLATE_TAG],
+    },
     // The notes the app makes for you, each a template you can edit: what a new one starts as. `{name}` is filled in by
     // the app when it makes the note (see template.rs); a `{word}` it does not know is left as written.
     // An annotation: a quote from a file, tagged with the reference it came from (or the file's name).
@@ -518,15 +536,15 @@ mod tests {
         seed(&conn).unwrap();
         let tree = crate::note::sidebar_tree_in(&conn).unwrap();
         let names: Vec<&str> = tree.iter().map(|n| if let Group { name, .. } = n { name.as_str() } else { "(all)" }).collect();
-        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "Untagged", "System"]);
+        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "REPL", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "Untagged", "System"]);
         assert_eq!(tree[0], All);
         let ids = |name: &str| tree.iter().find_map(|n| match n { Group { name: g, note_ids, .. } if g == name => Some(note_ids.clone()), _ => None }).unwrap();
         assert_eq!(
             ids("Templates"),
-            ["builtin:template-annotation", "builtin:template-chat", "builtin:template-event", "builtin:template-journal", "builtin:template-reference"]
+            ["builtin:template-annotation", "builtin:template-chat", "builtin:template-event", "builtin:template-journal", "builtin:template-reference", "builtin:template-repl"]
         );
         assert!(ids("System").contains(&"builtin:settings".to_string()));
-        assert!(ids("Chats").is_empty() && ids("Pinned").is_empty());
+        assert!(ids("Chats").is_empty() && ids("REPL").is_empty() && ids("Pinned").is_empty());
         assert!(!ids("Untagged").contains(&"builtin:settings".to_string()), "system notes are under System only");
         assert!(!ids("Templates").is_empty() && !ids("System").contains(&"builtin:template-chat".to_string()), "a template is not a system note");
         let Some(Group { children, .. }) = tree.last() else { panic!() };

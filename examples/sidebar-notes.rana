@@ -9,6 +9,7 @@
   (group "Pinned"      :icon "star"      :tag "pinned")
   (group "Recent"      :icon "clock"     (recent 10))
   (group "Chats"       :icon "chat"      :type "chat" :sort :modified :desc #t)
+  (group "REPL"        :icon "terminal"  :type "repl" :sort :modified :desc #t)
   (group "Annotations" :icon "highlighter" :tag "annotation")
   (group "References"  :icon "books"       :tag "bibtex")
   (group "Journal"     :icon "notebook"    :tag "Journal")
