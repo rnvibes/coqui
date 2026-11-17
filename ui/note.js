@@ -504,6 +504,8 @@ export function showNote(root, status, onLock, notice = '') {
       call,
       decorate,
       setMessage,
+      dialogEl,
+      refreshSidebar,
     });
   }
 

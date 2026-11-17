@@ -1,4 +1,7 @@
 import { el } from './dom.js';
+import { tagsEditor } from './tags.js';
+import { EditorView, basicSetup } from 'codemirror';
+import { languageFor } from './lang/language.js';
 
 const calendarState = new Map();
 
@@ -20,9 +23,9 @@ export function clearCalendarState() {
  * Wire interactive pagination (Prev / Today / Next, Month / Week / Day mode switcher,
  * and day drill-down) on `.ui-calendar` elements inside `root` without mutating note source.
  */
-export function wireCalendars(root, { getNote, call, decorate, setMessage }) {
+export function wireCalendars(root, { getNote, call, decorate, setMessage, dialogEl, refreshSidebar }) {
   for (const cal of root.querySelectorAll('.ui-calendar')) {
-    bindCalendarElement(cal, { getNote, call, decorate, setMessage });
+    bindCalendarElement(cal, { getNote, call, decorate, setMessage, dialogEl, refreshSidebar });
   }
 }
 
@@ -94,6 +97,19 @@ function bindCalendarElement(cal, ctx) {
       return true;
     }
 
+    const dayCell = target.closest?.('[data-cal-day]');
+    if (
+      dayCell &&
+      cal.contains(dayCell) &&
+      !target.closest?.('.ui-cal-event, a, input, button, [role="button"]')
+    ) {
+      const dayStr = dayCell.getAttribute('data-cal-day');
+      if (dayStr) {
+        openCreateEventModal(dayStr, cal, noteId, ctx);
+        return true;
+      }
+    }
+
     return false;
   };
 
@@ -136,4 +152,126 @@ async function paginateCalendar(cal, noteId, mode, date, ctx, keepHydratedFlag =
   } catch (e) {
     if (setMessage) setMessage(String(e));
   }
+}
+
+function openCreateEventModal(dayStr, cal, noteId, ctx) {
+  const { call, setMessage, dialogEl, refreshSidebar } = ctx;
+  if (!dialogEl || dialogEl.open) return;
+
+  const form = el('form', '', { method: 'dialog', className: 'cal-create-form' });
+  const heading = el('h3', `New Event — ${dayStr}`);
+  const errEl = el('p', '', { role: 'alert', className: 'cal-create-error' });
+
+  const titleIn = el('input', '', { type: 'text', placeholder: 'Event title (e.g. DR APPOINTMENT)', autocomplete: 'off', required: true });
+  const titleRow = el('label', 'Title: ', { className: 'cal-create-row' });
+  titleRow.append(titleIn);
+
+  const tags = [];
+  const tagsCtrl = tagsEditor(() => tags, () => {});
+  tagsCtrl.paint();
+
+  const editorHost = el('div', '', { className: 'cal-create-editor' });
+  const cmView = new EditorView({
+    doc: '',
+    extensions: [basicSetup, languageFor('text/vnd.coqui'), EditorView.lineWrapping],
+    parent: editorHost,
+  });
+  dialogEl.addEventListener('close', () => cmView.destroy(), { once: true });
+
+  const fields = [
+    { name: 'scheduled', text: dayStr },
+    { name: 'every', text: '' },
+    { name: 'until', text: '' },
+  ];
+  const fieldsHost = el('div', '', { className: 'cal-create-fields' });
+
+  const paintModalFields = () => {
+    fieldsHost.replaceChildren();
+    fields.forEach((f, idx) => {
+      const row = el('div', '', { className: 'cal-create-field-row' });
+      const nameLbl = el('span', `${f.name}:`, { className: 'cal-create-field-name' });
+      const valIn = el('input', '', { type: 'text', value: f.text, autocomplete: 'off' });
+      valIn.addEventListener('input', () => {
+        f.text = valIn.value;
+      });
+      const rmBtn = el('button', '×', { type: 'button', title: `Remove ${f.name}` });
+      rmBtn.addEventListener('click', () => {
+        fields.splice(idx, 1);
+        paintModalFields();
+      });
+      row.append(nameLbl, valIn, rmBtn);
+      fieldsHost.append(row);
+    });
+
+    const addRow = el('div', '', { className: 'cal-create-field-add' });
+    const newName = el('input', '', { type: 'text', placeholder: 'field (e.g. provider)', autocomplete: 'off' });
+    const newVal = el('input', '', { type: 'text', placeholder: 'value', autocomplete: 'off' });
+    const addBtn = el('button', '+ ADD', { type: 'button' });
+    const doAdd = () => {
+      const n = newName.value.trim();
+      if (!n) return;
+      const existing = fields.find((x) => x.name === n);
+      if (existing) existing.text = newVal.value;
+      else fields.push({ name: n, text: newVal.value });
+      paintModalFields();
+    };
+    addBtn.addEventListener('click', doAdd);
+    newVal.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doAdd();
+      }
+    });
+    addRow.append(newName, newVal, addBtn);
+    fieldsHost.append(addRow);
+  };
+  paintModalFields();
+
+  const actions = el('div', '', { className: 'cal-create-actions' });
+  const saveBtn = el('button', 'Create Event', { type: 'submit' });
+  const cancelBtn = el('button', 'Cancel', { type: 'button' });
+  cancelBtn.addEventListener('click', () => dialogEl.close());
+  actions.append(saveBtn, ' ', cancelBtn);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = titleIn.value.trim();
+    if (!title) {
+      errEl.textContent = 'Enter a title for the event.';
+      return;
+    }
+    const nonEmptyFields = fields
+      .map((f) => ({ name: f.name.trim(), text: f.text.trim() }))
+      .filter((f) => f.name && f.text);
+    const hasTimeField = nonEmptyFields.some((f) => f.name === 'scheduled' || f.name === 'due');
+    if (!hasTimeField) {
+      errEl.textContent = 'At least one date/time field (scheduled or due) is required.';
+      return;
+    }
+    try {
+      await call('save_note', {
+        note: {
+          id: crypto.randomUUID(),
+          title,
+          content: cmView.state.doc.toString(),
+          content_type: 'text/vnd.coqui',
+          tags,
+          fields: nonEmptyFields,
+        },
+      });
+      dialogEl.close();
+      if (setMessage) setMessage('');
+      const mode = cal.getAttribute('data-cal-mode') || 'month';
+      const date = cal.getAttribute('data-cal-date') || dayStr;
+      void paginateCalendar(cal, noteId, mode, date, ctx);
+      if (refreshSidebar) void refreshSidebar();
+    } catch (ex) {
+      errEl.textContent = String(ex);
+    }
+  });
+
+  form.append(heading, titleRow, tagsCtrl.el, editorHost, fieldsHost, errEl, actions);
+  dialogEl.replaceChildren(form);
+  dialogEl.showModal();
+  titleIn.focus();
 }

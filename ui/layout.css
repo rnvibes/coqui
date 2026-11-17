@@ -1249,6 +1249,106 @@
   .ui-cal-event-body > p:last-child {
     margin-bottom: 0;
   }
+
+  .cal-create-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    min-width: min(32rem, 85vw);
+  }
+
+  .cal-create-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .cal-create-row.cal-create-col {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cal-create-row input,
+  .cal-create-row textarea {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .cal-create-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.45rem;
+    border: 1px solid var(--border-faint);
+    border-radius: 4px;
+  }
+
+  .cal-create-field-row,
+  .cal-create-field-add {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .cal-create-field-name {
+    min-width: 6rem;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.85rem;
+  }
+
+  .cal-create-field-row input,
+  .cal-create-field-add input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .cal-create-error {
+    color: var(--color-danger-bright);
+    margin: 0;
+    font-size: 0.9rem;
+  }
+
+  .cal-create-form button {
+    font-family: var(--font-system, sans-serif);
+    font-size: 0.85rem;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    cursor: pointer;
+  }
+
+  .cal-create-form button:hover {
+    background: var(--bg-hatch);
+  }
+
+  .cal-create-form button[type='submit'] {
+    background: var(--accent, var(--text-main));
+    color: var(--on-accent, var(--bg-surface));
+    border-color: var(--accent, var(--text-main));
+    font-weight: 600;
+  }
+
+  .cal-create-form button[type='submit']:hover {
+    opacity: 0.9;
+  }
+
+  .cal-create-editor .cm-editor {
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    min-height: 5rem;
+  }
+
+  dialog {
+    background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+
+  dialog::backdrop {
+    background: color-mix(in srgb, var(--bg-surface) 12%, transparent);
+  }
 }
 
 @layer utilities {

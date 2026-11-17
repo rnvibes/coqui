@@ -361,3 +361,13 @@ Separate processes for scripts; suspend-and-resume time-slicing (3.4); a full ca
 | 2026-11-11 | Volatile data is exempt from epoch stamping, revisions and embedding |
 | 2026-11-11 | MCP access is selective, by a selector of notes per principal (tag, field or any query) |
 | 2026-11-11 | Everything else here is deferred until the open questions are answered |
+
+## 15. Calendar seam (built-in vs. template view)
+
+`vnd.note-calendar` (`src-tauri/src/calendar.rs`, `ui/calendar.js`) is currently a native built-in rather than a `def-xml` / `<script>` template view because three capabilities are not yet exposed to Scheme:
+
+1. **Ephemeral, interactive pagination:** `def-xml` has no `:click` handlers or page-actor state yet (sections 3.5, 4.1), so `Month` / `Week` / `Day` switching, `‹` / `Today` / `›` stepping, and day drill-down without mutating the note require `ui/calendar.js` + `render_calendar`.
+2. **Recurrence expansion:** `TimePoint::occurrences_between` (`src-tauri/src/temporal.rs`) is not exposed to Scheme scripts.
+3. **In-place scoped `<view>` rendering:** `view_content_block` (`src-tauri/src/markup/show.rs`) resolves each event note in its own scope with interactive `data-task-note` checkboxes; Scheme's `notes->table` / `__cell` only renders individual fields.
+
+Once those three primitives are available in Scheme, the calendar grid/layout can move into a template view while keeping the temporal/query engine in Rust.
