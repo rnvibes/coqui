@@ -216,14 +216,14 @@ pub const BUILTINS: &[Builtin] = &[
     },
 ];
 
-/// The `meta` key that records the user deleted this built-in note.
+/// The `app_data` key (namespace `builtin`) that records the user deleted this built-in note.
 pub fn deleted_key(id: &str) -> String {
-    format!("builtin_deleted:{id}")
+    format!("deleted:{id}")
 }
 
 /// Add any built-in note the vault does not have. A note that already has the
 /// id is left alone, and so is a vault where another note holds the title. One the
-/// user deleted is not brought back: deleting it left a mark in `meta`.
+/// user deleted is not brought back: deleting it left a mark in `app_data`.
 pub fn seed(conn: &Connection) -> Result<(), String> {
     for b in BUILTINS {
         let have_id: Option<String> = conn
@@ -233,11 +233,7 @@ pub fn seed(conn: &Connection) -> Result<(), String> {
         if have_id.is_some() {
             continue;
         }
-        let deleted: Option<String> = conn
-            .query_row("SELECT value FROM meta WHERE key = ?1", [deleted_key(b.id)], |r| r.get(0))
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if deleted.is_some() {
+        if crate::app_data::get(conn, crate::app_data::BUILTIN, &deleted_key(b.id))?.is_some() {
             continue;
         }
         let title_taken: Option<String> = conn
@@ -345,7 +341,7 @@ pub fn restore(conn: &Connection) -> Result<Restored, String> {
             out.skipped.push(b.title.into());
             continue;
         }
-        conn.execute("DELETE FROM meta WHERE key = ?1", [deleted_key(b.id)]).map_err(|e| e.to_string())?;
+        crate::app_data::delete(conn, crate::app_data::BUILTIN, &deleted_key(b.id))?;
         write_note(conn, &as_note(b))?;
         out.restored.push((b.id.into(), b.title.into()));
     }
@@ -437,7 +433,7 @@ mod tests {
         assert_eq!(back.content_type, crate::content_type::CSS);
         assert!(back.fields.iter().any(|f| f.name == "coqui:theme"));
         // the mark is gone, so a later delete works the same way again
-        let marks: i64 = conn.query_row("SELECT count(*) FROM meta WHERE key LIKE 'builtin_deleted:%'", [], |r| r.get(0)).unwrap();
+        let marks: i64 = crate::app_data::list(&conn, crate::app_data::BUILTIN).unwrap().len() as i64;
         assert_eq!(marks, 0);
     }
 

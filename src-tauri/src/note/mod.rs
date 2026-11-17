@@ -793,8 +793,7 @@ pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
         return Err("that note is gone".into());
     }
     if crate::builtin::BUILTINS.iter().any(|b| b.id == id) {
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')", [crate::builtin::deleted_key(id)])
-            .map_err(|e| e.to_string())?;
+        crate::app_data::set(conn, crate::app_data::BUILTIN, &crate::builtin::deleted_key(id), "1")?;
     }
     if let Some(before) = before {
         if let Err(e) = crate::deps::refresh_after_write(conn, id, before) {

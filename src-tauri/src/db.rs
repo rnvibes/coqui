@@ -6,9 +6,12 @@ use std::path::Path;
 use rusqlite::Connection;
 
 pub const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+-- What the app keeps for itself (see app_data.rs); nothing a user writes can reach it.
+CREATE TABLE IF NOT EXISTS app_data (
+    namespace TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    PRIMARY KEY (namespace, key)
 );
 
 CREATE TABLE IF NOT EXISTS notes (
@@ -108,6 +111,7 @@ CREATE TABLE IF NOT EXISTS event_image (
 pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
     conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    crate::app_data::migrate_meta(conn)?;
     // an image kept in the vault is a note whose bytes are in `data` (and its text empty); the hash finds the same bytes again
     add_column(conn, "notes", "data", "BLOB")?;
     add_column(conn, "notes", "data_hash", "TEXT")?;
@@ -124,19 +128,15 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     add_column(conn, "note_field", "value_wall_start", "TEXT")?;
     add_column(conn, "note_field", "value_wall_end", "TEXT")?;
     settle_times(conn)?;
-    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')", [])
-        .map_err(|e| e.to_string())?;
+    crate::app_data::set(conn, crate::app_data::VAULT, "schema_version", "1")?;
     register_functions(conn)?;
     // the types this app used before it settled on text/vnd.coqui
     conn.execute("UPDATE notes SET content_type = 'text/vnd.coqui' WHERE content_type IN ('text/x-creole', 'text/x-coqui')", [])
         .map_err(|e| e.to_string())?;
     // notes written before edges existed get their edges once
-    let indexed: Option<String> =
-        conn.query_row("SELECT value FROM meta WHERE key = 'edges_indexed'", [], |r| r.get(0)).ok();
-    if indexed.is_none() {
+    if crate::app_data::get(conn, crate::app_data::VAULT, "edges_indexed")?.is_none() {
         crate::note::reindex_all(conn)?;
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('edges_indexed', '1')", [])
-            .map_err(|e| e.to_string())?;
+        crate::app_data::set(conn, crate::app_data::VAULT, "edges_indexed", "1")?;
     }
     Ok(())
 }
@@ -172,7 +172,7 @@ fn settle_times(conn: &Connection) -> Result<(), String> {
     }
 
     let name = zone.iana_name().unwrap_or("").to_string();
-    let made_for: Option<String> = conn.query_row("SELECT value FROM meta WHERE key = 'time_zone'", [], |r| r.get(0)).ok();
+    let made_for: Option<String> = crate::app_data::get(conn, crate::app_data::VAULT, "time_zone")?;
     if name.is_empty() || made_for.as_deref() != Some(name.as_str()) {
         let floating: Vec<(i64, String, String)> = {
             let mut stmt = conn
@@ -190,7 +190,7 @@ fn settle_times(conn: &Connection) -> Result<(), String> {
                     .map_err(err)?;
             }
         }
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('time_zone', ?1)", [&name]).map_err(err)?;
+        crate::app_data::set(conn, crate::app_data::VAULT, "time_zone", &name)?;
     }
     Ok(())
 }
@@ -337,7 +337,7 @@ mod tests {
         // made for another zone: the UTC is stale for this one
         put_time(&conn, "a", "routine", ("1999-01-01T00:00:00Z", "1999-01-01T00:01:00Z", None, Some(("2026-11-17T09:00:00", "2026-11-17T09:01:00"))));
         put_time(&conn, "b", "call", ("2026-11-17T20:00:00Z", "2026-11-17T20:01:00Z", Some("America/New_York"), Some(("2026-11-17T15:00:00", "2026-11-17T15:01:00"))));
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('time_zone', 'Pacific/Somewhere')", []).unwrap();
+        crate::app_data::set(&conn, crate::app_data::VAULT, "time_zone", "Pacific/Somewhere").unwrap();
         settle_times(&conn).unwrap();
         let expect = "2026-11-17T09:00:00".parse::<jiff::civil::DateTime>().unwrap().to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp().to_string();
         assert_eq!(time_row(&conn, "routine").0, expect, "the reading is 9:00 here, wherever here is");
