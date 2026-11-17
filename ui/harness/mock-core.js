@@ -21,6 +21,8 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  * the rest is escaped text. An image kept in the vault is its picture.
  */
 function render(content, contentType, noteId) {
+  // the real renderer draws a fenced block as <pre><code>
+  if (contentType === 'vnd.note-repl') return content.replace(/```\n([\s\S]*?)\n```/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`);
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
   const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log((?:\s+[a-z]+(?:="[^"]*")?)*)\s*\/>/g;
   let out = '';

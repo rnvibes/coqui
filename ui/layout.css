@@ -768,55 +768,57 @@
     margin-bottom: calc(var(--composer-fade) + 0.5rem);
   }
 
+  /* a REPL note reads like a terminal: one monospace page of what was typed and answered, the prompt on the line after
+     the last answer, no boxes. Anywhere on the page is the input (see note.js). */
   #note-view.repl-note:not([hidden]) {
-    --composer-fade: 2.5rem;
     display: flex;
     flex-direction: column;
+    font-family: var(--font-mono);
+    cursor: text;
   }
 
-  #note-view.repl-note > :nth-last-child(2) {
-    margin-bottom: calc(var(--composer-fade) + 0.5rem);
+  #note-view.repl-note pre {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    white-space: pre-wrap;
+    overflow-x: visible;
+  }
+
+  #note-view.repl-note pre code {
+    padding: 0;
+    background: transparent;
   }
 
   .repl-composer {
-    margin-top: auto;
     position: sticky;
     bottom: 0;
     display: flex;
-    gap: 0.5rem;
     align-items: flex-start;
     background: var(--bg-surface);
-    padding-top: 0.4rem;
-    font-family: var(--font-mono, monospace);
-  }
-
-  .repl-composer::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 100%;
-    height: var(--composer-fade, 2.5rem);
-    pointer-events: none;
-    background: linear-gradient(to bottom, color-mix(in srgb, var(--bg-surface) 0%, transparent), var(--bg-surface));
+    font: inherit;
   }
 
   .repl-prompt {
     white-space: pre;
-    opacity: 0.7;
-    padding-top: 0.25rem;
   }
 
   .repl-input {
     flex: 1;
     min-width: 0;
     resize: none;
+    overflow: hidden;
     font: inherit;
+    line-height: inherit;
     color: inherit;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    padding: 0.2rem 0.4rem;
+    caret-color: currentColor;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    padding: 0;
+    margin: 0;
   }
 
   .llm-composer {

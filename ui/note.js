@@ -664,6 +664,13 @@ export function showNote(root, status, onLock, notice = '') {
     viewEl.append(activeReplComposer.el);
   }
 
+  // anywhere on a REPL note's page is the input, as in a terminal (but not a link, or text being selected)
+  viewEl.addEventListener('click', (e) => {
+    if (!viewEl.classList.contains('repl-note') || !activeReplComposer) return;
+    if (e.target.closest('a, button, input, textarea, summary') || !window.getSelection()?.isCollapsed) return;
+    activeReplComposer.focus();
+  });
+
   async function runRepl(text) {
     syncFromEditor();
     if (!(await save())) return;
