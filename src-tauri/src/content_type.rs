@@ -7,7 +7,8 @@ use crate::node::Node;
 pub const NOTE: &str = "text/vnd.coqui";
 pub const LLM: &str = "vnd.note-chat";
 pub const CALENDAR: &str = "vnd.note-calendar";
-pub const SCRIPT: &str = "vnd.note-script";
+pub const SCHEME: &str = "text/x-scheme";
+pub const REPL: &str = "vnd.note-repl";
 pub const TEMPLATE: &str = "vnd.note-template";
 pub const SYSTEM: &str = "vnd.note-system";
 pub const CSS: &str = "text/css";
@@ -18,8 +19,9 @@ pub const MARKDOWN: &str = "text/markdown";
 pub const ALL: &[(&str, &str)] = &[
     (NOTE, "Rana"),
     (LLM, "Chat"),
+    (REPL, "REPL"),
     (CALENDAR, "Calendar"),
-    (SCRIPT, "Script"),
+    (SCHEME, "Scheme"),
     (TEMPLATE, "Template"),
     (SYSTEM, "System"),
     (CSS, "CSS"),
@@ -58,6 +60,10 @@ pub fn is_llm(t: &str) -> bool {
     t == LLM
 }
 
+pub fn is_repl(t: &str) -> bool {
+    t == REPL
+}
+
 pub fn is_calendar(t: &str) -> bool {
     t == CALENDAR
 }
@@ -67,7 +73,7 @@ pub fn is_template(t: &str) -> bool {
 }
 
 pub fn known(t: &str) -> bool {
-    ALL.iter().any(|(v, _)| *v == t) || is_llm(t) || is_calendar(t)
+    ALL.iter().any(|(v, _)| *v == t) || is_llm(t) || is_repl(t) || is_calendar(t)
 }
 
 /// A note that is an image kept in the vault: its type is the image's own (`image/png`), its bytes are in the
@@ -79,7 +85,7 @@ pub fn is_media(t: &str) -> bool {
 /// Notes whose text is this app's markup: links in them are edges, a rename rewrites
 /// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {
-    t == NOTE || is_llm(t) || is_calendar(t) || is_template(t)
+    t == NOTE || is_llm(t) || is_repl(t) || is_calendar(t) || is_template(t)
 }
 
 fn shown_as_typed(content: &str) -> Node {
@@ -152,8 +158,9 @@ mod tests {
             vec![
                 (NOTE, "Rana"),
                 (LLM, "Chat"),
+                (REPL, "REPL"),
                 (CALENDAR, "Calendar"),
-                (SCRIPT, "Script"),
+                (SCHEME, "Scheme"),
                 (TEMPLATE, "Template"),
                 (SYSTEM, "System"),
                 (CSS, "CSS"),
@@ -161,7 +168,7 @@ mod tests {
                 (PLAIN, "Plain text")
             ]
         );
-        assert_eq!(t.markup, vec![NOTE, LLM, CALENDAR, TEMPLATE]);
+        assert_eq!(t.markup, vec![NOTE, LLM, REPL, CALENDAR, TEMPLATE]);
         assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre>body { color: red; }</pre>");
         assert!(!is_markup(CSS));
         assert!(known(CSS));

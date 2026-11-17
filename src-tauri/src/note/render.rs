@@ -98,7 +98,7 @@ impl crate::markup::Vault for ConnVault<'_> {
                 if crate::content_type::is_markup(&content_type) {
                     let parsed = crate::markup::parse_full(&content);
                     crate::markup::script_sources(&parsed.tree, &mut sources);
-                } else if content_type == crate::content_type::SCRIPT {
+                } else if content_type == crate::content_type::SCHEME {
                     sources.push(content);
                 }
             }

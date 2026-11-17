@@ -1490,7 +1490,7 @@ mod tests {
                 id: "tool-weather".into(),
                 title: "weather.scm".into(),
                 content: r#"(def-tool weather :description "Look up zip" :zip "5-digit zip" (lambda (:zip zip) (format :string "{\"zip\":\"%s\"}" zip)))"#.into(),
-                content_type: crate::content_type::SCRIPT.into(),
+                content_type: crate::content_type::SCHEME.into(),
                 tags: vec![],
                 fields: vec![FieldIn {
                     name: "coqui:global-script-decl".into(),
