@@ -112,6 +112,9 @@ enum Msg {
     Edit(crate::writes::Request),
     /// A REPL asked for a chat: it is made and started once the input has run.
     Chat(ChatCall),
+    /// `coqui:make-note` wants a title: the one asked for if it is free, else the first free `Note`, `Note/1`, ... It is
+    /// kept for this input, so two notes made by it cannot take one.
+    Claim(Option<String>, Sender<Result<String, String>>),
     /// A script printed something (`display` and its kin): kept for the REPL to log, and dropped by anything else.
     Output(String),
     /// What was printed so far is not the input's (the prelude's): forget it.
@@ -755,6 +758,7 @@ const PROMPT_PRELUDE: &str = r##"
 (define (coqui:rename-field from to #:note [n *self*])
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
+(define (coqui:make-note content . opts) (__make-note content opts))
 (define (__opt x) (if x (if (string? x) x (number->string x)) ""))
 (define (chat prompt #:note [n #f] #:new-note [nn #f] #:max-tokens [mt #f] #:context-window [cw #f] #:system-prompt [sp #f] #:model [m #f] #:thinking [th 'unset])
   (list 'chat-handle
@@ -834,11 +838,76 @@ fn chat_request(prompt: String, opts: Vec<String>) -> steel::rvals::Result<Strin
     Ok(handle)
 }
 
+/// A field's value as the text a field is saved from: a string is text, and one that reads as a number or a boolean is quoted so
+/// that it stays text; a number or a boolean keeps its type.
+fn field_text(value: &SteelVal) -> String {
+    use crate::note::{infer, FieldValue};
+    let t = match value {
+        SteelVal::StringV(s) => s.to_string(),
+        SteelVal::BoolV(b) => b.to_string(),
+        other => other.to_string(),
+    };
+    if matches!(value, SteelVal::StringV(_)) && matches!(infer(&t), FieldValue::Number(_) | FieldValue::Boolean(_)) {
+        return format!("\"{t}\"");
+    }
+    t
+}
+
+/// `(__make-note content opts)`: `opts` is what follows the text in `(coqui:make-note "text" :title "T" :tags '(a b) :type
+/// "plain" :from "@:/template/x" :field value ...)`. `:title`, `:tags`, `:type` and `:from` are the call's own; any other
+/// keyword is a field. Takes a free title for the note (the one asked for, or `Note`, `Note/1`, ...), asks for the note to
+/// be made with the input's other writes, and gives the title.
+fn make_note(content: String, opts: Vec<SteelVal>) -> steel::rvals::Result<String> {
+    use crate::writes::{Edit, Request, Target};
+    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
+    let text_of = |v: &SteelVal, what: &str| -> steel::rvals::Result<String> {
+        match v {
+            SteelVal::StringV(s) => Ok(s.to_string()),
+            other => Err(fail(format!("make-note: {what} is text in quotes, not {other}"))),
+        }
+    };
+    let (mut title, mut content_type, mut from, mut tags, mut fields) = (None, None, None, Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < opts.len() {
+        let key = match &opts[i] {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").map(str::to_string),
+            _ => None,
+        }
+        .ok_or_else(|| fail(format!("make-note: after the text, a keyword like :title or :tags, not {}", opts[i])))?;
+        let value = opts.get(i + 1).ok_or_else(|| fail(format!("make-note: :{key} needs a value")))?;
+        i += 2;
+        match key.as_str() {
+            "title" => title = Some(text_of(value, ":title")?),
+            "type" => content_type = Some(text_of(value, ":type")?),
+            "from" => from = Some(text_of(value, ":from")?),
+            "tags" => {
+                let items: Vec<SteelVal> = match value {
+                    SteelVal::ListV(l) => l.iter().cloned().collect(),
+                    other => vec![other.clone()],
+                };
+                for item in items {
+                    tags.push(match &item {
+                        SteelVal::StringV(s) => s.to_string(),
+                        SteelVal::SymbolV(k) => k.strip_prefix("#:").unwrap_or(k.as_str()).to_string(),
+                        other => return Err(fail(format!("make-note: a tag is a name, like :forest or \"forest\", not {other}"))),
+                    });
+                }
+            }
+            _ => fields.push((key, field_text(value))),
+        }
+    }
+    let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return Err(fail("make-note: there is no vault to make a note in".into())) };
+    let (reply, answer) = channel();
+    tx.send(Msg::Claim(title, reply)).map_err(|_| fail("make-note: the script was stopped".into()))?;
+    let title = answer.recv().map_err(|_| fail("make-note: the script was stopped".into()))?.map_err(|e| fail(format!("make-note: {e}")))?;
+    let _ = tx.send(Msg::Edit(Request { target: Target::Title(title.clone()), edit: Edit::Create { content, content_type, from, tags, fields } }));
+    Ok(title)
+}
+
 /// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
 /// field's number or boolean keeps its type, and a string that reads as one is kept as text.
 fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: SteelVal) -> steel::rvals::Result<SteelVal> {
     use crate::writes::{Edit, Request, Target};
-    use crate::note::{infer, FieldValue};
     let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
     let text = |v: &SteelVal| match v {
         SteelVal::StringV(s) => s.to_string(),
@@ -853,13 +922,7 @@ fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: Steel
     let edit = match kind.as_str() {
         "write" => Edit::Write(text(&value)),
         "append" => Edit::Append(text(&value)),
-        "write-field" => {
-            let mut t = text(&value);
-            if matches!(value, SteelVal::StringV(_)) && matches!(infer(&t), FieldValue::Number(_) | FieldValue::Boolean(_)) {
-                t = format!("\"{t}\""); // a string that looks like a number is still text
-            }
-            Edit::WriteField { field, value: t }
-        }
+        "write-field" => Edit::WriteField { field, value: field_text(&value) },
         "rename-field" => Edit::RenameField { from: field, to: text(&value) },
         other => return Err(fail(format!("unknown write: {other}"))),
     };
@@ -1606,6 +1669,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                     // only this engine, which is used once and then let go, can ask for writes
                     e.register_fn("__edit", edit_request);
                     e.register_fn("__chat", chat_request);
+                    e.register_fn("__make-note", make_note);
                     e.register_fn("__chat_get", |id: String| {
                         let (kind, text) = crate::chat_jobs::report(&id);
                         vec![kind.to_string(), text]
@@ -1810,6 +1874,8 @@ pub struct Session<'v> {
     /// What the input printed, and whether it printed more than `MAX_OUTPUT`.
     output: String,
     output_cut: bool,
+    /// The titles `coqui:make-note` has taken in this input.
+    claimed: Vec<String>,
     limit: Duration,
 }
 
@@ -1834,6 +1900,7 @@ impl<'v> Session<'v> {
             chats: Vec::new(),
             output: String::new(),
             output_cut: false,
+            claimed: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1861,6 +1928,7 @@ impl<'v> Session<'v> {
             chats: Vec::new(),
             output: String::new(),
             output_cut: false,
+            claimed: Vec::new(),
             limit: Duration::from_secs(2),
         }
     }
@@ -1915,6 +1983,7 @@ impl<'v> Session<'v> {
         self.chats.clear();
         self.output.clear();
         self.output_cut = false;
+        self.claimed.clear();
         let worker = self.engine()?;
         let (setup, source) = (setup.to_string(), source.to_string());
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { setup, source, reply });
@@ -1987,6 +2056,26 @@ impl<'v> Session<'v> {
                     self.note_is_symbol = symbol;
                 }
                 Ok(Msg::Chat(call)) => self.chats.push(call),
+                Ok(Msg::Claim(wanted, reply)) => {
+                    let taken = |t: &str| self.claimed.iter().any(|c| c == t) || self.vault.load(t).is_some();
+                    let got = match wanted.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                        Some(t) if taken(t) => Err(format!("a note titled \"{t}\" already exists")),
+                        Some(t) => Ok(t.to_string()),
+                        None => {
+                            let mut title = crate::note::UNTITLED.to_string();
+                            let mut n = 0;
+                            while taken(&title) {
+                                n += 1;
+                                title = format!("{}/{n}", crate::note::UNTITLED);
+                            }
+                            Ok(title)
+                        }
+                    };
+                    if let Ok(t) = &got {
+                        self.claimed.push(t.clone());
+                    }
+                    let _ = reply.send(got);
+                }
                 Ok(Msg::OutputClear) => {
                     self.output.clear();
                     self.output_cut = false;

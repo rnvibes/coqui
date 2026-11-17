@@ -99,6 +99,7 @@ Only a REPL (and the tools a chat's scripts define) can write. The data comes fi
 | `(coqui:append "text")` | add to the end of the note's text |
 | `(coqui:write-field 5 :book.dose)` | set a field (one value for each field name) |
 | `(coqui:rename-field :book.dose :book.mg)` | give a field of your own another name, keeping its value |
+| `(coqui:make-note "text" ...)` | make a note, and give its title (see below) |
 
 Each takes `:note` for another note: `(coqui:write "text" :note "Gohan")`. **Left out, the note is the REPL note itself**,
 so `(coqui:write "x")` replaces the log: name the note you mean. A field is named by a keyword, a string or a quoted symbol:
@@ -118,6 +119,30 @@ stays text. Because the data is first, a partial application reads either way:
   that is not your own cannot be renamed (`coqui:` fields are the app's); an image note cannot be written to.
 - A write and a read of the same note in one input do not see each other: the read is of the note as it was.
 - At most 10,000 writes and 10 MB of text in one input.
+
+### Making a note
+
+```
+(coqui:make-note "Versions of the forest"
+  :title "The forest of ages"
+  :tags '(:forest :ages)
+  :power 9001)
+```
+
+The text comes first, then keywords. `:title`, `:tags`, `:type` and `:from` are the call's own; **any other keyword is a field**, typed
+as in `coqui:write-field` (`9001` a number, `"04462"` text that stays text). The call gives back the note's **title**, so it
+is in the log, and a later write in the same input can name the note by it:
+`(coqui:append "more" :note (coqui:make-note "text" :title "T"))`.
+
+| Keyword | Is |
+|---|---|
+| `:title "T"` | the title. With none, or an empty one, the note is called `Note`, then `Note/1`, `Note/2`, ... the first free (counting what this input has already made). A title you give that is taken is an error at once, not a new number |
+| `:tags '(:a :b)` | tags, as keywords or strings (a tag is the title of a note); one alone, `:tags :a`, will do |
+| `:type "plain"` | the type, by the name the editor shows (`"scheme"`, `"markdown"`, ...); Rana if left out. An image note cannot be made this way |
+| `:from "@:/template/event"` | start from a template: its text, tags and fields come first, and what the call gives goes over them (an empty text keeps the template's). The template's own bookkeeping (`coqui:creates`, `label` and the `template` tag) stays behind. `{name}` places in the template are left as written, so give the fields you need: `:scheduled "2026-11-20"` |
+
+The note is made when the input has finished, with the input's other writes: if anything fails, no note is made. As with every
+write, a read in the same input does not see it.
 
 ## Chats
 

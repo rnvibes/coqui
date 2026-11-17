@@ -21,6 +21,8 @@ pub const MAX_EVENTS: usize = 10_000;
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// The field that says where a note may appear.
 pub const PERMISSIONS_FIELD: &str = crate::mcp::PERMISSIONS_FIELD;
+/// What a note made with no title is called (the first free of `Note`, `Note/1`, ...).
+const UNTITLED: &str = crate::note::UNTITLED;
 
 /// What a write does. Field values are the text a field is saved from, so they are typed the way saving types them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +35,9 @@ pub enum Edit {
     WriteField { field: String, value: String },
     /// Give a field of the note's own another name, keeping its value and its place.
     RenameField { from: String, to: String },
+    /// Make a note: `Request::target` is its title. Fields are as `WriteField` takes them. `from` is a template to clone
+    /// (its text, tags and fields come first, and what is given here goes over them), and `content_type` a type by name.
+    Create { content: String, content_type: Option<String>, from: Option<String>, tags: Vec<String>, fields: Vec<(String, String)> },
 }
 
 impl Edit {
@@ -49,6 +54,7 @@ impl Edit {
             Edit::Write(t) | Edit::Append(t) => t.len(),
             Edit::WriteField { field, value } => field.len() + value.len(),
             Edit::RenameField { from, to } => from.len() + to.len(),
+            Edit::Create { content, tags, fields, .. } => content.len() + tags.iter().map(|t| t.len()).sum::<usize>() + fields.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>(),
         }
     }
 
@@ -82,6 +88,7 @@ impl Edit {
                     f.name = to.clone();
                 }
             }
+            Edit::Create { .. } => {} // a note is made, not changed: see `create`
         }
     }
 }
@@ -145,6 +152,53 @@ fn resolve(conn: &Connection, target: Target) -> Result<String, String> {
     }
 }
 
+/// The note a `Create` makes, as a draft: from its template if it names one, then what it gives, over it.
+fn create(conn: &Connection, title: &str, edit: &Edit) -> Result<NoteIn, String> {
+    let Edit::Create { content, content_type, from, tags, fields } = edit else { return Err("not a creation".into()) };
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut note = match from {
+        Some(t) => {
+            let tid = crate::note::find_note_id(conn, t)?;
+            let template = load_note(conn, &tid)?.ok_or_else(|| format!("no template titled \"{t}\""))?;
+            crate::template::clone_of(&template, &id, title)?
+        }
+        None => NoteIn { id, title: title.to_string(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] },
+    };
+    if !content.is_empty() {
+        note.content = content.clone();
+    }
+    if let Some(name) = content_type {
+        let t = crate::content_type::by_name(name)?;
+        if crate::content_type::is_media(&t) {
+            return Err("an image note is made by bringing an image in, not by writing one".into());
+        }
+        note.content_type = t;
+    }
+    for tag in tags {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err("a tag needs a name".into());
+        }
+        if !note.tags.iter().any(|t| t == tag) {
+            note.tags.push(tag.to_string());
+        }
+    }
+    for (name, value) in fields {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a field needs a name".into());
+        }
+        if RESERVED.contains(&name) {
+            return Err(format!("`{name}` is a built-in note property and cannot be written as a field"));
+        }
+        match note.fields.iter_mut().find(|f| f.name.trim() == name) {
+            Some(f) => f.text = value.clone(),
+            None => note.fields.push(FieldIn { name: name.to_string(), text: value.clone() }),
+        }
+    }
+    Ok(note)
+}
+
 /// Check every request and apply them all in one transaction. Nothing is applied if any one is wrong or a note cannot be
 /// saved. Gives how many notes were written.
 pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String> {
@@ -153,9 +207,37 @@ pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String>
     }
     let mut drafts: HashMap<String, NoteIn> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
+    let mut made: HashMap<String, String> = HashMap::new(); // title -> id, of the notes this input makes
     let mut bytes = 0usize;
     for Request { target, edit } in requests {
-        let id = resolve(conn, target)?;
+        if let Edit::Create { .. } = &edit {
+            bytes += edit.bytes();
+            if bytes > MAX_BYTES {
+                return Err(format!("too much text in one input's writes (at most {} MB)", MAX_BYTES / (1024 * 1024)));
+            }
+            let Target::Title(wanted) = &target else { return Err("a note is made by its title".into()) };
+            let mut title = wanted.trim().to_string();
+            let taken = |t: &str, made: &HashMap<String, String>| made.contains_key(t) || conn.query_row("SELECT 1 FROM notes WHERE title = ?1", [t], |_| Ok(())).optional().ok().flatten().is_some();
+            if title.is_empty() {
+                title = UNTITLED.to_string();
+                let mut n = 0;
+                while taken(&title, &made) {
+                    n += 1;
+                    title = format!("{UNTITLED}/{n}");
+                }
+            } else if taken(&title, &made) {
+                return Err(format!("a note titled \"{title}\" already exists"));
+            }
+            let note = create(conn, &title, &edit)?;
+            made.insert(title, note.id.clone());
+            order.push(note.id.clone());
+            drafts.insert(note.id.clone(), note);
+            continue;
+        }
+        let id = match &target {
+            Target::Title(t) if made.contains_key(t.as_str()) => made[t.as_str()].clone(),
+            _ => resolve(conn, target)?,
+        };
         if let Some(field) = edit.field() {
             let name = field.trim();
             if name.is_empty() {
@@ -305,6 +387,29 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified, data) VALUES ('img', 'Pic', '', 'image/png', '2026-01-01', '2026-01-01', x'89504e47')", []).unwrap();
         assert!(apply(&conn, vec![req("Pic", w("x"))]).unwrap_err().contains("image"));
+    }
+
+    fn make(title: &str, content: &str) -> Request {
+        Request { target: Target::Title(title.into()), edit: Edit::Create { content: content.into(), content_type: None, from: None, tags: vec![], fields: vec![] } }
+    }
+
+    #[test]
+    fn a_note_is_made_with_the_other_writes_and_can_be_written_to_by_the_same_batch() {
+        let conn = crate::db::open_scratch().unwrap();
+        note(&conn, "a", "A", "a", &[]);
+        assert_eq!(apply(&conn, vec![make("New", "text"), req("New", a(" more")), req("A", w("A2"))]).unwrap(), 2);
+        let id = crate::note::find_note_id(&conn, "New").unwrap();
+        assert_eq!(body(&conn, &id), "text more");
+        assert_eq!(body(&conn, "a"), "A2");
+        // a title that is taken, in the vault or in the batch, refuses the whole batch
+        let e = apply(&conn, vec![req("A", w("A3")), make("New", "x")]).unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        assert_eq!(body(&conn, "a"), "A2");
+        assert!(apply(&conn, vec![make("Same", "1"), make("Same", "2")]).is_err());
+        assert!(crate::note::find_note_id(&conn, "Same").is_err());
+        // no title: the first free `Note`, `Note/1`, ...
+        apply(&conn, vec![make("", "x"), make(" ", "y")]).unwrap();
+        assert!(crate::note::find_note_id(&conn, "Note").is_ok() && crate::note::find_note_id(&conn, "Note/1").is_ok());
     }
 
     #[test]

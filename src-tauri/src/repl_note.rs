@@ -987,6 +987,79 @@ mod tests {
     }
 
     #[test]
+    fn make_note_makes_a_note_with_a_title_tags_and_fields_and_gives_the_title() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let n = run(&conn, "(coqui:make-note \"Versions of the forest\" :title \"The forest of ages\" :tags '(:forest :ages) :power 9001 :brand \"Bayer\" :zip \"04462\")");
+        assert_eq!(n.content, "<code>\nThe forest of ages\n</code>", "it gives the title");
+        let made = note::load_note(&conn, &note::find_note_id(&conn, "The forest of ages").unwrap()).unwrap().unwrap();
+        assert_eq!(made.content, "Versions of the forest");
+        assert_eq!(made.content_type, crate::content_type::NOTE);
+        assert_eq!(made.tags, vec!["ages".to_string(), "forest".to_string()]);
+        let get = |name: &str| made.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
+        assert_eq!((get("power").as_deref(), get("brand").as_deref(), get("zip").as_deref()), (Some("9001"), Some("Bayer"), Some("04462")), "a number keeps its type, and a string that looks like one stays text (its leading zero is kept)");
+        // tags may be strings too, or one tag alone
+        run(&conn, "(coqui:make-note \"x\" :title \"T2\" :tags '(\"a\" \"b\"))");
+        run(&conn, "(coqui:make-note \"x\" :title \"T3\" :tags :solo)");
+        let tags_of = |t: &str| note::load_note(&conn, &note::find_note_id(&conn, t).unwrap()).unwrap().unwrap().tags;
+        assert_eq!((tags_of("T2"), tags_of("T3")), (vec!["a".to_string(), "b".to_string()], vec!["solo".to_string()]));
+    }
+
+    #[test]
+    fn a_note_made_with_no_title_is_the_next_free_note_and_one_input_cannot_take_a_title_twice() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let n = run(&conn, "(begin (display (coqui:make-note \"a\")) (display \" \") (display (coqui:make-note \"b\")))");
+        assert!(n.content.ends_with("<code>\nNote Note/1\n</code>"), "{}", n.content);
+        assert!(run(&conn, "(display (coqui:make-note \"c\"))").content.ends_with("<code>\nNote/2\n</code>"));
+        // a title that is given and taken, in the vault or earlier in the same input, is an error, and nothing is made
+        let e = run_input(&conn, "r", "(coqui:make-note \"d\" :title \"Note\")", None, now()).unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        let e = run_input(&conn, "r", "(begin (coqui:make-note \"d\" :title \"Z\") (coqui:make-note \"e\" :title \"Z\"))", None, now()).unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        assert!(note::find_note_id(&conn, "Z").is_err(), "all or nothing");
+    }
+
+    #[test]
+    fn a_note_made_can_be_written_to_later_in_the_same_input_and_nothing_is_made_if_the_input_fails() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        run(&conn, "(coqui:append \" and more\" :note (coqui:make-note \"first\" :title \"Fresh\"))");
+        assert_eq!(note::load_note(&conn, &note::find_note_id(&conn, "Fresh").unwrap()).unwrap().unwrap().content, "first and more");
+        run(&conn, "(begin (coqui:make-note \"x\" :title \"Also\") (coqui:write-field 5 :n :note \"Also\"))");
+        let also = note::load_note(&conn, &note::find_note_id(&conn, "Also").unwrap()).unwrap().unwrap();
+        assert!(also.fields.iter().any(|f| f.name == "n" && f.text == "5"));
+        assert!(run_input(&conn, "r", "(begin (coqui:make-note \"x\" :title \"Doomed\") (car '()))", None, now()).is_err());
+        assert!(note::find_note_id(&conn, "Doomed").is_err());
+    }
+
+    #[test]
+    fn make_note_takes_a_type_and_a_template_and_says_what_it_cannot_do() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl(&conn, &[]);
+        run(&conn, "(coqui:make-note \"plain words\" :title \"P\" :type \"plain\")");
+        assert_eq!(note::load_note(&conn, &note::find_note_id(&conn, "P").unwrap()).unwrap().unwrap().content_type, crate::content_type::PLAIN);
+        // a template: its fields come first and what is given goes over them; the template's own bookkeeping stays behind
+        run(&conn, "(coqui:make-note \"\" :title \"Standup\" :from \"@:/template/event\" :scheduled \"2026-11-20\" :tags '(:meeting))");
+        let ev = note::load_note(&conn, &note::find_note_id(&conn, "Standup").unwrap()).unwrap().unwrap();
+        let get = |name: &str| ev.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
+        assert_eq!(get("scheduled").as_deref(), Some("2026-11-20"));
+        assert!(ev.fields.iter().any(|f| f.name == "every") && get("coqui:creates").is_none() && get("label").is_none());
+        assert_eq!(ev.tags, vec!["meeting".to_string()], "the `template` tag is not copied");
+        let e = |src: &str| run_input(&conn, "r", src, None, now()).unwrap_err();
+        assert!(e("(coqui:make-note \"x\" :type \"nonsense\")").contains("no note type"));
+        assert!(e("(coqui:make-note \"x\" :type \"image\")").contains("image"));
+        assert!(e("(coqui:make-note \"x\" :from \"Nowhere\")").len() > 0);
+        assert!(e("(coqui:make-note \"x\" :from \"Standup\")").contains("not a template"));
+        assert!(e("(coqui:make-note \"x\" :title \"Q\" :title2)").contains("needs a value"));
+        assert!(e("(coqui:make-note \"x\" 5)").contains("a keyword"));
+        assert!(e("(coqui:make-note \"x\" :title 5)").contains("text in quotes"));
+        assert!(e("(coqui:make-note \"x\" :title \"R\" :tags '(5))").contains("a tag is a name"));
+        assert!(e("(coqui:make-note \"x\" :title \"S\" :id 5)").contains("built-in note property"));
+    }
+
+    #[test]
     fn the_log_drops_its_oldest_entries_past_the_cap() {
         let log = "<code>\na\n</code>\n\n<code>\nb\n</code>\n\n<code>\nc\n</code>";
         assert_eq!(trim_log(log, 1000), log);
