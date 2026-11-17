@@ -21,8 +21,8 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  * the rest is escaped text. An image kept in the vault is its picture.
  */
 function render(content, contentType, noteId) {
-  // the real renderer draws a fenced block as <pre><code>
-  if (contentType === 'vnd.note-repl') return content.replace(/```\n([\s\S]*?)\n```/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`);
+  // the real renderer draws a `<code>` block as <pre><code> (backtick fences are inline code in Rana, not blocks)
+  if (contentType === 'vnd.note-repl') return content.replace(/<code>\n([\s\S]*?)\n<\/code>/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`);
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
   const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log((?:\s+[a-z]+(?:="[^"]*")?)*)\s*\/>/g;
   let out = '';
@@ -324,7 +324,7 @@ const handlers = {
     if (input.startsWith('(get')) return { note: n, notice: 'model-thinking', chat: null };
     const sum = /^\(\+ (\d+) (\d+)\)$/.exec(input.trim());
     const value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';
-    n.content = [n.content.trim(), '```\n' + value + '\n```'].filter(Boolean).join('\n\n');
+    n.content = [n.content.trim(), '<code>\n' + value + '\n</code>'].filter(Boolean).join('\n\n');
     n.revision += 1;
     return { note: n, notice: null, chat: null };
   },

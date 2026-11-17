@@ -134,3 +134,77 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
     assert_eq!(ok("lock", json!({}))["mode"], "none");
     assert_eq!(call(&window, "list_notes", json!({})).unwrap_err(), json!("no vault is open"));
 }
+
+/// A REPL, as the page drives it: made from its template, run with inputs, drawn by the real renderer, and asked for a chat
+/// whose model is not there (so no model is loaded): the job runs for real up to the missing file, tells the page, and
+/// `get` and `why` say so.
+#[test]
+fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_says_so() {
+    use tauri::Listener;
+    let (app, window) = app();
+    let ok = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    ok("new_scratch", json!({}));
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    app.listen("repl:chat", move |e| {
+        let _ = tx.send(serde_json::from_str(e.payload()).unwrap());
+    });
+
+    let made = ok("new_from_template", json!({ "template": "@:/template/repl", "title": "" }));
+    let id = made["id"].as_str().unwrap().to_string();
+    assert_eq!(made["content_type"], "vnd.note-repl");
+    assert_eq!(ok("repl_prompt", json!({ "id": id, "lastNote": null })), "rana> ");
+
+    let run = |input: &str| call(&window, "repl_run", json!({ "id": id, "input": input, "lastNote": null }));
+    let drawn = |content: &str| ok("render", json!({ "content": content, "contentType": "vnd.note-repl", "noteId": id })).as_str().unwrap().to_string();
+
+    // a value is a block that shows it as it is; the real renderer draws it as code, and `*` in it is not italics
+    let out = run("(+ 1 2 3)").unwrap();
+    assert_eq!(out["note"]["content"], "<code>\n6\n</code>");
+    assert!(out["notice"].is_null() && out["chat"].is_null());
+    let text = run("\"a *star* [[Link]]\"").unwrap()["note"]["content"].as_str().unwrap().to_string();
+    let html = drawn(&text);
+    assert!(html.contains("<pre><code>6</code></pre>"), "a value is drawn as a code block: {html}");
+    assert!(html.contains("a *star* [[Link]]") && !html.contains("<em>") && !html.contains("data-target"), "verbatim, no italics, no link: {html}");
+
+    // a page and Rana are drawn with their formatting
+    let text = run("(h1 \"Report\")").unwrap()["note"]["content"].as_str().unwrap().to_string();
+    assert!(text.ends_with("\n\n# Report"), "{text}");
+    assert!(drawn(&text).contains("<h1>Report</h1>"), "{}", drawn(&text));
+    let text = run("**bold** words").unwrap()["note"]["content"].as_str().unwrap().to_string();
+    assert!(drawn(&text).contains("<strong>bold</strong>"));
+
+    // a failure is the reason, as a string, and the log is as it was
+    let err = run("(car '())").unwrap_err();
+    assert!(err.as_str().is_some_and(|e| !e.is_empty()), "{err}");
+    assert_eq!(ok("get_note", json!({ "id": id }))["content"], text);
+
+    // a chat whose model is not there: the job runs for real until it looks for the file
+    let out = run("(chat \"hello there\" :title \"Hi chat\" :model \"no-such-model.gguf\")").unwrap();
+    assert!(out["chat"]["handle"].is_string() && out["chat"]["title"] == "Hi chat", "{out}");
+    assert_eq!(out["note"]["content"], text, "the handle is not logged");
+    let handle = out["chat"]["handle"].as_str().unwrap().to_string();
+    let mut told = Vec::new();
+    loop {
+        let e = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("the page is told how the chat went");
+        let status = e["status"].as_str().unwrap().to_string();
+        assert_eq!((e["handle"].as_str(), e["replNoteId"].as_str()), (Some(handle.as_str()), Some(id.as_str())));
+        told.push(status.clone());
+        if status == "not-found" {
+            assert!(e["text"].as_str().unwrap().contains("model file not found"), "{e}");
+            break;
+        }
+        assert!(told.len() < 6, "{told:?}");
+    }
+    assert_eq!(told.first().map(String::as_str), Some("queued"));
+    // the chat note is a real chat, with what was asked in it
+    let chat = ok("open_note", json!({ "title": "Hi chat" }));
+    assert_eq!(chat["content_type"], "vnd.note-chat");
+    assert!(chat["content"].as_str().unwrap().contains("hello there"), "{chat}");
+    assert!(chat["fields"].as_array().unwrap().iter().any(|f| f["name"] == "coqui:llm-model" && f["text"] == "no-such-model.gguf"));
+    // and `get` says what happened, as a notice and not as a log entry; `why` gives the reason
+    let got = run("(get *last-chat*)").unwrap();
+    assert_eq!(got["notice"], "model-not-found");
+    assert_eq!(got["note"]["content"], text);
+    let why = run("(why *last-chat*)").unwrap();
+    assert!(why["note"]["content"].as_str().unwrap().contains("model file not found"), "{why}");
+}

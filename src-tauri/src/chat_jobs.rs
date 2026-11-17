@@ -34,7 +34,6 @@ pub enum Status {
 struct Job {
     status: Status,
     cancel: Arc<AtomicBool>,
-    chat_note: String,
 }
 
 #[derive(Default)]
@@ -74,7 +73,7 @@ pub struct ChatRequest {
 pub fn register(req: &ChatRequest) -> Arc<AtomicBool> {
     let cancel = Arc::new(AtomicBool::new(false));
     with(|t| {
-        t.jobs.insert(req.handle.clone(), Job { status: Status::Queued, cancel: cancel.clone(), chat_note: req.chat_note_id.clone() });
+        t.jobs.insert(req.handle.clone(), Job { status: Status::Queued, cancel: cancel.clone() });
         t.order.push_back(req.handle.clone());
         t.last.insert(req.repl_note_id.clone(), req.handle.clone());
         while t.order.len() > KEEP {
@@ -101,11 +100,6 @@ pub fn set(handle: &str, status: Status) {
 
 pub fn status(handle: &str) -> Option<Status> {
     with(|t| t.jobs.get(handle).map(|j| j.status.clone()))
-}
-
-/// The chat note a job writes in.
-pub fn chat_note(handle: &str) -> Option<String> {
-    with(|t| t.jobs.get(handle).map(|j| j.chat_note.clone()))
 }
 
 /// The newest handle a REPL note started, if it started one.
@@ -269,7 +263,6 @@ mod tests {
         assert_eq!(report("j1"), ("answer", "# hi".to_string()));
         set("j1", Status::Thinking);
         assert_eq!(report("j1").0, "answer", "a finished job is not moved back");
-        assert_eq!(chat_note("j1").as_deref(), Some("chat-j1"));
     }
 
     #[test]

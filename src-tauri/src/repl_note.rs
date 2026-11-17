@@ -207,23 +207,27 @@ pub fn append_result(conn: &Connection, id: &str, answer: &str) -> Result<(), St
     Ok(())
 }
 
-/// A block that shows `body` as typed: a fence longer than any run of backticks inside it.
-fn fenced(body: &str) -> String {
-    let mut longest = 0;
-    let mut run = 0;
-    for c in body.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
+/// A block that shows `body` as typed: Rana's `<code>` block, whose body is verbatim (marks, links and tags in it mean
+/// nothing). Its body ends at the first closing `</code>`, so one in the value is split across two blocks, between the `<`
+/// and the rest: the text shows as it is and nothing after it is read as Rana.
+fn code_block(body: &str) -> String {
+    let lower = body.to_ascii_lowercase();
+    let mut pieces: Vec<&str> = Vec::new();
+    let mut start = 0;
+    while let Some(i) = lower[start..].find("</code") {
+        let at = start + i;
+        pieces.push(&body[start..=at]);
+        start = at + 1;
     }
-    let fence = "`".repeat((longest + 1).max(3));
-    format!("{fence}\n{body}\n{fence}")
+    pieces.push(&body[start..]);
+    pieces.iter().map(|p| format!("<code>\n{p}\n</code>")).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The log with its oldest entries dropped until it is no more than `cap` bytes: it is cut where a fenced block starts.
+/// The log with its oldest entries dropped until it is no more than `cap` bytes: it is cut where a value's block starts.
 pub fn trim_log(log: &str, cap: usize) -> String {
     let mut at = 0;
     while log.len() - at > cap {
-        match log[at + 1..].find("\n\n```") {
+        match log[at + 1..].find("\n\n<code>") {
             Some(i) => at += 1 + i + 2,
             None => return String::new(),
         }
@@ -257,7 +261,8 @@ pub struct Outcome {
     pub chats: Vec<crate::chat_jobs::ChatRequest>,
 }
 
-/// `run_input_full`, for the note alone.
+/// `run_input_full`, for the note alone (what the tests ask for).
+#[cfg(test)]
 pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&str>, now: jiff::Timestamp) -> Result<NoteOut, String> {
     run_input_full(conn, id, input, last_note, now).map(|o| o.note)
 }
@@ -356,7 +361,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     // as it is; a page, or Rana, is written as it is for the page to draw. An input that gave nothing adds nothing.
     let mut entry = String::new();
     if !body.is_empty() {
-        entry = fenced(&body);
+        entry = code_block(&body);
     }
     if !after.trim().is_empty() {
         if !entry.is_empty() {
@@ -474,10 +479,10 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
         let n = run(&conn, "(+ 1 2 3)");
-        assert_eq!(n.content, "```\n6\n```");
+        assert_eq!(n.content, "<code>\n6\n</code>");
         let n = run(&conn, "\"hello *world* [[x]]\"");
-        assert!(n.content.ends_with("```\nhello *world* [[x]]\n```"), "{}", n.content);
-        assert_eq!(n.content, "```\n6\n```\n\n```\nhello *world* [[x]]\n```", "entries are blocks of their own");
+        assert!(n.content.ends_with("<code>\nhello *world* [[x]]\n</code>"), "{}", n.content);
+        assert_eq!(n.content, "<code>\n6\n</code>\n\n<code>\nhello *world* [[x]]\n</code>", "entries are blocks of their own");
     }
 
     #[test]
@@ -537,7 +542,7 @@ mod tests {
         // Scheme comes first: a name that is defined is its value, not prose
         let n = run(&conn, "(define dose 5)");
         assert_eq!(n.content, "**bold** and [[a link]]\n\nhello world", "a definition adds nothing");
-        assert!(run(&conn, "dose").content.ends_with("\n\n```\n5\n```"));
+        assert!(run(&conn, "dose").content.ends_with("\n\n<code>\n5\n</code>"));
     }
 
     #[test]
@@ -570,16 +575,16 @@ mod tests {
         repl(&conn, &[]);
         let n = run(&conn, "(define (twice x) (* 2 x))");
         assert_eq!(field(&n, PRELUDE), "(define (twice x) (* 2 x))");
-        assert!(run(&conn, "(twice 21)").content.ends_with("```\n42\n```"));
+        assert!(run(&conn, "(twice 21)").content.ends_with("<code>\n42\n</code>"));
         let n = run(&conn, "(define y 5) (+ y 1)");
         assert_eq!(field(&n, PRELUDE), "(define (twice x) (* 2 x))\n(define y 5)");
-        assert!(n.content.ends_with("```\n6\n```"));
+        assert!(n.content.ends_with("<code>\n6\n</code>"));
         run(&conn, "(define y 5)");
         assert_eq!(field(&note::load_note(&conn, "r").unwrap().unwrap(), PRELUDE).matches("(define y 5)").count(), 1, "kept once");
         // a name the prelude already defines can be defined again at the prompt, and the later one wins
         let n = run(&conn, "(define y 7) y");
-        assert!(n.content.ends_with("```\n7\n```"), "{}", n.content);
-        assert!(run(&conn, "y").content.ends_with("```\n7\n```"), "the newer definition is the one kept last");
+        assert!(n.content.ends_with("<code>\n7\n</code>"), "{}", n.content);
+        assert!(run(&conn, "y").content.ends_with("<code>\n7\n</code>"), "the newer definition is the one kept last");
         // a form with `define` only inside a string or a comment is not a definition
         let n = run(&conn, "\"(define z 1)\" ; (define w 2)");
         assert!(!field(&n, PRELUDE).contains("define z") && !field(&n, PRELUDE).contains("define w"));
@@ -589,9 +594,9 @@ mod tests {
     fn the_fields_of_the_note_are_variables() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[("dose", "5"), ("brand", "Bayer"), ("on", "true"), ("coqui:secret", "x"), ("has space", "y")]);
-        assert!(run(&conn, "(* dose 2)").content.ends_with("```\n10\n```"));
-        assert!(run(&conn, "brand").content.ends_with("```\nBayer\n```"));
-        assert!(run(&conn, "(if on 1 2)").content.ends_with("```\n1\n```"));
+        assert!(run(&conn, "(* dose 2)").content.ends_with("<code>\n10\n</code>"));
+        assert!(run(&conn, "brand").content.ends_with("<code>\nBayer\n</code>"));
+        assert!(run(&conn, "(if on 1 2)").content.ends_with("<code>\n1\n</code>"));
         assert!(run_input(&conn, "r", "(list coqui:secret)", None, now()).is_err(), "an app field is not bound");
     }
 
@@ -600,7 +605,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         plain(&conn, "l", "@:/lib/units", "(provide mg->g)\n(define (mg->g x) (/ x 1000))", crate::content_type::SCHEME);
         repl(&conn, &[("prelude", "(require \"@:/lib/units\")")]);
-        assert!(run(&conn, "(mg->g 2000)").content.ends_with("```\n2\n```"));
+        assert!(run(&conn, "(mg->g 2000)").content.ends_with("<code>\n2\n</code>"));
     }
 
     #[test]
@@ -617,9 +622,9 @@ mod tests {
         }
         assert_eq!(field(&made, "icon"), "icon:terminal", "the icon is the note's own");
         let n = run_input(&conn, &made.id, "(define (inc x) (+ x 1)) (inc 1)", None, now()).unwrap();
-        assert!(n.content.ends_with("```\n2\n```"), "{}", n.content);
+        assert!(n.content.ends_with("<code>\n2\n</code>"), "{}", n.content);
         assert!(field(&n, PRELUDE).starts_with("; Scheme that runs") && field(&n, PRELUDE).ends_with("(define (inc x) (+ x 1))"));
-        assert!(run_input(&conn, &made.id, "(inc 41)", None, now()).unwrap().content.ends_with("```\n42\n```"));
+        assert!(run_input(&conn, &made.id, "(inc 41)", None, now()).unwrap().content.ends_with("<code>\n42\n</code>"));
         // a second one is told apart by title
         let again = crate::template::new_from_template_in(&conn, "@:/template/repl", "").unwrap();
         assert_ne!(again.title, "");
@@ -634,12 +639,12 @@ mod tests {
             let shown = prompt_of(&conn, &n, None, now());
             (shown, run(&conn, "1").content)
         };
-        assert_eq!(prompt(&[]), (Ok("rana> ".to_string()), "```\n1\n```".to_string()));
+        assert_eq!(prompt(&[]), (Ok("rana> ".to_string()), "<code>\n1\n</code>".to_string()));
         assert_eq!(prompt(&[("prompt", "> ")]).0, Ok("> ".to_string()));
         assert_eq!(prompt(&[("prompt", "(string-append \"[\" (format :time \"%Y\" now) \"] > \")")]).0, Ok("[2026] > ".to_string()));
         let (shown, log) = prompt(&[("prompt", "(car '())")]);
         assert!(shown.unwrap_err().starts_with("the prompt:"));
-        assert_eq!(log, "```\n1\n```", "a prompt that does not run does not stop an input");
+        assert_eq!(log, "<code>\n1\n</code>", "a prompt that does not run does not stop an input");
     }
 
     #[test]
@@ -650,11 +655,15 @@ mod tests {
     }
 
     #[test]
-    fn a_fence_is_longer_than_any_run_of_backticks_inside_it() {
+    fn a_value_that_holds_the_end_of_a_code_block_cannot_end_it() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
-        let n = run(&conn, "\"a ``` b\"");
-        assert_eq!(n.content, "````\na ``` b\n````");
+        // backticks mean nothing in the block
+        assert_eq!(run(&conn, "\"a ``` b\"").content, "<code>\na ``` b\n</code>");
+        // a closing tag in the value is split across two blocks, so the text is shown and nothing after it is read as Rana
+        assert_eq!(code_block("a </code> b <script>x</script>"), "<code>\na <\n</code>\n\n<code>\n/code> b <script>x</script>\n</code>");
+        assert_eq!(code_block("x </CODE >y"), "<code>\nx <\n</code>\n\n<code>\n/CODE >y\n</code>");
+        assert_eq!(code_block("plain"), "<code>\nplain\n</code>");
     }
 
     #[test]
@@ -671,7 +680,7 @@ mod tests {
         let n = run(&conn, "(coqui:write-field 3 :dose)");
         assert_eq!(field(&n, "dose"), "3");
         assert_eq!(n.content, "", "a write gives nothing, so the log has nothing");
-        assert!(run(&conn, "(* dose 2)").content.ends_with("```\n6\n```"), "and the next input sees it");
+        assert!(run(&conn, "(* dose 2)").content.ends_with("<code>\n6\n</code>"), "and the next input sees it");
     }
 
     #[test]
@@ -680,9 +689,9 @@ mod tests {
         repl(&conn, &[]);
         plain(&conn, "o", "Other", "body", crate::content_type::NOTE);
         let n = run_input(&conn, "r", "(note-title *last-note*)", Some("Other"), now()).unwrap();
-        assert!(n.content.ends_with("```\nOther\n```"), "{}", n.content);
+        assert!(n.content.ends_with("<code>\nOther\n</code>"), "{}", n.content);
         let n = run_input(&conn, "r", "*last-note*", None, now()).unwrap();
-        assert!(n.content.ends_with("```\n#false\n```"), "{}", n.content);
+        assert!(n.content.ends_with("<code>\n#false\n</code>"), "{}", n.content);
     }
 
     #[test]
@@ -759,7 +768,7 @@ mod tests {
         assert_eq!(status("(get *last-chat*)"), (Some("model-queued".into()), String::new()), "a status is shown, not logged");
         set(&req.handle, Status::Thinking);
         assert_eq!(status("(get *last-chat*)").0.as_deref(), Some("model-thinking"));
-        assert_eq!(status("(thinking? *last-chat*)").1, "```\n#true\n```");
+        assert_eq!(status("(thinking? *last-chat*)").1, "<code>\n#true\n</code>");
         set(&req.handle, Status::Responding);
         assert_eq!(status("(get *last-chat*)").0.as_deref(), Some("model-responding"));
         set(&req.handle, Status::Done("# Hello\n\nUse `:new`.".into()));
@@ -767,7 +776,7 @@ mod tests {
         assert!(before.contains("it has not failed: it is done"), "{before}");
         let answered = full(&conn, "rc3", "(get *last-chat*)").unwrap();
         assert_eq!(answered.notice, None);
-        assert!(answered.note.content.ends_with("```\n# Hello\n\nUse `:new`.\n```"), "an answer is a value: fenced, as it is\n{}", answered.note.content);
+        assert!(answered.note.content.ends_with("<code>\n# Hello\n\nUse `:new`.\n</code>"), "an answer is a value: fenced, as it is\n{}", answered.note.content);
         // as Rana, if you say so
         let rana = full(&conn, "rc3", "(rana (get *last-chat*))").unwrap();
         assert!(rana.note.content.ends_with("\n\n# Hello\n\nUse `:new`."), "{}", rana.note.content);
@@ -786,7 +795,7 @@ mod tests {
         assert!(full(&conn, "rc4", "(why *last-chat*)").unwrap().note.content.contains("model file not found: x.gguf"));
         let req2 = full(&conn, "rc4", "(chat \"again\")").unwrap().chats.remove(0);
         register(&req2);
-        assert!(full(&conn, "rc4", "(cancel *last-chat*)").unwrap().note.content.ends_with("#true\n```"));
+        assert!(full(&conn, "rc4", "(cancel *last-chat*)").unwrap().note.content.ends_with("#true\n</code>"));
         assert_eq!(full(&conn, "rc4", "(get *last-chat*)").unwrap().notice.as_deref(), Some("model-cancelled"));
         assert!(full(&conn, "rc4", "(cancel 5)").unwrap_err().contains("not a chat"));
     }
@@ -812,18 +821,18 @@ mod tests {
         append_result(&conn, "rc6", "   ").unwrap();
         run_input_full(&conn, "rc6", "(+ 1 2)", None, now()).unwrap();
         append_result(&conn, "rc6", "Second **answer**").unwrap();
-        assert_eq!(note::load_note(&conn, "rc6").unwrap().unwrap().content, "# Hello\n\nUse `:new`.\n\n```\n3\n```\n\nSecond **answer**");
+        assert_eq!(note::load_note(&conn, "rc6").unwrap().unwrap().content, "# Hello\n\nUse `:new`.\n\n<code>\n3\n</code>\n\nSecond **answer**");
         assert!(append_result(&conn, "nope", "x").is_err());
     }
 
     #[test]
     fn the_log_drops_its_oldest_entries_past_the_cap() {
-        let log = "```\na\n```\n\n```\nb\n```\n\n```\nc\n```";
+        let log = "<code>\na\n</code>\n\n<code>\nb\n</code>\n\n<code>\nc\n</code>";
         assert_eq!(trim_log(log, 1000), log);
-        assert_eq!(trim_log(log, 20), "```\nb\n```\n\n```\nc\n```");
-        assert_eq!(trim_log(log, 19), "```\nc\n```");
-        assert_eq!(trim_log(log, 9), "```\nc\n```");
-        assert_eq!(trim_log(log, 8), "");
+        assert_eq!(trim_log(log, 34), "<code>\nb\n</code>\n\n<code>\nc\n</code>");
+        assert_eq!(trim_log(log, 33), "<code>\nc\n</code>");
+        assert_eq!(trim_log(log, 16), "<code>\nc\n</code>");
+        assert_eq!(trim_log(log, 15), "");
     }
 
     #[test]

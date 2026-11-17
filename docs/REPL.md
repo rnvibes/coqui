@@ -12,8 +12,8 @@ kept in the vault, found in the sidebar under **REPL**, and still there when you
 ## The page
 
 The text of the note is the log, read as Rana: what each input gave, and nothing else. The prompt and what you typed are not
-copied into it. A value is a block of its own that shows it as it is, so a `*` or `[[` in a string stays as it is. The page
-draws it as a terminal does: one monospace page, the prompt on the line after the last answer, and a click anywhere on the
+copied into it. A value is a block of its own that shows it as it is (Rana's `<code>` block, whose body is verbatim), so a
+`*` or `[[` in a string stays as it is, and a `</code>` in a value is shown, not obeyed. The page draws it as a terminal does: one monospace page, the prompt on the line after the last answer, and a click anywhere on the
 page puts you in the input.
 
 | Key | Does |
