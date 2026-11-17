@@ -8,6 +8,7 @@ pub const NOTE: &str = "text/vnd.coqui";
 pub const LLM: &str = "vnd.note-chat";
 pub const CALENDAR: &str = "vnd.note-calendar";
 pub const SCRIPT: &str = "vnd.note-script";
+pub const TEMPLATE: &str = "vnd.note-template";
 pub const SYSTEM: &str = "vnd.note-system";
 pub const CSS: &str = "text/css";
 pub const PLAIN: &str = "text/plain";
@@ -19,6 +20,7 @@ pub const ALL: &[(&str, &str)] = &[
     (LLM, "Chat"),
     (CALENDAR, "Calendar"),
     (SCRIPT, "Script"),
+    (TEMPLATE, "Template"),
     (SYSTEM, "System"),
     (CSS, "CSS"),
     (MARKDOWN, "Markdown"),
@@ -46,6 +48,10 @@ pub fn is_calendar(t: &str) -> bool {
     t == CALENDAR
 }
 
+pub fn is_template(t: &str) -> bool {
+    t == TEMPLATE
+}
+
 pub fn known(t: &str) -> bool {
     ALL.iter().any(|(v, _)| *v == t) || is_llm(t) || is_calendar(t)
 }
@@ -59,7 +65,7 @@ pub fn is_media(t: &str) -> bool {
 /// Notes whose text is this app's markup: links in them are edges, a rename rewrites
 /// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {
-    t == NOTE || is_llm(t) || is_calendar(t)
+    t == NOTE || is_llm(t) || is_calendar(t) || is_template(t)
 }
 
 fn shown_as_typed(content: &str) -> Node {
@@ -132,13 +138,14 @@ mod tests {
                 (LLM, "Chat"),
                 (CALENDAR, "Calendar"),
                 (SCRIPT, "Script"),
+                (TEMPLATE, "Template"),
                 (SYSTEM, "System"),
                 (CSS, "CSS"),
                 (MARKDOWN, "Markdown"),
                 (PLAIN, "Plain text")
             ]
         );
-        assert_eq!(t.markup, vec![NOTE, LLM, CALENDAR]);
+        assert_eq!(t.markup, vec![NOTE, LLM, CALENDAR, TEMPLATE]);
         assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre>body { color: red; }</pre>");
         assert!(!is_markup(CSS));
         assert!(known(CSS));

@@ -17,7 +17,11 @@ Counts: see the three lists. Newest ids last. UI checks run with `pnpm harness` 
 
 ## Open
 
-Nothing open here: the entries below need a decision first.
+- [x] **B-020** Font-setting notes skipped when `@:/settings` fails to load · S2 · settings
+  - What:  `--font-baseline-size` (and other `--font-*` custom properties) stayed empty on `document.documentElement.style`, leaving note text at the theme default (e.g. `15px`) even when `Baseline Font` had `font.size` set (e.g. `8px`).
+  - Why:   `loadSettings()` in `ui/settings.js` awaited `loadFontSettings()` inside the same `try` block *after* `invoke('open_note', { title: '@:/settings' })`, so any failure opening `@:/settings` silently aborted `loadFontSettings()`.
+  - Fix:   moved `await loadFontSettings()` before the `open_note` `try/catch` in `ui/settings.js`.
+  - Test:  verified `fontVars` in `ui/test/ui.test.mjs` and `pnpm build`.
 
 ## Needs a decision
 

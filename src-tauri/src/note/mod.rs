@@ -540,18 +540,21 @@ fn display_label(id: &str, title: &str, custom_label: Option<&str>) -> String {
 /// Every note, titled/labeled ones first by display label (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     conn.prepare(
-        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type, lbl.value_text \
+        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type, lbl.value_text, si.value_text \
          FROM notes n \
          LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'icon' GROUP BY note_id) f ON f.note_id = n.id \
          LEFT JOIN notes t ON t.title = f.value_text AND f.value_text != '' \
          LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'label' GROUP BY note_id) lbl ON lbl.note_id = n.id \
+         LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'coqui:system-icon' GROUP BY note_id) si ON si.note_id = n.id \
          ORDER BY COALESCE(NULLIF(trim(lbl.value_text), ''), n.title) = '', \
                   lower(COALESCE(NULLIF(trim(lbl.value_text), ''), n.title)), n.title, n.id",
     )
     .map_err(|e| e.to_string())?
     .query_map([], |r| {
         let (id, title, ty): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        let raw_icon: Option<String> = r.get(3)?;
+        // a system note (a shipped one, by id) takes its icon from `coqui:system-icon`; everyone else from `icon`
+        let system_icon: Option<String> = r.get(7)?;
+        let raw_icon: Option<String> = if id.starts_with("builtin:") && system_icon.is_some() { system_icon } else { r.get(3)? };
         let custom_label: Option<String> = r.get(6)?;
         let icon = if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
             let name = name.trim();

@@ -7,7 +7,7 @@ export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'ui.theme';
 export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
 /** The theme used when none is chosen: the note the app seeds (see src-tauri/src/builtin.rs). */
-export const DEFAULT_THEME = '@:/ui/styles/coqui-default';
+export const DEFAULT_THEME = '@:/ui/styles/tomorrow-day';
 export const THEME_FIELD = 'coqui:theme';
 export const THEME_STYLE_ID = 'coqui-theme';
 /** The tag that marks a note as a font setting; its `role` field says which one. */
@@ -150,10 +150,10 @@ export function mergeSettingFields(existing = [], updates = {}) {
 
 /** Load `@:/settings` if it exists and apply its settings. Returns `null` when not created yet. */
 export async function loadSettings() {
+  await loadFontSettings();
   try {
     const note = await invoke('open_note', { title: SETTINGS_TITLE });
     applySettings(note.fields);
-    await loadFontSettings();
     return note;
   } catch {
     return null;

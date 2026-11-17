@@ -1059,7 +1059,7 @@
   }
 
   .ui-calendar-title {
-    font-size: 1.1rem;
+    font-size: 1.1em;
     font-weight: 600;
   }
 
@@ -1072,7 +1072,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
     font-family: var(--font-system, sans-serif);
-    font-size: 0.85rem;
+    font-size: 0.85em;
     cursor: pointer;
     user-select: none;
     background: var(--bg-surface);
@@ -1093,7 +1093,7 @@
 
   .ui-calendar-meta {
     font-family: var(--font-mono, monospace);
-    font-size: 0.8rem;
+    font-size: 0.8em;
     color: var(--text-muted);
   }
 
@@ -1106,7 +1106,7 @@
   .ui-cal-weekday {
     padding: 0.35rem 0.4rem;
     text-align: left;
-    font-size: 0.8rem;
+    font-size: 0.8em;
     font-weight: 600;
     color: var(--text-muted);
     border: 1px solid var(--border-faint);
@@ -1141,7 +1141,7 @@
   .ui-cal-day-num {
     display: inline-block;
     font-family: var(--font-mono, monospace);
-    font-size: 0.82rem;
+    font-size: 0.82em;
     font-weight: 600;
     padding: 0.05rem 0.3rem;
     border-radius: 3px;
@@ -1184,7 +1184,7 @@
 
   .ui-cal-day-empty {
     color: var(--text-muted);
-    font-size: 0.85rem;
+    font-size: 0.85em;
   }
 
   .ui-cal-day-view {
@@ -1197,7 +1197,7 @@
     border-radius: 4px;
     padding: 0.35rem 0.5rem;
     background: var(--bg-surface);
-    font-size: 0.88rem;
+    font-size: 0.88em;
     display: flex;
     flex-direction: column;
     gap: 0.2rem;
@@ -1213,7 +1213,7 @@
 
   .ui-cal-event-time {
     font-family: var(--font-mono, monospace);
-    font-size: 0.78rem;
+    font-size: 0.78em;
     padding: 0.05rem 0.3rem;
     border-radius: 3px;
     background: var(--bg-hatch);
@@ -1224,7 +1224,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 0.6rem;
-    font-size: 0.8rem;
+    font-size: 0.8em;
     color: var(--text-muted);
   }
 
@@ -1239,7 +1239,7 @@
 
   .ui-cal-event-body {
     margin-top: 0.15rem;
-    font-size: 0.86rem;
+    font-size: 0.86em;
   }
 
   .ui-cal-event-body > p:first-child {
@@ -1361,4 +1361,16 @@
     color: var(--color-danger-bright);
     font-size: 0.85em;
   }
+}
+
+/* Link hover, for every theme. Left outside the layers on purpose: a theme's `a:link { color: inherit }` is not in one,
+   and a layered rule would lose to it. Links in the sidebar and chrome turn the accent; links in a note already are the
+   accent, so they deepen toward the text color and underline instead. */
+a:any-link:hover {
+  color: var(--accent);
+}
+
+#note-view a:any-link:hover {
+  color: color-mix(in srgb, var(--accent) 65%, var(--text-main));
+  text-decoration: underline;
 }

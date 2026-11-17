@@ -22,6 +22,12 @@ pub struct Builtin {
 /// The tag that marks a note as a font setting.
 pub const FONT_SETTING_TAG: &str = "font-setting";
 
+/// The icon every system note (title `@:/...`) shows in the sidebar.
+pub const SYSTEM_ICON: &str = "icon:at";
+/// The field that sets a system note's icon. Only a note with a `builtin:` id is read for it (see `list_notes_in`), so
+/// the `icon` field stays an ordinary one, and a user's note cannot pass itself off as a system note.
+pub const SYSTEM_ICON_FIELD: &str = "coqui:system-icon";
+
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:how-to-write",
@@ -36,8 +42,25 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/settings",
         content: include_str!("../../examples/settings.coqui"),
         content_type: crate::content_type::NOTE,
-        fields: &[],
+        fields: &[("label", "Settings"), ("ui.theme", "@:/ui/styles/tomorrow-day"), ("ui.sidebar-icon-size", "24")],
         tags: &[],
+    },
+    // What a new chat starts as. `New chat` clones it (see template.rs), so editing it sets the model and the
+    // parameters every later chat begins with. The values are the shipped ones, as in `llm::open_chat_in`.
+    Builtin {
+        id: "builtin:template-chat",
+        title: "@:/template/chat",
+        content: "",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[
+            ("coqui:creates", crate::content_type::LLM),
+            ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
+            ("context-window", "16384"),
+            ("max-tokens", "8192"),
+            ("coqui:llm-model", crate::llm::DEFAULT_MODEL),
+            ("mmproj-model", crate::llm::DEFAULT_MMPROJ),
+        ],
+        tags: &[crate::template::TEMPLATE_TAG, "llm"],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
     // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
@@ -46,7 +69,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/fonts/system",
         content: include_str!("../../examples/font-system.coqui"),
         content_type: crate::content_type::NOTE,
-        fields: &[("role", "system"), ("label", "System Font")],
+        fields: &[("role", "system"), ("label", "System Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Arial\", sans-serif"), ("font.size", "12")],
         tags: &[FONT_SETTING_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -56,7 +79,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/fonts/baseline",
         content: include_str!("../../examples/font-baseline.coqui"),
         content_type: crate::content_type::NOTE,
-        fields: &[("role", "baseline"), ("label", "Baseline Font")],
+        fields: &[("role", "baseline"), ("label", "Baseline Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Times New Roman\", serif"), ("font.size", "14")],
         tags: &[FONT_SETTING_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -66,7 +89,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/fonts/mono",
         content: include_str!("../../examples/font-mono.coqui"),
         content_type: crate::content_type::NOTE,
-        fields: &[("role", "mono"), ("label", "Fixed Width Font")],
+        fields: &[("role", "mono"), ("label", "Fixed Width Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "ui-monospace, monospace"), ("font.size", "12")],
         tags: &[FONT_SETTING_TAG],
     },
     // The default theme, light: a `text/css` note marked `coqui:theme`. The page uses it when no other theme is chosen
@@ -150,7 +173,11 @@ pub fn seed(conn: &Connection) -> Result<(), String> {
         }
         let mut note = as_note(b);
         if b.tags.contains(&FONT_SETTING_TAG) {
-            note.fields.extend(legacy_font_fields(conn, b.fields.iter().find(|(n, _)| *n == "role").map_or("", |(_, r)| r))?);
+            for f in legacy_font_fields(conn, b.fields.iter().find(|(n, _)| *n == "role").map_or("", |(_, r)| r))? {
+                // what an older vault already chose beats the shipped default
+                note.fields.retain(|g| g.name != f.name);
+                note.fields.push(f);
+            }
         }
         write_note(conn, &note)?;
     }
@@ -211,7 +238,13 @@ fn as_note(b: &Builtin) -> NoteIn {
         title: b.title.into(),
         content: b.content.into(),
         tags: b.tags.iter().map(|t| (*t).to_string()).collect(),
-        fields: b.fields.iter().map(|(name, text)| FieldIn { name: (*name).into(), text: (*text).into() }).collect(),
+        fields: b
+            .fields
+            .iter()
+            .map(|(name, text)| FieldIn { name: (*name).into(), text: (*text).into() })
+            // a system note (its title starts `@:/`) carries the `at` icon unless it names its own
+            .chain((b.title.starts_with("@:/") && !b.fields.iter().any(|(n, _)| *n == SYSTEM_ICON_FIELD)).then(|| FieldIn { name: SYSTEM_ICON_FIELD.into(), text: SYSTEM_ICON.into() }))
+            .collect(),
         content_type: b.content_type.into(),
     }
 }
@@ -353,7 +386,9 @@ mod tests {
         let mut roles: Vec<String> = notes.iter().map(|n| n.fields.iter().find(|f| f.name == "role").unwrap().text.clone()).collect();
         roles.sort();
         assert_eq!(roles, ["baseline", "mono", "system"]);
-        assert!(notes.iter().all(|n| n.tags == [FONT_SETTING_TAG] && n.fields.iter().all(|f| f.name == "role" || f.name == "label")), "empty: nothing is set until you choose");
+        assert!(notes.iter().all(|n| n.tags == [FONT_SETTING_TAG]));
+        let size = |role: &str| notes.iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).and_then(|n| n.fields.iter().find(|f| f.name == "font.size")).map(|f| f.text.clone());
+        assert_eq!((size("system"), size("baseline"), size("mono")), (Some("12".into()), Some("14".into()), Some("12".into())), "the shipped sizes");
     }
 
     #[test]
@@ -382,7 +417,22 @@ mod tests {
         assert_eq!(field("baseline", "font.size").as_deref(), Some("17"));
         assert_eq!(field("mono", "font.smoothing").as_deref(), Some("antialiased"));
         assert_eq!(field("system", "font.weight"), None, "an empty old value is not copied");
+        assert_eq!(field("system", "font.size").as_deref(), Some("12"), "what the old vault did not choose keeps the shipped default");
         assert_eq!(field("baseline", "font.smoothing"), None, "smoothing was for the fixed-width font only");
+    }
+
+    #[test]
+    fn system_notes_have_the_at_icon_and_settings_is_labelled() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let field = |id: &str, name: &str| load_note(&conn, id).unwrap().unwrap().fields.into_iter().find(|f| f.name == name).map(|f| f.text);
+        for b in BUILTINS {
+            let want = if b.tags.contains(&FONT_SETTING_TAG) { Some("icon:text-aa".to_string()) } else if b.title.starts_with("@:/") { Some("icon:at".to_string()) } else { None };
+            assert_eq!(field(b.id, SYSTEM_ICON_FIELD), want, "{}", b.title);
+            assert_eq!(field(b.id, "icon"), None, "icon stays an ordinary field: {}", b.title);
+        }
+        assert_eq!(field("builtin:settings", "label").as_deref(), Some("Settings"));
+        assert_eq!(field("builtin:settings", "ui.theme").as_deref(), Some("@:/ui/styles/tomorrow-day"));
     }
 
     #[test]

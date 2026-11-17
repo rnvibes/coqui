@@ -147,6 +147,9 @@ pub fn resolve_mmproj_path(spec: &str) -> String {
     resolve_gguf_in_models(trimmed, all_ggufs())
 }
 
+/// The note a new chat is cloned from.
+pub const CHAT_TEMPLATE: &str = "@:/template/chat";
+
 pub fn chat_title_now() -> String {
     let now = jiff::Zoned::now();
     format!("Chat {}", now.strftime("%Y-%m-%d-%H:%M"))
@@ -157,6 +160,11 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
     let title = chat_title_now();
     if let Ok(id) = find_note_id(conn, &title) {
         return load_note(conn, &id)?.ok_or_else(|| "chat note is gone".to_string());
+    }
+    // a chat starts as a clone of the chat template, so what it is set to there is what every new chat begins with;
+    // a vault where the template was deleted falls back to the shipped values
+    if find_note_id(conn, CHAT_TEMPLATE).is_ok() {
+        return crate::template::new_from_template_in(conn, CHAT_TEMPLATE, &title);
     }
     let id = uuid::Uuid::new_v4().to_string();
     let fields = vec![
@@ -1356,6 +1364,19 @@ mod tests {
         assert_eq!(field_str(&note, FIELD_SYSTEM_PROMPT), DEFAULT_SYSTEM_PROMPT);
         assert_eq!(field_str(&note, FIELD_MODEL), DEFAULT_MODEL);
         assert_eq!(field_str(&note, FIELD_MMPROJ), DEFAULT_MMPROJ);
+    }
+
+    #[test]
+    fn a_new_chat_is_a_clone_of_the_chat_template() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        let t = find_note_id(&conn, CHAT_TEMPLATE).unwrap();
+        crate::note::bind_set(&conn, &t, "fields.coqui:llm-model", "my-favorite.gguf").unwrap();
+        let note = open_chat_in(&conn).unwrap();
+        assert_eq!((note.content_type.as_str(), note.tags.clone()), (crate::content_type::LLM, vec!["llm".to_string()]));
+        assert_eq!(field_str(&note, FIELD_MODEL), "my-favorite.gguf");
+        assert_eq!(field_str(&note, FIELD_CONTEXT_WINDOW), "16384");
+        assert_eq!(field_str(&note, "coqui:creates"), "", "the template's own field is not on the chat");
     }
 
     #[test]
