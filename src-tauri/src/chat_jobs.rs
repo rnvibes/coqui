@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicU64, AtomicU8};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::Emitter;
@@ -198,20 +198,28 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
         set(&req.handle, Status::Thinking);
         say("thinking", String::new());
         let handle = req.handle.clone();
-        // the page is told when the phase changes, not for every token
+        // the page is told when the phase changes, and about once a second while the model goes on, with how many pieces it
+        // has given (about a token each): a model that thinks for minutes would otherwise look as if it were doing nothing
         let last = Arc::new(AtomicU8::new(1));
+        let last_told = Arc::new(AtomicU64::new(0));
+        let began = std::time::Instant::now();
         let (say_phase, last_phase) = (say.clone(), last.clone());
         let hooks = crate::llm::TurnHooks {
             no_approval: true,
             cancel: Some(cancel.clone()),
-            on_phase: Some(Arc::new(move |p| {
+            on_phase: Some(Arc::new(move |p, pieces| {
                 let (status, word, code) = match p {
                     crate::llm::Phase::Thinking => (Status::Thinking, "thinking", 1),
                     crate::llm::Phase::Responding => (Status::Responding, "responding", 2),
                 };
-                set(&handle, status);
-                if last_phase.swap(code, Ordering::Relaxed) != code {
-                    say_phase(word, String::new());
+                let changed = last_phase.swap(code, Ordering::Relaxed) != code;
+                if changed {
+                    set(&handle, status);
+                }
+                let now = began.elapsed().as_millis() as u64;
+                if changed || now.saturating_sub(last_told.load(Ordering::Relaxed)) >= 1000 {
+                    last_told.store(now, Ordering::Relaxed);
+                    say_phase(word, pieces.to_string());
                 }
             })),
         };

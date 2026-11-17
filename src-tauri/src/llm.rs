@@ -48,7 +48,8 @@ pub enum Phase {
 pub struct TurnHooks {
     pub no_approval: bool,
     pub cancel: Option<Arc<AtomicBool>>,
-    pub on_phase: Option<Arc<dyn Fn(Phase) + Send + Sync>>,
+    /// Told of each piece the model gives, with how many pieces of that kind there have been (about a token each).
+    pub on_phase: Option<Arc<dyn Fn(Phase, usize) + Send + Sync>>,
 }
 
 /// What a new chat note is set to, instead of what the chat template says.
@@ -1243,14 +1244,16 @@ fn run_completion<R: Runtime>(
     let mut turn = chat.send(req).map_err(|e| e.to_string())?;
     let mut thought = String::new();
     let mut reply = String::new();
+    let (mut thought_pieces, mut reply_pieces) = (0usize, 0usize);
     while let Some(event) = turn.next() {
         if hooks.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
             turn.cancel();
         }
         match event {
             ChatEvent::Thought(text) => {
+                thought_pieces += 1;
                 if let Some(on) = &hooks.on_phase {
-                    on(Phase::Thinking);
+                    on(Phase::Thinking, thought_pieces);
                 }
                 thought.push_str(&text);
                 let _ = app.emit(
@@ -1263,8 +1266,9 @@ fn run_completion<R: Runtime>(
                 );
             }
             ChatEvent::Delta(text) => {
+                reply_pieces += 1;
                 if let Some(on) = &hooks.on_phase {
-                    on(Phase::Responding);
+                    on(Phase::Responding, reply_pieces);
                 }
                 reply.push_str(&text);
                 let _ = app.emit(

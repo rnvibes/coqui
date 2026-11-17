@@ -767,6 +767,9 @@ export async function runChecks() {
   replBox().value = 'half typed';
   replBox().dispatchEvent(new Event('input', { bubbles: true }));
   check('repl: typing does not put a chat notice away', !$('#note-view .repl-toast').hidden, null);
+  await fire({ replNoteId: replId, handle: 'h1', status: 'thinking', text: '412' });
+  await wait(100);
+  check('repl: a model that thinks shows how many tokens it has given and for how long', /thinking… , ?412 tokens \(\d+ s\)|thinking…, 412 tokens \(\d+ s\)/.test($('#note-view .repl-toast').textContent), $('#note-view .repl-toast').textContent);
   await fire({ replNoteId: replId, handle: 'h1', status: 'responding', text: '' });
   await wait(100);
   check('repl: the notice follows what the model is doing', /answering/.test($('#note-view .repl-toast').textContent) && !$('#note-view .repl-toast').hidden, $('#note-view .repl-toast').textContent);
