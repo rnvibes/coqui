@@ -41,6 +41,22 @@ still shows.
   the scripts after it. Another note has its own: an included note's definitions are its own.
 - A script can build at most 50,000 nodes, so a loop cannot fill memory.
 
+## Sharing code between notes
+
+A note of type **Scheme** is a library. `(require "@:/lib/units")` loads it by title, as if the note were a file (no file is
+ever read), and brings in the names it `provide`s:
+
+```
+; the note @:/lib/units, type Scheme
+(provide mg->g)
+(define (mg->g x) (/ x 1000))
+```
+
+A name the library does not `provide` stays inside it. Requiring a note that is not a Scheme note, or a title that does not
+exist, is an error that says so; a path such as `/etc/passwd` is the same error, not a file. A script that uses `require`
+gets an engine of its own. The note is read as the script's audience may read it. Global script declarations cannot
+`require` yet.
+
 ## The language
 
 Scheme writes a call as `(function argument ...)`: `(+ 1 2)` is 3. A few things are enough to

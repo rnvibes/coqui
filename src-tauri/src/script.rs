@@ -1373,6 +1373,31 @@ fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
     Ok(SteelVal::StringV(selector.into()))
 }
 
+/// `(require "@:/lib/units")` loads a note of type `text/x-scheme` as a module: the note's text is handed to Steel as if
+/// it were a file, so no file is ever read. The note is asked for through the vault's own thread, so a narrower audience
+/// is refused a note it may not see, as for any other read. A title that is no Scheme note answers with a module that
+/// fails to load and says why, so a path like `/etc/passwd` is an error here and never a file.
+struct SchemeNotes;
+
+impl SchemeNotes {
+    fn source(key: &str) -> String {
+        match load_note_by_title(key) {
+            Some(n) if n.content_type == crate::content_type::SCHEME => crate::dialect::rewrite(&n.content),
+            Some(_) => format!("(error! {:?})", format!("require: \"{key}\" is not a Scheme note")),
+            None => format!("(error! {:?})", format!("require: there is no Scheme note \"{key}\"")),
+        }
+    }
+}
+
+impl steel::compiler::modules::SourceModuleResolver for SchemeNotes {
+    fn resolve(&self, key: &str) -> Option<String> {
+        Some(Self::source(key))
+    }
+    fn exists(&self, _key: &str) -> bool {
+        true
+    }
+}
+
 /// A thread that runs scripts on an engine it builds (about 70 ms, so not while a page waits).
 /// Steel engines cannot cross threads, and engines cloned from one share more than they
 /// should: a script that defines a name the engine already has, such as `a`, `map` or `+`,
@@ -1384,6 +1409,7 @@ fn define_css(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
 /// dies with it.
 fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     let mut built = Engine::new_sandboxed();
+    built.register_source_module_resolver(SchemeNotes);
     crate::html::register(&mut built);
     built.register_fn("__self", || ask(None));
     built.register_fn("__load", |title: String| ask(Some(title)));
@@ -2601,6 +2627,33 @@ mod tests {
         for src in ["(read-file \"/etc/passwd\")", "(command \"ls\")", "(open-input-file \"/etc/passwd\")"] {
             assert!(run_plain(src).is_err(), "{src} should not run");
         }
+    }
+
+    #[test]
+    fn require_loads_a_scheme_note_and_nothing_else() {
+        let mut lib = note("l", "@:/lib/units", vec![]);
+        lib.content_type = crate::content_type::SCHEME.into();
+        lib.content = "(provide triple)\n(define (triple x) (* 3 x))".into();
+        let mut prose = note("p", "Prose", vec![]);
+        prose.content = "(define (nope) 1)".into();
+        let v = Notes(vec![lib, prose]);
+        let run = |src: &str| text(eval(src, &v, None));
+        assert_eq!(run("(require \"@:/lib/units\") (triple 4)").unwrap(), "12");
+        assert!(run("(require \"Prose\")").unwrap_err().contains("is not a Scheme note"));
+        assert!(run("(require \"Nowhere\")").unwrap_err().contains("no Scheme note"));
+        assert!(run("(require \"/etc/passwd\")").unwrap_err().contains("no Scheme note"));
+        assert!(run("(triple 4)").is_err(), "nothing is imported without a require");
+    }
+
+    #[test]
+    fn a_library_note_gives_only_what_it_provides() {
+        let mut lib = note("l", "@:/lib/two", vec![]);
+        lib.content_type = crate::content_type::SCHEME.into();
+        lib.content = "(provide shown)\n(define (hidden) 1)\n(define (shown) (+ 1 (hidden)))".into();
+        let v = Notes(vec![lib]);
+        let run = |src: &str| text(eval(src, &v, None));
+        assert_eq!(run("(require \"@:/lib/two\") (shown)").unwrap(), "2");
+        assert!(run("(require \"@:/lib/two\") (hidden)").is_err());
     }
 
     #[test]

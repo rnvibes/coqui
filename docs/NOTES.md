@@ -80,7 +80,7 @@ The *Type* dropdown says how the text is read:
 |---|---|
 | **Rana** (the default) | Coqui's markup language, described below. Links in it connect notes |
 | **Markdown** | Markdown, shown and nothing more: no links between notes, no tags, no scripts |
-| **Scheme** | Scheme source, as typed. A note of this type can be loaded by name with `(require "Title")` once that is wired in, and is how global script declarations are kept |
+| **Scheme** | Scheme source, as typed. Another script loads it with `(require "Title")`; it is also how global script declarations are kept |
 | **Plain text** | Exactly as typed: no marks, no links |
 
 ## Reading and editing
