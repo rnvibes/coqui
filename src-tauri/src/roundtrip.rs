@@ -83,11 +83,11 @@ fn run(seed: u64) {
             std::fs::write(&file, format!("image bytes {n} \u{0}\u{1}\u{ff}").as_bytes()).unwrap();
             let content = format!("pic <image path=\"{}\"/> end", file.display());
             let note = NoteIn { id: id.clone(), title: String::new(), content: content.clone(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] };
-            if write_note_refreshing(&conn, &note).is_ok() {
+            if let Ok(first) = write_note_refreshing(&conn, &note) {
                 let at = content.find("<image").unwrap();
                 let done = crate::import::import_image_in(&conn, &id, at, crate::import::MAX_IMAGE_BYTES).unwrap_or_else(|e| panic!("step {step}: importing: {e}"));
                 assert!(done.content.contains("<image note=\"img"), "step {step}: {}", done.content);
-                saved.insert(id.clone(), (String::new(), done.content, vec![], vec![]));
+                saved.insert(id.clone(), (first.title.clone(), done.content, vec![], vec![]));
             }
         } else if rng.below(6) == 0 {
             let had = saved.remove(&id).is_some();
@@ -111,9 +111,10 @@ fn run(seed: u64) {
                 fields: fields.iter().map(|(n, t)| FieldIn { name: n.clone(), text: t.clone() }).collect(),
             };
             match write_note_refreshing(&conn, &note) {
-                Ok(_) => {
-                    // a tag is a note's title: renaming a note renames it as a tag on the other notes
-                    let new = title.trim().to_string();
+                Ok(done) => {
+                    // a tag is a note's title: renaming a note renames it as a tag on the other notes. A note saved with no
+                    // title is given one (a note that has a title cannot be blanked), so it is the title it came back with
+                    let new = done.title.clone();
                     let old = saved.get(&id).map(|s| s.0.clone()).filter(|o| !o.is_empty() && *o != new);
                     if let (Some(old), false) = (old, new.is_empty()) {
                         for (other, entry) in saved.iter_mut().filter(|(k, _)| **k != id) {
@@ -123,9 +124,9 @@ fn run(seed: u64) {
                             entry.2.dedup();
                         }
                     }
-                    saved.insert(id.clone(), (title.trim().to_string(), content, tags, fields));
+                    saved.insert(id.clone(), (new, content, tags, fields));
                 }
-                Err(e) => assert!(e.contains("already exists"), "step {step}: saving {id} failed: {e}"),
+                Err(e) => assert!(e.contains("already exists") || e.contains("needs a title"), "step {step}: saving {id} failed: {e}"),
             }
         }
 

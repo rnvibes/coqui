@@ -13,6 +13,9 @@ mod render;
 pub use fields::*;
 pub use render::*;
 
+/// What a note saved with no title is called: `Note`, then `Note/1`, `Note/2`, ... for the next ones.
+pub const UNTITLED: &str = "Note";
+
 /// Names a note's own fields cannot take.
 pub const RESERVED: [&str; 8] = ["title", "created", "modified", "tags", "id", "size", "type", "content"];
 
@@ -69,6 +72,8 @@ impl FieldOut {
 pub struct Saved {
     pub revision: i64,
     pub modified: String,
+    /// The title as saved: a note saved with none is given one (see `UNTITLED`).
+    pub title: String,
     /// The text as saved: a rename can rewrite links to the note inside its own text.
     pub content: String,
     /// The fields as saved: a rename can rewrite links in their text too.
@@ -203,7 +208,23 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     } else if !crate::content_type::known(&note.content_type) {
         return Err(format!("`{}` is not a content type this app can show", note.content_type));
     }
-    let title = note.title.trim();
+    // a note with no title is given one, `Note`, `Note/1`, `Note/2`, ..., so that every note can be named. A note that has a
+    // title keeps it: blanking it is not a rename (and would rewrite every link to the note), it is refused
+    let generated;
+    let title = if note.title.trim().is_empty() {
+        let has: Option<String> = conn
+            .query_row("SELECT title FROM notes WHERE id = ?1", [&note.id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|t: &String| !t.is_empty());
+        if let Some(has) = has {
+            return Err(format!("a note needs a title: \"{has}\" cannot be left blank (give it another name, or leave it as it is)"));
+        }
+        generated = crate::template::unique_title(conn, UNTITLED)?;
+        generated.as_str()
+    } else {
+        note.title.trim()
+    };
     if let Some(problem) = title_problem(title) {
         return Err(problem);
     }
@@ -360,7 +381,7 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
         .query_row("SELECT revision FROM notes WHERE id = ?1", [&note.id], |r| r.get(0))
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(Saved { revision, modified: now, content, fields: saved_fields })
+    Ok(Saved { revision, modified: now, title: title.to_string(), content, fields: saved_fields })
 }
 
 /// The formatter: the pipes of the tables written at the top of the note are lined up, and the symbols (`lambda` and `λ`,

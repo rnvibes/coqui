@@ -213,12 +213,20 @@ const handlers = {
     return { ...one };
   },
   save_note: ({ note }) => {
-    const clash = [...M.notes.values()].find((n) => n.title && n.title === note.title.trim() && n.id !== note.id);
-    if (clash) throw `a note titled "${note.title}" already exists`;
-    const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
+    let title = note.title.trim();
     const old = M.notes.get(note.id);
-    M.notes.set(note.id, { ...note, title: note.title.trim(), fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}) });
-    return { revision: 1, modified: 'now', content: note.content, fields };
+    if (!title) {
+      // as the backend does: a titled note cannot be blanked, and one with no title is given `Note`, `Note/1`, ...
+      if (old && old.title) throw `a note needs a title: "${old.title}" cannot be left blank (give it another name, or leave it as it is)`;
+      const taken = (t) => [...M.notes.values()].some((n) => n.title === t);
+      title = 'Note';
+      for (let i = 1; taken(title); i += 1) title = `Note/${i}`;
+    }
+    const clash = [...M.notes.values()].find((n) => n.title && n.title === title && n.id !== note.id);
+    if (clash) throw `a note titled "${title}" already exists`;
+    const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
+    M.notes.set(note.id, { ...note, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}) });
+    return { revision: 1, modified: 'now', title, content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
   delete_note: ({ noteId }) => {

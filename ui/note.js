@@ -80,7 +80,7 @@ export function showNote(root, status, onLock, notice = '') {
   const cmdInput = el('input', '', { type: 'text', autocomplete: 'off' });
   cmdForm.append(':', cmdInput);
 
-  const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off' });
+  const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off', placeholder: 'Untitled: saved as Note' });
   const titleLabel = el('label', 'Title: ');
   titleLabel.append(titleInput);
 
@@ -441,6 +441,11 @@ export function showNote(root, status, onLock, notice = '') {
       promise = null;
       prefab = null;
       setMessage('');
+      // a note saved with no title is given one (`Note`, `Note/1`, ...): show the name it has
+      if (saved.title && saved.title !== note.title.trim()) {
+        note.title = saved.title;
+        titleInput.value = saved.title;
+      }
       void refreshSidebar(); // a new note, or a new title, changes the list
       // a rename can rewrite links inside this note's own fields
       const savedFields = saved.fields.map(fieldShape);

@@ -1,6 +1,25 @@
 use jiff::{tz::TimeZone, Timestamp, Zoned};
 use super::*;
 
+/// A note saved with no title is named `Note`, `Note/1`, `Note/2`, ... and is told what it was named.
+#[test]
+fn a_note_with_no_title_is_given_one_that_is_free() {
+    let conn = crate::db::open_scratch().unwrap();
+    let save = |id: &str, title: &str| write_note(&conn, &NoteIn { id: id.into(), title: title.into(), content: "x".into(), content_type: default_type(), tags: vec![], fields: vec![] });
+    assert_eq!(save("a", "").unwrap().title, "Note");
+    assert_eq!(save("b", "   ").unwrap().title, "Note/1", "spaces are no title");
+    assert_eq!(save("c", "").unwrap().title, "Note/2");
+    assert_eq!(save("d", "Gohan").unwrap().title, "Gohan", "a title that is given is kept");
+    assert_eq!(load_note(&conn, "b").unwrap().unwrap().title, "Note/1");
+    // saving it again does not name it again
+    assert_eq!(save("a", "Note").unwrap().title, "Note");
+    // a title that is given and taken is still an error, not a new number
+    assert!(save("e", "Note/1").unwrap_err().contains("already exists"));
+    // the number counts from what is free: if Note/1 is renamed, it is the next one
+    save("b", "Bulma").unwrap();
+    assert_eq!(save("f", "").unwrap().title, "Note/1");
+}
+
 #[test]
 fn a_clone_has_everything_of_the_note_including_its_permissions_and_an_id_of_its_own() {
     let conn = crate::db::open_scratch().unwrap();
@@ -369,14 +388,16 @@ fn renaming_onto_a_tag_a_note_already_has_does_not_duplicate_it() {
 }
 
 #[test]
-fn blanking_a_title_leaves_tags_that_named_it() {
+fn blanking_a_title_is_refused_and_leaves_the_tags_that_named_it() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &note_in("d", "Drugs")).unwrap();
     let mut a = note_in("a", "A");
     a.tags = vec!["Drugs".into()];
     write_note(&conn, &a).unwrap();
-    write_note(&conn, &note_in("d", "")).unwrap();
+    let e = write_note(&conn, &note_in("d", "")).unwrap_err();
+    assert!(e.contains("needs a title") && e.contains("Drugs"), "{e}");
     assert_eq!(tags_of(&conn, "a"), ["Drugs"]);
+    assert_eq!(load_note(&conn, "d").unwrap().unwrap().title, "Drugs");
 }
 
 fn with_content(id: &str, title: &str, content: &str) -> NoteIn {
@@ -465,15 +486,12 @@ fn renaming_a_note_to_a_title_a_link_was_waiting_for_connects_it() {
 }
 
 #[test]
-fn blanking_a_title_leaves_the_link_text_and_dangles_the_edge() {
+fn blanking_a_title_is_refused_so_links_to_it_are_not_touched() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_content("t", "Gone", "")).unwrap();
     write_note(&conn, &with_content("a", "A", "<link to=\"Gone\"/>")).unwrap();
-    write_note(&conn, &with_content("t", "", "")).unwrap();
+    assert!(write_note(&conn, &with_content("t", "", "")).is_err());
     assert_eq!(content_of(&conn, "a"), "<link to=\"Gone\"/>");
-    assert_eq!(edges_of(&conn, "a"), [("Gone".into(), None)]);
-    // and it connects again when a note takes the title
-    write_note(&conn, &with_content("t", "Gone", "")).unwrap();
     assert_eq!(edges_of(&conn, "a"), [("Gone".into(), Some("t".into()))]);
 }
 
@@ -1832,7 +1850,8 @@ fn the_note_list_is_every_note_by_title_with_untitled_ones_last() {
     let conn = crate::db::open_scratch().unwrap();
     assert!(list_notes_in(&conn).unwrap().is_empty());
     write_note(&conn, &with_content("c", "cherry", "x")).unwrap();
-    write_note(&conn, &with_content("u", "", "x")).unwrap();
+    // a note with no title can no longer be saved, but a vault made before that can hold one
+    conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('u', '', 'x', 'text/vnd.coqui', '2026-01-01', '2026-01-01')", []).unwrap();
     write_note(&conn, &with_content("b", "Banana", "x")).unwrap();
     write_note(&conn, &with_content("a", "apple", "x")).unwrap();
     let list = list_notes_in(&conn).unwrap();

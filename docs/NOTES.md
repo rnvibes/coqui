@@ -37,6 +37,12 @@ case counts: *Dose table* and *dose table* are two different notes. A title cann
 `|`, `[`, `]`, `"` or a line break. Rename a note and every link to it is rewritten for you,
 in other notes' text and in their fields.
 
+Every note has a title. A note saved with none is named **Note**, and the next **Note/1**, **Note/2** and so on,
+the first number that is free; the title box shows the name it was given. A title you type that is taken is an
+error, not a new number. A note that has a title cannot be blanked: saving it with the box empty is refused, since
+that would be a rename and rewrite every link to it. (Notes saved before this rule may still have no title; they get
+one the next time they are saved.)
+
 ### Tags
 
 Type a tag in *add tag* and press Enter (or a comma); the × beside a tag removes it. Tags group notes,

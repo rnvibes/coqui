@@ -304,9 +304,10 @@ export async function runChecks() {
   await wait(50);
   check('extract: nothing selected says so, and opens nothing', !$('dialog').open && message() === 'Select some text to extract.', message());
   setDoc('');
-  setTitle('');
   await escEsc();
   await wait(100);
+  await command('close'); // back to a blank note (a note that has a title cannot be blanked)
+  await wait(150);
 
   // the aside: two tabs, each its own page; only the selected one is shown
   const tabs = () => $$('aside > nav > button').map((b) => `${b.textContent}:${b.getAttribute('aria-selected')}`);
@@ -644,6 +645,28 @@ export async function runChecks() {
   M().fail = {};
   M().vaultGone = false;
   await import('../main.js?repl'); // the window was the full-screen error: start the app again
+  await wait(300);
+  // a note saved with no title is given one (`Note`, `Note/1`, ...); a titled note cannot be blanked
+  await emit('new-note');
+  await wait(300);
+  setDoc('first words');
+  await escEsc();
+  await wait(300);
+  check('untitled: a note saved with no title is named Note, and the title box shows it', title() === 'Note' && Boolean(byTitleIn('Note')), { title: title(), notes: [...M().notes.values()].map((n) => n.title) });
+  await emit('new-note');
+  await wait(300);
+  setDoc('second words');
+  await escEsc();
+  await wait(300);
+  check('untitled: the next is Note/1', title() === 'Note/1' && Boolean(byTitleIn('Note/1')), title());
+  key(document.body, 'i');
+  await wait(200);
+  setTitle('');
+  await escEsc();
+  await wait(300);
+  check('untitled: blanking a title is refused, with the reason, and the editor stays open', /needs a title/.test(message()) && editing() && Boolean(byTitleIn('Note/1')), { message: message(), editing: editing() });
+  setTitle('Note/1');
+  await escEsc();
   await wait(300);
   // a REPL note: `:repl` makes one, the box runs an input, the log gets its entry, and the arrows walk back through inputs
   seed('prev', 'Previous', 'a note that was open before');
