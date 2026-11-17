@@ -5,17 +5,16 @@ session, as a terminal's scrollback is. `:repl` makes one from the template `@:/
 kept in the vault, found in the sidebar under **REPL**, and still there when you come back.
 
 ```
-rana> (+ 1 2 3)
-=> 6
-rana> (field :dose :note "Gohan")
-=> 9001
+6
+9001
 ```
 
 ## The page
 
-The text of the note is the log, read as Rana. Each input is a block of its own: the prompt and what you typed, then
-`=> value`. The page draws it as a terminal does: one monospace page, the prompt on the line after the last answer, and a
-click anywhere on the page puts you in the input.
+The text of the note is the log, read as Rana: what each input gave, and nothing else. The prompt and what you typed are not
+copied into it. A value is a block of its own that shows it as it is, so a `*` or `[[` in a string stays as it is. The page
+draws it as a terminal does: one monospace page, the prompt on the line after the last answer, and a click anywhere on the
+page puts you in the input.
 
 | Key | Does |
 |---|---|
@@ -31,11 +30,11 @@ Nothing is added to the log, written or kept.
 
 An input is tried in this order:
 
-1. **Scheme** (Steel, in the Rana dialect, the same as in a note's scripts). A value is added as `=> value`: a string as its
-   text without quotes, a number or a list as Steel writes it, a field as it is. An input that gives nothing adds only its
-   prompt line. A page (`(h1 "Report")`) is written as Rana after the block, and the page draws it with its formatting.
-2. **Rana**, if it is not Scheme and does not open like code (`(`, `[`, `'` or a backtick). It is added to the log as you
-   wrote it, and the page draws it: `**bold** and [[a link]]` is bold, with a link. If the Rana is malformed too, that is the
+1. **Scheme** (Steel, in the Rana dialect, the same as in a note's scripts). The value is added: a string as its text
+   without quotes, a number or a list as Steel writes it, a field as it is. An input that gives nothing (a `define`, a
+   write) adds nothing. A page (`(h1 "Report")`) is written as Rana, and the page draws it with its formatting.
+2. **Rana**, if it is not Scheme and does not open like code (`(`, `[`, `'` or a backtick). It is the answer: it is added to
+   the log as you wrote it, and the page draws it: `**bold** and [[a link]]` is bold, with a link. If the Rana is malformed too, that is the
    error.
 3. **An error.** An input that opens like code and fails is an error in code, never prose: `(lenght x)` says so. Prose
    that has to open with a bracket or a quote is written with a backslash before it: `\(lenght x\)` is the text

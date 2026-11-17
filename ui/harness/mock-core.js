@@ -313,7 +313,7 @@ const handlers = {
     if (input.includes('(car')) throw 'Error: car expects a pair';
     const sum = /^\(\+ (\d+) (\d+)\)$/.exec(input.trim());
     const value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';
-    n.content = [n.content.trim(), '```\n' + `rana> ${input}\n=> ${value}\n` + '```'].filter(Boolean).join('\n\n');
+    n.content = [n.content.trim(), '```\n' + value + '\n```'].filter(Boolean).join('\n\n');
     n.revision += 1;
     return n;
   },

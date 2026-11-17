@@ -219,8 +219,8 @@ fn as_in(n: &NoteOut) -> NoteIn {
 }
 
 /// Run one input in a REPL note and add its entry to the log. `last_note` is the title of the note that was open before
-/// (`*last-note*`). The input is run as Scheme: a value is logged as `=> value`, a page is written as Rana after its
-/// block, writes are applied at once, and a definition that works is kept in `prelude`. If it is not Scheme and does not
+/// (`*last-note*`). The input is run as Scheme: a value is logged as a block that shows it as it is (nothing else of the
+/// input is), a page is written as Rana, writes are applied at once, and a definition that works is kept in `prelude`. If it is not Scheme and does not
 /// open like code, it is Rana, and is logged as written for the page to draw. An input that fails is an `Err` with the
 /// reason, and nothing is logged, written or kept: the page shows the reason and leaves the input to be edited.
 /// Gives the note as it is now.
@@ -230,13 +230,11 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
         return Err("nothing to run".into());
     }
     let note = load_repl(conn, id)?;
-    let prompt = prompt_of(conn, &note, last_note, now);
-    let shown_prompt = prompt.clone().unwrap_or_else(|_| DEFAULT_PROMPT.into());
     let setup = format!("{}{}\n", header(&note, now, last_note)?, field(&note, PRELUDE));
 
     let mut after = String::new();
     let mut keep: Vec<String> = Vec::new();
-    let mut body = format!("{shown_prompt}{input}");
+    let mut body = String::new();
     // a backslash before an opening bracket says it is prose: `\(lenght x\)` is the text `(lenght x)`, not code
     let escaped = escaped_prose(input);
     let scheme = escaped.is_none().then(|| crate::script::inspect(&setup, input, &note::ConnVault::new(conn), Some(id)));
@@ -255,7 +253,7 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
             if done.page {
                 after = done.note;
             } else if !value.is_empty() && value != "#<void>" {
-                body.push_str(&format!("\n=> {value}"));
+                body = value.to_string();
             }
         }
         // what opens like code is code, so its failure is the answer; anything else may be Rana, which is kept as written
@@ -273,24 +271,25 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
             after = input.to_string();
         }
     }
-    if let Err(e) = &prompt {
-        body.push_str(&format!("\n({e}; showing the default prompt)"));
-    }
-
     // the input may have written to this very note: add to it as it is now
     let current = load_repl(conn, id)?;
     let mut out = as_in(&current);
-    let mut entry = fenced(&body);
+    // the log holds what an input gave and nothing else: no echo of the input, no prompt. A value is a block that shows it
+    // as it is; a page, or Rana, is written as it is for the page to draw. An input that gave nothing adds nothing.
+    let mut entry = String::new();
+    if !body.is_empty() {
+        entry = fenced(&body);
+    }
     if !after.trim().is_empty() {
-        entry.push_str("\n\n");
+        if !entry.is_empty() {
+            entry.push_str("\n\n");
+        }
         entry.push_str(after.trim_end());
     }
-    if !out.content.trim().is_empty() {
-        out.content = format!("{}\n\n{entry}", out.content.trim_end());
-    } else {
-        out.content = entry;
+    if !entry.is_empty() {
+        out.content = if out.content.trim().is_empty() { entry } else { format!("{}\n\n{entry}", out.content.trim_end()) };
+        out.content = trim_log(&out.content, LOG_CAP);
     }
-    out.content = trim_log(&out.content, LOG_CAP);
     if !keep.is_empty() {
         let mut prelude = field(&current, PRELUDE).to_string();
         for form in keep {
@@ -357,17 +356,17 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
         let n = run(&conn, "(+ 1 2 3)");
-        assert_eq!(n.content, "```\nrana> (+ 1 2 3)\n=> 6\n```");
+        assert_eq!(n.content, "```\n6\n```");
         let n = run(&conn, "\"hello *world* [[x]]\"");
-        assert!(n.content.ends_with("```\nrana> \"hello *world* [[x]]\"\n=> hello *world* [[x]]\n```"), "{}", n.content);
-        assert!(n.content.contains("\n\n```\nrana> \"hello"), "entries are blocks of their own: {}", n.content);
+        assert!(n.content.ends_with("```\nhello *world* [[x]]\n```"), "{}", n.content);
+        assert_eq!(n.content, "```\n6\n```\n\n```\nhello *world* [[x]]\n```", "entries are blocks of their own");
     }
 
     #[test]
     fn an_input_that_gives_nothing_shows_only_its_prompt_line() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
-        assert_eq!(run(&conn, "(define (twice x) (* 2 x))").content, "```\nrana> (define (twice x) (* 2 x))\n```");
+        assert_eq!(run(&conn, "(define (twice x) (* 2 x))").content, "", "nothing was given, so nothing is added");
     }
 
     #[test]
@@ -414,13 +413,13 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
         let n = run(&conn, "**bold** and [[a link]]");
-        assert_eq!(n.content, "```\nrana> **bold** and [[a link]]\n```\n\n**bold** and [[a link]]");
+        assert_eq!(n.content, "**bold** and [[a link]]");
         let n = run(&conn, "hello world");
-        assert!(n.content.ends_with("```\nrana> hello world\n```\n\nhello world"), "{}", n.content);
+        assert_eq!(n.content, "**bold** and [[a link]]\n\nhello world");
         // Scheme comes first: a name that is defined is its value, not prose
         let n = run(&conn, "(define dose 5)");
-        assert!(n.content.ends_with("(define dose 5)\n```"));
-        assert!(run(&conn, "dose").content.ends_with("rana> dose\n=> 5\n```"));
+        assert_eq!(n.content, "**bold** and [[a link]]\n\nhello world", "a definition adds nothing");
+        assert!(run(&conn, "dose").content.ends_with("\n\n```\n5\n```"));
     }
 
     #[test]
@@ -430,7 +429,7 @@ mod tests {
         // unescaped it is code, and its failure is the error
         assert!(run_input(&conn, "r", "(lenght x)", None, now()).is_err());
         let n = run(&conn, "\\(lenght x\\) is a typo");
-        assert_eq!(n.content, "```\nrana> \\(lenght x\\) is a typo\n```\n\n(lenght x) is a typo");
+        assert_eq!(n.content, "(lenght x) is a typo");
         let n = run(&conn, "\\'quoted' words");
         assert!(n.content.ends_with("\n\n'quoted' words"), "{}", n.content);
         assert_eq!(escaped_prose("(a)"), None);
@@ -453,16 +452,16 @@ mod tests {
         repl(&conn, &[]);
         let n = run(&conn, "(define (twice x) (* 2 x))");
         assert_eq!(field(&n, PRELUDE), "(define (twice x) (* 2 x))");
-        assert!(run(&conn, "(twice 21)").content.ends_with("rana> (twice 21)\n=> 42\n```"));
+        assert!(run(&conn, "(twice 21)").content.ends_with("```\n42\n```"));
         let n = run(&conn, "(define y 5) (+ y 1)");
         assert_eq!(field(&n, PRELUDE), "(define (twice x) (* 2 x))\n(define y 5)");
-        assert!(n.content.ends_with("=> 6\n```"));
+        assert!(n.content.ends_with("```\n6\n```"));
         run(&conn, "(define y 5)");
         assert_eq!(field(&note::load_note(&conn, "r").unwrap().unwrap(), PRELUDE).matches("(define y 5)").count(), 1, "kept once");
         // a name the prelude already defines can be defined again at the prompt, and the later one wins
         let n = run(&conn, "(define y 7) y");
-        assert!(n.content.ends_with("=> 7\n```"), "{}", n.content);
-        assert!(run(&conn, "y").content.ends_with("=> 7\n```"), "the newer definition is the one kept last");
+        assert!(n.content.ends_with("```\n7\n```"), "{}", n.content);
+        assert!(run(&conn, "y").content.ends_with("```\n7\n```"), "the newer definition is the one kept last");
         // a form with `define` only inside a string or a comment is not a definition
         let n = run(&conn, "\"(define z 1)\" ; (define w 2)");
         assert!(!field(&n, PRELUDE).contains("define z") && !field(&n, PRELUDE).contains("define w"));
@@ -472,9 +471,9 @@ mod tests {
     fn the_fields_of_the_note_are_variables() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[("dose", "5"), ("brand", "Bayer"), ("on", "true"), ("coqui:secret", "x"), ("has space", "y")]);
-        assert!(run(&conn, "(* dose 2)").content.ends_with("=> 10\n```"));
-        assert!(run(&conn, "brand").content.ends_with("=> Bayer\n```"));
-        assert!(run(&conn, "(if on 1 2)").content.ends_with("=> 1\n```"));
+        assert!(run(&conn, "(* dose 2)").content.ends_with("```\n10\n```"));
+        assert!(run(&conn, "brand").content.ends_with("```\nBayer\n```"));
+        assert!(run(&conn, "(if on 1 2)").content.ends_with("```\n1\n```"));
         assert!(run_input(&conn, "r", "(list coqui:secret)", None, now()).is_err(), "an app field is not bound");
     }
 
@@ -483,7 +482,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         plain(&conn, "l", "@:/lib/units", "(provide mg->g)\n(define (mg->g x) (/ x 1000))", crate::content_type::SCHEME);
         repl(&conn, &[("prelude", "(require \"@:/lib/units\")")]);
-        assert!(run(&conn, "(mg->g 2000)").content.ends_with("=> 2\n```"));
+        assert!(run(&conn, "(mg->g 2000)").content.ends_with("```\n2\n```"));
     }
 
     #[test]
@@ -500,33 +499,36 @@ mod tests {
         }
         assert_eq!(field(&made, "icon"), "icon:terminal", "the icon is the note's own");
         let n = run_input(&conn, &made.id, "(define (inc x) (+ x 1)) (inc 1)", None, now()).unwrap();
-        assert!(n.content.ends_with("=> 2\n```"), "{}", n.content);
+        assert!(n.content.ends_with("```\n2\n```"), "{}", n.content);
         assert!(field(&n, PRELUDE).starts_with("; Scheme that runs") && field(&n, PRELUDE).ends_with("(define (inc x) (+ x 1))"));
-        assert!(run_input(&conn, &made.id, "(inc 41)", None, now()).unwrap().content.ends_with("=> 42\n```"));
+        assert!(run_input(&conn, &made.id, "(inc 41)", None, now()).unwrap().content.ends_with("```\n42\n```"));
         // a second one is told apart by title
         let again = crate::template::new_from_template_in(&conn, "@:/template/repl", "").unwrap();
         assert_ne!(again.title, "");
     }
 
     #[test]
-    fn the_prompt_is_text_or_scheme() {
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[("prompt", "> ")]);
-        assert!(run(&conn, "1").content.starts_with("```\n> 1\n=> 1"));
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[("prompt", "(string-append \"[\" (format :time \"%Y\" now) \"] > \")")]);
-        assert!(run(&conn, "1").content.starts_with("```\n[2026] > 1\n=> 1"));
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[("prompt", "(car '())")]);
-        let n = run(&conn, "1");
-        assert!(n.content.contains("rana> 1\n=> 1") && n.content.contains("showing the default prompt"), "{}", n.content);
+    fn the_prompt_is_text_or_scheme_and_is_not_in_the_log() {
+        let prompt = |fields: &[(&str, &str)]| {
+            let conn = crate::db::open_scratch().unwrap();
+            repl(&conn, fields);
+            let n = note::load_note(&conn, "r").unwrap().unwrap();
+            let shown = prompt_of(&conn, &n, None, now());
+            (shown, run(&conn, "1").content)
+        };
+        assert_eq!(prompt(&[]), (Ok("rana> ".to_string()), "```\n1\n```".to_string()));
+        assert_eq!(prompt(&[("prompt", "> ")]).0, Ok("> ".to_string()));
+        assert_eq!(prompt(&[("prompt", "(string-append \"[\" (format :time \"%Y\" now) \"] > \")")]).0, Ok("[2026] > ".to_string()));
+        let (shown, log) = prompt(&[("prompt", "(car '())")]);
+        assert!(shown.unwrap_err().starts_with("the prompt:"));
+        assert_eq!(log, "```\n1\n```", "a prompt that does not run does not stop an input");
     }
 
     #[test]
     fn a_page_is_written_as_rana_after_its_block() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
-        assert_eq!(run(&conn, "(h1 \"Report\")").content, "```\nrana> (h1 \"Report\")\n```\n\n# Report");
+        assert_eq!(run(&conn, "(h1 \"Report\")").content, "# Report");
     }
 
     #[test]
@@ -534,7 +536,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
         let n = run(&conn, "\"a ``` b\"");
-        assert!(n.content.starts_with("````\nrana> \"a ``` b\"\n=> a ``` b\n````"), "{}", n.content);
+        assert_eq!(n.content, "````\na ``` b\n````");
     }
 
     #[test]
@@ -550,8 +552,8 @@ mod tests {
         // a write to the REPL note itself changes its fields, and the entry is still added
         let n = run(&conn, "(coqui:write-field 3 :dose)");
         assert_eq!(field(&n, "dose"), "3");
-        assert!(n.content.contains("rana> (coqui:write-field 3 :dose)"));
-        assert!(run(&conn, "(* dose 2)").content.ends_with("=> 6\n```"), "and the next input sees it");
+        assert_eq!(n.content, "", "a write gives nothing, so the log has nothing");
+        assert!(run(&conn, "(* dose 2)").content.ends_with("```\n6\n```"), "and the next input sees it");
     }
 
     #[test]
@@ -560,9 +562,9 @@ mod tests {
         repl(&conn, &[]);
         plain(&conn, "o", "Other", "body", crate::content_type::NOTE);
         let n = run_input(&conn, "r", "(note-title *last-note*)", Some("Other"), now()).unwrap();
-        assert!(n.content.ends_with("=> Other\n```"), "{}", n.content);
+        assert!(n.content.ends_with("```\nOther\n```"), "{}", n.content);
         let n = run_input(&conn, "r", "*last-note*", None, now()).unwrap();
-        assert!(n.content.ends_with("=> #false\n```"), "{}", n.content);
+        assert!(n.content.ends_with("```\n#false\n```"), "{}", n.content);
     }
 
     #[test]

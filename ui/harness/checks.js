@@ -657,12 +657,13 @@ export async function runChecks() {
   replBox().value = '(+ 1 2)';
   key(replBox(), 'Enter');
   await wait(400);
-  check('repl: Enter runs the input and the log gets its entry', view().includes('rana> (+ 1 2)') && view().includes('=> 3'), view());
+  const logged = () => $$('#note-view pre').map((p) => p.textContent);
+  check('repl: Enter runs the input and the log gets just its result', JSON.stringify(logged()) === '["3"]', logged());
   check('repl: the box is empty and ready again', replBox() && replBox().value === '' && !replBox().disabled, replBox()?.value);
   replBox().value = '*last-note*';
   key(replBox(), 'Enter');
   await wait(400);
-  check('repl: *last-note* is the note that was open before', view().includes('=> Previous'), view());
+  check('repl: *last-note* is the note that was open before', JSON.stringify(logged()) === '["3","Previous"]', logged());
   key(replBox(), 'ArrowUp');
   check('repl: Up brings back the last input', replBox().value === '*last-note*', replBox().value);
   key(replBox(), 'ArrowUp');
@@ -676,7 +677,7 @@ export async function runChecks() {
   const toast = $('#note-view .repl-toast');
   check(
     'repl: an input that fails stays in the box, with the reason in a toast and nothing added to the log',
-    replBox().value === '(car 1)' && !replBox().disabled && toast && !toast.hidden && /car expects a pair/.test(toast.textContent) && !view().includes('rana> (car 1)'),
+    replBox().value === '(car 1)' && !replBox().disabled && toast && !toast.hidden && /car expects a pair/.test(toast.textContent) && logged().length === 2,
     { value: replBox()?.value, toast: toast?.textContent, hidden: toast?.hidden },
   );
   replBox().value = 'x';
@@ -694,7 +695,7 @@ export async function runChecks() {
   replBox().value = 'one';
   key(replBox(), 'Enter', { shiftKey: true });
   await wait(100);
-  check('repl: Shift+Enter does not run it', !view().includes('rana> one'), view());
+  check('repl: Shift+Enter does not run it', logged().length === 2, logged());
   await command('open Previous');
   await wait(200);
   check('repl: another kind of note has no REPL box', !$('#note-view .repl-composer'), $('#note-view')?.className);
