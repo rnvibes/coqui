@@ -37,6 +37,7 @@ mod pages;
 mod pdf;
 mod query;
 mod repl;
+mod repl_note;
 mod tid;
 #[cfg(test)]
 mod roundtrip;
@@ -133,6 +134,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             repl::tmp_get,
             repl::tmp_set,
             repl::tmp_clear,
+            repl_note::repl_prompt,
+            repl_note::repl_run,
             events::events_summary,
             events::events_commit,
             events::events_discard,

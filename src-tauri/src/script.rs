@@ -107,7 +107,7 @@ enum Msg {
     /// Of these tags (each the title of a note, if there is one), the ones the asker may see.
     VisibleTags(Vec<String>, Sender<Vec<String>>),
     /// What an input of the prompt gives, as it goes in the scratch note.
-    NoteText(String),
+    NoteText(String, bool),
     /// The RANA prompt asked for a write: it is queued, with the input's others, once the input has run.
     Edit(crate::events::Request),
     /// The RANA prompt asked for an app command: its name, and every argument it was given.
@@ -1494,7 +1494,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
                         .map(|v| {
                             let (log, note) = echo(&v);
-                            let _ = reply.send(Msg::NoteText(note));
+                            let _ = reply.send(Msg::NoteText(note, crate::html::as_node(&v).is_some()));
                             Shown::Text(log)
                         })
                 }
@@ -1674,6 +1674,8 @@ pub struct Session<'v> {
     edits: Vec<crate::events::Request>,
     /// What the last input of the prompt gives, as it goes in the scratch note.
     note_text: String,
+    /// Whether the last input's value was a page (a node), whose note text is markup, not escaped prose.
+    note_is_page: bool,
     limit: Duration,
 }
 
@@ -1694,6 +1696,7 @@ impl<'v> Session<'v> {
             commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
+            note_is_page: false,
             limit: Duration::from_secs(2),
         }
     }
@@ -1717,6 +1720,7 @@ impl<'v> Session<'v> {
             commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
+            note_is_page: false,
             limit: Duration::from_secs(2),
         }
     }
@@ -1767,6 +1771,7 @@ impl<'v> Session<'v> {
         self.commands.clear();
         self.edits.clear();
         self.note_text.clear();
+        self.note_is_page = false;
         let worker = self.engine()?;
         let source = source.to_string();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { source, reply });
@@ -1834,7 +1839,10 @@ impl<'v> Session<'v> {
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
                 Ok(Msg::Command(name, args)) => self.commands.push((name, args)),
                 Ok(Msg::Edit(request)) => self.edits.push(request),
-                Ok(Msg::NoteText(text)) => self.note_text = text,
+                Ok(Msg::NoteText(text, page)) => {
+                    self.note_text = text;
+                    self.note_is_page = page;
+                }
                 Ok(Msg::Select(q, reply)) => {
                     let found = self.vault.select(&q).map(|notes| notes.into_iter().filter(|n| self.vault.visible(&n.id)).collect());
                     let _ = reply.send(found);
@@ -2383,13 +2391,15 @@ pub struct Inspected {
     pub edits: Vec<crate::events::Request>,
     /// What goes in the scratch note: the value as note text, or nothing.
     pub note: String,
+    /// Whether the value was a page, so `note` is markup.
+    pub page: bool,
 }
 
 /// The engine is never a shared one, so `coqui:command` and the writes exist here and in no note's scripts.
 pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(source)?;
-    Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text) })
+    Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page })
 }
 
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.
