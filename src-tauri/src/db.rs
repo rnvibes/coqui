@@ -78,34 +78,10 @@ CREATE INDEX IF NOT EXISTS idx_note_field_name_text ON note_field(name, value_te
 CREATE INDEX IF NOT EXISTS idx_note_field_name_num  ON note_field(name, value_num);
 CREATE INDEX IF NOT EXISTS idx_note_field_name_time ON note_field(name, value_time_start, value_time_end) WHERE value_type = 'time';
 
--- What the RANA prompt changed, once its drafts were applied with :w. A batch is one :w. `event_log` is the audit trail
--- (what was asked, in order); `event_image` is each touched note as it was before, so the batch can be undone, and is kept
--- only while the images of all batches together fit the undo budget. Note ids are not foreign keys: the log outlives a note.
-CREATE TABLE IF NOT EXISTS event_batch (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    committed TEXT NOT NULL,
-    actor     TEXT NOT NULL,
-    undone    INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS event_log (
-    batch_id  INTEGER NOT NULL REFERENCES event_batch(id) ON DELETE CASCADE,
-    seq       INTEGER NOT NULL,
-    at        TEXT NOT NULL,
-    note_id   TEXT NOT NULL,
-    title     TEXT NOT NULL,
-    edit_json TEXT NOT NULL,
-    PRIMARY KEY (batch_id, seq)
-);
-CREATE TABLE IF NOT EXISTS event_image (
-    batch_id       INTEGER NOT NULL REFERENCES event_batch(id) ON DELETE CASCADE,
-    note_id        TEXT NOT NULL,
-    image_json     TEXT NOT NULL,
-    base_revision  INTEGER NOT NULL,
-    after_revision INTEGER NOT NULL,
-    base_hash      TEXT NOT NULL DEFAULT '',
-    after_hash     TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (batch_id, note_id)
-);
+-- The prompt's write log and undo history are gone: a vault made while they existed still has these tables.
+DROP TABLE IF EXISTS event_image;
+DROP TABLE IF EXISTS event_log;
+DROP TABLE IF EXISTS event_batch;
 "#;
 
 pub(crate) fn init(conn: &Connection) -> Result<(), String> {
@@ -120,11 +96,6 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     // a time field keeps what was written (its wall-clock span, and the zone if it named one);
     // the UTC columns are what queries compare
     add_column(conn, "note_field", "value_zone", "TEXT")?;
-    // the undo images of a vault made while this was being written had fewer columns
-    add_column(conn, "event_image", "after_revision", "INTEGER NOT NULL DEFAULT 0")?;
-    add_column(conn, "event_image", "base_revision", "INTEGER NOT NULL DEFAULT 0")?;
-    add_column(conn, "event_image", "base_hash", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "event_image", "after_hash", "TEXT NOT NULL DEFAULT ''")?;
     add_column(conn, "note_field", "value_wall_start", "TEXT")?;
     add_column(conn, "note_field", "value_wall_end", "TEXT")?;
     settle_times(conn)?;
@@ -269,28 +240,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_vault_made_with_an_older_undo_table_gains_the_columns_it_lacks() {
+    fn a_vault_made_while_the_prompt_kept_an_undo_history_loses_those_tables() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        // the table as the first version of undo made it: no revisions and no hashes
         conn.execute_batch(
             "CREATE TABLE event_batch (id INTEGER PRIMARY KEY AUTOINCREMENT, committed TEXT NOT NULL, actor TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
-             CREATE TABLE event_image (batch_id INTEGER NOT NULL, note_id TEXT NOT NULL, image_json TEXT NOT NULL, after_revision INTEGER NOT NULL, PRIMARY KEY (batch_id, note_id));",
-        )
-        .unwrap();
-        init(&conn).unwrap();
-        conn.execute("INSERT INTO event_image (batch_id, note_id, image_json, base_revision, after_revision, base_hash, after_hash) VALUES (1, 'a', '{}', 0, 2, 'x', 'y')", [])
-            .unwrap();
-        init(&conn).unwrap(); // starting again changes nothing
-        // and one with neither column of revisions
-        let bare = rusqlite::Connection::open_in_memory().unwrap();
-        bare.execute_batch(
-            "CREATE TABLE event_batch (id INTEGER PRIMARY KEY AUTOINCREMENT, committed TEXT NOT NULL, actor TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE event_log (batch_id INTEGER NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL, note_id TEXT NOT NULL, title TEXT NOT NULL, edit_json TEXT NOT NULL, PRIMARY KEY (batch_id, seq));
              CREATE TABLE event_image (batch_id INTEGER NOT NULL, note_id TEXT NOT NULL, image_json TEXT NOT NULL, PRIMARY KEY (batch_id, note_id));",
         )
         .unwrap();
-        init(&bare).unwrap();
-        bare.execute("INSERT INTO event_image (batch_id, note_id, image_json, base_revision, after_revision, base_hash, after_hash) VALUES (1, 'a', '{}', 0, 2, 'x', 'y')", [])
-            .unwrap();
+        init(&conn).unwrap();
+        let left: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name LIKE 'event_%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        init(&conn).unwrap(); // starting again changes nothing
     }
 
     fn temp_vault(name: &str) -> std::path::PathBuf {

@@ -234,11 +234,12 @@ test('a media path being typed is found at the end of the line, and nowhere else
   assert.equal(pathBeingTyped('plain /Users/me'), null);
 });
 
-test('the scratch note is blank until it is given a title of its own', async () => {
-  const { isBlankDraft, SCRATCH_TITLE } = await import('../draft.js');
+test('an untitled note is blank until it has something in it', async () => {
+  const { isBlankDraft } = await import('../draft.js');
   const note = (title, content = '') => ({ title, content, tags: [], fields: [] });
-  assert.equal(isBlankDraft(note(SCRATCH_TITLE), null), true);
-  assert.equal(isBlankDraft(note(SCRATCH_TITLE, 'draft'), null), false);
+  assert.equal(isBlankDraft(note(''), null), true);
+  assert.equal(isBlankDraft(note('  '), null), true);
+  assert.equal(isBlankDraft(note('', 'draft'), null), false);
   assert.equal(isBlankDraft(note('Gohan'), null), false);
 });
 

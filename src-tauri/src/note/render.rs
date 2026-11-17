@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 use tauri::State;
 
-use super::{no_vault, NoteIn};
+use super::no_vault;
 use crate::vault::AppState;
 
 /// The vault, as a page sees it while it is resolved.
@@ -295,55 +295,6 @@ pub async fn sidebar_tree(state: State<'_, AppState>) -> Result<Vec<crate::scrip
             return Ok(vec![crate::script::SidebarNode::All]);
         }
         sidebar_tree_in(&s.conn)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// What one input of the RANA prompt came to: the value Steel sees, as Steel writes it; the app commands it asked for
-/// with `(coqui:command "name" args...)`, for the page to run in order; and how many writes are pending now.
-#[derive(serde::Serialize)]
-pub struct RanaResult {
-    pub value: String,
-    pub commands: Vec<(String, Vec<String>)>,
-    pub pending: usize,
-    /// The value was put at the end of the scratch note.
-    pub output: bool,
-}
-
-/// One input of the RANA prompt, run by Steel in the dialect. `*self*` is `note`, the note on screen as it is shown
-/// (unsaved text and all), or the empty scratch note `@:/tmp/repl` when no note is on screen. The prompt reads the drafts
-/// it has written; what it writes is queued, all of the input or none of it, and applied by `:w`.
-/// Each input has an engine of its own, so a name defined in one is not there in the next.
-#[tauri::command]
-pub async fn rana_eval(state: State<'_, AppState>, source: String, note: Option<NoteIn>) -> Result<RanaResult, String> {
-    let session = state.session.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().unwrap();
-        let on_screen = note.as_ref().map(crate::repl::on_screen);
-        let Some(s) = guard.as_mut() else {
-            let vault = crate::repl::ReplVault::new(&crate::markup::NoVault, on_screen, None);
-            let scope = vault.scope();
-            let out = crate::script::inspect(&source, &vault, Some(&scope))?;
-            if !out.edits.is_empty() {
-                return Err(no_vault());
-            }
-            return Ok(RanaResult { value: out.value, commands: out.commands, pending: 0, output: false });
-        };
-        let out = {
-            let conn_vault = ConnVault::with_pages(&s.conn, &s.pages);
-            // with no note on screen, `*self*` is the scratch note as the session holds it
-            let vault = crate::repl::ReplVault::new(&conn_vault, on_screen, Some(&s.events)).with_tmp(&s.tmp, note.is_none());
-            let scope = vault.scope();
-            crate::script::inspect(&source, &vault, Some(&scope))?
-        };
-        let pending = s.events.enqueue_in(&s.conn, out.edits, note.as_ref(), &s.tmp)?;
-        // what the input came to goes to the end of the scratch note, which the page shows under the note on screen
-        let output = !out.note.is_empty() && crate::repl::append_output(&mut s.tmp, &out.note);
-        if output {
-            s.events.tmp_gained(&s.tmp, &out.note);
-        }
-        Ok(RanaResult { value: out.value, commands: out.commands, pending, output })
     })
     .await
     .map_err(|e| e.to_string())?

@@ -12,7 +12,7 @@ mod deps;
 mod dialect;
 mod doc_ir;
 mod epub;
-mod events;
+mod writes;
 mod files;
 mod fonts;
 mod html;
@@ -36,7 +36,6 @@ mod note;
 mod pages;
 mod pdf;
 mod query;
-mod repl;
 mod repl_note;
 mod tid;
 #[cfg(test)]
@@ -130,16 +129,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             builtin::list_font_settings,
             note::get_note,
             note::render,
-            note::rana_eval,
-            repl::tmp_get,
-            repl::tmp_set,
-            repl::tmp_clear,
             repl_note::repl_prompt,
             repl_note::repl_run,
-            events::events_summary,
-            events::events_commit,
-            events::events_discard,
-            events::events_undo,
             note::clone_note_command,
             note::set_bound,
             note::set_task,

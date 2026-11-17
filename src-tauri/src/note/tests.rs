@@ -27,7 +27,6 @@ fn a_clone_has_everything_of_the_note_including_its_permissions_and_an_id_of_its
     assert!(clone_note(&conn, "a", "Gohan").is_err());
     assert!(clone_note(&conn, "a", "  ").is_err());
     assert!(clone_note(&conn, "missing", "X").is_err());
-    assert!(clone_note(&conn, "a", "@:/tmp/x").is_err(), "a reserved title");
 }
 
 /// HTML's formatting tags written in a note are the elements a script builds with `(tag ...)`: the same page.

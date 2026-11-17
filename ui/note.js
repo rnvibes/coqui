@@ -1,4 +1,4 @@
-import { isBlankDraft, SCRATCH_TITLE, TMP_ID } from './draft.js';
+import { isBlankDraft } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
@@ -57,7 +57,8 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  const note = { id: TMP_ID, title: SCRATCH_TITLE, content_type: noteType(), media: false, tags: [], fields: [], content: '' };
+  // the app opens on a blank note: nothing is kept until it has something in it (see `isBlank`)
+  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' };
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -113,8 +114,6 @@ export function showNote(root, status, onLock, notice = '') {
   const noteList = el('ul');
   pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
   pages.notes.firstChild.append(noteList);
-  // the scratch note `@:/tmp/repl`: the empty note the app opens on
-  const isScratch = () => note.id === TMP_ID && note.title === SCRATCH_TITLE;
   root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
 
   // The sidebar's right border is its handle: take the edge and drag it, and the
@@ -433,19 +432,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** Save the note; a blank note that was never saved is not worth a row. */
   async function save() {
     syncFromEditor();
-    if (isScratch()) {
-      // the scratch note is held for the session, never kept in the vault: it becomes a note when it is given a title of its own
-      try {
-        await keepScratch();
-      } catch (e) {
-        setMessage(String(e));
-        return false;
-      }
-      return true; // there is nothing to save: the scratch note just exists
-    }
-    // a scratch note that has been given a title is a new note: it has an id of its own, and the scratch note is emptied once it is saved
-    const scratchId = note.id === TMP_ID ? note.id : null;
-    if (scratchId) note.id = crypto.randomUUID();
+    if (!everSaved && isBlank()) return true; // nothing was written: there is nothing to keep
     try {
       const saved = await call('save_note', {
         note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
@@ -454,7 +441,6 @@ export function showNote(root, status, onLock, notice = '') {
       promise = null;
       prefab = null;
       setMessage('');
-      if (scratchId) await call('tmp_clear');
       void refreshSidebar(); // a new note, or a new title, changes the list
       // a rename can rewrite links inside this note's own fields
       const savedFields = saved.fields.map(fieldShape);
@@ -469,27 +455,22 @@ export function showNote(root, status, onLock, notice = '') {
       }
       return true;
     } catch (e) {
-      if (scratchId) note.id = scratchId;
       setMessage(String(e));
       return false;
     }
   }
 
-  /** Hand what is typed in the scratch note to the backend, which holds it. */
-  const keepScratch = () => call('tmp_set', { note: { id: TMP_ID, title: SCRATCH_TITLE, content: note.content, content_type: note.content_type, tags: [], fields: note.fields.map(({ name, text }) => ({ name, text })) } });
-
-  /** Show the scratch note as the backend holds it. */
-  async function loadScratch() {
-    const held = await call('tmp_get');
-    note.id = TMP_ID;
-    note.title = SCRATCH_TITLE;
-    note.content_type = held.content_type;
+  /** Make the note on screen a blank one: a new id, no title, nothing in it, and nothing saved behind it. */
+  function loadBlank() {
+    note.id = crypto.randomUUID();
+    note.title = '';
+    note.content_type = noteType();
     note.media = false;
-    note.content = held.content;
+    note.content = '';
     note.tags = [];
-    note.fields = held.fields.map(fieldShape);
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
-    titleInput.value = SCRATCH_TITLE;
+    note.fields = [];
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
+    titleInput.value = '';
   }
 
   // ---- view and edit ------------------------------------------------------
@@ -898,12 +879,8 @@ export function showNote(root, status, onLock, notice = '') {
     activeChatComposer?.focus();
   }
 
-  /** The note on screen has been closed: save it, and show the scratch note. */
+  /** The note on screen has been closed: save it, and show a blank one. */
   async function closeNote() {
-    if (isScratch()) {
-      setMessage('This is the scratch note already.');
-      return;
-    }
     syncFromEditor();
     if (!(await save())) return;
     await showBlank();
@@ -1223,11 +1200,7 @@ export function showNote(root, status, onLock, notice = '') {
     stage.close();
     everSaved = false;
     promise = null;
-    try {
-      await loadScratch();
-    } catch (e) {
-      setMessage(String(e));
-    }
+    loadBlank();
     mode = 'view';
     setEditable(false);
     editEl.hidden = true;
@@ -1458,11 +1431,6 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage(s.enabled ? `MCP on: ${s.url} token ${s.token}` : 'MCP off (:mcp on starts it)');
   }
 
-  // ---- what the prompt wrote -----------------------------------------------
-  // The prompt's writes (`coqui:write` and the rest) are queued by the backend and applied together by `:w`.
-  // What the app says about what it did goes in the prompt's log, set apart. With the prompt closed there is nowhere to
-  // read it, so it is shown on the message line instead: a refusal or an error must not be lost.
-  const report = (text) => setMessage(text);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   /**
    * After the vault changed under the page: show the note on screen again, as the vault has it now (only when it is not
@@ -1475,95 +1443,6 @@ export function showNote(root, status, onLock, notice = '') {
     if (!fresh) return false;
     await showLoaded(fresh);
     return true;
-  }
-
-  /** The fields of a note as plain name and text, to compare a note with what a draft started from. */
-  const plainFields = (fields) => JSON.stringify(fields.filter((f) => f.name.trim()).map((f) => [f.name.trim(), f.text]));
-
-  /** Whether the note on screen is still the one (and as it was) when the prompt first wrote to it. */
-  function screenDraftIsCurrent(d) {
-    syncFromEditor();
-    return note.id === d.id && note.content === d.base.content && plainFields(note.fields) === plainFields(d.base.fields);
-  }
-
-  /** The note on screen is not in the vault (the scratch note, or one not saved yet): what the prompt wrote is put in its editor. */
-  async function applyScreenDraft(work) {
-    note.content = work.content;
-    note.fields = work.fields.map(fieldShape);
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
-    if (mode === 'edit') paintFields();
-    else await paintView();
-    paintModeline();
-  }
-
-  /** The backend's scratch note was changed (by a `:w` or an undo): show it if it is on screen. */
-  async function afterScratchChanged(held) {
-    if (!held) return;
-    if (isScratch()) await applyScreenDraft(held);
-  }
-
-  /** `:w` with writes pending applies them. Returns whether there were any, in which case `:w` has done all it does. */
-  async function applyPending() {
-    let s;
-    try {
-      s = await invoke('events_summary');
-    } catch {
-      return false; // no vault: nothing can be pending
-    }
-    if (s.count === 0) return false;
-    if (mode === 'edit' && s.notes.some((n) => n.id === note.id)) {
-      report('The pending writes include this note. Leave the editor (Esc Esc) first.');
-      return true;
-    }
-    const stale = s.screen.find((d) => !screenDraftIsCurrent(d));
-    if (stale) {
-      report(`"${stale.title}" is not as it was when the prompt first wrote to it, so nothing was applied. discard the writes, or write again.`);
-      return true;
-    }
-    if (s.permissions.length) {
-      const ok = await confirmDialog(
-        'Change who can see these notes?',
-        `The pending writes change coqui:permissions of: ${s.permissions.join(', ')}. That decides what MCP clients can read.`,
-        'Apply',
-      );
-      if (!ok) {
-        report('Nothing was applied. The writes are still pending.');
-        return true;
-      }
-    }
-    try {
-      const r = await invoke('events_commit');
-      await reloadIfTouched(r.notes);
-      for (const d of r.screen) await applyScreenDraft(d.work);
-      await afterScratchChanged(r.tmp);
-      const names = [...r.notes.map((n) => `${n.title} (${n.before} → ${n.after} characters)`), ...r.screen.map((n) => n.title)];
-      const said = `Applied ${plural(r.events, 'write')} to ${plural(names.length, 'note')}: ${names.join(', ')}.${r.notes.length ? ' undo puts them back.' : ''}`;
-      // the note on screen shows what changed: that is the answer. The prompt's log keeps the record, and nothing else is said.
-      setMessage(said);
-    } catch (e) {
-      report(String(e));
-    }
-    return true;
-  }
-
-  async function discardPending() {
-    try {
-      setMessage(`Discarded ${plural(await invoke('events_discard'), 'pending write')}.`);
-    } catch (e) {
-      report(String(e));
-    }
-  }
-
-  async function undoWrites() {
-    try {
-      const r = await invoke('events_undo');
-      await reloadIfTouched(r.notes);
-      await afterScratchChanged(r.tmp);
-      const said = `Undid ${plural(r.events, 'write')} to ${plural(r.notes.length, 'note')}: ${r.notes.map((n) => n.title).join(', ')}.`;
-      setMessage(said);
-    } catch (e) {
-      report(String(e));
-    }
   }
 
   /** `:restore-initial-notes`: the notes that ship with the app are put back as shipped, whether deleted or edited. */
@@ -1587,10 +1466,8 @@ export function showNote(root, status, onLock, notice = '') {
   /** Run a command with the arguments it was given. Each command takes what it needs and ignores the rest. */
   async function runCommandWith(name, args = []) {
     if (name === 'w' || name === 'write') {
-      if (!(await applyPending())) await save();
+      await save();
     } else if (name === 'c' || name === 'close') await closeNote();
-    else if (name === 'discard') await discardPending();
-    else if (name === 'undo') await undoWrites();
     else if (name === 'saveas' || name === 'sav') openSaveAs();
     else if (name === 'lock') await lockVault();
     else if (name === 'restore-initial-notes') await restoreInitialNotes();
@@ -1615,7 +1492,6 @@ export function showNote(root, status, onLock, notice = '') {
   Vim.defineEx('open', 'o', (cm, params) => enqueue(() => runCommand(`open ${params.argString || ''}`)));
   Vim.defineEx('mcp', 'mcp', (cm, params) => enqueue(() => runCommand(`mcp ${params.argString || ''}`)));
   Vim.defineEx('close', 'c', () => enqueue(() => runCommand('close')));
-  Vim.defineEx('merge', 'merge', () => enqueue(() => runCommand('merge')));
   Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
   Vim.defineEx('calendar', 'cal', (cm, params) => enqueue(() => runCommand(`calendar ${params.argString || ''}`)));
   Vim.defineEx('chat', 'chat', () => enqueue(() => runCommand('chat')));
@@ -1737,13 +1613,13 @@ export function showNote(root, status, onLock, notice = '') {
       }
       return;
     }
-    if (mode === 'view' && !isScratch() && doubleEsc.press()) {
+    if (mode === 'view' && !(isBlank() && !everSaved) && doubleEsc.press()) {
       e.preventDefault();
       e.stopPropagation();
       enqueue(async () => {
-        await loadScratch();
-        await paintView();
-        paintModeline();
+        syncFromEditor();
+        if (!(await save())) return;
+        await showBlank();
         doubleEsc.reset();
       });
     }
@@ -1791,10 +1667,7 @@ export function showNote(root, status, onLock, notice = '') {
     teardown = null;
   };
 
-  loadScratch()
-    .catch((e) => setMessage(String(e)))
-    .then(() => paintView())
-    .then(paintModeline);
+  paintView().then(paintModeline);
   refreshSidebar();
   void loadSettings();
   if (notice) setMessage(notice);

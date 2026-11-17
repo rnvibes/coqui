@@ -109,9 +109,7 @@ enum Msg {
     /// What an input of the prompt gives, as it goes in the scratch note.
     NoteText(String, bool),
     /// The RANA prompt asked for a write: it is queued, with the input's others, once the input has run.
-    Edit(crate::events::Request),
-    /// The RANA prompt asked for an app command: its name, and every argument it was given.
-    Command(String, Vec<String>),
+    Edit(crate::writes::Request),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String, bool),
     /// A script defined a tool via `def-tool`.
@@ -735,9 +733,8 @@ enum Job {
     End,
 }
 
-/// What only the prompt's engine has: the commands, and the writes, which are queued and applied by `:w`.
+/// What only a REPL note's engine has: the writes, which are applied once the input has run.
 const PROMPT_PRELUDE: &str = r##"
-(define (coqui:command name . args) (__command name args))
 (define (__target n)
   (cond [(string? n) (list "title" n)]
         [(__note? n) (list "id" (__note-id n))]
@@ -752,14 +749,12 @@ const PROMPT_PRELUDE: &str = r##"
 (define (coqui:rename-field from to #:note [n *self*])
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
-(define (coqui:clear-note n) (__edit "clear" (__target n) "" ""))
-(define (coqui:close) (coqui:command "close"))
 "##;
 
 /// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
 /// field's number or boolean keeps its type, and a string that reads as one is kept as text.
 fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: SteelVal) -> steel::rvals::Result<SteelVal> {
-    use crate::events::{Edit, Request, Target};
+    use crate::writes::{Edit, Request, Target};
     use crate::note::{infer, FieldValue};
     let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
     let text = |v: &SteelVal| match v {
@@ -783,7 +778,6 @@ fn edit_request(kind: String, target: Vec<SteelVal>, field: String, value: Steel
             Edit::WriteField { field, value: t }
         }
         "rename-field" => Edit::RenameField { from: field, to: text(&value) },
-        "clear" => Edit::Clear,
         other => return Err(fail(format!("unknown write: {other}"))),
     };
     if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
@@ -884,26 +878,6 @@ fn age_seconds(created: String) -> steel::rvals::Result<f64> {
         .map_err(|_| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, format!("coqui:note-age: `{created}` is not a time")))?;
     let now = jiff::Timestamp::now();
     Ok((now.as_millisecond() - made.as_millisecond()) as f64 / 1000.0)
-}
-
-/// `(coqui:command "open" "Gohan")`: ask the app to run a command. The name and every argument are
-/// sent as text (a string as itself, anything else as Steel writes it); the command takes what it needs.
-fn command_request(name: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<SteelVal> {
-    let text = |v: &SteelVal| match v {
-        SteelVal::StringV(s) => s.to_string(),
-        other => other.to_string(),
-    };
-    // "open Gohan" is the name `open` and the argument `Gohan`, as after `:`
-    let mut words: Vec<String> = text(&name).split_whitespace().map(str::to_string).collect();
-    if words.is_empty() {
-        return Err(steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, "coqui:command: needs a command name".into()));
-    }
-    let command = words.remove(0);
-    words.extend(args.iter().map(text));
-    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
-        let _ = tx.send(Msg::Command(command, words));
-    }
-    Ok(SteelVal::Void)
 }
 
 /// A column's default label from its key: `#:doesnt-exist` is `Doesnt Exist`.
@@ -1487,8 +1461,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
             },
             Job::Inspect { source, .. } => match engine.as_mut() {
                 Some(e) => {
-                    // only this engine, which is used once and then let go, can ask for app commands
-                    e.register_fn("__command", command_request);
+                    // only this engine, which is used once and then let go, can ask for writes
                     e.register_fn("__edit", edit_request);
                     run(e, PROMPT_PRELUDE)
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
@@ -1669,9 +1642,8 @@ pub struct Session<'v> {
     /// Tools declared via `def-tool`.
     tools: Vec<ToolDef>,
     /// What the RANA prompt asked the app to run.
-    commands: Vec<(String, Vec<String>)>,
     /// The writes the prompt asked for.
-    edits: Vec<crate::events::Request>,
+    edits: Vec<crate::writes::Request>,
     /// What the last input of the prompt gives, as it goes in the scratch note.
     note_text: String,
     /// Whether the last input's value was a page (a node), whose note text is markup, not escaped prose.
@@ -1693,7 +1665,6 @@ impl<'v> Session<'v> {
             defining: Vec::new(),
             styles: Vec::new(),
             tools: Vec::new(),
-            commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
             note_is_page: false,
@@ -1717,7 +1688,6 @@ impl<'v> Session<'v> {
             defining: Vec::new(),
             styles: global.styles.clone(),
             tools: global.tools.clone(),
-            commands: Vec::new(),
             edits: Vec::new(),
             note_text: String::new(),
             note_is_page: false,
@@ -1768,7 +1738,6 @@ impl<'v> Session<'v> {
 
     /// Run `source` and give back the value Steel sees, as Steel writes it (`"hi"` keeps its quotes, a node is not drawn).
     pub fn inspect(&mut self, source: &str) -> Result<String, String> {
-        self.commands.clear();
         self.edits.clear();
         self.note_text.clear();
         self.note_is_page = false;
@@ -1837,7 +1806,6 @@ impl<'v> Session<'v> {
                     self.tools.push(def);
                 }
                 Ok(Msg::Styled(class, decls)) => self.styles.push((class, decls)),
-                Ok(Msg::Command(name, args)) => self.commands.push((name, args)),
                 Ok(Msg::Edit(request)) => self.edits.push(request),
                 Ok(Msg::NoteText(text, page)) => {
                     self.note_text = text;
@@ -2385,25 +2353,23 @@ pub fn eval_sidebar_tree(source: &str, vault: &dyn Vault, scope: Option<&str>) -
 pub struct Inspected {
     /// The value Steel sees, as Steel writes it.
     pub value: String,
-    /// The commands it asked the app to run, in order: a name and its arguments.
-    pub commands: Vec<(String, Vec<String>)>,
     /// The writes it asked for, in order.
-    pub edits: Vec<crate::events::Request>,
+    pub edits: Vec<crate::writes::Request>,
     /// What goes in the scratch note: the value as note text, or nothing.
     pub note: String,
     /// Whether the value was a page, so `note` is markup.
     pub page: bool,
 }
 
-/// The engine is never a shared one, so `coqui:command` and the writes exist here and in no note's scripts.
+/// The engine is never a shared one, so the writes exist here and in no note's scripts.
 pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(source)?;
-    Ok(Inspected { value, commands: std::mem::take(&mut session.commands), edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page })
+    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page })
 }
 
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.
-pub fn eval_tool(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<crate::events::Request>), String> {
+pub fn eval_tool(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<crate::writes::Request>), String> {
     let mut session = Session::new(vault, scope, false);
     let output = match session.eval(source)? {
         Shown::Text(t) => t,
@@ -2491,7 +2457,7 @@ pub fn run_tool_call(
     args: &[(String, String)],
     vault: &dyn Vault,
     scope: Option<&str>,
-) -> Result<(String, Vec<crate::events::Request>), String> {
+) -> Result<(String, Vec<crate::writes::Request>), String> {
     let global = vault.global_scripts();
     let tool = global
         .tools
@@ -2550,18 +2516,6 @@ mod tests {
         assert_eq!(seen("\"hi\""), Ok("hi".to_string()), "a string is its text");
         assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));
         assert!(seen("(").is_err());
-    }
-
-    #[test]
-    fn the_prompt_can_ask_for_commands_with_any_arguments() {
-        let asked = |src: &str| inspect(src, &NoVault, None).map(|i| i.commands);
-        let v = |n: &str, a: &[&str]| (n.to_string(), a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(asked("(coqui:command \"w\")"), Ok(vec![v("w", &[])]));
-        assert_eq!(asked("(coqui:command \"open Gohan\")"), Ok(vec![v("open", &["Gohan"])]));
-        assert_eq!(asked("(coqui:command \"journal\" \"2026-11-13\" 7 'x)"), Ok(vec![v("journal", &["2026-11-13", "7", "x"])]));
-        assert_eq!(asked("(coqui:command \"w\") (coqui:command \"lock\")"), Ok(vec![v("w", &[]), v("lock", &[])]));
-        // a note's own script cannot ask
-        assert!(run_plain("(coqui:command \"lock\")").is_err());
     }
 
     fn run_plain(src: &str) -> Result<String, String> {

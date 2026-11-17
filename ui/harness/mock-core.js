@@ -219,18 +219,6 @@ const handlers = {
     return { revision: 1, modified: 'now', content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
-  rana_eval: () => ({ value: '(mock)', commands: [], pending: 0 }),
-  tmp_get: () => M.tmp || { id: 'tmp-repl', title: '@:/tmp/repl', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [] },
-  tmp_set: ({ note }) => { M.tmp = { ...note, id: 'tmp-repl', title: '@:/tmp/repl' }; },
-  tmp_clear: () => { M.tmp = null; },
-  events_summary: () => M.summary || { count: 0, notes: [], permissions: [], screen: [] },
-  events_commit: () => {
-    if (!M.commitResult) throw 'nothing is pending';
-    M.commitResult.apply?.(); // a suite changes the vault here, as a commit would
-    return M.commitResult;
-  },
-  events_discard: () => 0,
-  events_undo: () => { throw 'nothing to undo'; },
   delete_note: ({ noteId }) => {
     if (!M.notes.delete(noteId)) throw 'that note is gone';
   },

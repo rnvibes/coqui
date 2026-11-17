@@ -183,14 +183,8 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     let mut body = format!("{shown_prompt}{input}");
     match crate::script::inspect(&source, &note::ConnVault::new(conn), Some(id)) {
         Err(e) => body.push_str(&format!("\nerror: {e}")),
-        Ok(done) if !done.commands.is_empty() => body.push_str("\nerror: app commands are not available in a REPL note"),
         Ok(done) => {
-            let wrote = if done.edits.is_empty() {
-                Ok(())
-            } else {
-                let mut queue = crate::events::Queue::default();
-                queue.enqueue(conn, done.edits, None).and_then(|_| queue.commit(conn, &crate::repl::fresh_tmp())).map(|_| ())
-            };
+            let wrote = crate::writes::apply(conn, done.edits).map(|_| ());
             match wrote {
                 Err(e) => body.push_str(&format!("\nerror: {e}")),
                 Ok(()) => {

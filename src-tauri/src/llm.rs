@@ -492,7 +492,7 @@ impl LlmVault<'_> {
         let perms: Vec<&str> = note
             .fields
             .iter()
-            .filter(|(k, _)| k == crate::events::PERMISSIONS_FIELD)
+            .filter(|(k, _)| k == crate::writes::PERMISSIONS_FIELD)
             .flat_map(|(_, vals)| vals.iter())
             .filter_map(|v| match v {
                 crate::script::Val::Text(t) => Some(t.as_str()),
@@ -928,10 +928,10 @@ fn format_tool_calls_markdown(records: &[ToolCallRecord]) -> String {
     out
 }
 
-fn request_target_is_chat(conn: &Connection, target: &crate::events::Target) -> bool {
+fn request_target_is_chat(conn: &Connection, target: &crate::writes::Target) -> bool {
     let note_id = match target {
-        crate::events::Target::Id(id) => id.clone(),
-        crate::events::Target::Title(title) => match find_note_id(conn, title) {
+        crate::writes::Target::Id(id) => id.clone(),
+        crate::writes::Target::Title(title) => match find_note_id(conn, title) {
             Ok(id) => id,
             Err(_) => return false,
         },
@@ -942,10 +942,10 @@ fn request_target_is_chat(conn: &Connection, target: &crate::events::Target) -> 
         .is_some_and(|n| n.content_type == crate::content_type::LLM)
 }
 
-fn describe_edit(req: &crate::events::Request) -> String {
+fn describe_edit(req: &crate::writes::Request) -> String {
     let who = match &req.target {
-        crate::events::Target::Id(id) => id.as_str(),
-        crate::events::Target::Title(t) => t.as_str(),
+        crate::writes::Target::Id(id) => id.as_str(),
+        crate::writes::Target::Title(t) => t.as_str(),
     };
     format!("{who}: {:?}", req.edit)
 }
@@ -1050,12 +1050,7 @@ fn register_vault_tools<R: Runtime>(
                     let session = guard
                         .as_ref()
                         .ok_or_else(|| teke::error::ToolError::Failed("no vault is open".into()))?;
-                    let mut q = crate::events::Queue::default();
-                    let tmp = crate::repl::fresh_tmp();
-                    q.enqueue_in(&session.conn, edits, None, &tmp)
-                        .map_err(teke::error::ToolError::Failed)?;
-                    q.commit(&session.conn, &tmp)
-                        .map_err(teke::error::ToolError::Failed)?;
+                    crate::writes::apply(&session.conn, edits).map_err(teke::error::ToolError::Failed)?;
                 }
 
                 if let Ok(mut recs) = records.lock() {
@@ -1508,7 +1503,7 @@ mod tests {
                 content_type: crate::content_type::NOTE.into(),
                 tags: vec![],
                 fields: vec![FieldIn {
-                    name: crate::events::PERMISSIONS_FIELD.into(),
+                    name: crate::writes::PERMISSIONS_FIELD.into(),
                     text: "private".into(),
                 }],
             },

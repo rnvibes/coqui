@@ -15,7 +15,7 @@ use crate::script::{NoteData, Val};
 pub fn permits(note: &NoteData, word: &str) -> bool {
     note.fields
         .iter()
-        .filter(|(name, _)| name == crate::events::PERMISSIONS_FIELD)
+        .filter(|(name, _)| name == crate::writes::PERMISSIONS_FIELD)
         .flat_map(|(_, values)| values)
         .any(|v| matches!(v, Val::Text(t) if t.split(|c: char| c == ',' || c.is_whitespace()).any(|w| w.eq_ignore_ascii_case(word))))
 }

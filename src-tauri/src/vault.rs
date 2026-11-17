@@ -27,12 +27,6 @@ pub struct Session {
     pub path: Option<PathBuf>,
     /// The pages of included notes kept while nothing changes.
     pub pages: crate::pages::PageCache,
-    /// What the RANA prompt has written and `:w` has not applied. Lost when the vault is locked.
-    pub events: crate::events::Queue,
-    /// The scratch note `@:/tmp/repl`: held for as long as the vault is open, never in it.
-    pub tmp: crate::note::NoteIn,
-    /// The scratch note as it was before the last `:w` that changed it, so that `undo` can give it back.
-    pub tmp_undo: Option<(i64, crate::note::NoteIn)>,
     /// The last file viewed from the Files tab and its scroll/chunk location.
     pub last_viewed_file: Option<LastViewedFile>,
     /// When true, the vault was opened in safe mode: no scripts or `@:/ui/sidebar/notes` run.
@@ -143,7 +137,7 @@ pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: None, pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None, safe_mode: false });
+    *session = Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false });
     Ok(status_of(&session))
 }
 
@@ -153,7 +147,7 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String, sa
     let conn = db::open_vault(&p, &passphrase)?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: Some(p), pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) });
+    *session = Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) });
     Ok(status_of(&session))
 }
 
@@ -170,12 +164,8 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
         _ => return Err("only a scratch vault can be saved this way".into()),
     }
     let conn = db::open_vault(&p, &passphrase)?;
-    // the file is a copy of the same notes, so what is pending still applies
-    let (events, tmp, tmp_undo, last_viewed_file) = session
-        .as_mut()
-        .map(|s| (std::mem::take(&mut s.events), s.tmp.clone(), s.tmp_undo.take(), s.last_viewed_file.take()))
-        .unwrap_or_else(|| (Default::default(), crate::repl::fresh_tmp(), None, None));
-    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), events, tmp, tmp_undo, last_viewed_file, safe_mode: false });
+    let last_viewed_file = session.as_mut().and_then(|s| s.last_viewed_file.take());
+    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false });
     remember(&app, &p)?;
     Ok(status_of(&session))
 }

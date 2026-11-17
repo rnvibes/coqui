@@ -177,9 +177,6 @@ impl Drop for Scope<'_> {
 }
 
 pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
-    if crate::repl::is_reserved(note.title.trim()) {
-        return Err(format!("titles that start with {} are kept for the app", crate::repl::RESERVED_PREFIX));
-    }
     for f in &note.fields {
         let name = f.name.trim();
         if name == SYSTEM_FIELD && !is_builtin_id(&note.id) {
