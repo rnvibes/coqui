@@ -101,13 +101,13 @@ mod tests {
     }
 
     fn user(conn: &rusqlite::Connection, src: &str) -> String {
-        crate::script::inspect(src, &ConnVault::new(conn), Some("gohan")).map(|i| i.value).unwrap_or_else(|e| format!("ERR {e}"))
+        crate::script::inspect("", src, &ConnVault::new(conn), Some("gohan")).map(|i| i.value).unwrap_or_else(|e| format!("ERR {e}"))
     }
 
     fn mcp(conn: &rusqlite::Connection, src: &str) -> String {
         let cv = ConnVault::new(conn);
         let vault = Restricted::new(&cv, "mcp");
-        crate::script::inspect(src, &vault, Some("gohan")).map(|i| i.value).unwrap_or_else(|e| format!("ERR {e}"))
+        crate::script::inspect("", src, &vault, Some("gohan")).map(|i| i.value).unwrap_or_else(|e| format!("ERR {e}"))
     }
 
     #[test]
@@ -172,7 +172,7 @@ mod tests {
         let c = world();
         let cv = ConnVault::new(&c);
         let vault = Restricted::new(&cv, "chat");
-        let out = |src: &str| crate::script::inspect(src, &vault, Some("gohan")).map(|i| i.value).unwrap_or_else(|e| format!("ERR {e}"));
+        let out = |src: &str| crate::script::inspect("", src, &vault, Some("gohan")).map(|i| i.value).unwrap_or_else(|e| format!("ERR {e}"));
         assert_eq!(out("(coqui:note-exists? \"Gohan\")"), "#true");
         assert_eq!(out("(coqui:note-exists? \"Goku\")"), "#false");
         assert_eq!(out("(coqui:note-links)"), "()");

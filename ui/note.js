@@ -671,16 +671,15 @@ export function showNote(root, status, onLock, notice = '') {
     activeReplComposer.focus();
   });
 
+  /** Run an input. Gives nothing when it worked, or the reason it did not (the box shows it and keeps the input). */
   async function runRepl(text) {
     syncFromEditor();
-    if (!(await save())) return;
+    if (!(await save())) return 'The note could not be saved first.';
     let updated;
     try {
       updated = await call('repl_run', { id: note.id, input: text, lastNote: lastTitle });
     } catch (e) {
-      setMessage(String(e));
-      await paintView();
-      return;
+      return String(e);
     }
     applySaved(updated);
     setMessage('');
@@ -689,6 +688,7 @@ export function showNote(root, status, onLock, notice = '') {
     void refreshSidebar();
     viewEl.scrollTop = viewEl.scrollHeight;
     activeReplComposer?.focus();
+    return null;
   }
 
   /** `:repl`: a new REPL note, made from the template `@:/template/repl`. */

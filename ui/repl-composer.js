@@ -1,5 +1,6 @@
 // The input of a REPL note: a prompt and a box under the log. Enter runs what is typed, Shift+Enter starts another
-// line, and the arrow keys walk back through what was run before (kept by the caller, so a repaint does not lose it).
+// line, and Up and Down (or Alt+P and Alt+N, from anywhere in the box) walk back through what was run before (kept by the
+// caller, so a repaint does not lose it). An input that fails shows why in a toast and stays in the box to be edited.
 import { el } from './dom.js';
 
 /** Where the history pointer goes: `pos` is an index into the history, or `length` for the line being typed. */
@@ -16,7 +17,7 @@ export function atEdge(text, start, end, dir) {
 
 /**
  * `getPrompt()` gives (a promise of) the prompt to show; `history` is an array of earlier inputs, added to here;
- * `onSubmit(text)` runs an input.
+ * `onSubmit(text)` runs an input and gives (a promise of) nothing when it worked, or the reason it did not.
  */
 export function buildReplComposer({ getPrompt, history, onSubmit }) {
   const form = el('form', '', { className: 'repl-composer' });
@@ -29,7 +30,8 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     autocapitalize: 'off',
     title: 'Enter runs it; Shift+Enter starts another line; Up and Down go through what you ran',
   });
-  form.append(prompt, input);
+  const toast = el('div', '', { className: 'repl-toast', role: 'alert', hidden: true });
+  form.append(toast, prompt, input);
 
   let pos = history.length;
   let draft = '';
@@ -50,21 +52,44 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     })
     .catch(() => {});
 
-  input.addEventListener('input', fit);
+  let toastTimer = null;
+  const hideToast = () => {
+    clearTimeout(toastTimer);
+    toast.hidden = true;
+  };
+  const showToast = (text) => {
+    toast.textContent = text;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 10000);
+  };
+  /** Go to the previous (-1) or next (1) input. */
+  const walk = (dir) => {
+    const next = stepHistory(history.length, pos, dir);
+    if (next === pos) return false;
+    if (pos === history.length) draft = input.value;
+    pos = next;
+    show(pos === history.length ? draft : history[pos]);
+    return true;
+  };
+
+  input.addEventListener('input', () => {
+    fit();
+    hideToast();
+  });
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // Alt+P and Alt+N by the physical key: on a Mac, Option+P types a different letter
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyP' || e.code === 'KeyN')) {
+      e.preventDefault();
+      walk(e.code === 'KeyP' ? -1 : 1);
+    } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       form.requestSubmit();
     } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       const dir = e.key === 'ArrowUp' ? -1 : 1;
       if (!atEdge(input.value, input.selectionStart, input.selectionEnd, dir)) return;
-      const next = stepHistory(history.length, pos, dir);
-      if (next === pos) return;
-      e.preventDefault();
-      if (pos === history.length) draft = input.value;
-      pos = next;
-      show(pos === history.length ? draft : history[pos]);
+      if (walk(dir)) e.preventDefault();
     }
   });
   form.addEventListener('submit', (e) => {
@@ -73,10 +98,23 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     if (busy || !text.trim()) return;
     busy = true;
     input.disabled = true;
-    if (history[history.length - 1] !== text) history.push(text);
+    hideToast();
+    const added = history[history.length - 1] !== text;
+    if (added) history.push(text);
     pos = history.length;
     draft = '';
-    onSubmit(text);
+    Promise.resolve(onSubmit(text))
+      .then((reason) => {
+        if (!reason) return; // it worked: the page is drawn again, with a new box
+        // it did not: say why, and leave the input to be edited (it is not a command to remember)
+        if (added && history[history.length - 1] === text) history.pop();
+        pos = history.length;
+        busy = false;
+        input.disabled = false;
+        showToast(String(reason));
+        input.focus();
+      })
+      .catch(() => {});
   });
 
   return {

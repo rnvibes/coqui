@@ -670,6 +670,27 @@ export async function runChecks() {
   key(replBox(), 'ArrowDown');
   key(replBox(), 'ArrowDown');
   check('repl: Down comes back to the empty line', replBox().value === '', replBox().value);
+  replBox().value = '(car 1)';
+  key(replBox(), 'Enter');
+  await wait(400);
+  const toast = $('#note-view .repl-toast');
+  check(
+    'repl: an input that fails stays in the box, with the reason in a toast and nothing added to the log',
+    replBox().value === '(car 1)' && !replBox().disabled && toast && !toast.hidden && /car expects a pair/.test(toast.textContent) && !view().includes('rana> (car 1)'),
+    { value: replBox()?.value, toast: toast?.textContent, hidden: toast?.hidden },
+  );
+  replBox().value = 'x';
+  replBox().dispatchEvent(new Event('input', { bubbles: true }));
+  check('repl: typing again puts the toast away', $('#note-view .repl-toast').hidden, null);
+  replBox().value = '';
+  key(replBox(), 'p', { altKey: true, code: 'KeyP' });
+  check('repl: Alt+P brings back the last input that ran (not the one that failed)', replBox().value === '*last-note*', replBox().value);
+  key(replBox(), 'p', { altKey: true, code: 'KeyP' });
+  check('repl: and again the one before', replBox().value === '(+ 1 2)', replBox().value);
+  key(replBox(), 'n', { altKey: true, code: 'KeyN' });
+  check('repl: Alt+N goes forward', replBox().value === '*last-note*', replBox().value);
+  key(replBox(), 'n', { altKey: true, code: 'KeyN' });
+  replBox().value = '';
   replBox().value = 'one';
   key(replBox(), 'Enter', { shiftKey: true });
   await wait(100);

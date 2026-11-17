@@ -727,7 +727,7 @@ enum Job {
     Eval { source: String, reply: Sender<Msg> },
     EvalSidebarTree { source: String, reply: Sender<Msg> },
     /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
-    Inspect { source: String, reply: Sender<Msg> },
+    Inspect { setup: String, source: String, reply: Sender<Msg> },
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
     Expand { func: String, attrs: Vec<(String, String)>, children: Vec<Node>, reply: Sender<Msg> },
     End,
@@ -1459,11 +1459,13 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                     .map(Shown::Text),
                 None => Err("the scripts of this page were stopped".into()),
             },
-            Job::Inspect { source, .. } => match engine.as_mut() {
+            Job::Inspect { setup, source, .. } => match engine.as_mut() {
                 Some(e) => {
                     // only this engine, which is used once and then let go, can ask for writes
                     e.register_fn("__edit", edit_request);
+                    // `setup` runs as a program of its own first, so what the input defines may redefine what it defined
                     run(e, PROMPT_PRELUDE)
+                        .and_then(|_| if setup.trim().is_empty() { Ok(SteelVal::Void) } else { run(e, &crate::dialect::rewrite(&setup)) })
                         .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
                         .map(|v| {
                             let (log, note) = echo(&v);
@@ -1737,13 +1739,13 @@ impl<'v> Session<'v> {
     }
 
     /// Run `source` and give back the value Steel sees, as Steel writes it (`"hi"` keeps its quotes, a node is not drawn).
-    pub fn inspect(&mut self, source: &str) -> Result<String, String> {
+    pub fn inspect(&mut self, setup: &str, source: &str) -> Result<String, String> {
         self.edits.clear();
         self.note_text.clear();
         self.note_is_page = false;
         let worker = self.engine()?;
-        let source = source.to_string();
-        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { source, reply });
+        let (setup, source) = (setup.to_string(), source.to_string());
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { setup, source, reply });
         self.worker_after(gave_up);
         out.map(|s| match s {
             Shown::Text(t) => t,
@@ -2362,9 +2364,10 @@ pub struct Inspected {
 }
 
 /// The engine is never a shared one, so the writes exist here and in no note's scripts.
-pub fn inspect(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
+/// `setup` is run first as a program of its own (a REPL note's header and prelude), then `source`.
+pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
-    let value = session.inspect(source)?;
+    let value = session.inspect(setup, source)?;
     Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page })
 }
 
@@ -2511,7 +2514,7 @@ mod tests {
 
     #[test]
     fn inspect_gives_the_value_steel_sees() {
-        let seen = |src: &str| inspect(src, &NoVault, None).map(|i| i.value);
+        let seen = |src: &str| inspect("", src, &NoVault, None).map(|i| i.value);
         assert_eq!(seen("(+ 1 2 3)"), Ok("6".to_string()));
         assert_eq!(seen("\"hi\""), Ok("hi".to_string()), "a string is its text");
         assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));

@@ -130,6 +130,48 @@ fn is_definition(form: &str) -> bool {
     matches!(head.as_str(), "define" | "def" | "struct" | "require") || head.starts_with("define-") || head.starts_with("def-")
 }
 
+/// Whether an input opens like Scheme: a list, a vector, a quote or a quasiquote. Such an input that fails is an error in
+/// code, and is not read again as Rana.
+fn looks_like_code(input: &str) -> bool {
+    input.trim_start().starts_with(['(', '[', '\'', '`'])
+}
+
+/// The name a definition gives: `y` in `(define y 5)`, `f` in `(define (f x) ...)`. `None` for a form that gives none
+/// (`require`).
+fn defined_name(form: &str) -> Option<String> {
+    let mut words = form.trim_start_matches(['(', '[']).split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']')).filter(|w| !w.is_empty());
+    let head = words.next()?;
+    if head == "require" {
+        return None;
+    }
+    words.next().map(str::to_string)
+}
+
+/// `prelude` with `form` added at the end: a definition of the same name that was there is taken out (so that the prelude
+/// is a program that defines each name once, and the newest definition is the one that holds), and so is a copy of a
+/// form that gives no name.
+fn with_definition(prelude: &str, form: &str) -> String {
+    let name = defined_name(form);
+    let mut out = prelude.to_string();
+    let mut removed = false;
+    for old in top_forms(prelude) {
+        let same = is_definition(&old) && if name.is_some() { defined_name(&old) == name } else { old == form };
+        if same {
+            // take its line with it
+            let (with_line, with_prior_line) = (format!("{old}\n"), format!("\n{old}"));
+            out = if out.contains(&with_line) { out.replacen(&with_line, "", 1) } else if out.contains(&with_prior_line) { out.replacen(&with_prior_line, "", 1) } else { out.replacen(&old, "", 1) };
+            removed = true;
+        }
+    }
+    if removed {
+        while out.contains("\n\n\n") {
+            out = out.replace("\n\n\n", "\n\n");
+        }
+    }
+    let out = out.trim().to_string();
+    if out.is_empty() { form.to_string() } else { format!("{out}\n{form}") }
+}
+
 /// A block that shows `body` as typed: a fence longer than any run of backticks inside it.
 fn fenced(body: &str) -> String {
     let mut longest = 0;
@@ -166,8 +208,11 @@ fn as_in(n: &NoteOut) -> NoteIn {
 }
 
 /// Run one input in a REPL note and add its entry to the log. `last_note` is the title of the note that was open before
-/// (`*last-note*`). An input that fails adds an `error:` line and changes nothing else; one that works applies its writes
-/// at once and keeps its definitions in `prelude`. Gives the note as it is now.
+/// (`*last-note*`). The input is run as Scheme: a value is logged as `=> value`, a page is written as Rana after its
+/// block, writes are applied at once, and a definition that works is kept in `prelude`. If it is not Scheme and does not
+/// open like code, it is Rana, and is logged as written for the page to draw. An input that fails is an `Err` with the
+/// reason, and nothing is logged, written or kept: the page shows the reason and leaves the input to be edited.
+/// Gives the note as it is now.
 pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&str>, now: jiff::Timestamp) -> Result<NoteOut, String> {
     let input = input.trim_end();
     if input.trim().is_empty() {
@@ -176,27 +221,35 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     let note = load_repl(conn, id)?;
     let prompt = prompt_of(conn, &note, last_note, now);
     let shown_prompt = prompt.clone().unwrap_or_else(|_| DEFAULT_PROMPT.into());
-    let source = format!("{}{}\n{}", header(&note, now, last_note)?, field(&note, PRELUDE), input);
+    let setup = format!("{}{}\n", header(&note, now, last_note)?, field(&note, PRELUDE));
 
     let mut after = String::new();
     let mut keep: Vec<String> = Vec::new();
     let mut body = format!("{shown_prompt}{input}");
-    match crate::script::inspect(&source, &note::ConnVault::new(conn), Some(id)) {
-        Err(e) => body.push_str(&format!("\nerror: {e}")),
+    match crate::script::inspect(&setup, input, &note::ConnVault::new(conn), Some(id)) {
         Ok(done) => {
-            let wrote = crate::writes::apply(conn, done.edits).map(|_| ());
-            match wrote {
-                Err(e) => body.push_str(&format!("\nerror: {e}")),
-                Ok(()) => {
-                    keep = top_forms(input).into_iter().filter(|f| is_definition(f)).collect();
-                    let value = done.value.trim_end();
-                    if done.page {
-                        after = done.note;
-                    } else if !value.is_empty() && value != "#<void>" {
-                        body.push_str(&format!("\n=> {value}"));
-                    }
-                }
+            crate::writes::apply(conn, done.edits)?;
+            keep = top_forms(input).into_iter().filter(|f| is_definition(f)).collect();
+            let value = done.value.trim_end();
+            if done.page {
+                after = done.note;
+            } else if !value.is_empty() && value != "#<void>" {
+                body.push_str(&format!("\n=> {value}"));
             }
+        }
+        // what opens like code is code, so its failure is the answer; anything else may be Rana, which is kept as written
+        // (and drawn by the page) unless Rana finds it malformed too
+        Err(e) if looks_like_code(input) => return Err(e),
+        Err(e) => {
+            // a prelude that does not run would make every input look like Rana: say so instead
+            if let Err(pe) = crate::script::inspect(&setup, "#t", &note::ConnVault::new(conn), Some(id)) {
+                return Err(format!("the prelude does not run: {pe}"));
+            }
+            let parsed = crate::markup::parse_full(input);
+            if let Some(d) = parsed.errors.first() {
+                return Err(format!("not Scheme ({e}), and not Rana (line {}: {})", d.line, d.msg));
+            }
+            after = input.to_string();
         }
     }
     if let Err(e) = &prompt {
@@ -218,14 +271,10 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     }
     out.content = trim_log(&out.content, LOG_CAP);
     if !keep.is_empty() {
-        let mut prelude = field(&current, PRELUDE).trim_end().to_string();
+        let mut prelude = field(&current, PRELUDE).to_string();
         for form in keep {
-            if !prelude.contains(&form) {
-                prelude.push('\n');
-                prelude.push_str(&form);
-            }
+            prelude = with_definition(&prelude, &form);
         }
-        let prelude = prelude.trim_start().to_string();
         match out.fields.iter_mut().find(|f| f.name == PRELUDE) {
             Some(f) => f.text = prelude,
             None => out.fields.push(FieldIn { name: PRELUDE.into(), text: prelude }),
@@ -301,14 +350,66 @@ mod tests {
     }
 
     #[test]
-    fn an_error_is_logged_and_nothing_else_changes() {
+    fn a_failing_input_is_an_error_and_changes_nothing() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
         plain(&conn, "o", "Other", "x", crate::content_type::NOTE);
-        let n = run(&conn, "(begin (coqui:write \"changed\" :note \"Other\") (car '()))");
-        assert!(n.content.contains("rana> (begin") && n.content.contains("\nerror: "), "{}", n.content);
-        assert!(n.fields.iter().all(|f| f.name != PRELUDE), "a failing input keeps nothing");
-        assert_eq!(note::load_note(&conn, "o").unwrap().unwrap().content, "x", "and writes nothing");
+        run(&conn, "(+ 1 2)");
+        let before = note::load_note(&conn, "r").unwrap().unwrap();
+        for bad in ["(begin (coqui:write \"changed\" :note \"Other\") (car '()))", "(define (f) 1) (car '())", "(lenght '(1 2))", "(+ 1"] {
+            let e = run_input(&conn, "r", bad, None, now()).unwrap_err();
+            assert!(!e.is_empty(), "{bad}");
+        }
+        let after = note::load_note(&conn, "r").unwrap().unwrap();
+        assert_eq!(after.content, before.content, "nothing is logged");
+        assert!(after.fields.iter().all(|f| f.name != PRELUDE), "nothing is kept");
+        assert_eq!(note::load_note(&conn, "o").unwrap().unwrap().content, "x", "nothing is written");
+    }
+
+    #[test]
+    fn a_broken_prelude_is_named_and_does_not_turn_inputs_into_prose() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[("prelude", "(car '())")]);
+        let e = run_input(&conn, "r", "hello", None, now()).unwrap_err();
+        assert!(e.contains("the prelude does not run"), "{e}");
+        assert!(run_input(&conn, "r", "(+ 1 2)", None, now()).is_err());
+    }
+
+    #[test]
+    fn the_prelude_defines_each_name_once_and_keeps_its_other_text() {
+        let p = "; mine\n(define a 1)\n(define (f x) x)";
+        assert_eq!(with_definition(p, "(define a 2)"), "; mine\n(define (f x) x)\n(define a 2)");
+        assert_eq!(with_definition(p, "(define (f y) y)"), "; mine\n(define a 1)\n(define (f y) y)");
+        assert_eq!(with_definition("", "(define a 2)"), "(define a 2)");
+        assert_eq!(with_definition("(require \"x\")", "(require \"x\")"), "(require \"x\")");
+        assert_eq!(with_definition("(require \"x\")", "(require \"y\")"), "(require \"x\")\n(require \"y\")");
+        assert_eq!(defined_name("(define (f x) x)").as_deref(), Some("f"));
+        assert_eq!(defined_name("(def-xml foo 1)").as_deref(), Some("foo"));
+        assert_eq!(defined_name("(require \"x\")"), None);
+    }
+
+    #[test]
+    fn what_is_not_scheme_is_rana_and_is_logged_as_written() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let n = run(&conn, "**bold** and [[a link]]");
+        assert_eq!(n.content, "```\nrana> **bold** and [[a link]]\n```\n\n**bold** and [[a link]]");
+        let n = run(&conn, "hello world");
+        assert!(n.content.ends_with("```\nrana> hello world\n```\n\nhello world"), "{}", n.content);
+        // Scheme comes first: a name that is defined is its value, not prose
+        let n = run(&conn, "(define dose 5)");
+        assert!(n.content.ends_with("(define dose 5)\n```"));
+        assert!(run(&conn, "dose").content.ends_with("rana> dose\n=> 5\n```"));
+    }
+
+    #[test]
+    fn rana_that_is_malformed_too_is_an_error() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let before = note::load_note(&conn, "r").unwrap().unwrap().content;
+        let e = run_input(&conn, "r", "<b>unclosed", None, now()).unwrap_err();
+        assert!(e.contains("not Scheme") && e.contains("not Rana"), "{e}");
+        assert_eq!(note::load_note(&conn, "r").unwrap().unwrap().content, before);
     }
 
     #[test]
@@ -323,6 +424,10 @@ mod tests {
         assert!(n.content.ends_with("=> 6\n```"));
         run(&conn, "(define y 5)");
         assert_eq!(field(&note::load_note(&conn, "r").unwrap().unwrap(), PRELUDE).matches("(define y 5)").count(), 1, "kept once");
+        // a name the prelude already defines can be defined again at the prompt, and the later one wins
+        let n = run(&conn, "(define y 7) y");
+        assert!(n.content.ends_with("=> 7\n```"), "{}", n.content);
+        assert!(run(&conn, "y").content.ends_with("=> 7\n```"), "the newer definition is the one kept last");
         // a form with `define` only inside a string or a comment is not a definition
         let n = run(&conn, "\"(define z 1)\" ; (define w 2)");
         assert!(!field(&n, PRELUDE).contains("define z") && !field(&n, PRELUDE).contains("define w"));
@@ -335,7 +440,7 @@ mod tests {
         assert!(run(&conn, "(* dose 2)").content.ends_with("=> 10\n```"));
         assert!(run(&conn, "brand").content.ends_with("=> Bayer\n```"));
         assert!(run(&conn, "(if on 1 2)").content.ends_with("=> 1\n```"));
-        assert!(run(&conn, "coqui:secret").content.contains("error:"), "an app field is not bound");
+        assert!(run_input(&conn, "r", "(list coqui:secret)", None, now()).is_err(), "an app field is not bound");
     }
 
     #[test]
