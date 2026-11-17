@@ -298,6 +298,36 @@ date, so the box is there on any day, and what you log is stamped with the time 
 day's, and writing `disabled="false"` is how the note says so. With no date and no `disabled`, the box is always there.
 A log with no entries and no box shows nothing.
 
+## Templates
+
+A note of type Template is what other notes start as. It is never shown as the note it makes: it is a filled-out
+example, and a note made from it is a copy. Editing a template changes every note made from it afterwards, and
+leaves the ones already made alone. A template's `coqui:creates` field says the type of the note it makes; its tag
+`template` lists it under Templates and is not copied.
+
+A new vault has these, under `@:/template/`:
+
+| Template | Makes | Starts with |
+|---|---|---|
+| `chat` | a chat | the model and the settings a new chat begins with |
+| `annotation` | a quote kept from a file you are viewing | tags `annotation` and the reference's title (or the file's name); the file's path in `coqui:captured-path` |
+| `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the `bibtex-*` fields and a table of them |
+| `journal` | a day of the journal (`:journal`) | the day's heading and its `<event-log/>` |
+| `event` | an event, from a click on a day of a calendar | a `scheduled` field with that day, and empty `every` and `until` |
+
+A reference is the bibliographic entry; an annotation is a note of your own that names a reference by its title as a
+tag, so a reference's annotations are the notes tagged with it.
+
+The app fills in what it knows where the template has `{name}`: `{quote}`, `{path}`, `{file}` and `{reference}`
+for an annotation; `{type}`, `{title}`, `{authors}`, `{year}`, `{publisher}`, `{venue}`, `{doi}`, `{path}` and
+`{table}` for a reference; `{date}`, `{yyyy}`, `{mm}`, `{dd}` and `{heading}` for a journal day; `{date}` for an
+event. A `{word}` the app does not know is left as written. A tag or a field that is empty once filled is dropped.
+A template can also have `coqui:title`, a title written with these (`@:/notes/{yyyy}/{mm}`), used when no title is
+given.
+
+If a template is deleted or damaged (a journal without its `<event-log/>`, a reference without its `bibtex-*`
+fields) the app makes the note as it always did. `:restore-initial-notes` brings the shipped ones back.
+
 ## What to read next
 
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.

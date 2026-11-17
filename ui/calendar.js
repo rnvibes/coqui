@@ -154,9 +154,17 @@ async function paginateCalendar(cal, noteId, mode, date, ctx, keepHydratedFlag =
   }
 }
 
-function openCreateEventModal(dayStr, cal, noteId, ctx) {
+async function openCreateEventModal(dayStr, cal, noteId, ctx) {
   const { call, setMessage, dialogEl, refreshSidebar } = ctx;
   if (!dialogEl || dialogEl.open) return;
+  // what a new event starts as is the note @:/template/event; without it (or if it cannot be read) the built-in start
+  let prefab = null;
+  try {
+    prefab = await call('fill_template', { template: '@:/template/event', vars: { date: dayStr } });
+  } catch {
+    prefab = null;
+  }
+  if (dialogEl.open) return;
 
   const form = el('form', '', { method: 'dialog', className: 'cal-create-form' });
   const heading = el('h3', `New Event — ${dayStr}`);
@@ -166,23 +174,25 @@ function openCreateEventModal(dayStr, cal, noteId, ctx) {
   const titleRow = el('label', 'Title: ', { className: 'cal-create-row' });
   titleRow.append(titleIn);
 
-  const tags = [];
+  const tags = prefab ? [...(prefab.tags || [])] : [];
   const tagsCtrl = tagsEditor(() => tags, () => {});
   tagsCtrl.paint();
 
   const editorHost = el('div', '', { className: 'cal-create-editor' });
   const cmView = new EditorView({
-    doc: '',
+    doc: prefab?.content ?? '',
     extensions: [basicSetup, languageFor('text/vnd.coqui'), EditorView.lineWrapping],
     parent: editorHost,
   });
   dialogEl.addEventListener('close', () => cmView.destroy(), { once: true });
 
-  const fields = [
-    { name: 'scheduled', text: dayStr },
-    { name: 'every', text: '' },
-    { name: 'until', text: '' },
-  ];
+  const fields = prefab?.fields?.length
+    ? prefab.fields.map((f) => ({ name: f.name, text: f.text }))
+    : [
+        { name: 'scheduled', text: dayStr },
+        { name: 'every', text: '' },
+        { name: 'until', text: '' },
+      ];
   const fieldsHost = el('div', '', { className: 'cal-create-fields' });
 
   const paintModalFields = () => {

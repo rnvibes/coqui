@@ -10,6 +10,8 @@
   (group "Recent"      :icon "clock"     (recent 10))
   (group "Chats"       :icon "chat"      :type "chat" :sort :modified :desc #t)
   (group "Annotations" :icon "highlighter" :tag "annotation")
+  (group "References"  :icon "books"       :tag "bibtex")
+  (group "Journal"     :icon "notebook"    :tag "Journal")
   (group "Calendars"   :icon "calendar"  :type "calendar")
   (group "Media"       :icon "image"     :type "image")
   (group "Templates"   :icon "copy"      :tag "template")

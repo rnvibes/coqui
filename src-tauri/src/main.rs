@@ -105,6 +105,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             calendar::render_calendar,
             llm::open_chat,
             template::new_from_template,
+            template::fill_template,
             llm::llm_chat,
             llm::resolve_tool_approval,
             llm::render_chat_markdown,

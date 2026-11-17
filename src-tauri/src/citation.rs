@@ -613,6 +613,9 @@ fn load_citation_fields(conn: &Connection, title: &str) -> CitationFields {
     out
 }
 
+/// The template a reference note is made from.
+pub const REFERENCE_TEMPLATE: &str = "@:/template/reference";
+
 /// Create and persist a BibTeX citation note with `bibtex-*` fields, `bibtex` tag, and field table.
 pub fn create_citation_note(conn: &Connection, path: &str, meta: &CitationMeta) -> Result<String, String> {
     let slug = bibtex_slug(meta, path);
@@ -620,7 +623,7 @@ pub fn create_citation_note(conn: &Connection, path: &str, meta: &CitationMeta) 
     let norm = normalize_fields(meta);
     let fields = fields_to_field_ins(Some(path), &norm);
 
-    let note = NoteIn {
+    let built_in = NoteIn {
         id: Uuid::new_v4().to_string(),
         title: title.clone(),
         content: bibtex_table_content(&norm),
@@ -628,6 +631,20 @@ pub fn create_citation_note(conn: &Connection, path: &str, meta: &CitationMeta) 
         tags: vec!["bibtex".to_string()],
         fields,
     };
+    // `@:/template/reference` says how a reference starts; if it is gone or damaged the built-in layout is used
+    let mut vars: crate::template::Vars = built_in.fields.iter().filter_map(|f| f.name.strip_prefix("bibtex-").map(|n| (n.to_string(), f.text.clone()))).collect();
+    for key in ["type", "title", "authors", "year", "publisher", "venue", "doi"] {
+        vars.entry(key.to_string()).or_default();
+    }
+    vars.insert("path".into(), path.to_string());
+    vars.insert("table".into(), built_in.content.clone());
+    let note = crate::template::prefab_in(conn, REFERENCE_TEMPLATE, &title, &vars)
+        .map(|mut n| {
+            n.fields.retain(|f| !f.text.trim().is_empty());
+            n
+        })
+        .filter(|n| n.tags.iter().any(|t| t == "bibtex") && ["bibtex-type", "bibtex-title", "bibtex-authors", "bibtex-year"].iter().all(|k| n.fields.iter().any(|f| f.name == *k)))
+        .unwrap_or(built_in);
     write_note(conn, &note)?;
     Ok(title)
 }

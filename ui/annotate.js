@@ -95,20 +95,24 @@ export function watchSelection(page, host, { onPick, signal }) {
  */
 export function openAnnotate(
   host,
-  { text, path, name, at, existing = null, citationTag = null, citationFields = null, onSaveCitation = null, commit, done, closed },
+  { text, path, name, at, existing = null, fresh = null, citationTag = null, citationFields = null, onSaveCitation = null, commit, done, closed },
 ) {
   const withCitationTag = (tags) => {
     const out = [...tags];
     if (citationTag && !out.includes(citationTag)) out.push(citationTag);
     return out;
   };
-  const freshNote = () => ({
-    id: crypto.randomUUID(),
-    title: '',
-    tags: citationTag ? [citationTag] : [name],
-    fields: [{ name: CAPTURED_PATH, text: path }],
-    content: quoteOf(text),
-  });
+  // `fresh` is what @:/template/annotation makes (see stage.js); without it, the built-in start
+  const freshNote = () =>
+    fresh
+      ? { id: crypto.randomUUID(), title: '', tags: [...fresh.tags], fields: fresh.fields.map((f) => ({ ...f })), content: fresh.content }
+      : {
+          id: crypto.randomUUID(),
+          title: '',
+          tags: citationTag ? [citationTag] : [name],
+          fields: [{ name: CAPTURED_PATH, text: path }],
+          content: quoteOf(text),
+        };
   let existingNote = existing;
   let note = existingNote
     ? {

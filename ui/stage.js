@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js';
-import { openAnnotate, watchSelection } from './annotate.js';
+import { openAnnotate, quoteOf, watchSelection } from './annotate.js';
 
 /**
  * Stage viewer for files picked in the Files tab (PDF, EPUB, Markdown, images).
@@ -109,7 +109,19 @@ export function createStage({
             lastAnnotatedByPath.delete(entry.path);
           }
         }
+        let fresh = null;
+        if (!existing) {
+          try {
+            fresh = await call('fill_template', {
+              template: '@:/template/annotation',
+              vars: { quote: quoteOf(text), path: entry.path, file: entry.name, reference: citationTag ?? entry.name },
+            });
+          } catch {
+            fresh = null;
+          }
+        }
         openAnnotate(sheet, {
+          fresh,
           text,
           path: entry.path,
           name: entry.name,

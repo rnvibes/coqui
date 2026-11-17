@@ -13,11 +13,51 @@ pub const CREATES: &str = "coqui:creates";
 pub const TEMPLATE_TAG: &str = "template";
 /// Fields that describe the template itself, not the note it makes. Every other field, `coqui:` ones included
 /// (a chat keeps its model in one), is copied.
-const META: [&str; 2] = [CREATES, crate::builtin::SYSTEM_ICON_FIELD];
+const META: [&str; 3] = [CREATES, TITLE, crate::builtin::SYSTEM_ICON_FIELD];
+/// The title the clone gets when none is given, written with variables (`@:/journal/{yyyy}/{mm}/{dd}`). It describes the
+/// template, so it is not carried onto the clone.
+pub const TITLE: &str = "coqui:title";
+
+/// What a caller knows when it makes a note from a template: `{name}` in the template's text, field values, tags and
+/// title becomes `vars["name"]`. A `{word}` that is not one of the variables is left as written, so text that happens
+/// to have braces in it is not damaged.
+pub type Vars = std::collections::HashMap<String, String>;
+
+pub fn fill(text: &str, vars: &Vars) -> String {
+    if vars.is_empty() || !text.contains('{') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find('}') {
+            Some(close) if after[..close].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !after[..close].is_empty() => {
+                match vars.get(&after[..close]) {
+                    Some(v) => out.push_str(v),
+                    None => out.push_str(&rest[open..open + close + 2]),
+                }
+                rest = &after[close + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
 
 /// What the clone of `template` starts as: the template's text, tags and fields, minus what describes the template.
 /// `title` is the clone's. An error says why the note cannot be cloned.
 pub fn clone_of(template: &NoteOut, id: &str, title: &str) -> Result<NoteIn, String> {
+    clone_with(template, id, title, &Vars::new())
+}
+
+/// `clone_of` with variables filled in. An empty `title` is the template's `coqui:title` pattern, filled.
+pub fn clone_with(template: &NoteOut, id: &str, title: &str, vars: &Vars) -> Result<NoteIn, String> {
     if !crate::content_type::is_template(&template.content_type) {
         return Err(format!("\"{}\" is not a template", template.title));
     }
@@ -31,14 +71,40 @@ pub fn clone_of(template: &NoteOut, id: &str, title: &str) -> Result<NoteIn, Str
     if !crate::content_type::known(creates) {
         return Err(format!("the template \"{}\" makes \"{creates}\", which is not a note type", template.title));
     }
+    let title = if title.trim().is_empty() {
+        template.fields.iter().find(|f| f.name == TITLE).map(|f| fill(f.text.trim(), vars)).unwrap_or_default()
+    } else {
+        title.to_string()
+    };
     Ok(NoteIn {
         id: id.to_string(),
-        title: title.to_string(),
-        content: template.content.clone(),
+        title,
+        content: fill(&template.content, vars),
         content_type: creates.to_string(),
-        tags: template.tags.iter().filter(|t| *t != TEMPLATE_TAG).cloned().collect(),
-        fields: template.fields.iter().filter(|f| !META.contains(&f.name.as_str())).map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
+        tags: template.tags.iter().filter(|t| *t != TEMPLATE_TAG).map(|t| fill(t, vars)).filter(|t| !t.trim().is_empty()).collect(),
+        fields: template
+            .fields
+            .iter()
+            .filter(|f| !META.contains(&f.name.as_str()))
+            .map(|f| FieldIn { name: f.name.clone(), text: fill(&f.text, vars) })
+            .collect(),
     })
+}
+
+/// What the template titled `template` would make, not written: `None` when there is no such template or it cannot be
+/// cloned. Callers that have a built-in way to make the note use it then, so a damaged template never stops the feature.
+pub fn prefab_in(conn: &Connection, template: &str, title: &str, vars: &Vars) -> Option<NoteIn> {
+    let id = find_note_id(conn, template).ok()?;
+    let template = load_note(conn, &id).ok()??;
+    clone_with(&template, &uuid::Uuid::new_v4().to_string(), title, vars).ok()
+}
+
+/// `prefab_in` for the page, which prefills a form from it.
+#[tauri::command]
+pub fn fill_template(state: State<'_, crate::vault::AppState>, template: String, title: Option<String>, vars: Option<Vars>) -> Result<Option<NoteIn>, String> {
+    let guard = state.session.lock().unwrap();
+    let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
+    Ok(prefab_in(&session.conn, &template, title.as_deref().unwrap_or(""), &vars.unwrap_or_default()))
 }
 
 /// Write the clone of the template titled `template` as a new note called `title`, and return it.
@@ -90,6 +156,33 @@ mod tests {
         assert_eq!(names, ["coqui:llm-model", "year"]);
         let t = load_note(&conn, "t").unwrap().unwrap();
         assert_eq!((t.content_type.as_str(), t.fields.len()), (crate::content_type::TEMPLATE, 4), "the template is left as it was");
+    }
+
+    #[test]
+    fn variables_fill_content_fields_tags_and_the_title_pattern_and_leave_other_braces_alone() {
+        let conn = crate::db::open_scratch().unwrap();
+        write_note(
+            &conn,
+            &NoteIn {
+                content: "> {quote}\n{not a var} {unknown} {{quote}}".into(),
+                tags: vec![TEMPLATE_TAG.into(), "annotation".into(), "{reference}".into(), "{nothing}".into()],
+                fields: vec![
+                    FieldIn { name: CREATES.into(), text: crate::content_type::NOTE.into() },
+                    FieldIn { name: TITLE.into(), text: "@:/x/{yyyy}/{mm}".into() },
+                    FieldIn { name: "coqui:captured-path".into(), text: "{path}".into() },
+                ],
+                ..template("")
+            },
+        )
+        .unwrap();
+        let vars: Vars = [("quote", "q"), ("reference", "Ref2020"), ("path", "/a/b.pdf"), ("yyyy", "2026"), ("mm", "11"), ("nothing", "")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let n = prefab_in(&conn, "@:/template/x", "", &vars).unwrap();
+        assert_eq!(n.title, "@:/x/2026/11", "an empty title is the pattern, filled");
+        assert_eq!(n.content, "> q\n{not a var} {unknown} {q}");
+        assert_eq!(n.tags, ["annotation", "Ref2020"], "the template tag goes, and a tag that fills to nothing goes");
+        assert_eq!(n.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [("coqui:captured-path", "/a/b.pdf")]);
+        assert_eq!(prefab_in(&conn, "@:/template/x", "Mine", &vars).unwrap().title, "Mine");
+        assert!(prefab_in(&conn, "@:/template/missing", "", &vars).is_none());
     }
 
     #[test]

@@ -27,6 +27,44 @@ pub fn prefab_content(date: Date) -> String {
     format!("# {}\n\n<event-log date=\"{date}\"/>\n", date.strftime("%B %-d %Y"))
 }
 
+/// The template a day's note is made from. If it is gone or damaged the built-in prefab is used.
+pub const TEMPLATE: &str = "@:/template/journal";
+
+/// The note a day starts as: the journal template, filled, or the built-in prefab. The title is `:journal`'s, never the
+/// template's, since the day's note is found by it.
+fn prefab(conn: &Connection, date: Date, title: String) -> NoteOut {
+    let vars: crate::template::Vars = [
+        ("date", date.to_string()),
+        ("yyyy", format!("{:04}", date.year())),
+        ("mm", format!("{:02}", date.month())),
+        ("dd", format!("{:02}", date.day())),
+        ("heading", date.strftime("%B %-d %Y").to_string()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    if let Some(n) = crate::template::prefab_in(conn, TEMPLATE, &title, &vars).filter(|n| n.content.contains("<event-log")) {
+        return NoteOut {
+            id: n.id,
+            title,
+            content: n.content,
+            content_type: n.content_type,
+            media: false,
+            tags: n.tags,
+            fields: n.fields.into_iter().map(|f| crate::note::FieldOut::new(f.name, f.text)).collect(),
+        };
+    }
+    NoteOut {
+        id: uuid::Uuid::new_v4().to_string(),
+        title,
+        content: prefab_content(date),
+        content_type: crate::content_type::NOTE.to_string(),
+        media: false,
+        tags: vec![TAG.to_string()],
+        fields: vec![],
+    }
+}
+
 /// A day's note, and whether it is in the vault yet.
 #[derive(Debug, Serialize)]
 pub struct Opened {
@@ -48,18 +86,7 @@ pub fn open_in(conn: &Connection, date: Option<&str>, today: Date) -> Result<Ope
     let id: Option<String> = conn.query_row("SELECT id FROM notes WHERE title = ?1", [&title], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
     match id {
         Some(id) => Ok(Opened { note: load_note(conn, &id)?.ok_or_else(|| "that note is gone".to_string())?, saved: true }),
-        None => Ok(Opened {
-            note: NoteOut {
-                id: uuid::Uuid::new_v4().to_string(),
-                title,
-                content: prefab_content(date),
-                content_type: crate::content_type::NOTE.to_string(),
-                media: false,
-                tags: vec![TAG.to_string()],
-                fields: vec![],
-            },
-            saved: false,
-        }),
+        None => Ok(Opened { note: prefab(conn, date, title), saved: false }),
     }
 }
 

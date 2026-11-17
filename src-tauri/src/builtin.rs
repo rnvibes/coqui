@@ -73,6 +73,55 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         tags: &[crate::template::TEMPLATE_TAG, "llm"],
     },
+    // The notes the app makes for you, each a template you can edit: what a new one starts as. `{name}` is filled in by
+    // the app when it makes the note (see template.rs); a `{word}` it does not know is left as written.
+    // An annotation: a quote from a file, tagged with the reference it came from (or the file's name).
+    Builtin {
+        id: "builtin:template-annotation",
+        title: "@:/template/annotation",
+        content: "{quote}",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[("coqui:creates", crate::content_type::NOTE), ("coqui:captured-path", "{path}")],
+        tags: &[crate::template::TEMPLATE_TAG, "annotation", "{reference}"],
+    },
+    // A reference: the bibliographic entry of a file, filled in from the file's metadata. Notes tagged `bibtex` are
+    // references; annotations name them by title.
+    Builtin {
+        id: "builtin:template-reference",
+        title: "@:/template/reference",
+        content: "{table}",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[
+            ("coqui:creates", crate::content_type::NOTE),
+            ("coqui:captured-path", "{path}"),
+            ("bibtex-type", "{type}"),
+            ("bibtex-title", "{title}"),
+            ("bibtex-authors", "{authors}"),
+            ("bibtex-year", "{year}"),
+            ("bibtex-publisher", "{publisher}"),
+            ("bibtex-venue", "{venue}"),
+            ("bibtex-doi", "{doi}"),
+        ],
+        tags: &[crate::template::TEMPLATE_TAG, "bibtex"],
+    },
+    // A day of the journal. Its title is made by `:journal` (`@:/journal/YYYY/MM/DD`).
+    Builtin {
+        id: "builtin:template-journal",
+        title: "@:/template/journal",
+        content: "# {heading}\n\n<event-log date=\"{date}\"/>\n",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[("coqui:creates", crate::content_type::NOTE)],
+        tags: &[crate::template::TEMPLATE_TAG, "Journal"],
+    },
+    // An event on the calendar: the day it was made on goes in `scheduled`.
+    Builtin {
+        id: "builtin:template-event",
+        title: "@:/template/event",
+        content: "",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[("coqui:creates", crate::content_type::NOTE), ("scheduled", "{date}"), ("every", ""), ("until", "")],
+        tags: &[crate::template::TEMPLATE_TAG],
+    },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
     // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
     Builtin {
@@ -453,10 +502,13 @@ mod tests {
         seed(&conn).unwrap();
         let tree = crate::note::sidebar_tree_in(&conn).unwrap();
         let names: Vec<&str> = tree.iter().map(|n| if let Group { name, .. } = n { name.as_str() } else { "(all)" }).collect();
-        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "Annotations", "Calendars", "Media", "Templates", "Untagged", "System"]);
+        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "Untagged", "System"]);
         assert_eq!(tree[0], All);
         let ids = |name: &str| tree.iter().find_map(|n| match n { Group { name: g, note_ids, .. } if g == name => Some(note_ids.clone()), _ => None }).unwrap();
-        assert_eq!(ids("Templates"), ["builtin:template-chat"]);
+        assert_eq!(
+            ids("Templates"),
+            ["builtin:template-annotation", "builtin:template-chat", "builtin:template-event", "builtin:template-journal", "builtin:template-reference"]
+        );
         assert!(ids("System").contains(&"builtin:settings".to_string()));
         assert!(ids("Chats").is_empty() && ids("Pinned").is_empty());
         assert!(!ids("Untagged").contains(&"builtin:settings".to_string()), "system notes are under System only");
@@ -585,5 +637,38 @@ mod tests {
         // a copy of a system note is an ordinary note
         let copy = crate::note::clone_note(&conn, "builtin:settings", "My settings").unwrap();
         assert_eq!(kind(&copy), None);
+    }
+
+    #[test]
+    fn the_shipped_templates_make_the_journal_and_reference_notes_and_a_damaged_one_falls_back() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let date: jiff::civil::Date = "2026-11-18".parse().unwrap();
+        // a day of the journal: the template's tags and text, `:journal`'s own title
+        let day = crate::journal::open_in(&conn, Some("2026-11-18"), date).unwrap();
+        assert_eq!((day.note.title.as_str(), day.saved, day.note.tags.clone()), ("@:/journal/2026/11/18", false, vec!["Journal".to_string()]));
+        assert_eq!(day.note.content, crate::journal::prefab_content(date), "the shipped template makes what the built-in prefab did");
+        // your own journal template changes the next day's note
+        let t = load_note(&conn, "builtin:template-journal").unwrap().unwrap();
+        let edit = |content: &str| NoteIn { id: t.id.clone(), title: t.title.clone(), content: content.into(), content_type: t.content_type.clone(), tags: t.tags.clone(), fields: t.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() };
+        write_note(&conn, &edit("# {heading}\n\n## Plan\n\n<event-log date=\"{date}\"/>\n")).unwrap();
+        assert!(crate::journal::open_in(&conn, Some("2026-11-19"), date).unwrap().note.content.starts_with("# November 19 2026\n\n## Plan"));
+        // a template without the log is damaged: the built-in prefab is used
+        write_note(&conn, &edit("nothing here")).unwrap();
+        assert_eq!(crate::journal::open_in(&conn, Some("2026-11-20"), date).unwrap().note.content, crate::journal::prefab_content("2026-11-20".parse().unwrap()));
+
+        // a reference: bibtex tag, the fields, the table
+        let meta = crate::citation::CitationMeta { entry_type: "book".into(), title: Some("The Mountain Is You".into()), authors: vec!["Brianna Wiest".into()], year: Some("2020".into()), publisher: None, venue: None, doi: None };
+        let title = crate::citation::create_citation_note(&conn, "/a/b.pdf", &meta).unwrap();
+        let r = load_note(&conn, &crate::note::find_note_id(&conn, &title).unwrap()).unwrap().unwrap();
+        assert_eq!(r.tags, ["bibtex"]);
+        let names: Vec<&str> = r.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["bibtex-authors", "bibtex-title", "bibtex-type", "bibtex-year", "coqui:captured-path"], "empty optional fields are not stored");
+        assert!(r.content.contains("| year | <view field=\"bibtex-year\"/> |"));
+        // your reference template can add a tag
+        let rt = load_note(&conn, "builtin:template-reference").unwrap().unwrap();
+        write_note(&conn, &NoteIn { id: rt.id.clone(), title: rt.title.clone(), content: rt.content.clone(), content_type: rt.content_type.clone(), tags: vec!["template".into(), "bibtex".into(), "to-read".into()], fields: rt.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() }).unwrap();
+        let t2 = crate::citation::create_citation_note(&conn, "/c/d.pdf", &crate::citation::CitationMeta { title: Some("Other".into()), ..meta.clone() }).unwrap();
+        assert_eq!(load_note(&conn, &crate::note::find_note_id(&conn, &t2).unwrap()).unwrap().unwrap().tags, ["bibtex", "to-read"]);
     }
 }
