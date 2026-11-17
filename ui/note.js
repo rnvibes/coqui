@@ -30,6 +30,7 @@ import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
 import { buildReplComposer } from './repl-composer.js';
+import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
 import { createModeline } from './modeline.js';
@@ -753,6 +754,26 @@ export function showNote(root, status, onLock, notice = '') {
       activeReplComposer?.notice(result.notice);
     }
     return null;
+  }
+
+  /** Edit ▸ Remove Thought Blocks: take what the model thought out of this chat note, and keep the questions and answers. */
+  async function removeThoughts() {
+    if (note.content_type !== 'vnd.note-chat') {
+      setMessage('Thought blocks are in chat notes, and this is not one.');
+      return;
+    }
+    syncFromEditor();
+    const { text, removed } = removeThoughtBlocks(note.content);
+    if (!removed) {
+      setMessage('There are no thought blocks in this chat.');
+      return;
+    }
+    note.content = text;
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    if (!(await save())) return;
+    await paintView();
+    paintModeline();
+    setMessage(`Removed ${plural(removed, 'thought block')}.`);
   }
 
   /** `:repl`: a new REPL note, made from the template `@:/template/repl`. */
@@ -1705,6 +1726,7 @@ export function showNote(root, status, onLock, notice = '') {
   };
   const unlistenNew = listen('new-note', fromMenu(newNote));
   const unlistenReplChat = listen('repl:chat', ({ payload }) => enqueue(() => onReplChat(payload)));
+  const unlistenThoughts = listen('remove-thought-blocks', fromMenu(removeThoughts));
   // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
   const unlistenSave = listen(
     'save',
@@ -1725,6 +1747,7 @@ export function showNote(root, status, onLock, notice = '') {
   teardown = () => {
     unlistenNew.then((off) => off());
     unlistenReplChat.then((off) => off());
+    unlistenThoughts.then((off) => off());
     unlistenDeleteNote.then((off) => off());
     unlistenDeleteVault.then((off) => off());
     unlistenPasteImage.then((off) => off());

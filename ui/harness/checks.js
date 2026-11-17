@@ -646,6 +646,28 @@ export async function runChecks() {
   M().vaultGone = false;
   await import('../main.js?repl'); // the window was the full-screen error: start the app again
   await wait(300);
+  // Edit > Remove Thought Blocks: in a chat note, what the model thought goes; in any other note nothing changes
+  seed('TC', 'Thinking chat', '> q\n\n<thought>\nhmm\n</thought>\n\nanswer');
+  M().notes.get('TC').content_type = 'vnd.note-chat';
+  seed('TP', 'Plain with thought', '<thought>\nkept\n</thought>\n\ntext');
+  await command('open Thinking chat');
+  await wait(300);
+  await emit('remove-thought-blocks');
+  await wait(400);
+  check(
+    'thoughts: Remove Thought Blocks takes them out of a chat note, saves it, and says how many',
+    M().notes.get('TC').content === '> q\n\nanswer' && /Removed 1 thought block\./.test(message()),
+    { content: M().notes.get('TC').content, message: message() },
+  );
+  await emit('remove-thought-blocks');
+  await wait(300);
+  check('thoughts: and a second time says there are none', /no thought blocks/.test(message()), message());
+  await command('open Plain with thought');
+  await wait(300);
+  await emit('remove-thought-blocks');
+  await wait(300);
+  check('thoughts: in a note that is not a chat it says so and changes nothing', /not one/.test(message()) && M().notes.get('TP').content.includes('<thought>'), { message: message(), content: M().notes.get('TP').content });
+
   // a note saved with no title is given one (`Note`, `Note/1`, ...); a titled note cannot be blanked
   await emit('new-note');
   await wait(300);
