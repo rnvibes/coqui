@@ -320,7 +320,12 @@ const handlers = {
     if (!n) throw 'no such note';
     if (input.includes('(car')) throw 'Error: car expects a pair';
     // a chat is started, or a status asked after: said above the prompt, not logged
-    if (input.startsWith('(chat')) return { note: n, notice: 'chat started in "Chat X": ask (get *last-chat*) in the next input', chat: { handle: 'h1', title: 'Chat X' } };
+    if (input.startsWith('(chat')) {
+      // the question stays in the log as a quote, as the backend writes it
+      const asked = /"((?:[^"\\]|\\.)*)"/.exec(input)?.[1] ?? '';
+      n.content = [n.content.trim(), `> ${asked}`].filter(Boolean).join('\n\n');
+      return { note: n, notice: 'chat started in "Chat X": ask (get *last-chat*) in the next input', chat: { handle: 'h1', title: 'Chat X' } };
+    }
     if (input.startsWith('(get')) return { note: n, notice: 'model-thinking', chat: null };
     const sum = /^\(\+ (\d+) (\d+)\)$/.exec(input.trim());
     let value = input.includes('*last-note*') ? String(lastNote) : sum ? String(Number(sum[1]) + Number(sum[2])) : '(mock)';

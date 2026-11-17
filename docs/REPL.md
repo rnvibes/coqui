@@ -117,10 +117,12 @@ stays text. Because the data is first, a partial application reads either way:
 
 `(chat "How do I create a note?")` makes a chat note, as `:chat` does (a clone of `@:/template/chat`), starts the model on
 your prompt in the background, and gives back a **handle**. The model's whole answer, with its thinking and tool calls, is in
-the chat note as usual. The handle is not logged. Instead a notice stays above the prompt while the chat goes on
-(`chat "Chat 2026-11-17-09:14": thinking…`, then `answering…`). **When the chat answers, the notice goes and the answer is
-added to the log as Rana**, as if the input that asked for it had returned it. Anything you were typing stays in the box.
-If the chat fails, the notice becomes the reason, and nothing is added. (The answer reaches the log even if you have gone
+the chat note as usual. The handle is not logged. What is logged is your question, as a quote (`> How do I create a note?`,
+the way a chat note holds it). A line stays right under it, above the prompt, while the chat goes on
+(`chat "Chat 2026-11-17-09:14": thinking…`, then `answering…`). **When the chat answers, that line goes and the answer is
+added to the log as Rana** under the question, as if the input that asked for it had returned it, with the prompt below. So
+it reads: the question, how it is going, then the answer, then the prompt. Anything you were typing stays in the box.
+If the chat fails, the line becomes the reason, and no answer is added. (The answer reaches the log even if you have gone
 to another note: it is there when you come back.)
 
 | Call | Does |

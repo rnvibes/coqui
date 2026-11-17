@@ -31,7 +31,11 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
     title: 'Enter runs it; Shift+Enter starts another line; Up and Down go through what you ran',
   });
   const toast = el('div', '', { className: 'repl-toast', role: 'alert', hidden: true });
-  form.append(toast, prompt, input);
+  // the toast is a line of the page, between what was asked and the prompt (not over the log), so what is said about a
+  // chat reads as part of it: the question, how it is going, then the answer, then the prompt again
+  const row = el('div', '', { className: 'repl-row' });
+  row.append(prompt, input);
+  form.append(toast, row);
 
   let pos = history.length;
   let draft = '';
@@ -76,10 +80,14 @@ export function buildReplComposer({ getPrompt, history, onSubmit }) {
    * stays until the page takes it away.
    */
   const showToast = (text, kind = 'error', stay = false) => {
+    const appears = toast.hidden;
     toast.textContent = text;
     toast.className = kind === 'notice' ? 'repl-toast notice' : 'repl-toast';
     toast.setAttribute('role', kind === 'notice' ? 'status' : 'alert');
     toast.hidden = false;
+    // the line makes the page one line longer: stay at the end of it, so it is not under the prompt, which is held to the
+    // bottom of the window while there is more page than window
+    if (appears && form.parentElement) form.parentElement.scrollTop = form.parentElement.scrollHeight;
     sticky = stay;
     clearTimeout(toastTimer);
     if (!stay) toastTimer = setTimeout(hideToast, 10000);

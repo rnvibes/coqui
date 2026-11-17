@@ -207,6 +207,11 @@ pub fn append_result(conn: &Connection, id: &str, answer: &str) -> Result<(), St
     Ok(())
 }
 
+/// Text as a Rana quote: each line after `> `, as a chat note holds what you asked it.
+fn quoted(text: &str) -> String {
+    text.trim().lines().map(|l| if l.trim().is_empty() { ">".to_string() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n")
+}
+
 /// A block that shows `body` as typed: Rana's `<code>` block, whose body is verbatim (marks, links and tags in it mean
 /// nothing). Its body ends at the first closing `</code>`, so one in the value is split across two blocks, between the `<`
 /// and the rest: the text shows as it is and nothing after it is read as Rana.
@@ -378,6 +383,14 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
             entry.push_str("\n\n");
         }
         entry.push_str(after.trim_end());
+    }
+    // a question put to a chat stays in the log as the chat note holds it, a quote, so the answer that comes later has
+    // something above it
+    for chat in &chats {
+        if !entry.is_empty() {
+            entry.push_str("\n\n");
+        }
+        entry.push_str(&quoted(&chat.prompt));
     }
     if !entry.is_empty() {
         out.content = add_entry(&out.content, &entry);
@@ -737,7 +750,7 @@ mod tests {
         crate::builtin::seed(&conn).unwrap();
         repl_as(&conn, "rc1");
         let out = full(&conn, "rc1", "(chat \"How do I create a note?\" :max-tokens 64 :new-note \"Q and A\")").unwrap();
-        assert_eq!(out.note.content, "", "the handle is not logged");
+        assert_eq!(out.note.content, "> How do I create a note?", "the handle is not logged, the question is");
         assert_eq!(out.chats.len(), 1);
         let req = &out.chats[0];
         assert_eq!((req.prompt.as_str(), req.chat_note_title.as_str(), req.repl_note_id.as_str()), ("How do I create a note?", "Q and A", "rc1"));
@@ -835,10 +848,10 @@ mod tests {
             let o = full(&conn, "rc3", src).unwrap();
             (o.notice, o.note.content)
         };
-        assert_eq!(status("(get *last-chat*)"), (Some("model-queued".into()), String::new()), "a status is shown, not logged");
+        assert_eq!(status("(get *last-chat*)"), (Some("model-queued".into()), "> hi".to_string()), "a status is shown, not logged (the log has only the question)");
         set(&req.handle, Status::Thinking);
         assert_eq!(status("(get *last-chat*)").0.as_deref(), Some("model-thinking"));
-        assert_eq!(status("(thinking? *last-chat*)").1, "<code>\n#true\n</code>");
+        assert!(status("(thinking? *last-chat*)").1.ends_with("\n\n<code>\n#true\n</code>"));
         set(&req.handle, Status::Responding);
         assert_eq!(status("(get *last-chat*)").0.as_deref(), Some("model-responding"));
         set(&req.handle, Status::Done("# Hello\n\nUse `:new`.".into()));

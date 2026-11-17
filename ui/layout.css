@@ -804,29 +804,29 @@
   .repl-composer {
     position: sticky;
     bottom: 0;
-    display: flex;
-    align-items: flex-start;
     background: var(--bg-surface);
     font: inherit;
+  }
+
+  .repl-row {
+    display: flex;
+    align-items: flex-start;
   }
 
   .repl-prompt {
     white-space: pre;
   }
 
-  /* why an input failed, above the prompt; the input stays to be edited */
+  /* why an input failed, or how a chat is going: a line of the page between what was asked and the prompt, not a box over
+     the log. An error leaves the input to be edited */
   .repl-toast {
-    position: absolute;
-    left: 0;
-    bottom: 100%;
-    max-width: min(100%, 48rem);
-    margin-bottom: 0.3rem;
-    padding: 0.3rem 0.6rem;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0.15rem 0 0.3rem;
+    padding: 0.15rem 0.6rem;
     color: var(--color-danger);
-    background: var(--bg-surface);
     border: 1px solid var(--color-danger);
     border-radius: 4px;
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--text-main) 25%, transparent);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

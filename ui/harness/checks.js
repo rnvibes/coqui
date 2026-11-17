@@ -731,6 +731,15 @@ export async function runChecks() {
     said && !said.hidden && said.classList.contains('notice') && /Chat X.*waiting for the model/.test(said.textContent) && logged().length === 3 && replBox().value === '',
     { text: said?.textContent, cls: said?.className, logged: logged() },
   );
+  // the order on the page is: the question that was asked, how the chat is going, then the prompt; nothing is covered
+  const aboveBox = $('#note-view .repl-composer').previousElementSibling.getBoundingClientRect();
+  const sayBox = said.getBoundingClientRect();
+  const rowBox = replBox().getBoundingClientRect();
+  check(
+    'repl: the question, then how the chat is going, then the prompt, in that order and not over each other',
+    view().includes('> hi') && sayBox.top >= aboveBox.bottom - 1 && rowBox.top >= sayBox.bottom - 1,
+    { above: aboveBox.bottom, say: [sayBox.top, sayBox.bottom], row: rowBox.top },
+  );
   const fire = (payload) => Promise.all((window.__listeners['repl:chat'] || []).map((f) => f({ payload })));
   const replId = [...M().notes.values()].find((n) => n.content_type === 'vnd.note-repl').id;
   replBox().value = 'half typed';
