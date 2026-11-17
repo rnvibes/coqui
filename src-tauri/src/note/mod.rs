@@ -182,6 +182,9 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     }
     for f in &note.fields {
         let name = f.name.trim();
+        if name == SYSTEM_FIELD && !is_builtin_id(&note.id) {
+            return Err(format!("`{SYSTEM_FIELD}` is set by the app on its own notes; name your own field with a prefix, such as book.system"));
+        }
         if RESERVED.contains(&name) {
             return Err(format!(
                 "`{name}` is a built-in note property; name your own field with a prefix, such as book.{name}"
@@ -458,6 +461,8 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
+    // the app knows its own system notes: anyone else's claim to be one is dropped
+    let fields = fields.into_iter().filter(|f| is_builtin_id(id) || f.name != SYSTEM_FIELD).collect::<Vec<_>>();
     let media = crate::content_type::is_media(&content_type);
     Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields }))
 }
@@ -479,7 +484,7 @@ pub fn clone_note(conn: &Connection, src: &str, title: &str) -> Result<String, S
         content: from.content,
         content_type: from.content_type,
         tags: from.tags,
-        fields: from.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect(),
+        fields: from.fields.into_iter().filter(|f| f.name != SYSTEM_FIELD).map(|f| FieldIn { name: f.name, text: f.text }).collect(),
     };
     write_note_refreshing(conn, &note)?;
     Ok(note.id)
@@ -584,6 +589,14 @@ pub fn list_notes(state: State<AppState>) -> Result<Vec<NoteRef>, String> {
 }
 
 pub const THEME_FIELD: &str = "coqui:theme";
+/// Marks a note the app ships, with its kind as the value (`setting`, `sidebar`, `font`, `theme`). Only the app sets it,
+/// and only on its own notes (a built-in's id starts `builtin:`): a save that carries it from anywhere else is refused,
+/// and a note that has it without being one of the app's own is shown without it and is not found by `:system`.
+pub const SYSTEM_FIELD: &str = "coqui:system";
+
+pub fn is_builtin_id(id: &str) -> bool {
+    id.starts_with("builtin:")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ThemeRef {

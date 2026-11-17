@@ -27,12 +27,14 @@ pub const SYSTEM_ICON: &str = "icon:at";
 /// The field that sets a system note's icon. Only a note with a `builtin:` id is read for it (see `list_notes_in`), so
 /// the `icon` field stays an ordinary one, and a user's note cannot pass itself off as a system note.
 pub const SYSTEM_ICON_FIELD: &str = "coqui:system-icon";
+/// What kind of system note a shipped note is (`setting`, `sidebar`, `font`, `theme`). Only the app sets it: see `note::SYSTEM_FIELD`.
+pub use crate::note::SYSTEM_FIELD;
 
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:how-to-write",
         title: "How to write a note",
-        content: include_str!("../../examples/how-to-write.coqui"),
+        content: include_str!("../../examples/how-to-write.rana"),
         content_type: crate::content_type::NOTE,
         fields: &[],
         tags: &[],
@@ -40,9 +42,18 @@ pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:settings",
         title: "@:/settings",
-        content: include_str!("../../examples/settings.coqui"),
+        content: include_str!("../../examples/settings.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("label", "Settings"), ("ui.theme", "@:/ui/styles/tomorrow-day"), ("ui.sidebar-icon-size", "24")],
+        fields: &[("coqui:system", "setting"), ("label", "Settings"), ("ui.theme", "@:/ui/styles/tomorrow-day"), ("ui.sidebar-icon-size", "24")],
+        tags: &[],
+    },
+    // The Notes tab of the sidebar: groups for what most note apps offer. Without this note the tab is a flat list.
+    Builtin {
+        id: "builtin:sidebar-notes",
+        title: "@:/ui/sidebar/notes",
+        content: include_str!("../../examples/sidebar-notes.rana"),
+        content_type: crate::content_type::SYSTEM,
+        fields: &[("coqui:system", "sidebar"), ("label", "Sidebar")],
         tags: &[],
     },
     // What a new chat starts as. `New chat` clones it (see template.rs), so editing it sets the model and the
@@ -67,9 +78,9 @@ pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:font-system",
         title: "@:/ui/fonts/system",
-        content: include_str!("../../examples/font-system.coqui"),
+        content: include_str!("../../examples/font-system.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("role", "system"), ("label", "System Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Arial\", sans-serif"), ("font.size", "12")],
+        fields: &[("coqui:system", "font"), ("role", "system"), ("label", "System Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Arial\", sans-serif"), ("font.size", "12")],
         tags: &[FONT_SETTING_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -77,9 +88,9 @@ pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:font-baseline",
         title: "@:/ui/fonts/baseline",
-        content: include_str!("../../examples/font-baseline.coqui"),
+        content: include_str!("../../examples/font-baseline.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("role", "baseline"), ("label", "Baseline Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Times New Roman\", serif"), ("font.size", "14")],
+        fields: &[("coqui:system", "font"), ("role", "baseline"), ("label", "Baseline Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Times New Roman\", serif"), ("font.size", "14")],
         tags: &[FONT_SETTING_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -87,9 +98,9 @@ pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:font-mono",
         title: "@:/ui/fonts/mono",
-        content: include_str!("../../examples/font-mono.coqui"),
+        content: include_str!("../../examples/font-mono.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("role", "mono"), ("label", "Fixed Width Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "ui-monospace, monospace"), ("font.size", "12")],
+        fields: &[("coqui:system", "font"), ("role", "mono"), ("label", "Fixed Width Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "ui-monospace, monospace"), ("font.size", "12")],
         tags: &[FONT_SETTING_TAG],
     },
     // The default theme, light: a `text/css` note marked `coqui:theme`. The page uses it when no other theme is chosen
@@ -99,7 +110,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/styles/coqui-default",
         content: include_str!("../../examples/coqui-default.css"),
         content_type: crate::content_type::CSS,
-        fields: &[("coqui:theme", "true"), ("label", "Coqui Default")],
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Coqui Default")],
         tags: &[],
     },
     // The dark counterpart: the same widgets and type, dark tokens. Chosen in Settings -> Theme.
@@ -108,7 +119,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/styles/coqui-dark",
         content: include_str!("../../examples/coqui-dark.css"),
         content_type: crate::content_type::CSS,
-        fields: &[("coqui:theme", "true"), ("label", "Coqui Dark")],
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Coqui Dark")],
         tags: &[],
     },
     // Tomorrow, after Chris Kempson's palette: the same widgets and type with its colors, in a day and a night note.
@@ -117,7 +128,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/styles/tomorrow-day",
         content: include_str!("../../examples/tomorrow-day.css"),
         content_type: crate::content_type::CSS,
-        fields: &[("coqui:theme", "true"), ("label", "Tomorrow Day")],
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tomorrow Day")],
         tags: &[],
     },
     Builtin {
@@ -125,7 +136,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/styles/tomorrow-night",
         content: include_str!("../../examples/tomorrow-night.css"),
         content_type: crate::content_type::CSS,
-        fields: &[("coqui:theme", "true"), ("label", "Tomorrow Night")],
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tomorrow Night")],
         tags: &[],
     },
     // A hand-written theme in a different spirit: flat black and white, two signal colors, hard shadows. It does not
@@ -135,7 +146,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/styles/raw-telemetry",
         content: include_str!("../../examples/brutalist.css"),
         content_type: crate::content_type::CSS,
-        fields: &[("coqui:theme", "true"), ("label", "Raw Telemetry")],
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Raw Telemetry")],
         tags: &[],
     },
 ];
@@ -436,6 +447,25 @@ mod tests {
     }
 
     #[test]
+    fn the_seeded_sidebar_evaluates_and_groups_notes() {
+        use crate::script::SidebarNode::{All, Group};
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let tree = crate::note::sidebar_tree_in(&conn).unwrap();
+        let names: Vec<&str> = tree.iter().map(|n| if let Group { name, .. } = n { name.as_str() } else { "(all)" }).collect();
+        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "Annotations", "Calendars", "Media", "Templates", "Untagged", "System"]);
+        assert_eq!(tree[0], All);
+        let ids = |name: &str| tree.iter().find_map(|n| match n { Group { name: g, note_ids, .. } if g == name => Some(note_ids.clone()), _ => None }).unwrap();
+        assert_eq!(ids("Templates"), ["builtin:template-chat"]);
+        assert!(ids("System").contains(&"builtin:settings".to_string()));
+        assert!(ids("Chats").is_empty() && ids("Pinned").is_empty());
+        assert!(!ids("Untagged").contains(&"builtin:settings".to_string()), "system notes are under System only");
+        assert!(!ids("Templates").is_empty() && !ids("System").contains(&"builtin:template-chat".to_string()), "a template is not a system note");
+        let Some(Group { children, .. }) = tree.last() else { panic!() };
+        assert!(matches!(&children[0], Group { name, note_ids, .. } if name == "Fonts" && note_ids.len() == 3));
+    }
+
+    #[test]
     fn raw_telemetry_is_a_seeded_theme_note() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
@@ -531,5 +561,29 @@ mod tests {
         assert!(html.contains("<ol><li>one</li><li>two<ul><li>a bullet inside two</li>"));
         assert!(html.contains("<li data-task=\"done\"><label><input type=\"checkbox\" data-task-at=\"") && html.contains("checked=\"\"") && html.contains("> open the guide</label></li>"));
         assert!(html.contains("user_profile_id, 2 * 3 = 6 and x &lt; y stay exactly as typed"));
+    }
+
+    #[test]
+    fn only_the_app_sets_coqui_system() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let kind = |id: &str| load_note(&conn, id).unwrap().unwrap().fields.iter().find(|f| f.name == SYSTEM_FIELD).map(|f| f.text.clone());
+        assert_eq!(kind("builtin:settings").as_deref(), Some("setting"));
+        assert_eq!(kind("builtin:sidebar-notes").as_deref(), Some("sidebar"));
+        assert_eq!(kind("builtin:font-mono").as_deref(), Some("font"));
+        assert_eq!(kind("builtin:template-chat"), None, "a template is a note of its own kind, not a system note");
+        // a user's save that carries it is refused, and the note is not stored
+        let mine = NoteIn { id: "mine".into(), title: "Mine".into(), content: "x".into(), tags: vec![], fields: vec![FieldIn { name: SYSTEM_FIELD.into(), text: "theme".into() }], content_type: crate::content_type::NOTE.into() };
+        assert!(write_note(&conn, &mine).unwrap_err().contains("coqui:system"));
+        assert!(load_note(&conn, "mine").unwrap().is_none());
+        // forced into the database anyway, it is not shown and not found
+        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('forced', 'Forced', 'x', 'text/vnd.coqui', '2026-01-01', '2026-01-01')", []).unwrap();
+        conn.execute("INSERT INTO note_field (note_id, name, value_type, value_text) VALUES ('forced', 'coqui:system', 'text', 'theme')", []).unwrap();
+        assert_eq!(kind("forced"), None);
+        let found: i64 = conn.query_row("SELECT count(*) FROM notes n WHERE n.id = 'forced' AND (n.id LIKE 'builtin:%' AND EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = 'coqui:system'))", [], |r| r.get(0)).unwrap();
+        assert_eq!(found, 0);
+        // a copy of a system note is an ordinary note
+        let copy = crate::note::clone_note(&conn, "builtin:settings", "My settings").unwrap();
+        assert_eq!(kind(&copy), None);
     }
 }

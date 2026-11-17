@@ -40,6 +40,20 @@ pub fn content_types() -> Types {
     Types { default: NOTE, types: ALL.to_vec(), markup: ALL.iter().map(|(t, _)| *t).filter(|t| is_markup(t)).collect() }
 }
 
+/// The content type a query means by `name`: what the editor calls it (any case: `chat`, `calendar`), its MIME type, or
+/// `image` / `media` for every image kept in the vault (a trailing `/` makes the family). The error lists what is known.
+pub fn by_name(name: &str) -> Result<String, String> {
+    let n = name.trim().to_lowercase();
+    if n == "image" || n == "images" || n == "media" {
+        return Ok("image/".to_string());
+    }
+    if let Some((mime, _)) = ALL.iter().find(|(mime, label)| mime.to_lowercase() == n || label.to_lowercase() == n || (n == "plain" && *mime == PLAIN)) {
+        return Ok((*mime).to_string());
+    }
+    let names: Vec<String> = ALL.iter().map(|(_, l)| l.to_lowercase()).collect();
+    Err(format!("no note type \"{name}\"; use one of: {}, image", names.join(", ")))
+}
+
 pub fn is_llm(t: &str) -> bool {
     t == LLM
 }

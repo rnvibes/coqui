@@ -117,6 +117,9 @@ as above. The conditions:
 | `:field :name value` | the field holds exactly this text, number or true/false |
 | `:above :name 3`, `:below :name 3` | a number field above or below |
 | `:has :name` | has the field |
+| `:type "chat"` | has that note type: its name in the editor (`chat`, `calendar`, `template`, ...) or its MIME type; `"image"` is every image |
+| `:untagged` | has no tags |
+| `:system`, `:not-system` | is, or is not, one of the notes the app ships (settings, themes, fonts, the sidebar). Only the app marks these, with the `coqui:system` field; a note of your own cannot carry it |
 | `:linked-to "Title"` | links to that note |
 | `:linked-from "Title"` | is linked from that note |
 | `:sort :title`, `:modified`, `:created` | the order. `:title` by default |

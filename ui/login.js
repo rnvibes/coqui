@@ -36,7 +36,8 @@ export async function showLogin(root, onOpened, selected = null, notice = '') {
   const passLabel = el('label', 'Passphrase: ');
   passLabel.append(pass);
   const unlock = el('button', 'Unlock', { type: 'submit' });
-  form.append(el('p'), passLabel, ' ', unlock);
+  const safeUnlock = el('button', 'Safe mode', { type: 'button', title: 'Unlock without running scripts' });
+  form.append(el('p'), passLabel, ' ', unlock, ' ', safeUnlock);
 
   const error = el('p', notice, { role: 'alert' });
   form.append(error);
@@ -56,19 +57,25 @@ export async function showLogin(root, onOpened, selected = null, notice = '') {
   });
   form.append(fresh, ' ', openFile);
 
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
+  const doUnlock = async (safeMode) => {
     const picked = form.querySelector('input[name=vault]:checked');
     if (!picked) {
       error.textContent = 'Pick a vault.';
       return;
     }
     try {
-      onOpened(await invoke('unlock_vault', { path: picked.value, passphrase: pass.value }));
+      onOpened(await invoke('unlock_vault', { path: picked.value, passphrase: pass.value, safeMode }));
     } catch (e) {
       pass.value = '';
       error.textContent = String(e);
     }
+  };
+
+  safeUnlock.addEventListener('click', () => void doUnlock(true));
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    await doUnlock(false);
   });
 
   root.append(form);

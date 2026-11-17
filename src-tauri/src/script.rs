@@ -475,7 +475,7 @@ fn ask(title: Option<String>) -> Vec<SteelVal> {
 
 /// Read a `select` call's keywords and boolean clauses into a query.
 fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
-    const KEYWORDS: &str = ":tag :title :starts-with :ends-with :search :field :above :below :has :linked-to :linked-from :where :sort :desc :limit";
+    const KEYWORDS: &str = ":tag :title :starts-with :ends-with :search :type :untagged :system :not-system :field :above :below :has :linked-to :linked-from :where :sort :desc :limit";
     let keyword = |v: &SteelVal| match v {
         SteelVal::SymbolV(s) => s.strip_prefix("#:").map(str::to_string),
         _ => None,
@@ -530,6 +530,11 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             "linked-to" => Cond::LinkedTo(text(a, ":linked-to")?),
             "linked-from" => Cond::LinkedFrom(text(a, ":linked-from")?),
             "has" => Cond::Has(name(a, ":has")?),
+            "type" => Cond::Type(crate::content_type::by_name(&text(a, ":type")?).map_err(|e| format!("select-notes: {e}"))?),
+            // takes no value, so it uses one slot
+            "untagged" => return Ok((Step::Cond(Cond::Untagged), 1)),
+            "system" => return Ok((Step::Cond(Cond::System(true)), 1)),
+            "not-system" => return Ok((Step::Cond(Cond::System(false)), 1)),
             "where" => {
                 let Some(v) = a else {
                     return Err("select-notes: :where needs a condition".into());
@@ -637,7 +642,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                     };
                     return Ok(Cond::TimeIntersects { field: f, start, end });
                 }
-                "tag" | "title" | "starts-with" | "ends-with" | "search" | "linked-to" | "linked-from" | "has" | "above" | "below" | "field" => {
+                "tag" | "title" | "starts-with" | "ends-with" | "search" | "type" | "untagged" | "system" | "not-system" | "linked-to" | "linked-from" | "has" | "above" | "below" | "field" => {
                     let (Step::Cond(c), _) = parse_step(sym.as_str(), items.get(1), items.get(2), keyword, name, text, number, false)? else {
                         unreachable!();
                     };
@@ -1927,6 +1932,33 @@ const SIDEBAR_PRELUDE: &str = r##"
               [else (error! "sidebar: :icon must be a string or symbol")])
         (__sidebar-note-ids notes)
         children))
+(define (__sidebar-node? x)
+  (and (list? x) (not (null? x)) (equal? (car x) "group")))
+;; (group "Name" :icon "star" <query keywords | a list of notes> <child groups>...): the one form every shorthand
+;; means. The name is a string; the notes come from the same keywords as select-notes, or from a list of notes
+;; (a preset such as (recent 10)), or from :notes (titles or notes), and the groups inside it are its children.
+(define (group name . args)
+  (if (not (string? name)) (error! "sidebar: a group's name is a string, as in (group \"Pinned\" ...)") #t)
+  (let loop ([rest args] [icon #f] [notes #f] [query '()] [kids '()])
+    (cond
+      [(null? rest)
+       (let* ([query (reverse query)]
+              [found (cond [(and notes (null? query)) (__sidebar-notes notes)]
+                           [notes (apply select-notes (cons (__sidebar-notes notes) query))]
+                           [(null? query) '()]
+                           [else (apply select-notes query)])])
+         (__sidebar-group name icon found (reverse kids)))]
+      [(equal? (car rest) '#:icon)
+       (if (null? (cdr rest)) (error! "sidebar: :icon needs a value") (loop (cddr rest) (cadr rest) notes query kids))]
+      [(equal? (car rest) '#:notes)
+       (if (null? (cdr rest)) (error! "sidebar: :notes needs a value") (loop (cddr rest) icon (cadr rest) query kids))]
+      [(__sidebar-node? (car rest)) (loop (cdr rest) icon notes query (cons (car rest) kids))]
+      [else (loop (cdr rest) icon notes (cons (car rest) query) kids)])))
+;; (all group...): the built-in All group, then these.
+(define (all . groups) (cons (list "all") groups))
+;; presets: a few notes, ready to be a group's notes
+(define (recent n) (select-notes #:sort #:modified #:desc #t #:limit n))
+(define (untagged) (select-notes #:untagged))
 "##;
 
 fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {

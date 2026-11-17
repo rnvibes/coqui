@@ -362,7 +362,7 @@ fn every_cut_of_a_real_note_parses() {
 
 #[test]
 fn every_built_in_tag_is_in_the_guide_and_the_spec() {
-    let guide = include_str!("../../../examples/how-to-write.coqui");
+    let guide = include_str!("../../../examples/how-to-write.rana");
     let spec = include_str!("../../../MARKUP_SPEC.md");
     for d in views::REGISTRY {
         assert!(guide.contains(&format!("<{}", d.name)), "the guide has no example of <{}>", d.name);
@@ -372,7 +372,7 @@ fn every_built_in_tag_is_in_the_guide_and_the_spec() {
 
 #[test]
 fn the_guide_shows_every_built_in_tag_without_running_any() {
-    let guide = include_str!("../../../examples/how-to-write.coqui");
+    let guide = include_str!("../../../examples/how-to-write.rana");
     let p = parse_full(guide);
     assert!(p.errors.is_empty(), "{:?}", p.errors);
     let html = to_html(&p.tree);

@@ -1,6 +1,6 @@
 # Rana (draft)
 
-Rana is the name of Coqui's markup language. This is what the parser in `src-tauri/src/markup/` does today. Prose is small; everything else is a tag. The guide note "How to write a note" (`examples/how-to-write.coqui`) teaches this to a writer.
+Rana is the name of Coqui's markup language. This is what the parser in `src-tauri/src/markup/` does today. Prose is small; everything else is a tag. The guide note "How to write a note" (`examples/how-to-write.rana`) teaches this to a writer.
 
 ## Content types
 

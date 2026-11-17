@@ -87,6 +87,8 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
       if (mediaByTitle.has(raw)) return mediaByTitle.get(raw);
       return hasPhosphorIcon(raw) ? `icon:${raw}` : null;
     };
+    // A note is listed in every group whose query picks it up. `placed` is only what the All group is left with.
+    const placed = new Set();
     const resolveNode = (node) => {
       if (node.kind === 'all') return { kind: 'all' };
       const children = (node.children || []).map(resolveNode);
@@ -94,7 +96,7 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
       for (const id of node.note_ids || []) {
         const match = poolById.get(id);
         if (match) {
-          poolById.delete(id);
+          placed.add(id);
           items.push(match);
         }
       }
@@ -102,7 +104,7 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
       return { kind: 'group', name: node.name, icon: resolveGroupIcon(node.icon), items, children, empty };
     };
     const resolved = (Array.isArray(tree) && tree.length ? tree : [{ kind: 'all' }]).map(resolveNode);
-    const remaining = notes.filter((n) => poolById.has(n.id));
+    const remaining = notes.filter((n) => !placed.has(n.id));
 
     const renderGroupItem = (g, path) => {
       const key = `${path}/${g.name}`;

@@ -13,15 +13,22 @@ pub struct ConnVault<'a> {
     pages: Option<&'a crate::pages::PageCache>,
     /// Global script declarations, loaded once per `ConnVault` and backed by `GLOBAL_CACHE`.
     global: std::cell::OnceCell<std::sync::Arc<crate::script::GlobalScripts>>,
+    /// When true, scripts do not run.
+    safe_mode: bool,
 }
 
 impl<'a> ConnVault<'a> {
     pub fn new(conn: &'a Connection) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new() }
+        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new(), safe_mode: false }
     }
 
     pub fn with_pages(conn: &'a Connection, pages: &'a crate::pages::PageCache) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new() }
+        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new(), safe_mode: false }
+    }
+
+    pub fn with_safe_mode(mut self, safe_mode: bool) -> Self {
+        self.safe_mode = safe_mode;
+        self
     }
 }
 
@@ -65,7 +72,14 @@ impl crate::markup::Vault for ConnVault<'_> {
         deps.links.extend(links.iter().cloned());
     }
 
+    fn safe_mode(&self) -> bool {
+        self.safe_mode
+    }
+
     fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
+        if self.safe_mode {
+            return std::sync::Arc::default();
+        }
         std::sync::Arc::clone(self.global.get_or_init(|| {
             let sql = "SELECT n.content, n.content_type
                        FROM notes n
@@ -240,11 +254,13 @@ pub async fn render(state: State<'_, AppState>, content: String, content_type: O
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = session.lock().unwrap();
-        render_page_with(
+        let safe_mode = guard.as_ref().is_some_and(|s| s.safe_mode);
+        render_page_with_safe(
             guard.as_ref().map(|s| (&s.conn, &s.pages)),
             &content,
             content_type.as_deref().unwrap_or(crate::content_type::NOTE),
             note_id.as_deref(),
+            safe_mode,
         )
     })
     .await
@@ -275,6 +291,9 @@ pub async fn sidebar_tree(state: State<'_, AppState>) -> Result<Vec<crate::scrip
     tauri::async_runtime::spawn_blocking(move || {
         let guard = session.lock().unwrap();
         let s = guard.as_ref().ok_or_else(no_vault)?;
+        if s.safe_mode {
+            return Ok(vec![crate::script::SidebarNode::All]);
+        }
         sidebar_tree_in(&s.conn)
     })
     .await
@@ -339,6 +358,10 @@ pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str,
 
 /// As `render_page`, keeping the pages of included notes in `pages` while the vault does not change.
 pub fn render_page_with(vault: Option<(&Connection, &crate::pages::PageCache)>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
+    render_page_with_safe(vault, content, content_type, note_id, false)
+}
+
+pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCache)>, content: &str, content_type: &str, note_id: Option<&str>, safe_mode: bool) -> String {
     use crate::markup::{mark_links, resolve, NoVault, Vault};
     // an image kept in the vault is its picture
     if let (true, Some(id)) = (crate::content_type::is_media(content_type), note_id) {
@@ -347,7 +370,7 @@ pub fn render_page_with(vault: Option<(&Connection, &crate::pages::PageCache)>, 
     }
     let tree = match vault {
         Some((conn, pages)) => {
-            let vault = ConnVault::with_pages(conn, pages);
+            let vault = ConnVault::with_pages(conn, pages).with_safe_mode(safe_mode);
             let global = vault.global_scripts();
             let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);
             // the note being shown counts as already included, so it cannot include itself

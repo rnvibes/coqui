@@ -35,6 +35,8 @@ pub struct Session {
     pub tmp_undo: Option<(i64, crate::note::NoteIn)>,
     /// The last file viewed from the Files tab and its scroll/chunk location.
     pub last_viewed_file: Option<LastViewedFile>,
+    /// When true, the vault was opened in safe mode: no scripts or `@:/ui/sidebar/notes` run.
+    pub safe_mode: bool,
 }
 
 #[derive(Default)]
@@ -54,6 +56,7 @@ pub struct Status {
     /// "none", "scratch" or "vault"
     pub mode: &'static str,
     pub path: Option<String>,
+    pub safe_mode: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -93,9 +96,9 @@ fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {
 
 fn status_of(session: &Option<Session>) -> Status {
     match session {
-        None => Status { mode: "none", path: None },
-        Some(Session { path: None, .. }) => Status { mode: "scratch", path: None },
-        Some(Session { path: Some(p), .. }) => Status { mode: "vault", path: Some(p.to_string_lossy().to_string()) },
+        None => Status { mode: "none", path: None, safe_mode: false },
+        Some(Session { path: None, safe_mode, .. }) => Status { mode: "scratch", path: None, safe_mode: *safe_mode },
+        Some(Session { path: Some(p), safe_mode, .. }) => Status { mode: "vault", path: Some(p.to_string_lossy().to_string()), safe_mode: *safe_mode },
     }
 }
 
@@ -140,17 +143,17 @@ pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: None, pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None });
+    *session = Some(Session { conn, path: None, pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None, safe_mode: false });
     Ok(status_of(&session))
 }
 
 #[tauri::command]
-pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String) -> Result<Status, String> {
+pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
     let p = PathBuf::from(&path);
     let conn = db::open_vault(&p, &passphrase)?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: Some(p), pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None });
+    *session = Some(Session { conn, path: Some(p), pages: Default::default(), events: Default::default(), tmp: crate::repl::fresh_tmp(), tmp_undo: None, last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) });
     Ok(status_of(&session))
 }
 
@@ -172,7 +175,7 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
         .as_mut()
         .map(|s| (std::mem::take(&mut s.events), s.tmp.clone(), s.tmp_undo.take(), s.last_viewed_file.take()))
         .unwrap_or_else(|| (Default::default(), crate::repl::fresh_tmp(), None, None));
-    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), events, tmp, tmp_undo, last_viewed_file });
+    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), events, tmp, tmp_undo, last_viewed_file, safe_mode: false });
     remember(&app, &p)?;
     Ok(status_of(&session))
 }

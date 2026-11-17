@@ -1,0 +1,19 @@
+; The Notes tab of the sidebar. Edit it and save: the sidebar follows.
+;
+; Each (group "Name" ...) is one folder. What goes in it is a query, written with the same keywords as select-notes
+; (:tag, :type, :has, :starts-with, :untagged, :sort, :limit ...), or a preset such as (recent 10). :icon is a
+; Phosphor icon name. A group written inside another is its child.
+
+(all
+  ; nothing is in Pinned until you give a note the tag "pinned"
+  (group "Pinned"      :icon "star"      :tag "pinned")
+  (group "Recent"      :icon "clock"     (recent 10))
+  (group "Chats"       :icon "chat"      :type "chat" :sort :modified :desc #t)
+  (group "Annotations" :icon "highlighter" :tag "annotation")
+  (group "Calendars"   :icon "calendar"  :type "calendar")
+  (group "Media"       :icon "image"     :type "image")
+  (group "Templates"   :icon "copy"      :tag "template")
+  ; the app's own notes carry no tags either, but they are listed under System, not here
+  (group "Untagged"    :icon "tray"      :untagged :not-system)
+  (group "System"      :icon "gear"      :system
+    (group "Fonts"     :tag "font-setting")))

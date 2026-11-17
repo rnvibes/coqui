@@ -93,6 +93,10 @@ pub trait Vault {
     fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
         std::sync::Arc::default()
     }
+    /// True when the vault was opened in safe mode: scripts do not run.
+    fn safe_mode(&self) -> bool {
+        false
+    }
 }
 
 /// One end of a link, as a script is told of it.
@@ -563,8 +567,8 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 return;
             }
             if tag == "note-script" {
-                // a script that has been baked does not run, and shows nothing
-                if attrs.iter().any(|(k, _)| k == "disabled") {
+                // a script that has been baked, or in safe mode, does not run
+                if vault.safe_mode() || attrs.iter().any(|(k, _)| k == "disabled") {
                     *node = Node::Fragment(vec![]);
                     return;
                 }

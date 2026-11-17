@@ -1100,6 +1100,18 @@ fn select_filters_sorts_and_limits_in_the_database() {
 }
 
 #[test]
+fn select_by_type_and_for_notes_with_no_tags() {
+    let conn = select_library();
+    let titles = |q: &str| run_script(&conn, &format!("(map note-title (select-notes *all-notes* {q}))"));
+    assert_eq!(titles(":untagged"), "(\"Here\")");
+    assert_eq!(titles(":untagged :type \"rana\""), "(\"Here\")");
+    assert_eq!(titles(":type \"Chat\""), "()");
+    assert_eq!(titles(":type \"image\""), "()", "a family with no members is empty");
+    assert!(titles(":type \"bogus\"").contains("no note type &quot;bogus&quot;"), "{}", titles(":type \"bogus\""));
+    assert_eq!(titles(":sort :modified :desc #t :limit 2").matches('"').count(), 4, "recent N is a sort and a limit");
+}
+
+#[test]
 fn select_compares_fields_by_type() {
     let conn = select_library();
     let titles = |q: &str| run_script(&conn, &format!("(map note-title (select-notes *all-notes* {q}))"));
@@ -2320,4 +2332,33 @@ fn builtin_settings_renders_bound_controls_and_lists_themes() {
     assert!(html.contains(r#"data-note="builtin:settings""#), "{html}");
     assert!(html.contains(r#"<option value="warm-paper.css">Warm Paper</option>"#), "{html}");
     assert!(html.contains(r#"<option value="Slate">Slate</option>"#), "{html}");
+}
+
+#[test]
+fn the_group_form_names_a_group_with_a_string_and_takes_the_same_queries_and_presets() {
+    use crate::script::SidebarNode::{All, Group};
+    let conn = crate::db::open_scratch().unwrap();
+    save(&conn, "a1", "Capital", "", &["annotation"], &[]);
+    save(&conn, "p1", "Plain", "", &[], &[]);
+    save(&conn, "t1", "Tagged", "", &["x"], &[]);
+    let spec = r#"
+(all
+  (group "Annotated Notes" :icon "highlighter" :tag "annotation")
+  (group "Untagged" :icon "tray" (untagged))
+  (group "Recent" (recent 1))
+  (group "Picked" :notes '("Plain" "Tagged") :tag "x"
+    (group "Inner" :untagged))
+  (group "Empty"))
+"#;
+    write_note(&conn, &NoteIn { id: "sidebar".into(), title: super::render::SIDEBAR_NOTES_TITLE.into(), content: spec.into(), tags: vec![], fields: vec![], content_type: crate::content_type::SYSTEM.into() }).unwrap();
+    let tree = super::render::sidebar_tree_in(&conn).unwrap();
+    let group = |name: &str, icon: Option<&str>, ids: &[&str], children: Vec<crate::script::SidebarNode>| Group { name: name.into(), icon: icon.map(Into::into), note_ids: ids.iter().map(|s| s.to_string()).collect(), children };
+    // the sidebar note itself has no tags, so it is among the untagged ones
+    let untagged: Vec<String> = match &tree[2] { Group { note_ids, .. } => note_ids.clone(), _ => panic!("{tree:?}") };
+    assert!(untagged.contains(&"p1".to_string()) && !untagged.contains(&"t1".to_string()), "{untagged:?}");
+    assert_eq!(tree[0], All);
+    assert_eq!(tree[1], group("Annotated Notes", Some("highlighter"), &["a1"], vec![]));
+    assert!(matches!(&tree[3], Group { name, note_ids, .. } if name == "Recent" && note_ids.len() == 1));
+    assert_eq!(tree[4], group("Picked", None, &["t1"], vec![group("Inner", None, &["sidebar", "p1"], vec![])]), "{:?}", tree[4]);
+    assert_eq!(tree[5], group("Empty", None, &[], vec![]));
 }

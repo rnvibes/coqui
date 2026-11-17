@@ -49,6 +49,12 @@ pub enum Cond {
     },
     /// Has a field of this name.
     Has(String),
+    /// Has this content type; a value ending in `/` is a family (`image/` is every image).
+    Type(String),
+    /// Has no tags.
+    Untagged,
+    /// Is (`true`) or is not (`false`) a system note: one of the app's own, which carries `coqui:system`.
+    System(bool),
     /// Links to the note with this title.
     LinkedTo(String),
     /// Is linked from the note with this title.
@@ -139,6 +145,29 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
             format!("(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\')")
         }
         Cond::Field(name, value) => {
+            if let Some(col) = match name.as_str() {
+                "id" => Some("n.id"),
+                "title" => Some("n.title"),
+                "content" => Some("n.content"),
+                "content-type" | "content_type" => Some("n.content_type"),
+                "created" => Some("n.created"),
+                "modified" => Some("n.modified"),
+                _ => None,
+            } {
+                return match value {
+                    Operand::Text(s) => format!("{col} = ?{}", add(Value::Text(s.clone()))),
+                    _ => "1=0".into(),
+                };
+            }
+            if matches!(name.as_str(), "tag" | "tags") {
+                return match value {
+                    Operand::Text(s) => {
+                        let p = add(Value::Text(s.clone()));
+                        format!("EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?{p})")
+                    }
+                    _ => "1=0".into(),
+                };
+            }
             let n = add(Value::Text(name.clone()));
             let test = match value {
                 Operand::Text(s) => {
@@ -181,6 +210,20 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
             let op = if matches!(c, Cond::Above(..)) { ">" } else { "<" };
             let v = add(Value::Real(*x));
             format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n} AND f.value_type = 'number' AND f.value_num {op} ?{v})")
+        }
+        Cond::Type(t) => {
+            if let Some(family) = t.strip_suffix('/') {
+                let p = add(Value::Text(format!("{}/%", escape_like(family))));
+                format!("n.content_type LIKE ?{p} ESCAPE '\\'")
+            } else {
+                format!("n.content_type = ?{}", add(Value::Text(t.clone())))
+            }
+        }
+        Cond::Untagged => "NOT EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id)".into(),
+        Cond::System(want) => {
+            // only the app's own notes count, whatever a stored field says
+            let is = format!("(n.id LIKE 'builtin:%' AND EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = '{}'))", crate::note::SYSTEM_FIELD);
+            if *want { is } else { format!("NOT {is}") }
         }
         Cond::Has(name) => {
             let n = add(Value::Text(name.clone()));
@@ -282,6 +325,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_type_is_exact_or_a_family_and_untagged_is_no_tag_at_all() {
+        let (sql, params) = compile(&Query { conds: vec![Cond::Type("vnd.note-chat".into()), Cond::Type("image/".into()), Cond::Untagged], ..Query::default() });
+        assert!(sql.contains("n.content_type = ?1") && sql.contains("n.content_type LIKE ?2 ESCAPE") && sql.contains("NOT EXISTS (SELECT 1 FROM note_tag"), "{sql}");
+        assert_eq!(params[..2], [Value::Text("vnd.note-chat".into()), Value::Text("image/%".into())]);
+    }
+
+    #[test]
     fn like_text_has_its_wildcards_made_literal() {
         assert_eq!(contains("50%_off\\"), "%50\\%\\_off\\\\%");
     }
@@ -334,5 +384,22 @@ mod tests {
         assert_ne!(a, Query::default());
         let json = serde_json::to_string(&a).unwrap();
         assert_eq!(serde_json::from_str::<Query>(&json).unwrap(), a);
+    }
+
+    #[test]
+    fn field_condition_handles_builtin_note_properties_uniformly() {
+        let (sql, params) = compile(&Query {
+            conds: vec![Cond::Field("content-type".into(), Operand::Text("vnd.note-chat".into()))],
+            ..Query::default()
+        });
+        assert!(sql.contains("n.content_type = ?1"), "{sql}");
+        assert_eq!(params[0], Value::Text("vnd.note-chat".into()));
+
+        let (sql, params) = compile(&Query {
+            conds: vec![Cond::Field("tags".into(), Operand::Text("medical".into()))],
+            ..Query::default()
+        });
+        assert!(sql.contains("FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?1"), "{sql}");
+        assert_eq!(params[0], Value::Text("medical".into()));
     }
 }

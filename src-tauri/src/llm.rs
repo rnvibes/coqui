@@ -1561,20 +1561,18 @@ mod tests {
 
     #[test]
     fn loads_qwen35_trunk_only_model_when_present() {
-        let path = Path::new("/Users/aldeberan/Models/Qwen3.8-27B-MPOA-heretic.Q6_K.gguf");
-        if !path.is_file() {
+        // Opt-in: set COQUI_TEST_MODEL to a GGUF file (and COQUI_TEST_MMPROJ to its projector) to run this.
+        let Some(path) = std::env::var_os("COQUI_TEST_MODEL").map(std::path::PathBuf::from).filter(|p| p.is_file()) else {
             return;
-        }
+        };
+        let path = path.as_path();
         let _ = BACKEND.get_or_init(Backend::init);
         let mut cfg = Config::default();
-        let mmproj = Path::new("/Users/aldeberan/Models/Qwen3.8-27B-MPOA-heretic.mmproj-f16.gguf");
-        if mmproj.is_file() {
+        if let Some(mmproj) = std::env::var_os("COQUI_TEST_MMPROJ").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
             cfg.model.mmproj = mmproj.to_string_lossy().into_owned();
         }
-        let model = Arc::new(
-            Model::load(path, &cfg.model).expect("Qwen3.8-27B-MPOA-heretic.Q6_K.gguf should load on Metal"),
-        );
-        assert_eq!(model.context_length(), 262_144);
+        let model = Arc::new(Model::load(path, &cfg.model).expect("COQUI_TEST_MODEL should load"));
+        assert!(model.context_length() > 0);
         let prompts = Arc::new(PromptCatalog::builtin().unwrap());
         let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());
         params.context.n_ctx = DEFAULT_CONTEXT_WINDOW;
