@@ -11,9 +11,10 @@ use crate::note::{find_note_id, load_note, write_note, FieldIn, NoteIn, NoteOut}
 pub const CREATES: &str = "coqui:creates";
 /// The tag that marks a template. It is how templates are listed, and it is not carried onto a clone.
 pub const TEMPLATE_TAG: &str = "template";
-/// Fields that describe the template itself, not the note it makes. Every other field, `coqui:` ones included
+/// Fields that describe the template itself, not the note it makes (including its `label`, which names the template in
+/// lists). Every other field, `coqui:` ones included
 /// (a chat keeps its model in one), is copied.
-const META: [&str; 3] = [CREATES, TITLE, crate::builtin::SYSTEM_ICON_FIELD];
+const META: [&str; 4] = [CREATES, TITLE, "label", crate::builtin::SYSTEM_ICON_FIELD];
 /// The title the clone gets when none is given, written with variables (`@:/journal/{yyyy}/{mm}/{dd}`). It describes the
 /// template, so it is not carried onto the clone.
 pub const TITLE: &str = "coqui:title";

@@ -22,8 +22,22 @@ pub struct Builtin {
 /// The tag that marks a note as a font setting.
 pub const FONT_SETTING_TAG: &str = "font-setting";
 
-/// The icon every system note (title `@:/...`) shows in the sidebar.
+/// The icon a shipped note (title `@:/...`) shows in the sidebar unless it names its own: `at` is the fallback for a note of
+/// no particular kind, a template and a style sheet have their own.
 pub const SYSTEM_ICON: &str = "icon:at";
+pub const TEMPLATE_ICON: &str = "icon:file-dashed";
+pub const CSS_ICON: &str = "icon:palette";
+
+/// The default `coqui:system-icon` of a shipped note, by its type.
+pub fn default_system_icon(content_type: &str) -> &'static str {
+    if crate::content_type::is_template(content_type) {
+        TEMPLATE_ICON
+    } else if content_type == crate::content_type::CSS {
+        CSS_ICON
+    } else {
+        SYSTEM_ICON
+    }
+}
 /// The field that sets a system note's icon. Only a note with a `builtin:` id is read for it (see `list_notes_in`), so
 /// the `icon` field stays an ordinary one, and a user's note cannot pass itself off as a system note.
 pub const SYSTEM_ICON_FIELD: &str = "coqui:system-icon";
@@ -64,6 +78,7 @@ pub const BUILTINS: &[Builtin] = &[
         content: "",
         content_type: crate::content_type::TEMPLATE,
         fields: &[
+            ("label", "Chat Template"),
             ("coqui:creates", crate::content_type::LLM),
             ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
             ("context-window", "16384"),
@@ -81,7 +96,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/template/annotation",
         content: "{quote}",
         content_type: crate::content_type::TEMPLATE,
-        fields: &[("coqui:creates", crate::content_type::NOTE), ("coqui:captured-path", "{path}")],
+        fields: &[("label", "Annotation Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:book-open-text"), ("coqui:captured-path", "{path}")],
         tags: &[crate::template::TEMPLATE_TAG, "annotation", "{reference}"],
     },
     // A reference: the bibliographic entry of a file, filled in from the file's metadata. Notes tagged `bibtex` are
@@ -92,6 +107,7 @@ pub const BUILTINS: &[Builtin] = &[
         content: "{table}",
         content_type: crate::content_type::TEMPLATE,
         fields: &[
+            ("label", "Reference Template"),
             ("coqui:creates", crate::content_type::NOTE),
             ("coqui:captured-path", "{path}"),
             ("bibtex-type", "{type}"),
@@ -110,7 +126,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/template/journal",
         content: "# {heading}\n\n<event-log date=\"{date}\"/>\n",
         content_type: crate::content_type::TEMPLATE,
-        fields: &[("coqui:creates", crate::content_type::NOTE)],
+        fields: &[("label", "Journal Template"), ("coqui:creates", crate::content_type::NOTE)],
         tags: &[crate::template::TEMPLATE_TAG, "Journal"],
     },
     // An event on the calendar: the day it was made on goes in `scheduled`.
@@ -119,7 +135,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/template/event",
         content: "",
         content_type: crate::content_type::TEMPLATE,
-        fields: &[("coqui:creates", crate::content_type::NOTE), ("scheduled", "{date}"), ("every", ""), ("until", "")],
+        fields: &[("label", "Event Template"), ("coqui:creates", crate::content_type::NOTE), ("scheduled", "{date}"), ("every", ""), ("until", "")],
         tags: &[crate::template::TEMPLATE_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -302,8 +318,8 @@ fn as_note(b: &Builtin) -> NoteIn {
             .fields
             .iter()
             .map(|(name, text)| FieldIn { name: (*name).into(), text: (*text).into() })
-            // a system note (its title starts `@:/`) carries the `at` icon unless it names its own
-            .chain((b.title.starts_with("@:/") && !b.fields.iter().any(|(n, _)| *n == SYSTEM_ICON_FIELD)).then(|| FieldIn { name: SYSTEM_ICON_FIELD.into(), text: SYSTEM_ICON.into() }))
+            // a shipped note (its title starts `@:/`) carries the icon of its kind unless it names its own
+            .chain((b.title.starts_with("@:/") && !b.fields.iter().any(|(n, _)| *n == SYSTEM_ICON_FIELD)).then(|| FieldIn { name: SYSTEM_ICON_FIELD.into(), text: default_system_icon(b.content_type).into() }))
             .collect(),
         content_type: b.content_type.into(),
     }
@@ -487,9 +503,11 @@ mod tests {
         seed(&conn).unwrap();
         let field = |id: &str, name: &str| load_note(&conn, id).unwrap().unwrap().fields.into_iter().find(|f| f.name == name).map(|f| f.text);
         for b in BUILTINS {
-            let want = if b.tags.contains(&FONT_SETTING_TAG) { Some("icon:text-aa".to_string()) } else if b.title.starts_with("@:/") { Some("icon:at".to_string()) } else { None };
+            let want = if b.tags.contains(&FONT_SETTING_TAG) { Some("icon:text-aa".to_string()) } else if b.title.starts_with("@:/") { Some(default_system_icon(b.content_type).to_string()) } else { None };
             assert_eq!(field(b.id, SYSTEM_ICON_FIELD), want, "{}", b.title);
-            assert_eq!(field(b.id, "icon"), None, "icon stays an ordinary field: {}", b.title);
+            // `icon` is an ordinary field: a shipped note has one only to hand it to the notes made from it (the annotation template)
+            let own = b.fields.iter().find(|(n, _)| *n == "icon").map(|(_, t)| t.to_string());
+            assert_eq!(field(b.id, "icon"), own, "{}", b.title);
         }
         assert_eq!(field("builtin:settings", "label").as_deref(), Some("Settings"));
         assert_eq!(field("builtin:settings", "ui.theme").as_deref(), Some("@:/ui/styles/tomorrow-day"));
@@ -670,5 +688,26 @@ mod tests {
         write_note(&conn, &NoteIn { id: rt.id.clone(), title: rt.title.clone(), content: rt.content.clone(), content_type: rt.content_type.clone(), tags: vec!["template".into(), "bibtex".into(), "to-read".into()], fields: rt.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() }).unwrap();
         let t2 = crate::citation::create_citation_note(&conn, "/c/d.pdf", &crate::citation::CitationMeta { title: Some("Other".into()), ..meta.clone() }).unwrap();
         assert_eq!(load_note(&conn, &crate::note::find_note_id(&conn, &t2).unwrap()).unwrap().unwrap().tags, ["bibtex", "to-read"]);
+    }
+
+    #[test]
+    fn shipped_notes_have_a_title_case_label_and_an_icon_for_their_kind() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        for b in BUILTINS.iter().filter(|b| b.title.starts_with("@:/")) {
+            let n = load_note(&conn, b.id).unwrap().unwrap();
+            let label = n.fields.iter().find(|f| f.name == "label").map(|f| f.text.as_str()).unwrap_or("");
+            assert!(!label.is_empty() && label.split(' ').all(|w| w.chars().next().is_some_and(|c| c.is_uppercase())), "{}: label \"{label}\" is not Title Case", b.title);
+        }
+        let icon = |id: &str| load_note(&conn, id).unwrap().unwrap().fields.into_iter().find(|f| f.name == SYSTEM_ICON_FIELD).map(|f| f.text);
+        assert_eq!(icon("builtin:template-journal").as_deref(), Some("icon:file-dashed"));
+        assert_eq!(icon("builtin:template-chat").as_deref(), Some("icon:file-dashed"));
+        assert_eq!(icon("builtin:theme-dark").as_deref(), Some("icon:palette"));
+        assert_eq!(icon("builtin:settings").as_deref(), Some("icon:at"));
+        assert_eq!(icon("builtin:font-mono").as_deref(), Some("icon:text-aa"));
+        // an annotation made from its template shows an open book; the template's own icon is the dashed file
+        let a = crate::template::prefab_in(&conn, "@:/template/annotation", "x", &Default::default()).unwrap();
+        assert!(a.fields.iter().any(|f| f.name == "icon" && f.text == "icon:book-open-text"));
+        assert!(!a.fields.iter().any(|f| f.name == "label"), "a template's label is the template's, not the note's");
     }
 }
