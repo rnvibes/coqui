@@ -537,7 +537,7 @@ mod tests {
         seed(&conn).unwrap();
         let tree = crate::note::sidebar_tree_in(&conn).unwrap();
         let names: Vec<&str> = tree.iter().map(|n| if let Group { name, .. } = n { name.as_str() } else { "(all)" }).collect();
-        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "REPL", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "System"]);
+        assert_eq!(names, ["(all)", "Pinned", "Chats", "REPL", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "System"]);
         assert_eq!(tree[0], All);
         let ids = |name: &str| tree.iter().find_map(|n| match n { Group { name: g, note_ids, .. } if g == name => Some(note_ids.clone()), _ => None }).unwrap();
         assert_eq!(
