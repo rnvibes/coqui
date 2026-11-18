@@ -387,6 +387,8 @@ pub fn effort_of(note: &NoteOut) -> Effort {
 
 /// What the model has given so far, as the chat note holds an answer: its thinking in a `<thought>` block, then the reply.
 fn partial_post(thought: &str, reply: &str) -> String {
+    let reply = crate::audit::audit(reply).text;
+    let reply = reply.as_str();
     match (thought.trim().is_empty(), reply.trim().is_empty()) {
         (true, _) => reply.trim().to_string(),
         (false, true) => format!("<thought>\n{}\n</thought>", thought.trim()),
@@ -1569,6 +1571,12 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         hooks,
     )?;
 
+    // the reply goes through the auditor on its way into the note, as the partial writes do
+    let audited = crate::audit::audit(&md_reply);
+    for rule in &audited.findings {
+        eprintln!("the auditor put the model's reply right: {rule}");
+    }
+    let md_reply = audited.text;
     let rana_reply = crate::markdown::to_rana(&md_reply);
     let body = if rana_reply.trim().is_empty() {
         md_reply.trim().to_string()

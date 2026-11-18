@@ -2,6 +2,7 @@
 
 mod app_data;
 mod audience;
+mod audit;
 mod bake;
 mod builtin;
 mod calendar;
