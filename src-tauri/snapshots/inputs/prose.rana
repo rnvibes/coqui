@@ -1,0 +1,20 @@
+# The March on Harrington Hill
+
+The **warriors** _entered_ __battle__ expecting a `clean` fight -- ~original-plan~ and all... -> onward &darr;
+
+> Victory belongs to the disciplined.
+> -- Old Adage
+
+* one
+** nested
++ first
++ second
+
+* [ ] a task
+* [x] done
+
+<spoiler inline>hidden</spoiler> and <math>E = mc^2</math>.
+
+<code lang="scheme" highlight>
+(define (square x) (* x x))
+</code>

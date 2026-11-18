@@ -44,6 +44,8 @@ mod tid;
 #[cfg(test)]
 mod roundtrip;
 #[cfg(test)]
+mod snapshot;
+#[cfg(test)]
 mod wiring;
 mod temporal;
 mod vault;

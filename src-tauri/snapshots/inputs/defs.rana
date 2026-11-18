@@ -1,0 +1,11 @@
+<script>
+(def-xml shout
+  :tag "shout"
+  :inline #t
+  :renders %(strong _))
+(def-css loud-css
+  :selector "strong"
+  :style '(:color "red"))
+</script>
+
+Say it <shout>loud</shout>.
