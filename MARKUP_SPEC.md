@@ -277,8 +277,15 @@ exactly the target, so a rename rewrites them and nothing else. A link to a docu
 one that is not there is still a link, drawn as missing; it is never an error, and it settles by itself once there is
 one.
 
-**Open.** Whether `#` will mean a place in a document (`[[Title#Heading]]`) is not decided. Today `#` is an ordinary
-character, and titles such as `C#` hold it.
+**`#` is an ordinary character** in a target, so titles such as `C#` and `Issue #42` can be linked to. Rana has no
+links to a place in a document (a heading) for now. If they are wanted later, two ways were weighed, and either can
+be added without breaking a link written today, since a target with no place in it keeps its meaning:
+
+- a separator that titles are then not allowed to hold (for instance `[[Recipes > Soup]]`, with `>` forbidden in
+  titles);
+- `#` as the separator, with `\#` for a `#` that is part of the title (`[[C\#]]`, `[[C\##Generics]]`). This keeps `#`
+  in titles at a cost: a backslash in a target becomes `\\`, a link's text is no longer exactly its target (renames,
+  link checks and the conformance cases must undo the escapes), and `<link to>` needs the same rule.
 
 ## Links and renames
 
