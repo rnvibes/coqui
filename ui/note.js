@@ -677,7 +677,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   // The chat this REPL started last, while it goes on: its notice stays above the prompt, follows what the model is doing,
   // and goes when the chat answers, which the backend has by then added to the log (see chat_jobs.rs).
-  let replChat = null; // { handle, title, replNoteId, status, pieces, startedAt }
+  let replChat = null; // { handle, title, replNoteId, status, pieces, thought, startedAt }
   let replChatTimer = null;
   const CHAT_WORDS = { queued: 'waiting for the model', thinking: 'thinking…', responding: 'answering…' };
   /** The chat is over (or there is none): stop counting seconds. */
@@ -693,7 +693,9 @@ export function showNote(root, status, onLock, notice = '') {
     // a model can think for minutes: how many pieces it has given (about a token each) and for how long shows it is working
     const pieces = replChat.pieces ? `, ${replChat.pieces} tokens` : '';
     const seconds = Math.max(0, Math.round((Date.now() - replChat.startedAt) / 1000));
-    activeReplComposer.notice(`chat "${replChat.title}"${which}: ${CHAT_WORDS[replChat.status] || replChat.status}${pieces} (${seconds} s)`, { stay: true });
+    // while it thinks, the end of the thought is shown: the thoughts are the wait, and are kept only if the chat says so
+    const thought = replChat.status === 'thinking' && replChat.thought ? ` — ${replChat.thought}` : '';
+    activeReplComposer.notice(`chat "${replChat.title}"${which}: ${CHAT_WORDS[replChat.status] || replChat.status}${pieces} (${seconds} s)${thought}`, { stay: true });
     // and the seconds go on while nothing else is said (the model reading its prompt, or waiting its turn)
     if (!replChatTimer) replChatTimer = setInterval(showChatNotice, 1000);
   }
@@ -726,6 +728,9 @@ export function showNote(root, status, onLock, notice = '') {
     } else if (status === 'cancelled') {
       endChat();
       activeReplComposer?.clearNotice();
+    } else if (status === 'thought') {
+      replChat.thought = text;
+      showChatNotice();
     } else {
       replChat.status = status;
       if (text) replChat.pieces = Number(text) || 0;

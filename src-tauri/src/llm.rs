@@ -36,6 +36,7 @@ pub const FIELD_OWNER: &str = "repl.owner";
 /// On a chat note (and the chat template): whether the model thinks before it answers, `on` or `off`. Absent is `on`. A
 /// question asked from a REPL can say otherwise for that one turn: `(chat "..." :thinking #f)`.
 pub const FIELD_THINKING: &str = "thinking";
+pub const FIELD_SAVE_THOUGHTS: &str = "save-thoughts";
 
 /// What a turn is doing, as far as someone watching it needs to know.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -242,6 +243,7 @@ fn default_chat_in(conn: &Connection, title: &str) -> Result<NoteOut, String> {
             text: DEFAULT_MMPROJ.to_string(),
         },
         FieldIn { name: FIELD_THINKING.to_string(), text: "on".to_string() },
+        FieldIn { name: FIELD_SAVE_THOUGHTS.to_string(), text: "false".to_string() },
         FieldIn { name: "icon".to_string(), text: "icon:chat-dots".to_string() },
     ];
     write_note(
@@ -350,6 +352,13 @@ fn field_str<'a>(note: &'a NoteOut, name: &str) -> &'a str {
 /// Whether a chat note says the model thinks: `off`, `false`, `no` or `0` say it does not; anything else, or nothing, says it does.
 pub fn thinking_of(note: &NoteOut) -> bool {
     !matches!(field_str(note, FIELD_THINKING).trim().to_ascii_lowercase().as_str(), "off" | "false" | "no" | "0")
+}
+
+/// Whether a chat note keeps what the model thought: `true`, `on`, `yes` or `1` say it does; `false`, anything else, or nothing
+/// say it does not. The thoughts are shown while the model works either way (they are the wait), and only kept in the
+/// note when this says so.
+pub fn save_thoughts_of(note: &NoteOut) -> bool {
+    matches!(field_str(note, FIELD_SAVE_THOUGHTS).trim().to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1")
 }
 
 /// What the model has given so far, as the chat note holds an answer: its thinking in a `<thought>` block, then the reply.
@@ -1433,7 +1442,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
 
-    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, base_content) = {
+    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, base_content) = {
         let guard = session_slot.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let note = load_note(&session.conn, note_id)?
@@ -1475,7 +1484,8 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         write_note(&session.conn, &note_to_in(&note, with_user.clone()))?;
         // whether it thinks: what this turn says, else what the note says
         let thinking = hooks.thinking.unwrap_or_else(|| thinking_of(&note));
-        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, with_user)
+        let keep_thoughts = save_thoughts_of(&note);
+        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, with_user)
     };
 
     // a turn that has no one watching it but the note writes what the model has given so far into the note as it comes, and
@@ -1483,10 +1493,19 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
     let mut hooks = hooks.clone();
     if hooks.stream_to_note {
         let (slot, app, id, base) = (Arc::clone(session_slot), app.clone(), note_id.to_string(), base_content.clone());
+        let before = hooks.on_text.clone();
         hooks.on_text = Some(Arc::new(move |thought: &str, reply: &str| {
+            if let Some(before) = &before {
+                before(thought, reply);
+            }
+            // what is not kept is not written: the note holds the reply as it comes, and nothing yet while only thinking
+            let kept = if keep_thoughts { thought } else { "" };
+            if !keep_thoughts && reply.trim().is_empty() {
+                return;
+            }
             if let Ok(guard) = slot.lock() {
                 if let Some(s) = guard.as_ref() {
-                    if let Err(e) = write_partial(&s.conn, &id, &base, thought, reply) {
+                    if let Err(e) = write_partial(&s.conn, &id, &base, kept, reply) {
                         eprintln!("could not write what the model has given so far into its chat: {e}");
                     }
                 }
@@ -1525,7 +1544,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
     } else {
         format!("{tool_md}{body}")
     };
-    let assistant_body = if thought.trim().is_empty() {
+    let assistant_body = if !keep_thoughts || thought.trim().is_empty() {
         body_with_tools
     } else {
         let rana_thought = crate::markdown::to_rana(&thought);
@@ -1572,6 +1591,21 @@ pub async fn llm_chat<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_note_keeps_thoughts_only_when_it_says_so() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut note = open_chat_in(&conn).unwrap();
+        assert_eq!(field_str(&note, FIELD_SAVE_THOUGHTS), "false");
+        assert!(!save_thoughts_of(&note), "a new chat does not keep them");
+        note.fields.retain(|f| f.name != FIELD_SAVE_THOUGHTS);
+        assert!(!save_thoughts_of(&note), "no field is no");
+        for yes in ["true", "On", " yes ", "1"] {
+            note.fields.retain(|f| f.name != FIELD_SAVE_THOUGHTS);
+            note.fields.push(crate::note::FieldOut::new(FIELD_SAVE_THOUGHTS, yes.to_string()));
+            assert!(save_thoughts_of(&note), "{yes}");
+        }
+    }
 
     #[test]
     fn a_chat_note_says_whether_the_model_thinks() {

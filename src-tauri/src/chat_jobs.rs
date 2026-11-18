@@ -156,6 +156,19 @@ pub fn why(handle: &str) -> String {
     }
 }
 
+/// The end of what the model has thought, on one line and about `THOUGHT_TAIL` characters long: what a status line can show.
+const THOUGHT_TAIL: usize = 160;
+
+fn thought_tail(thought: &str) -> String {
+    let one_line = thought.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = one_line.chars().count();
+    if count <= THOUGHT_TAIL {
+        one_line
+    } else {
+        format!("…{}", one_line.chars().skip(count - THOUGHT_TAIL).collect::<String>())
+    }
+}
+
 /// One job at a time uses the model.
 pub fn model_turn() -> std::sync::MutexGuard<'static, ()> {
     static RUN: Mutex<()> = Mutex::new(());
@@ -206,11 +219,19 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
         let last_told = Arc::new(AtomicU64::new(0));
         let began = std::time::Instant::now();
         let (say_phase, last_phase) = (say.clone(), last.clone());
+        let say_thought = say.clone();
         let hooks = crate::llm::TurnHooks {
             no_approval: true,
             thinking: req.thinking,
             stream_to_note: true,
             cancel: Some(cancel.clone()),
+            // what the model is thinking, as the last of it on one line: the page shows it with the wait, and it is not kept
+            // in the note unless the chat says so (`save-thoughts`)
+            on_text: Some(Arc::new(move |thought: &str, reply: &str| {
+                if reply.trim().is_empty() && !thought.trim().is_empty() {
+                    say_thought("thought", thought_tail(thought));
+                }
+            })),
             on_phase: Some(Arc::new(move |p, pieces| {
                 let (status, word, code) = match p {
                     crate::llm::Phase::Thinking => (Status::Thinking, "thinking", 1),
@@ -266,6 +287,14 @@ mod tests {
 
     fn req(h: &str, repl: &str) -> ChatRequest {
         ChatRequest { handle: h.into(), chat_note_id: format!("chat-{h}"), chat_note_title: "Chat".into(), prompt: "hi".into(), repl_note_id: repl.into(), reused: false, rolled_over: false, thinking: None }
+    }
+
+    #[test]
+    fn a_thought_tail_is_one_line_and_short() {
+        assert_eq!(thought_tail("Let me\n  think."), "Let me think.");
+        let long = "word ".repeat(100);
+        let tail = thought_tail(&long);
+        assert!(tail.starts_with('…') && tail.chars().count() == THOUGHT_TAIL + 1, "{tail}");
     }
 
     #[test]
