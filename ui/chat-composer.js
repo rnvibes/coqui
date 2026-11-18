@@ -272,16 +272,18 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
   const pendingLookups = new Set();
   const pendingNotes = new Set();
 
-  const vimBtn = el('button', 'Vim', {
-    type: 'button',
-    className: 'llm-vim-toggle',
+  // a switch: a label that says what it is, and the checkbox drawn as a pill (see `.llm-vim-switch` in layout.css)
+  const vimBtn = el('input', '', {
+    type: 'checkbox',
+    checked: vimEnabled,
     title: 'Toggle Vim keybindings in chat input',
-    'aria-pressed': vimEnabled ? 'true' : 'false',
+    'aria-label': 'Vim keybindings',
   });
-  if (vimEnabled) vimBtn.classList.add('active');
+  const vimSwitch = el('label', '', { className: 'llm-vim-switch', title: 'Toggle Vim keybindings in chat input' });
+  vimSwitch.append(el('span', 'Vim'), vimBtn);
 
   const sendBtn = el('button', 'Send', { type: 'submit', className: 'llm-send-btn' });
-  controls.append(vimBtn, sendBtn);
+  controls.append(vimSwitch, sendBtn);
   form.append(editorHost, controls);
 
   let editorView = null;
@@ -530,11 +532,9 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
 
   editorView = new EditorView({ state, parent: editorHost });
 
-  vimBtn.addEventListener('click', () => {
-    vimEnabled = !vimEnabled;
+  vimBtn.addEventListener('change', () => {
+    vimEnabled = vimBtn.checked;
     saveChatVimPref(vimEnabled);
-    vimBtn.setAttribute('aria-pressed', vimEnabled ? 'true' : 'false');
-    vimBtn.classList.toggle('active', vimEnabled);
     editorView.dispatch({
       effects: vimCompartment.reconfigure(vimEnabled ? [vim()] : []),
     });

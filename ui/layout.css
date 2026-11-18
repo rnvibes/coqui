@@ -911,7 +911,7 @@
     flex-direction: column;
     gap: 0.4rem;
     align-items: stretch;
-    width: 5rem;
+    width: 5.6rem;
     flex: none;
   }
 
@@ -948,15 +948,63 @@
     opacity: 0.9;
   }
 
-  .llm-vim-toggle {
-    font-size: 0.75rem;
-    opacity: 0.65;
+  /* the Vim switch: its name, and a pill that slides its knob across when on */
+  .llm-vim-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-family: var(--font-system, sans-serif);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
   }
 
-  .llm-vim-toggle.active {
-    opacity: 1;
-    font-weight: 600;
-    border-color: var(--border-strong);
+  .llm-vim-switch input[type='checkbox'] {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    inline-size: 2.4rem;
+    margin: 0;
+    padding: 0.18rem;
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    color: var(--text-main);
+    cursor: pointer;
+    transition: background-color 120ms ease-in-out;
+  }
+
+  .llm-vim-switch input[type='checkbox']::before {
+    content: '';
+    display: block;
+    inline-size: 0.9rem;
+    block-size: 0.9rem;
+    border-radius: 1rem;
+    background-color: currentColor;
+    transition: transform 120ms ease-in-out;
+  }
+
+  .llm-vim-switch input[type='checkbox']:checked {
+    background-color: var(--accent, currentColor);
+    border-color: var(--accent, currentColor);
+  }
+
+  .llm-vim-switch input[type='checkbox']:checked::before {
+    transform: translateX(1.1rem);
+    background-color: var(--on-accent, white);
+  }
+
+  .llm-vim-switch input[type='checkbox']:focus-visible {
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: 2px;
+  }
+
+  .llm-vim-switch:has(input:disabled) {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .llm-inline-image-chip {
