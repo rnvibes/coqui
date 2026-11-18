@@ -15,13 +15,9 @@
 use std::collections::HashMap;
 
 use crate::node::Node;
+use rana::markup::formula_of;
 use crate::script::{Session, Shown};
 
-/// What a formula cell says, or None when the cell is not one: the text after `=`, without a closing `=`.
-pub(super) fn formula_of(raw: &str) -> Option<&str> {
-    let body = raw.trim().strip_prefix('=')?.trim();
-    Some(body.strip_suffix('=').map(str::trim).unwrap_or(body))
-}
 
 /// A cell the formula names, as a column from 0 and a row from 1.
 #[derive(Debug, Clone, Copy, PartialEq)]

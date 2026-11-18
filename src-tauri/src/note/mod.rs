@@ -8,16 +8,12 @@ use tauri::State;
 use crate::links::{is_external, rename_target, scan_links, title_problem};
 use crate::vault::AppState;
 
-mod fields;
 mod render;
-pub use fields::*;
+pub use rana::fields::*;
 pub use render::*;
 
 /// What a note saved with no title is called: `Note`, then `Note/1`, `Note/2`, ... for the next ones.
 pub const UNTITLED: &str = "Note";
-
-/// Names a note's own fields cannot take.
-pub const RESERVED: [&str; 8] = ["title", "created", "modified", "tags", "id", "size", "type", "content"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldIn {

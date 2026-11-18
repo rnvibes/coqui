@@ -492,25 +492,7 @@ pub fn max_note_command_bytes(context_window: u32) -> usize {
 }
 
 /// Parse `vegeta :powerLevel` into `("vegeta", Some("powerLevel"))` or `("vegeta", None)`.
-pub fn parse_note_command_spec(spec: &str) -> (&str, Option<&str>) {
-    let trimmed = spec.trim();
-    if let Some(colon) = trimmed.rfind(" :") {
-        let title_part = trimmed[..colon].trim();
-        let field_part = trimmed[colon + 2..].trim();
-        if !title_part.is_empty() && !field_part.is_empty() && !field_part.contains(char::is_whitespace) {
-            let unquoted = title_part
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(title_part);
-            return (unquoted, Some(field_part));
-        }
-    }
-    let unquoted = trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(trimmed);
-    (unquoted, None)
-}
+pub use rana::markup::inline::note_command_spec as parse_note_command_spec;
 
 pub fn resolve_note_command_in(conn: &Connection, spec: &str, context_window: u32) -> NoteCommandResult {
     let (title, field) = parse_note_command_spec(spec);

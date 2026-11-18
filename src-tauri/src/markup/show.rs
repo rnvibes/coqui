@@ -6,26 +6,14 @@
 use super::bind::canonical;
 use super::block::is_block;
 use super::format;
-use super::inline::inline;
 use super::passes::{resolve, Vault};
-use super::{parse_full, Ctx};
+use super::{inline_fragment, parse_full};
 use crate::content_type;
 use crate::node::Node;
 use jiff::Timestamp;
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
-}
-
-/// Markup that flows in a paragraph: no blocks, just the formats and inline tags.
-pub(super) fn inline_fragment(src: &str) -> Vec<Node> {
-    let mut ctx = Ctx { full: src, global_inline: None, errors: Vec::new(), links: Vec::new(), scripts: Vec::new(), tasks: Vec::new(), imports: Vec::new(), tables: Vec::new(), drafts: Vec::new() };
-    let mut nodes = inline(src.trim(), src.len() - src.trim_start().len(), &mut ctx, 0, false);
-    for e in &ctx.errors {
-        let msg = format!("line {}: {}", e.line, e.msg);
-        nodes.push(Node::el_attrs("span", vec![("class", "error".into())], vec![Node::text(msg)]));
-    }
-    nodes
 }
 
 fn problem(block: bool, msg: String) -> Node {
