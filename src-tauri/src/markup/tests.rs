@@ -1340,3 +1340,60 @@ fn tool_backslash_shorthand_invokes_global_def_tool() {
     resolve(&mut parsed.tree, &vault, None, &mut Vec::new());
     assert_eq!(to_html(&parsed.tree), "<p>Result: zip:04462</p>");
 }
+
+/// The shared link cases in `spec/conformance/links.json`: what any implementation of Rana must give for each input,
+/// the targets of its links in order and the HTML. `RANA_BLESS=1 cargo test conformance` writes what this one gives
+/// into the file, to be read over before it is kept.
+#[test]
+fn conformance_links() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../spec/conformance/links.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut cases: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    let bless = std::env::var("RANA_BLESS").is_ok_and(|v| v == "1");
+    let mut wrong = Vec::new();
+    for case in &mut cases {
+        let input = case["input"].as_str().unwrap().to_string();
+        let p = parse_full(&input);
+        let links: Vec<String> = p.links.iter().map(|l| l.target.clone()).collect();
+        // what each link's span in the source says must be its target exactly, so a rename can rewrite it in place
+        for l in &p.links {
+            assert_eq!(&input[l.start..l.end], l.target, "{}: a link's span is not its target", case["name"]);
+        }
+        let got = serde_json::json!({ "links": links, "html": to_html(&p.tree) });
+        if bless {
+            case["links"] = got["links"].clone();
+            case["html"] = got["html"].clone();
+        } else if case["links"] != got["links"] || case["html"] != got["html"] {
+            wrong.push(format!("{}\n  want {} {}\n  got  {} {}", case["name"], case["links"], case["html"], got["links"], got["html"]));
+        }
+    }
+    if bless {
+        std::fs::write(path, serde_json::to_string_pretty(&cases).unwrap() + "\n").unwrap();
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Random text made mostly of what links are written with: whatever it is, reading it never fails, gives the same each
+/// time, and every link it finds has a span that is exactly its target (what a rename relies on).
+#[test]
+fn links_in_random_text_are_always_well_formed() {
+    const PIECES: &[&str] = &["[[", "]]", "[", "]", "|", " ", "\n", "\\", "a", "Dune", "C#", "é", "`", "<link to=\"", "\"/>", "</link>", "https://x.org", "HTTP://", "**", "<code>", "</code>", "&quot;", "&amp;", "\\\"", "'", "<link to='", "'>", "<transclude note=\""];
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..20000 {
+        let len = (next() % 24) as usize;
+        let src: String = (0..len).map(|_| PIECES[(next() % PIECES.len() as u64) as usize]).collect();
+        let p = parse_full(&src);
+        for l in &p.links {
+            assert_eq!(&src[l.start..l.end], l.target, "{src:?}");
+            assert!(!l.target.is_empty() && l.target.trim() == l.target, "{src:?}: target {:?}", l.target);
+        }
+        let again = parse_full(&src);
+        assert_eq!(to_html(&again.tree), to_html(&p.tree), "{src:?}");
+    }
+}

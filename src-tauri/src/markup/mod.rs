@@ -85,7 +85,9 @@ pub struct TaskMark {
 
 /// Targets that point outside the vault are not note links.
 pub fn is_external(target: &str) -> bool {
-    target.starts_with("http://") || target.starts_with("https://") || target.starts_with("mailto:")
+    // a scheme is the same whatever its case (`HTTPS://` is `https://`), as the opener reads it too
+    let head = target.get(..8).unwrap_or(target).to_ascii_lowercase();
+    head.starts_with("http://") || head.starts_with("https://") || head.starts_with("mailto:")
 }
 
 struct Ctx<'a> {

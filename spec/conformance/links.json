@@ -1,0 +1,179 @@
+[
+  {
+    "name": "a bare link names its target and shows it",
+    "input": "see [[Berserk]]",
+    "links": [
+      "Berserk"
+    ],
+    "html": "<p>see <a data-target=\"Berserk\">Berserk</a></p>"
+  },
+  {
+    "name": "a label goes before the bar",
+    "input": "[[the manga|Berserk]]",
+    "links": [
+      "Berserk"
+    ],
+    "html": "<p><a data-target=\"Berserk\">the manga</a></p>"
+  },
+  {
+    "name": "spaces around the target are not part of it",
+    "input": "[[ Dune ]]",
+    "links": [
+      "Dune"
+    ],
+    "html": "<p><a data-target=\"Dune\">Dune</a></p>"
+  },
+  {
+    "name": "spaces in the middle of a target are",
+    "input": "[[Dune Messiah]]",
+    "links": [
+      "Dune Messiah"
+    ],
+    "html": "<p><a data-target=\"Dune Messiah\">Dune Messiah</a></p>"
+  },
+  {
+    "name": "a label that is only spaces shows the target",
+    "input": "[[  |Dune]]",
+    "links": [
+      "Dune"
+    ],
+    "html": "<p><a data-target=\"Dune\">Dune</a></p>"
+  },
+  {
+    "name": "a label is inline markup",
+    "input": "[[**bold** label|Dune]]",
+    "links": [
+      "Dune"
+    ],
+    "html": "<p><a data-target=\"Dune\"><strong>bold</strong> label</a></p>"
+  },
+  {
+    "name": "matching is exact: case is kept",
+    "input": "[[dune]] [[Dune]]",
+    "links": [
+      "dune",
+      "Dune"
+    ],
+    "html": "<p><a data-target=\"dune\">dune</a> <a data-target=\"Dune\">Dune</a></p>"
+  },
+  {
+    "name": "the tag form is the same link",
+    "input": "<link to=\"Berserk\">the manga</link>",
+    "links": [
+      "Berserk"
+    ],
+    "html": "<p><a data-target=\"Berserk\">the manga</a></p>"
+  },
+  {
+    "name": "a tag with no body shows its target",
+    "input": "<link to=\"Berserk\"/>",
+    "links": [
+      "Berserk"
+    ],
+    "html": "<p><a data-target=\"Berserk\">Berserk</a></p>"
+  },
+  {
+    "name": "a web address is a web link",
+    "input": "[[https://example.org/a?b=c]]",
+    "links": [
+      "https://example.org/a?b=c"
+    ],
+    "html": "<p><a href=\"https://example.org/a?b=c\">https://example.org/a?b=c</a></p>"
+  },
+  {
+    "name": "a mail address is a web link",
+    "input": "[[write|mailto:a@b.c]]",
+    "links": [
+      "mailto:a@b.c"
+    ],
+    "html": "<p><a href=\"mailto:a@b.c\">write</a></p>"
+  },
+  {
+    "name": "a scheme is read whatever its case",
+    "input": "[[HTTPS://EXAMPLE.ORG]]",
+    "links": [
+      "HTTPS://EXAMPLE.ORG"
+    ],
+    "html": "<p><a href=\"HTTPS://EXAMPLE.ORG\">HTTPS://EXAMPLE.ORG</a></p>"
+  },
+  {
+    "name": "characters that are not reserved may be in a target",
+    "input": "[[C# and Na/K pump, 100% (done)]]",
+    "links": [
+      "C# and Na/K pump, 100% (done)"
+    ],
+    "html": "<p><a data-target=\"C# and Na/K pump, 100% (done)\">C# and Na/K pump, 100% (done)</a></p>"
+  },
+  {
+    "name": "a backslash before the brackets makes them text",
+    "input": "\\[[not a link]]",
+    "links": [],
+    "html": "<p>[[not a link]]</p>"
+  },
+  {
+    "name": "empty brackets are text",
+    "input": "[[]] [[|]] [[a|]]",
+    "links": [],
+    "html": "<p>[[]] [[|]] [[a|]]</p>"
+  },
+  {
+    "name": "a second bar is not allowed",
+    "input": "[[a|b|c]]",
+    "links": [],
+    "html": "<p>[[a|b|c]]</p>"
+  },
+  {
+    "name": "brackets inside are not allowed",
+    "input": "[[a [b]]]",
+    "links": [],
+    "html": "<p>[[a [b]]]</p>"
+  },
+  {
+    "name": "a link holds one line",
+    "input": "[[a\nb]]",
+    "links": [],
+    "html": "<p>[[a\nb]]</p>"
+  },
+  {
+    "name": "an unclosed link is text",
+    "input": "[[unclosed",
+    "links": [],
+    "html": "<p>[[unclosed</p>"
+  },
+  {
+    "name": "links in code are text",
+    "input": "`[[a]]`",
+    "links": [],
+    "html": "<p><code>[[a]]</code></p>"
+  },
+  {
+    "name": "links in a code block are text",
+    "input": "<code>\n[[b]]\n</code>",
+    "links": [],
+    "html": "<pre><code>[[b]]</code></pre>"
+  },
+  {
+    "name": "links in maths are text",
+    "input": "<math>[[d]]</math>",
+    "links": [],
+    "html": "<p><span class=\"math\" data-math=\"[[d]]\">[[d]]</span></p>"
+  },
+  {
+    "name": "several links keep their order",
+    "input": "[[One]], [[two|Two]] and <link to=\"Three\"/>",
+    "links": [
+      "One",
+      "Two",
+      "Three"
+    ],
+    "html": "<p><a data-target=\"One\">One</a>, <a data-target=\"Two\">two</a> and <a data-target=\"Three\">Three</a></p>"
+  },
+  {
+    "name": "a link in a table cell does not split the cell",
+    "input": "| [[a label|Target]] | x |",
+    "links": [
+      "Target"
+    ],
+    "html": "<table><tbody><tr><td><a data-target=\"Target\">a label</a></td><td>x</td></tr></tbody></table>"
+  }
+]

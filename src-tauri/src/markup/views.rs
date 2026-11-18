@@ -116,7 +116,12 @@ fn record(v: &mut View, attr: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    v.ctx.links.push(LinkRef { start: v.tag_abs + a.vstart, end: v.tag_abs + a.vend, target: value.to_string() });
+    // the span is the target exactly, without the spaces around it, so a rename rewrites the target and keeps them
+    let (mut start, mut end) = (v.tag_abs + a.vstart, v.tag_abs + a.vend);
+    let raw = &v.ctx.full[start..end];
+    start += raw.len() - raw.trim_start().len();
+    end -= raw.len() - raw.trim_end().len();
+    v.ctx.links.push(LinkRef { start, end, target: value.to_string() });
     Some(value.to_string())
 }
 

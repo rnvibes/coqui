@@ -239,6 +239,47 @@ definitions (`[x]: url`) anywhere in the file serve every piece. An image addres
 folder, or absolute) to an image file is shown from there, and a missing one is a `span.image-missing` placeholder
 reading "image not found"; other schemes (`data:`, `file:`) are not shown, as in a note.
 
+## Links
+
+A link is part of Rana, not of Coqui: any program that reads Rana reads links the same way. What a link's target
+names (a note, a file, a page) is for the program to say; how a link is written and what it means is said here. The
+cases in `spec/conformance/links.json` are part of this section: each is an input with the targets of its links, in
+order, and the HTML it gives. Any implementation must give the same (Coqui's is checked by the test
+`conformance_links`).
+
+**Forms.** Three ways to write one link, all the same link:
+
+- `[[Target]]`: the target, shown as itself.
+- `[[Label|Target]]`: the label, which is inline markup, links to the target.
+- `<link to="Target">Label</link>`, or `<link to="Target"/>` to show the target.
+
+A label that is empty or only spaces shows the target.
+
+**Targets.**
+
+- Spaces at the start and end of a target are not part of it; spaces inside it are.
+- A target is matched exactly, case and all: `[[dune]]` and `[[Dune]]` name different things.
+- A target cannot hold `|`, `[`, `]`, `"` or a line break. Every other character may be in one.
+- A target that starts with `http://`, `https://` or `mailto:`, in any case, is a web address. Any other target names
+  a document, and the program reading the Rana says which.
+
+**What is not a link.** Each of these is text, as typed, and is never an error:
+
+- empty brackets, a second `|`, a bracket inside, a line break inside, or no closing `]]`;
+- `\[[`: a backslash before the brackets;
+- anything in code (backticks or `<code>`), in maths, or in a script.
+
+**The link itself.** Reading a link gives its target and the span of the target in the source: the bytes that are
+exactly the target, so a rename rewrites them and nothing else. A link to a document is drawn as
+`<a data-target="Target">`, and a web address as `<a href="...">`.
+
+**Resolving.** The program reading the Rana answers one question per target: is there such a document? A link to
+one that is not there is still a link, drawn as missing; it is never an error, and it settles by itself once there is
+one.
+
+**Open.** Whether `#` will mean a place in a document (`[[Title#Heading]]`) is not decided. Today `#` is an ordinary
+character, and titles such as `C#` hold it.
+
 ## Links and renames
 
 - A note is named by its exact, case-sensitive title.
