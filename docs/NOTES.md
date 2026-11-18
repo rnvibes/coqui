@@ -284,11 +284,11 @@ there again with a hint naming the earlier note, and pressing it makes a new not
 ## The journal
 
 `:journal` opens today's journal, and `:journal 2026-11-13` opens that day's. A day is a note of its own, titled
-`@:/journal/2026/11/13` and tagged `Journal`, and it starts with the date as a heading and an `<event-log date="2026-11-13"/>`. It is
+`@:/journal/2026/11/13` and tagged `Journal`, and it starts with the date as a heading and an `<interstitial-log date="2026-11-13"/>`. It is
 an ordinary note: write about your day in its text as you like. The note is not saved until something is written in
 it, so looking at a day leaves nothing behind.
 
-The `<event-log/>` (or `<event-log sort="descending"/>` to list the latest entry first; `ascending` is the default, and
+The `<interstitial-log/>` (or `<interstitial-log sort="descending"/>` to list the latest entry first; `ascending` is the default, and
 sorting is by time alone) shows a table of the time of each entry and what happened then. Its first row is the box to log
 the next entry, with the time that entry will have beside it, as a clock that keeps up to date (its colon blinks, the
 times of the entries below do not). Type in the box and press Enter: the entry goes in under the current minute
@@ -298,7 +298,7 @@ named for the time (`09:31`, with the zero, so the entries stay in order), and i
 (`* [ ] call back`) can be written in it and ticked in the log. You can add and change entries in the field editor too,
 which is how to log something at a time that has passed.
 
-A log can be switched off, which takes the box away and leaves the entries. `<event-log disabled/>` is off (`disabled` by
+A log can be switched off, which takes the box away and leaves the entries. `<interstitial-log disabled/>` is off (`disabled` by
 itself means `disabled="true"`). `date="2026-11-13"` says which day the log is for: when that is not today, the log
 switches itself off, since an entry made now would be stamped with a time that is not of that day. That is why a day's
 journal is made with its date, and why yesterday's note shows its log without a box. `disabled="false"` ignores the
@@ -320,7 +320,7 @@ A new vault has these, under `@:/template/`:
 | `chat` | a chat | the model and the settings a new chat begins with, including `thinking` (`on` or `off`); the icon `chat-dots` |
 | `annotation` | a quote kept from a file you are viewing | tags `annotation` and the reference's title (or the file's name); the file's path in `coqui:captured-path`; the icon `book-open-text` |
 | `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the `bibtex-*` fields and a table of them |
-| `journal` | a day of the journal (`:journal`) | the day's heading and its `<event-log/>`; the icon `notebook` |
+| `journal` | a day of the journal (`:journal`) | the day's heading and its `<interstitial-log/>`; the icon `notebook` |
 | `event` | an event, from a click on a day of a calendar | a `scheduled` field with that day, and empty `every` and `until` |
 | `repl` | a REPL: a log of what you typed, run as Scheme (`:repl` makes one) | the fields `prompt` (`rana> `) and `prelude`; the icon `terminal` |
 
@@ -342,11 +342,11 @@ written, with its `{name}` inputs filled. If the title is taken, `/1`, `/2` and 
 shipped chat template titles chats this way.
 
 A template is shown as the example it is, not as the note it makes. Each `{name}` in its text is a badge, `input:
-{name}`, and a tag that complains about one (an `<event-log>` given `{date}` instead of a day) shows the badge, with the
+{name}`, and a tag that complains about one (an `<interstitial-log>` given `{date}` instead of a day) shows the badge, with the
 complaint as its hover text, instead of an error. Other mistakes are listed as errors as usual. The badges come from
 reading the template each time it is shown; nothing about them is stored.
 
-If a template is deleted or damaged (a journal without its `<event-log/>`, a reference without its `bibtex-*`
+If a template is deleted or damaged (a journal without its `<interstitial-log/>`, a reference without its `bibtex-*`
 fields) the app makes the note as it always did. `:restore-initial-notes` brings the shipped ones back.
 
 ## What to read next

@@ -604,9 +604,9 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 super::sheet::evaluate(node, session);
                 return;
             }
-            if tag == "note-event-log" {
-                let options = super::eventlog::Options::from_attrs(attrs);
-                *node = super::eventlog::build(vault, scope, stack, &options, &jiff::Zoned::now());
+            if tag == "note-interstitial-log" {
+                let options = super::interstitial_log::Options::from_attrs(attrs);
+                *node = super::interstitial_log::build(vault, scope, stack, &options, &jiff::Zoned::now());
                 return;
             }
             if tag == "note-calendar" {

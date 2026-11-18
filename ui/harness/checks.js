@@ -82,7 +82,7 @@ export async function runChecks() {
   );
   M().notes.delete('D');
 
-  // the journal: `:journal` is the day's note, made only when something is written in it; an event log takes entries
+  // the journal: `:journal` is the day's note, made only when something is written in it; an interstitial log takes entries
   M().today = '2026-11-18';
   M().clock = '09:31';
   seed('Z', 'Elsewhere', 'plain');
@@ -90,7 +90,7 @@ export async function runChecks() {
   await wait(200);
   check(
     'journal: :journal shows today as an unsaved note with the title and a log with its box',
-    title() === '@:/journal/2026/11/18' && !byTitleIn('@:/journal/2026/11/18') && $('#note-view table.event-log tr.event-entry input[data-log-note]') && $$('#note-view table.event-log tr').length === 1,
+    title() === '@:/journal/2026/11/18' && !byTitleIn('@:/journal/2026/11/18') && $('#note-view table.interstitial-log tr.interstitial-entry input[data-log-note]') && $$('#note-view table.interstitial-log tr').length === 1,
     { title: title(), view: $('#note-view').innerHTML },
   );
   await command('open Elsewhere');
@@ -105,31 +105,31 @@ export async function runChecks() {
   const day = byTitleIn('@:/journal/2026/11/18');
   check(
     'journal: Enter logs the entry under the minute, the note is saved with its tag, and the log shows it with the box ready',
-    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields[0].name === '09:31' && day.fields[0].text === 'stand-up ran long' && $('#note-view td.event-time:not(.event-now)')?.textContent === '9:31' && $('#note-view tr:not(.event-entry) td.event-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
+    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields[0].name === '09:31' && day.fields[0].text === 'stand-up ran long' && $('#note-view td.interstitial-time:not(.interstitial-now)')?.textContent === '9:31' && $('#note-view tr:not(.interstitial-entry) td.interstitial-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
     { day, view: $('#note-view').innerHTML },
   );
-  const entryRow = $('#note-view table.event-log tr:first-child');
-  const clock = $('td.event-now', entryRow);
+  const entryRow = $('#note-view table.interstitial-log tr:first-child');
+  const clock = $('td.interstitial-now', entryRow);
   check(
     'journal: the box is the first row, above the entries, under a live clock with a colon of its own; the other times are plain',
-    entryRow && entryRow.classList.contains('event-entry') && $('input[data-log-note]', entryRow) && /^\d{1,2}:\d\d$/.test(clock.textContent) && clock.querySelector('.clock-colon') && getComputedStyle(clock.querySelector('.clock-colon')).animationName === 'clock-blink' && !$('td.event-time:not(.event-now) .clock-colon', $('#note-view')) && $$('#note-view table.event-log tr')[1].querySelector('td.event-time').textContent === '9:31',
-    $('#note-view table.event-log')?.outerHTML,
+    entryRow && entryRow.classList.contains('interstitial-entry') && $('input[data-log-note]', entryRow) && /^\d{1,2}:\d\d$/.test(clock.textContent) && clock.querySelector('.clock-colon') && getComputedStyle(clock.querySelector('.clock-colon')).animationName === 'clock-blink' && !$('td.interstitial-time:not(.interstitial-now) .clock-colon', $('#note-view')) && $$('#note-view table.interstitial-log tr')[1].querySelector('td.interstitial-time').textContent === '9:31',
+    $('#note-view table.interstitial-log')?.outerHTML,
   );
   const again = $('#note-view input[data-log-note]');
   again.value = 'and another';
   key(again, 'Enter');
   await wait(300);
-  check('journal: a second entry in the same minute is added to that minute', byTitleIn('@:/journal/2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.event-time:not(.event-now)').length === 1, byTitleIn('@:/journal/2026/11/18').fields);
+  check('journal: a second entry in the same minute is added to that minute', byTitleIn('@:/journal/2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('@:/journal/2026/11/18').fields);
   M().clock = '10:05';
   const withList = $('#note-view input[data-log-note]');
   withList.value = '* [ ] call back';
   key(withList, 'Enter');
   await wait(300);
-  const tick = $('#note-view td.event-text input[type=checkbox]');
+  const tick = $('#note-view td.interstitial-text input[type=checkbox]');
   check('journal: a checklist entry has a box that belongs to its field', tick && tick.dataset.taskField === '10:05', $('#note-view').innerHTML);
   tick.click();
   await wait(300);
-  check('journal: ticking the box rewrites the text of that entry', byTitleIn('@:/journal/2026/11/18').fields.find((f) => f.name === '10:05').text === '* [x] call back' && $('#note-view td.event-text input[type=checkbox]')?.checked, byTitleIn('@:/journal/2026/11/18').fields);
+  check('journal: ticking the box rewrites the text of that entry', byTitleIn('@:/journal/2026/11/18').fields.find((f) => f.name === '10:05').text === '* [x] call back' && $('#note-view td.interstitial-text input[type=checkbox]')?.checked, byTitleIn('@:/journal/2026/11/18').fields);
   await command('journal 2026-11-20');
   await wait(200);
   check('journal: a date opens that day', title() === '@:/journal/2026/11/20', title());
@@ -138,14 +138,14 @@ export async function runChecks() {
   check('journal: a bad date says how to write one', message().includes('YYYY-MM-DD') && title() === '@:/journal/2026/11/20', message());
   await command('journal');
   await wait(200);
-  check('journal: and today again is the note that was made', title() === '@:/journal/2026/11/18' && $$('#note-view td.event-time:not(.event-now)').length === 2, title());
+  check('journal: and today again is the note that was made', title() === '@:/journal/2026/11/18' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 2, title());
   // sort="descending" puts the latest entry first, and the box stays at the top
-  M().notes.set('S', { id: 'S', title: 'Sorted', content: '<event-log sort="descending"/>', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }, { name: '12:00', text: 'later' }] });
+  M().notes.set('S', { id: 'S', title: 'Sorted', content: '<interstitial-log sort="descending"/>', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }, { name: '12:00', text: 'later' }] });
   await command('open Sorted');
   await wait(200);
   check(
     'journal: sort="descending" lists the entries from the end of the day, the box still first',
-    JSON.stringify($$('#note-view td.event-time:not(.event-now)').map((c) => c.textContent)) === '["12:00","8:00"]' && $('#note-view table.event-log tr:first-child input[data-log-note]'),
+    JSON.stringify($$('#note-view td.interstitial-time:not(.interstitial-now)').map((c) => c.textContent)) === '["12:00","8:00"]' && $('#note-view table.interstitial-log tr:first-child input[data-log-note]'),
     $('#note-view').innerHTML,
   );
   // disabled, and a day that is not today, show the log without the box; disabled="false" brings the box back
@@ -155,17 +155,17 @@ export async function runChecks() {
     M().notes.set(`T${n}`, { id: `T${n}`, title: `Tagged ${n}`, content: tag, content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }] });
     await command(`open Tagged ${n}`);
     await wait(150);
-    return { entries: $$('#note-view td.event-time:not(.event-now)').length, box: Boolean($('#note-view tr.event-entry input[data-log-note]')) };
+    return { entries: $$('#note-view td.interstitial-time:not(.interstitial-now)').length, box: Boolean($('#note-view tr.interstitial-entry input[data-log-note]')) };
   };
   const rules = {};
-  for (const tag of ['<event-log/>', '<event-log disabled/>', '<event-log date="2026-11-18"/>', '<event-log date="2026-11-17"/>', '<event-log date="2026-11-17" disabled="false"/>', '<event-log date="2026-11-18" disabled/>']) rules[tag] = await rowsOf(tag);
+  for (const tag of ['<interstitial-log/>', '<interstitial-log disabled/>', '<interstitial-log date="2026-11-18"/>', '<interstitial-log date="2026-11-17"/>', '<interstitial-log date="2026-11-17" disabled="false"/>', '<interstitial-log date="2026-11-18" disabled/>']) rules[tag] = await rowsOf(tag);
   const expected = {
-    '<event-log/>': true,
-    '<event-log disabled/>': false,
-    '<event-log date="2026-11-18"/>': true,
-    '<event-log date="2026-11-17"/>': false,
-    '<event-log date="2026-11-17" disabled="false"/>': true,
-    '<event-log date="2026-11-18" disabled/>': false,
+    '<interstitial-log/>': true,
+    '<interstitial-log disabled/>': false,
+    '<interstitial-log date="2026-11-18"/>': true,
+    '<interstitial-log date="2026-11-17"/>': false,
+    '<interstitial-log date="2026-11-17" disabled="false"/>': true,
+    '<interstitial-log date="2026-11-18" disabled/>': false,
   };
   check(
     'journal: the log always shows its entries; the box only when it is not disabled and the day (if one is given) is today, or disabled="false"',

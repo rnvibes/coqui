@@ -271,12 +271,12 @@ mod tests {
     fn a_template_shows_its_inputs_as_badges_and_not_as_errors() {
         let page = |content: &str| crate::note::render_page(None, content, crate::content_type::TEMPLATE, None);
         // a tag that wants a day and was given {date}: a badge with the complaint as its hover text, no error
-        let html = page("# {heading}\n\n<event-log date=\"{date}\"/>\n");
+        let html = page("# {heading}\n\n<interstitial-log date=\"{date}\"/>\n");
         assert!(html.contains("<span class=\"ui-template-input\">input: {heading}</span>"), "{html}");
         assert!(html.contains("<div class=\"ui-template-input\" title=\"") && html.contains("input: {date}"), "{html}");
         assert!(!html.contains("class=\"error\""), "{html}");
         // a mistake that is not about an input is still an error, and braces that are no input are left alone
-        let html = page("{keep this} <event-log date=\"nope\"/> and {quote}");
+        let html = page("{keep this} <interstitial-log date=\"nope\"/> and {quote}");
         assert!(html.contains("class=\"error\"") && html.contains("{keep this}"), "{html}");
         assert!(html.contains("input: {quote}"), "{html}");
         // code is shown as written

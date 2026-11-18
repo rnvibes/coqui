@@ -1,4 +1,4 @@
-//! The journal: a note for each day, `@:/journal/YYYY/MM/DD`, tagged `Journal`, with an `<event-log/>` in it. What
+//! The journal: a note for each day, `@:/journal/YYYY/MM/DD`, tagged `Journal`, with an `<interstitial-log/>` in it. What
 //! happened at a time of the day is a field of the note named for the time (`09:31`), and its text is markup, so a
 //! checklist in it keeps its state in the text. Logging an entry adds to the field of the current minute (the clock is
 //! read here, never by the page), and ticking a box in an entry changes that field's text.
@@ -24,7 +24,7 @@ pub fn title_of(date: Date) -> String {
 
 /// What a new day's note holds: its date, and the log.
 pub fn prefab_content(date: Date) -> String {
-    format!("# {}\n\n<event-log date=\"{date}\"/>\n", date.strftime("%B %-d %Y"))
+    format!("# {}\n\n<interstitial-log date=\"{date}\"/>\n", date.strftime("%B %-d %Y"))
 }
 
 /// The template a day's note is made from. If it is gone or damaged the built-in prefab is used.
@@ -43,7 +43,7 @@ fn prefab(conn: &Connection, date: Date, title: String) -> NoteOut {
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    if let Some(n) = crate::template::prefab_in(conn, TEMPLATE, &title, &vars).filter(|n| n.content.contains("<event-log")) {
+    if let Some(n) = crate::template::prefab_in(conn, TEMPLATE, &title, &vars).filter(|n| n.content.contains("<interstitial-log")) {
         return NoteOut {
             id: n.id,
             title,
@@ -153,7 +153,7 @@ pub fn journal(state: State<AppState>, date: Option<String>) -> Result<Opened, S
     open_in(&session.conn, date.as_deref(), jiff::Zoned::now().date())
 }
 
-/// Log `text` at `now`, refusing if the note's `<event-log/>` is disabled (explicitly, by date, or > 24h after creation).
+/// Log `text` at `now`, refusing if the note's `<interstitial-log/>` is disabled (explicitly, by date, or > 24h after creation).
 pub fn log_in_at(conn: &Connection, note_id: &str, text: &str, now: jiff::Zoned) -> Result<NoteOut, String> {
     let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
     let created: Option<jiff::Timestamp> = conn
@@ -161,13 +161,13 @@ pub fn log_in_at(conn: &Connection, note_id: &str, text: &str, now: jiff::Zoned)
         .ok()
         .and_then(|s| s.parse().ok());
     let tree = crate::markup::parse_full(&note.content).tree;
-    if !crate::markup::event_log_accepts_input(&tree, &now, created) {
-        return Err("this event log is disabled".into());
+    if !crate::markup::interstitial_log_accepts_input(&tree, &now, created) {
+        return Err("this interstitial log is disabled".into());
     }
     log_in(conn, note_id, text, now.time())
 }
 
-/// The box of an `<event-log/>`: the clock is read here, so the entry has the time it was made.
+/// The box of an `<interstitial-log/>`: the clock is read here, so the entry has the time it was made.
 #[tauri::command]
 pub fn log_entry(state: State<AppState>, note_id: String, text: String) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
@@ -175,7 +175,7 @@ pub fn log_entry(state: State<AppState>, note_id: String, text: String) -> Resul
     log_in_at(&session.conn, &note_id, &text, jiff::Zoned::now())
 }
 
-/// A box ticked in an entry of an `<event-log/>`.
+/// A box ticked in an entry of an `<interstitial-log/>`.
 #[tauri::command]
 pub fn set_field_task(state: State<AppState>, note_id: String, field: String, at: usize, done: bool) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
@@ -200,7 +200,7 @@ mod tests {
         assert!(!opened.saved);
         assert_eq!(opened.note.title, "@:/journal/2026/11/18");
         assert_eq!(opened.note.tags, ["Journal"]);
-        assert_eq!(opened.note.content, "# November 18 2026\n\n<event-log date=\"2026-11-18\"/>\n");
+        assert_eq!(opened.note.content, "# November 18 2026\n\n<interstitial-log date=\"2026-11-18\"/>\n");
         let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0, "looking at a day makes nothing");
         // a day given by date
@@ -233,9 +233,9 @@ mod tests {
         let html = render(&conn, &note.id);
         let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} in {html}"));
         assert!(at(">9:05<") < at(">13:46<") && at(">13:46<") < at(">19:51<"), "{html}");
-        assert!(html.contains("<table class=\"event-log\">") && html.contains("<p>slept in</p>") && html.contains("<p>second thing</p>"), "{html}");
+        assert!(html.contains("<table class=\"interstitial-log\">") && html.contains("<p>slept in</p>") && html.contains("<p>second thing</p>"), "{html}");
         // the day is a past one, so its prefab has no box (its entries are shown)
-        assert!(!html.contains("data-log-note") && !html.contains("event-now"), "{html}");
+        assert!(!html.contains("data-log-note") && !html.contains("interstitial-now"), "{html}");
         // a checklist keeps its boxes, which belong to the field
         assert!(html.contains("data-task-field=\"19:51\"") && html.contains(&format!("data-task-note=\"{}\"", note.id)), "{html}");
         // the heading is ordinary text
@@ -254,25 +254,25 @@ mod tests {
             .unwrap();
             let html = render(&conn, "n");
             assert!(html.contains("an entry"), "the log is always shown: {content}: {html}");
-            html.contains("data-log-note") && html.contains("event-now")
+            html.contains("data-log-note") && html.contains("interstitial-now")
         };
         for (content, box_shown) in [
-            ("<event-log/>".to_string(), true),
-            ("<event-log disabled/>".to_string(), false),
-            ("<event-log disabled=\"true\"/>".to_string(), false),
-            ("<event-log disabled=\"false\"/>".to_string(), true),
-            (format!("<event-log date=\"{today}\"/>"), true),
-            ("<event-log date=\"2000-01-01\"/>".to_string(), false),
-            ("<event-log date=\"2000-01-01\" disabled=\"false\"/>".to_string(), true),
-            (format!("<event-log date=\"{today}\" disabled/>"), false),
+            ("<interstitial-log/>".to_string(), true),
+            ("<interstitial-log disabled/>".to_string(), false),
+            ("<interstitial-log disabled=\"true\"/>".to_string(), false),
+            ("<interstitial-log disabled=\"false\"/>".to_string(), true),
+            (format!("<interstitial-log date=\"{today}\"/>"), true),
+            ("<interstitial-log date=\"2000-01-01\"/>".to_string(), false),
+            ("<interstitial-log date=\"2000-01-01\" disabled=\"false\"/>".to_string(), true),
+            (format!("<interstitial-log date=\"{today}\" disabled/>"), false),
         ] {
             assert_eq!(shown(&content), box_shown, "{content}");
         }
         // a disabled log with nothing in it is nothing
-        crate::note::write_note(&conn, &NoteIn { id: "e".into(), title: "e".into(), content: "<event-log disabled/>".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
-        assert!(!render(&conn, "e").contains("event-log"), "{}", render(&conn, "e"));
+        crate::note::write_note(&conn, &NoteIn { id: "e".into(), title: "e".into(), content: "<interstitial-log disabled/>".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
+        assert!(!render(&conn, "e").contains("interstitial-log"), "{}", render(&conn, "e"));
         // what is not a day, or not true or false, is an error that says so
-        for (src, says) in [("<event-log date=\"yesterday\"/>", "YYYY-MM-DD"), ("<event-log date=\"2026-13-01\"/>", "YYYY-MM-DD"), ("<event-log date/>", "not nothing"), ("<event-log disabled=\"no\"/>", "\"true\" or \"false\"")] {
+        for (src, says) in [("<interstitial-log date=\"yesterday\"/>", "YYYY-MM-DD"), ("<interstitial-log date=\"2026-13-01\"/>", "YYYY-MM-DD"), ("<interstitial-log date/>", "not nothing"), ("<interstitial-log disabled=\"no\"/>", "\"true\" or \"false\"")] {
             let errors = crate::markup::parse_full(src).errors;
             assert!(errors.first().is_some_and(|e| e.msg.contains(says)), "{src}: {errors:?}");
         }
@@ -290,19 +290,19 @@ mod tests {
             .unwrap();
             let html = render(&conn, id);
             // the times in the page, in the order they are shown (the entry row has no time of its own)
-            let marker = "class=\"event-time\">";
+            let marker = "class=\"interstitial-time\">";
             html.match_indices(marker).map(|(i, _)| html[i + marker.len()..].split('<').next().unwrap().to_string()).collect::<Vec<_>>()
         };
-        assert_eq!(make("a", "<event-log/>"), ["9:05", "13:46", "19:51"], "ascending by default");
-        assert_eq!(make("b", "<event-log sort=\"ascending\"/>"), ["9:05", "13:46", "19:51"]);
-        assert_eq!(make("c", "<event-log sort=\"descending\"/>"), ["19:51", "13:46", "9:05"]);
+        assert_eq!(make("a", "<interstitial-log/>"), ["9:05", "13:46", "19:51"], "ascending by default");
+        assert_eq!(make("b", "<interstitial-log sort=\"ascending\"/>"), ["9:05", "13:46", "19:51"]);
+        assert_eq!(make("c", "<interstitial-log sort=\"descending\"/>"), ["19:51", "13:46", "9:05"]);
         // the box stays at the top either way, and what is not a time is not in the log
         let html = render(&conn, "c");
         assert!(html.find("data-log-note").unwrap() < html.find(">19:51<").unwrap() && !html.contains("at book.mood"), "{html}");
         // another word is an error that says what is allowed, and the log is as it is by default
-        let bad = crate::markup::parse_full("<event-log sort=\"newest\"/>");
+        let bad = crate::markup::parse_full("<interstitial-log sort=\"newest\"/>");
         assert!(bad.errors[0].msg.contains("\"ascending\" or \"descending\", not \"newest\""), "{:?}", bad.errors);
-        assert!(crate::markup::parse_full("<event-log sort/>").errors[0].msg.contains("not nothing"));
+        assert!(crate::markup::parse_full("<interstitial-log sort/>").errors[0].msg.contains("not nothing"));
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn event_log_focus_and_24h_disable() {
+    fn interstitial_log_focus_and_24h_disable() {
         let conn = crate::db::open_scratch().unwrap();
         let make = |id: &str, content: &str| {
             crate::note::write_note(
@@ -358,30 +358,30 @@ mod tests {
         };
 
         // focus="true" by default, focus="false" omits data-log-focus
-        make("f_default", "<event-log/>");
+        make("f_default", "<interstitial-log/>");
         assert!(render(&conn, "f_default").contains("data-log-focus=\"true\""));
-        make("f_true", "<event-log focus=\"true\"/>");
+        make("f_true", "<interstitial-log focus=\"true\"/>");
         assert!(render(&conn, "f_true").contains("data-log-focus=\"true\""));
-        make("f_false", "<event-log focus=\"false\"/>");
+        make("f_false", "<interstitial-log focus=\"false\"/>");
         let f_false = render(&conn, "f_false");
         assert!(f_false.contains("data-log-note") && !f_false.contains("data-log-focus"), "{f_false}");
-        assert!(crate::markup::parse_full("<event-log focus=\"no\"/>").errors[0].msg.contains("\"true\" or \"false\""));
+        assert!(crate::markup::parse_full("<interstitial-log focus=\"no\"/>").errors[0].msg.contains("\"true\" or \"false\""));
 
-        // > 24 hours since created disables the event-log (presents only, refuses new fields), unless disabled="false"
+        // > 24 hours since created disables the interstitial-log (presents only, refuses new fields), unless disabled="false"
         let old_ts = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(25)).to_string();
-        make("old", "<event-log/>");
+        make("old", "<interstitial-log/>");
         conn.execute("UPDATE notes SET created = ?1 WHERE id = 'old'", [&old_ts]).unwrap();
         let old_html = render(&conn, "old");
         assert!(old_html.contains("an entry") && !old_html.contains("data-log-note"), "{old_html}");
         assert!(log_in_at(&conn, "old", "late entry", jiff::Zoned::now()).unwrap_err().contains("disabled"));
 
-        make("old_forced", "<event-log disabled=\"false\"/>");
+        make("old_forced", "<interstitial-log disabled=\"false\"/>");
         conn.execute("UPDATE notes SET created = ?1 WHERE id = 'old_forced'", [&old_ts]).unwrap();
         assert!(render(&conn, "old_forced").contains("data-log-note"));
         assert!(log_in_at(&conn, "old_forced", "allowed entry", jiff::Zoned::now()).is_ok());
 
         // explicit disabled also refuses new fields
-        make("explicit_disabled", "<event-log disabled/>");
+        make("explicit_disabled", "<interstitial-log disabled/>");
         assert!(log_in_at(&conn, "explicit_disabled", "nope", jiff::Zoned::now()).unwrap_err().contains("disabled"));
     }
 }

@@ -1,9 +1,9 @@
-// The box at the top of an `<event-log/>`: Enter logs what was typed. The backend draws the box (`input[data-log-note]`, the
+// The box at the top of an `<interstitial-log/>`: Enter logs what was typed. The backend draws the box (`input[data-log-note]`, the
 // note it logs into); the time of the entry is not read here but by the backend, when it is made.
 
 /** `onEntry(noteId, text)` runs when Enter is pressed in a box that has something in it. */
 export function addLogInputs(target, onEntry) {
-  for (const cell of target.querySelectorAll('td.event-now')) startClock(cell);
+  for (const cell of target.querySelectorAll('td.interstitial-now')) startClock(cell);
   for (const box of target.querySelectorAll('input[data-log-note]')) {
     box.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {

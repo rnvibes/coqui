@@ -24,13 +24,13 @@ function render(content, contentType, noteId) {
   // the real renderer draws a `<code>` block as <pre><code> (backtick fences are inline code in Rana, not blocks)
   if (contentType === 'vnd.note-repl') return content.replace(/<code>\n([\s\S]*?)\n<\/code>/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`);
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
-  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<event-log((?:\s+[a-z]+(?:="[^"]*")?)*)\s*\/>/g;
+  const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<interstitial-log((?:\s+[a-z]+(?:="[^"]*")?)*)\s*\/>/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = re.exec(content))) {
     out += esc(content.slice(last, m.index));
-    if (m[0].startsWith('<event-log')) {
+    if (m[0].startsWith('<interstitial-log')) {
       // what the tag says: sort, the day it is for, and whether it is disabled (alone is true); with no word on disabled, a day that is not today is
       const log = Object.fromEntries([...m[10].matchAll(/([a-z]+)(?:="([^"]*)")?/g)].map((a) => [a[1], a[2] ?? '']));
       const boxShown = log.disabled !== undefined ? log.disabled === 'false' : log.date === undefined || log.date === (M.today || '2026-11-18');
@@ -40,10 +40,10 @@ function render(content, contentType, noteId) {
         const task = /^\* \[( |x)\] (.*)$/.exec(f.text);
         return task ? `<input type="checkbox"${task[1] === 'x' ? ' checked' : ''} data-task-at="2" data-task-note="${noteId}" data-task-field="${f.name}"> ${esc(task[2])}` : esc(f.text);
       };
-      const rows = fields.map((f) => `<tr><td class="event-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="event-text">${cell(f)}</td></tr>`).join('');
+      const rows = fields.map((f) => `<tr><td class="interstitial-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="interstitial-text">${cell(f)}</td></tr>`).join('');
       const focusAttr = log.focus === 'false' ? '' : ' data-log-focus="true"';
-      const entry = `<tr class="event-entry"><td class="event-time event-now"></td><td class="event-text"><input type="text" class="event-log-input" data-log-note="${noteId}"${focusAttr}></td></tr>`;
-      out += boxShown || rows ? `<div class="event-log-box"><table class="event-log"><tbody>${boxShown ? entry : ''}${rows}</tbody></table></div>` : '';
+      const entry = `<tr class="interstitial-entry"><td class="interstitial-time interstitial-now"></td><td class="interstitial-text"><input type="text" class="interstitial-log-input" data-log-note="${noteId}"${focusAttr}></td></tr>`;
+      out += boxShown || rows ? `<div class="interstitial-log-box"><table class="interstitial-log"><tbody>${boxShown ? entry : ''}${rows}</tbody></table></div>` : '';
     } else if (m[9] !== undefined) {
       // a draft script: its body stands for the text it makes; a disabled one shows nothing
       if (m[7] && !m[8]) {
@@ -188,7 +188,7 @@ const handlers = {
     const title = `@:/journal/${day[0]}/${day[1]}/${day[2]}`;
     const had = byTitle(title);
     if (had) return { note: { ...had }, saved: true };
-    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<event-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };
+    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };
   },
   log_entry: ({ noteId, text }) => {
     const note = M.notes.get(noteId);

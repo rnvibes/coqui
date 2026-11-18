@@ -1,4 +1,4 @@
-//! `<event-log/>`: the fields of the note that are named for a time of the day (`09:31`) as a table of the time and what
+//! `<interstitial-log/>`: the fields of the note that are named for a time of the day (`09:31`) as a table of the time and what
 //! happened then, in time order, under a first row with the box to log the next entry and the time it will have. What happened is the field's text read as
 //! markup, so a checklist in it can be ticked: its boxes say which field they are in.
 
@@ -85,7 +85,7 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
     let mut rows = Vec::new();
     for key in keys {
         let text = vault.value(id, &format!("fields.{key}")).unwrap_or_default();
-        let marker = format!("event-log:{id}:{key}");
+        let marker = format!("interstitial-log:{id}:{key}");
         let mut entry = if stack.contains(&marker) || stack.len() >= 8 {
             Node::el_attrs("span", vec![("class", "error".into())], vec![Node::text("this entry loops or nests too deeply")])
         } else {
@@ -101,7 +101,7 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
         }
         rows.push(Node::el(
             "tr",
-            vec![Node::el_attrs("td", vec![("class", "event-time".into())], vec![Node::text(label(&key))]), Node::el_attrs("td", vec![("class", "event-text".into())], vec![entry])],
+            vec![Node::el_attrs("td", vec![("class", "interstitial-time".into())], vec![Node::text(label(&key))]), Node::el_attrs("td", vec![("class", "interstitial-text".into())], vec![entry])],
         ));
     }
 
@@ -110,13 +110,13 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
         if rows.is_empty() {
             return Node::Fragment(vec![]);
         }
-        return Node::el_attrs("div", vec![("class", "event-log-box".into())], vec![Node::el_attrs("table", vec![("class", "event-log".into())], vec![Node::el("tbody", rows)])]);
+        return Node::el_attrs("div", vec![("class", "interstitial-log-box".into())], vec![Node::el_attrs("table", vec![("class", "interstitial-log".into())], vec![Node::el("tbody", rows)])]);
     }
 
-    // the box is the first row, under a clock the window keeps (`event-now`): the time an entry made now will have
+    // the box is the first row, under a clock the window keeps (`interstitial-now`): the time an entry made now will have
     let mut input_attrs = vec![
         ("type", "text".into()),
-        ("class", "event-log-input".into()),
+        ("class", "interstitial-log-input".into()),
         ("placeholder", "Log what is happening now".into()),
         ("aria-label", "New log entry".into()),
         ("data-log-note", id.to_string()),
@@ -129,21 +129,21 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
         0,
         Node::el_attrs(
             "tr",
-            vec![("class", "event-entry".into())],
-            vec![Node::el_attrs("td", vec![("class", "event-time event-now".into())], vec![]), Node::el_attrs("td", vec![("class", "event-text".into())], vec![entry_box])],
+            vec![("class", "interstitial-entry".into())],
+            vec![Node::el_attrs("td", vec![("class", "interstitial-time interstitial-now".into())], vec![]), Node::el_attrs("td", vec![("class", "interstitial-text".into())], vec![entry_box])],
         ),
     );
-    let parts = vec![Node::el_attrs("table", vec![("class", "event-log".into())], vec![Node::el("tbody", rows)])];
-    Node::el_attrs("div", vec![("class", "event-log-box".into())], parts)
+    let parts = vec![Node::el_attrs("table", vec![("class", "interstitial-log".into())], vec![Node::el("tbody", rows)])];
+    Node::el_attrs("div", vec![("class", "interstitial-log-box".into())], parts)
 }
 
-/// Whether `tree` has at least one `<event-log/>` whose input box is enabled at `now`.
+/// Whether `tree` has at least one `<interstitial-log/>` whose input box is enabled at `now`.
 pub(crate) fn accepts_input(tree: &Node, now: &jiff::Zoned, created: Option<jiff::Timestamp>) -> bool {
     match tree {
         Node::Text(_) => false,
         Node::Fragment(children) => children.iter().any(|c| accepts_input(c, now, created)),
         Node::Element { tag, attrs, children } => {
-            if tag == "note-event-log" {
+            if tag == "note-interstitial-log" {
                 return Options::from_attrs(attrs).box_shown(now, created);
             }
             children.iter().any(|c| accepts_input(c, now, created))

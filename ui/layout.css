@@ -662,50 +662,50 @@
     opacity: 0.7;
   }
 
-  /* an event log: the time of each entry on the left, what happened on the right, and the box to log the next one */
-  .event-log-box {
+  /* an interstitial log: the time of each entry on the left, what happened on the right, and the box to log the next one */
+  .interstitial-log-box {
     margin: 0.5rem 0;
   }
 
-  table.event-log {
+  table.interstitial-log {
     border-collapse: collapse;
     width: 100%;
   }
 
-  table.event-log td {
+  table.interstitial-log td {
     border-top: 1px solid var(--border-subtle);
     border-bottom: 1px solid var(--border-subtle);
     padding: 0.25rem 0.6rem;
     vertical-align: top;
   }
 
-  table.event-log td.event-time {
+  table.interstitial-log td.interstitial-time {
     width: 4.5rem;
     text-align: right;
     border-right: 1px solid var(--border-subtle);
     white-space: nowrap;
   }
 
-  table.event-log td.event-text > :first-child {
+  table.interstitial-log td.interstitial-text > :first-child {
     margin-top: 0;
   }
 
-  table.event-log td.event-text > :last-child {
+  table.interstitial-log td.interstitial-text > :last-child {
     margin-bottom: 0;
   }
 
-  input.event-log-input {
+  input.interstitial-log-input {
     width: 100%;
   }
 
   /* the clock of the entry row: it is the one time that is live, and its colon blinks */
-  table.event-log td.event-now {
+  table.interstitial-log td.interstitial-now {
     font-weight: bold;
     color: var(--text-muted);
     vertical-align: middle;
   }
 
-  .event-now .clock-colon {
+  .interstitial-now .clock-colon {
     animation: clock-blink 1s steps(1) infinite;
   }
 
@@ -716,7 +716,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .event-now .clock-colon {
+    .interstitial-now .clock-colon {
       animation: none;
     }
   }

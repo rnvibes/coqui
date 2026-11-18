@@ -184,7 +184,7 @@ pub(super) fn is_block(n: &Node) -> bool {
         Node::Element { tag, children, .. } if tag == "note-splice" => children.iter().any(is_block),
         // a view told to be a block will become blocks once it is resolved
         // a script is a block unless it is written `inline`
-        Node::Element { tag, .. } if tag == "note-event-log" => true,
+        Node::Element { tag, .. } if tag == "note-interstitial-log" => true,
         Node::Element { tag, attrs, .. } if tag == "note-script" => !attrs.iter().any(|(k, v)| k == "inline" && v == "1"),
         Node::Element { tag, attrs, .. } if tag == "note-view" || tag == "note-custom" => attrs.iter().any(|(k, v)| k == "block" && v == "1"),
         Node::Element { tag, .. } => matches!(

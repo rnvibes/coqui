@@ -145,7 +145,7 @@ pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:template-journal",
         title: "@:/template/journal",
-        content: "# {heading}\n\n<event-log date=\"{date}\"/>\n",
+        content: "# {heading}\n\n<interstitial-log date=\"{date}\"/>\n",
         content_type: crate::content_type::TEMPLATE,
         fields: &[("label", "Journal Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:notebook")],
         tags: &[crate::template::TEMPLATE_TAG, "Journal"],
@@ -686,7 +686,7 @@ mod tests {
         // your own journal template changes the next day's note
         let t = load_note(&conn, "builtin:template-journal").unwrap().unwrap();
         let edit = |content: &str| NoteIn { id: t.id.clone(), title: t.title.clone(), content: content.into(), content_type: t.content_type.clone(), tags: t.tags.clone(), fields: t.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() };
-        write_note(&conn, &edit("# {heading}\n\n## Plan\n\n<event-log date=\"{date}\"/>\n")).unwrap();
+        write_note(&conn, &edit("# {heading}\n\n## Plan\n\n<interstitial-log date=\"{date}\"/>\n")).unwrap();
         assert!(crate::journal::open_in(&conn, Some("2026-11-19"), date).unwrap().note.content.starts_with("# November 19 2026\n\n## Plan"));
         // a template without the log is damaged: the built-in prefab is used
         write_note(&conn, &edit("nothing here")).unwrap();

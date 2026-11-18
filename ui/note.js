@@ -548,7 +548,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  /** Enter in the box of an event log: the backend files the text under the current minute; this page follows. */
+  /** Enter in the box of an interstitial log: the backend files the text under the current minute; this page follows. */
   async function logEntry(noteId, text) {
     if (noteId === note.id) {
       prefab = null; // the day has something in it now

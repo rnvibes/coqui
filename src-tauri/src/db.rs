@@ -93,6 +93,10 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     add_column(conn, "notes", "data_hash", "TEXT")?;
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_data_hash ON notes(data_hash) WHERE data_hash IS NOT NULL", [])
         .map_err(|e| e.to_string())?;
+    // the journal's log was called `event-log` until it was named for what it is, an interstitial log: a note written then
+    // is moved to the new tag (and a vault that has none is left as it is)
+    conn.execute("UPDATE notes SET content = replace(content, '<event-log', '<interstitial-log') WHERE content LIKE '%<event-log%'", [])
+        .map_err(|e| e.to_string())?;
     // a time field keeps what was written (its wall-clock span, and the zone if it named one);
     // the UTC columns are what queries compare
     add_column(conn, "note_field", "value_zone", "TEXT")?;
@@ -238,6 +242,21 @@ pub fn export_encrypted(conn: &Connection, path: &Path, passphrase: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_written_with_the_old_name_of_the_journal_log_is_moved_to_its_new_one() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, content, created, modified) VALUES ('j', 'J', '# Day\n\n<event-log date=\"2026-11-18\"/>\n', '', '')",
+            [],
+        )
+        .unwrap();
+        init(&conn).unwrap();
+        let text: String = conn.query_row("SELECT content FROM notes WHERE id = 'j'", [], |r| r.get(0)).unwrap();
+        assert_eq!(text, "# Day\n\n<interstitial-log date=\"2026-11-18\"/>\n");
+        init(&conn).unwrap(); // starting again changes nothing
+    }
 
     #[test]
     fn a_vault_made_while_the_prompt_kept_an_undo_history_loses_those_tables() {

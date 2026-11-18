@@ -12,6 +12,6 @@ export function taskOf(dataset) {
   if (!dataset || dataset.taskAt === undefined || !dataset.taskNote) return null;
   const at = Number(dataset.taskAt);
   if (!Number.isInteger(at) || at < 0) return null;
-  // a box in an entry of an event log is in a field of the note, not in its text
+  // a box in an entry of an interstitial log is in a field of the note, not in its text
   return dataset.taskField ? { noteId: dataset.taskNote, at, field: dataset.taskField } : { noteId: dataset.taskNote, at };
 }

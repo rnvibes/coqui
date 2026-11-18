@@ -45,7 +45,7 @@ pub(super) static REGISTRY: &[TagDef] = &[
     TagDef { name: "video", inline: true, raw: false, void: true, view: video },
     TagDef { name: "code", inline: false, raw: true, void: false, view: code },
     TagDef { name: "script", inline: false, raw: true, void: false, view: script },
-    TagDef { name: "event-log", inline: false, raw: false, void: true, view: event_log },
+    TagDef { name: "interstitial-log", inline: false, raw: false, void: true, view: interstitial_log },
     TagDef { name: "math", inline: true, raw: true, void: false, view: math },
     TagDef { name: "transclude", inline: false, raw: false, void: true, view: transclude },
     TagDef { name: "input", inline: true, raw: false, void: true, view: input },
@@ -304,21 +304,21 @@ fn math(mut v: View) -> Node {
     math_node(tex, v.block)
 }
 
-/// `<event-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note. `sort` says
+/// `<interstitial-log/>`: a place for the resolve pass to draw the note's log of the day, which needs the note. `sort` says
 /// whether the entries run from the start of the day (`ascending`, the default) or from the end (`descending`): by time,
 /// and by nothing else.
 ///
 /// `date="YYYY-MM-DD"` is the day the log is for, `focus="false"` keeps the box from grabbing focus, and `disabled` takes
 /// the box away (a bare `disabled` is `disabled="true"`): when there is a date and it is not today, or the note is more
 /// than 24 hours old, the log is disabled by itself, unless `disabled="false"` says it is not.
-fn event_log(v: View) -> Node {
+fn interstitial_log(v: View) -> Node {
     let said = |value: Option<&str>| value.map_or("nothing".to_string(), |s| format!("\"{s}\""));
     let find = |name: &str| v.tag.attrs.iter().find(|a| a.name == name).map(|a| a.value.as_deref().map(str::trim));
     let descending = match find("sort") {
         None | Some(Some("ascending")) => false,
         Some(Some("descending")) => true,
         Some(other) => {
-            v.ctx.err(v.tag_abs, format!("<event-log> sort is \"ascending\" or \"descending\", not {}", said(other)));
+            v.ctx.err(v.tag_abs, format!("<interstitial-log> sort is \"ascending\" or \"descending\", not {}", said(other)));
             false
         }
     };
@@ -326,14 +326,14 @@ fn event_log(v: View) -> Node {
     match find("date") {
         None => {}
         Some(Some(day)) if day.len() == 10 && day.parse::<jiff::civil::Date>().is_ok() => attrs.push(("date", day.to_string())),
-        Some(other) => v.ctx.err(v.tag_abs, format!("<event-log> date is a day written YYYY-MM-DD, not {}", said(other))),
+        Some(other) => v.ctx.err(v.tag_abs, format!("<interstitial-log> date is a day written YYYY-MM-DD, not {}", said(other))),
     }
     match find("disabled") {
         None => {}
         Some(None | Some("" | "true")) => attrs.push(("disabled", "true".to_string())),
         Some(Some("false")) => attrs.push(("disabled", "false".to_string())),
         Some(other) => {
-            v.ctx.err(v.tag_abs, format!("<event-log> disabled is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
+            v.ctx.err(v.tag_abs, format!("<interstitial-log> disabled is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
             attrs.push(("disabled", "true".to_string()));
         }
     }
@@ -341,11 +341,11 @@ fn event_log(v: View) -> Node {
         None | Some(None | Some("" | "true")) => attrs.push(("focus", "true".to_string())),
         Some(Some("false")) => attrs.push(("focus", "false".to_string())),
         Some(other) => {
-            v.ctx.err(v.tag_abs, format!("<event-log> focus is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
+            v.ctx.err(v.tag_abs, format!("<interstitial-log> focus is \"true\" or \"false\" (or written alone, for true), not {}", said(other)));
             attrs.push(("focus", "true".to_string()));
         }
     }
-    Node::el_attrs("note-event-log", attrs, vec![])
+    Node::el_attrs("note-interstitial-log", attrs, vec![])
 }
 
 /// The source, kept as a `note-script` node for the resolve pass to run. The
