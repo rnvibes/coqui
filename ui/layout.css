@@ -379,8 +379,9 @@
     padding: 0;
   }
 
-  /* the size of the icons in the Notes tab: --sidebar-icon-size, from Settings or a theme; with none, a glyph is as big as the text */
-  .notes-list-aside i.ph {
+  /* the size of the icons in the sidebar, in both tabs: --sidebar-icon-size, from Settings or a theme; with none, a glyph is as big as the text */
+  .notes-list-aside i.ph,
+  .file-explorer i.ph {
     font-size: var(--sidebar-icon-size, 1em);
     vertical-align: middle;
   }
