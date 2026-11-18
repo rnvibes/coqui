@@ -40,6 +40,9 @@ pub const FIELD_SAVE_THOUGHTS: &str = "save-thoughts";
 /// The most tokens the model may think before its thinking is closed for it and it answers; 0 is no limit.
 pub const FIELD_THINKING_BUDGET: &str = "thinking-budget";
 pub const DEFAULT_THINKING_BUDGET: u32 = 2_048;
+/// How hard the model reasons, for a model whose template takes a level (Qwen): `xhigh` (its default), `medium` or `low`;
+/// `none` turns thinking off. Anything else, or nothing, leaves the template to its own default.
+pub const FIELD_REASONING_EFFORT: &str = "reasoning-effort";
 
 /// What a turn is doing, as far as someone watching it needs to know.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -248,6 +251,7 @@ fn default_chat_in(conn: &Connection, title: &str) -> Result<NoteOut, String> {
         FieldIn { name: FIELD_THINKING.to_string(), text: "on".to_string() },
         FieldIn { name: FIELD_SAVE_THOUGHTS.to_string(), text: "false".to_string() },
         FieldIn { name: FIELD_THINKING_BUDGET.to_string(), text: DEFAULT_THINKING_BUDGET.to_string() },
+        FieldIn { name: FIELD_REASONING_EFFORT.to_string(), text: "xhigh".to_string() },
         FieldIn { name: "icon".to_string(), text: "icon:chat-dots".to_string() },
     ];
     write_note(
@@ -363,6 +367,22 @@ pub fn thinking_of(note: &NoteOut) -> bool {
 /// note when this says so.
 pub fn save_thoughts_of(note: &NoteOut) -> bool {
     matches!(field_str(note, FIELD_SAVE_THOUGHTS).trim().to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1")
+}
+
+/// What a chat note's `reasoning-effort` says: a level for the template, or (`none`) that the model does not think.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effort {
+    Template,
+    Level(String),
+    None,
+}
+
+pub fn effort_of(note: &NoteOut) -> Effort {
+    match field_str(note, FIELD_REASONING_EFFORT).trim().to_ascii_lowercase().as_str() {
+        "none" => Effort::None,
+        level @ ("xhigh" | "medium" | "low") => Effort::Level(level.to_string()),
+        _ => Effort::Template,
+    }
 }
 
 /// What the model has given so far, as the chat note holds an answer: its thinking in a `<thought>` block, then the reply.
@@ -1248,6 +1268,7 @@ fn run_completion<R: Runtime>(
     context_window: u32,
     max_tokens: u32,
     think_tokens: u32,
+    reasoning_effort: Option<String>,
     history: &[Message],
     prompt: &str,
     prompt_images: Vec<String>,
@@ -1281,6 +1302,7 @@ fn run_completion<R: Runtime>(
     };
     params.max_tokens = max_tokens;
     params.think_tokens = think_tokens;
+    params.reasoning_effort = reasoning_effort;
     params.thinking = thinking;
     params.system_prompt = system_prompt.trim().to_string();
 
@@ -1448,7 +1470,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
 
-    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, base_content) = {
+    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, base_content) = {
         let guard = session_slot.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let note = load_note(&session.conn, note_id)?
@@ -1490,10 +1512,16 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         write_note(&session.conn, &note_to_in(&note, with_user.clone()))?;
         // whether it thinks: what this turn says, else what the note says
         let thinking = hooks.thinking.unwrap_or_else(|| thinking_of(&note));
+        // a level for the template; `none` is no thinking at all
+        let (thinking, reasoning_effort) = match effort_of(&note) {
+            Effort::None => (false, None),
+            Effort::Level(l) => (thinking, Some(l)),
+            Effort::Template => (thinking, None),
+        };
         let keep_thoughts = save_thoughts_of(&note);
         // a note without the field is limited as a new chat is; `0` says no limit
         let think_tokens = parse_u32_field(&note, FIELD_THINKING_BUDGET, DEFAULT_THINKING_BUDGET, 0);
-        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, with_user)
+        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, with_user)
     };
 
     // a turn that has no one watching it but the note writes what the model has given so far into the note as it comes, and
@@ -1532,6 +1560,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         context_window,
         max_tokens,
         think_tokens,
+        reasoning_effort,
         &history,
         &prompt_for_llm,
         prompt_images,
@@ -1600,6 +1629,18 @@ pub async fn llm_chat<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_note_says_how_hard_the_model_reasons() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut note = open_chat_in(&conn).unwrap();
+        assert_eq!(effort_of(&note), Effort::Level("xhigh".into()), "a new chat names the default");
+        for (text, want) in [("Medium", Effort::Level("medium".into())), ("low", Effort::Level("low".into())), ("NONE", Effort::None), ("max", Effort::Template), ("", Effort::Template)] {
+            note.fields.retain(|f| f.name != FIELD_REASONING_EFFORT);
+            note.fields.push(crate::note::FieldOut::new(FIELD_REASONING_EFFORT, text.to_string()));
+            assert_eq!(effort_of(&note), want, "{text}");
+        }
+    }
 
     #[test]
     fn a_chat_note_limits_its_thinking_unless_it_says_none() {
