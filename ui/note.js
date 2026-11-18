@@ -63,7 +63,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   // the app opens on a blank note: nothing is kept until it has something in it (see `isBlank`)
-  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' };
+  const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' }; // see putOnPage
   let mode = 'view'; // 'view' or 'edit'
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -194,17 +194,50 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** This note was changed in the vault under us: take the saved version. */
   function applySaved(saved) {
-    note.title = saved.title;
-    note.content = saved.content;
-    note.content_type = saved.content_type;
-    note.media = Boolean(saved.media);
-    note.tags = saved.tags;
-    note.fields = saved.fields.map(fieldShape);
-    everSaved = true;
-    promise = null;
-    titleInput.value = note.title;
+    putOnPage(saved, { saved: true, keepCursor: true });
     appliedSetting(saved);
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+  }
+
+  /** The editor's text, all of it, replaced by `text`; the cursor goes to the start unless `keepCursor`. */
+  function setEditorText(text, keepCursor = false) {
+    if (!view) return;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, ...(keepCursor ? {} : { selection: { anchor: 0 } }) });
+  }
+
+  /**
+   * Make `n` the note on the page: the one place that says what a note on the page is. `saved` is whether the vault
+   * has it; `promised` the title of the missing link it was started from; `prefab` a day's journal as it was made.
+   */
+  function putOnPage(n, { saved, promised = null, prefab: made = null, keepCursor = false }) {
+    note.id = n.id;
+    note.title = n.title ?? '';
+    note.content_type = n.content_type || noteType();
+    note.media = Boolean(n.media);
+    note.content = n.content ?? '';
+    note.tags = n.tags ?? [];
+    note.fields = (n.fields ?? []).map(fieldShape);
+    everSaved = saved;
+    promise = promised;
+    prefab = made;
+    setEditorText(note.content, keepCursor);
+    titleInput.value = note.title;
+  }
+
+  /** A note that is not in the vault yet, with nothing in it. */
+  const blankNote = (title = '') => ({ id: crypto.randomUUID(), title, content_type: noteType(), media: false, content: '', tags: [], fields: [] });
+
+  /** The page in view mode, drawn again: how every way back to the view ends. */
+  async function showInView({ sidebar: refreshList = true } = {}) {
+    mode = 'view';
+    setEditable(false);
+    editEl.hidden = true;
+    viewEl.hidden = false;
+    if (document.activeElement) document.activeElement.blur();
+    doubleEsc.reset();
+    setMessage('');
+    await paintView();
+    paintModeline();
+    if (refreshList) await refreshSidebar();
   }
 
   // A task box in the page ticks itself in the text of the note it belongs to, which is saved
@@ -359,37 +392,26 @@ export function showNote(root, status, onLock, notice = '') {
     view.dispatch({ changes: change.changes, selection: change.selection });
     view.focus();
   }
-  for (const fmt of INLINE_FORMATS) {
-    const b = el('button', '', { type: 'button', title: formatTitle(fmt) });
-    b.setAttribute('aria-label', fmt.title);
-    b.append(el('i', '', { className: `ph ${fmt.icon}` }));
+  function applyBlockWidget(w) {
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    const change = applyWidget(view.state.doc.toString(), from, to, w);
+    view.dispatch({ changes: change.changes, selection: change.selection });
+    view.focus();
+  }
+  /** A toolbar button: an icon, a tooltip, and what it does to the editor's selection, which pressing it keeps. */
+  function toolbarButton(item, title, onClick) {
+    const b = el('button', '', { type: 'button', title });
+    b.setAttribute('aria-label', item.title);
+    b.append(el('i', '', { className: `ph ${item.icon}` }));
     b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
-    b.addEventListener('click', () => applyFormat(fmt));
+    b.addEventListener('click', () => onClick(item));
     toolbar.append(b, ' ');
   }
+  for (const fmt of INLINE_FORMATS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
   toolbar.append(el('span', '', { className: 'toolbar-sep' }), ' ');
-  for (const fmt of INLINE_WIDGETS) {
-    const b = el('button', '', { type: 'button', title: formatTitle(fmt) });
-    b.setAttribute('aria-label', fmt.title);
-    b.append(el('i', '', { className: `ph ${fmt.icon}` }));
-    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
-    b.addEventListener('click', () => applyFormat(fmt));
-    toolbar.append(b, ' ');
-  }
-  for (const w of BLOCK_WIDGETS) {
-    const b = el('button', '', { type: 'button', title: widgetTitle(w) });
-    b.setAttribute('aria-label', w.title);
-    b.append(el('i', '', { className: `ph ${w.icon}` }));
-    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
-    b.addEventListener('click', () => {
-      if (!view) return;
-      const { from, to } = view.state.selection.main;
-      const change = applyWidget(view.state.doc.toString(), from, to, w);
-      view.dispatch({ changes: change.changes, selection: change.selection });
-      view.focus();
-    });
-    toolbar.append(b, ' ');
-  }
+  for (const fmt of INLINE_WIDGETS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
+  for (const w of BLOCK_WIDGETS) toolbarButton(w, widgetTitle(w), applyBlockWidget);
 
   // Extract: the selection becomes a note of its own (in a modal, tagged with this note), and is replaced here
   // by a transclusion of it. Only the new note is saved; this one is saved as it always is.
@@ -464,26 +486,13 @@ export function showNote(root, status, onLock, notice = '') {
       if (saved.content !== note.content) {
         // a rename rewrote a link in this note's own text
         note.content = saved.content;
-        if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+        setEditorText(note.content, true);
       }
       return true;
     } catch (e) {
       setMessage(String(e));
       return false;
     }
-  }
-
-  /** Make the note on screen a blank one: a new id, no title, nothing in it, and nothing saved behind it. */
-  function loadBlank() {
-    note.id = crypto.randomUUID();
-    note.title = '';
-    note.content_type = noteType();
-    note.media = false;
-    note.content = '';
-    note.tags = [];
-    note.fields = [];
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
-    titleInput.value = '';
   }
 
   // ---- view and edit ------------------------------------------------------
@@ -587,7 +596,7 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage('');
     if (changed.id === note.id) {
       note.content = changed.content;
-      if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+      setEditorText(note.content, true);
     }
     await paintView();
     void refreshSidebar();
@@ -604,7 +613,7 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage('');
     if (changed.id === note.id) {
       note.content = changed.content;
-      if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
+      setEditorText(note.content, true);
     }
     await paintView();
     void refreshSidebar();
@@ -793,7 +802,7 @@ export function showNote(root, status, onLock, notice = '') {
       return;
     }
     note.content = text;
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    setEditorText(text, true);
     if (!(await save())) return;
     await paintView();
     paintModeline();
@@ -806,20 +815,19 @@ export function showNote(root, status, onLock, notice = '') {
     if (await save()) setMessage('Saved.');
   }
 
-  /** Copy the note as a new note of its own, under `title`, and show it. */
+  /** Copy the note as a new note of its own, under `title`, and show it. Gives null when it did, or why it did not. */
   async function cloneTo(title) {
-    syncFromEditor();
-    if (!(await save())) return false;
+    if (!(await save())) return message.textContent || 'The note could not be saved first.';
     let id;
     try {
       id = await call('clone_note_command', { id: note.id, title });
     } catch (e) {
       setMessage(String(e));
-      return false;
+      return String(e);
     }
     await showLoaded(await call('get_note', { id }));
     void refreshSidebar();
-    return true;
+    return null;
   }
 
   /** File ▸ Clone: a copy under the next free title, `Title/1`, `Title/2`... */
@@ -827,9 +835,9 @@ export function showNote(root, status, onLock, notice = '') {
     if (!note.title) return setMessage('Save the note under a title before cloning it.');
     const base = note.title;
     for (let n = 1; n < 100; n++) {
-      const before = note.id;
-      if (await cloneTo(`${base}/${n}`)) return setMessage(`Cloned ${base}.`);
-      if (note.id !== before || !/already exists/.test(message.textContent)) return;
+      const why = await cloneTo(`${base}/${n}`);
+      if (!why) return setMessage(`Cloned ${base}.`);
+      if (!/already exists/.test(why)) return; // only a taken title is worth trying the next one for
     }
   }
 
@@ -890,12 +898,17 @@ export function showNote(root, status, onLock, notice = '') {
 
   const isLlmNote = () => note.content_type === 'vnd.note-chat';
   let activeChatComposer = null;
+  let composerObserver = null; // keeps the page's room for the box as tall as the box
+
+  function dropLlmComposer() {
+    composerObserver?.disconnect();
+    composerObserver = null;
+    activeChatComposer?.destroy();
+    activeChatComposer = null;
+  }
 
   function paintLlmComposer() {
-    if (activeChatComposer) {
-      activeChatComposer.destroy();
-      activeChatComposer = null;
-    }
+    dropLlmComposer();
     document.querySelector('#app > .llm-composer')?.remove();
     const isChat = mode === 'view' && !stage.current && isLlmNote();
     viewEl.classList.toggle('llm-chat', isChat);
@@ -903,8 +916,8 @@ export function showNote(root, status, onLock, notice = '') {
     activeChatComposer = buildChatComposer({
       call,
       getMediaNoteUrl: (title) => {
-        const hit = notes.find((n) => n.media && n.title === title);
-        return hit ? `media://localhost/note/${encodeURIComponent(hit.id)}` : null;
+        const id = sidebar.mediaNoteId(title);
+        return id ? `media://localhost/note/${encodeURIComponent(id)}` : null;
       },
       getContextWindow: () => {
         const f = note.fields?.find((x) => x.name === 'context-window');
@@ -921,7 +934,8 @@ export function showNote(root, status, onLock, notice = '') {
     viewEl.after(box);
     const room = () => viewEl.style.setProperty('--composer-h', `${box.offsetHeight}px`);
     room();
-    new ResizeObserver(room).observe(box);
+    composerObserver = new ResizeObserver(room);
+    composerObserver.observe(box);
   }
 
   // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
@@ -956,6 +970,31 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
+  /** A tool the model called wants to change a note: ask, and tell the backend the answer (Esc is no). */
+  function askToolApproval(payload) {
+    const dlg = el('dialog', '', { className: 'tool-approval-dialog' });
+    const title = el('h3', `Approve tool write: ${payload.toolName}`);
+    const desc = el('p', payload.summary || 'The tool requested to modify a note.');
+    const actions = el('div', '', { className: 'tool-approval-actions' });
+    const approveBtn = el('button', 'Approve', { type: 'button' });
+    const rejectBtn = el('button', 'Reject', { type: 'button' });
+    const finish = (approved) => {
+      dlg.close();
+      dlg.remove();
+      void call('resolve_tool_approval', { id: payload.id, approved });
+    };
+    approveBtn.addEventListener('click', () => finish(true));
+    rejectBtn.addEventListener('click', () => finish(false));
+    dlg.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      finish(false);
+    });
+    actions.append(approveBtn, ' ', rejectBtn);
+    dlg.append(title, desc, actions);
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
   async function sendLlmMessage(text) {
     syncFromEditor();
     if (!(await save())) return;
@@ -984,59 +1023,31 @@ export function showNote(root, status, onLock, notice = '') {
     });
     let active = true;
     llmSending = true;
-
-    const unlisten = await listen('llm:stream', ({ payload }) => {
-      if (!active || !payload || payload.noteId !== targetId) return;
-      stream.push(payload.kind, payload.text);
-    });
-
-    const unlistenApproval = await listen('llm:tool-approval', ({ payload }) => {
-      if (!active || !payload || payload.noteId !== targetId) return;
-      const dlg = el('dialog', '', { className: 'tool-approval-dialog' });
-      const title = el('h3', `Approve tool write: ${payload.toolName}`);
-      const desc = el('p', payload.summary || 'The tool requested to modify a note.');
-      const actions = el('div', '', { className: 'tool-approval-actions' });
-      const approveBtn = el('button', 'Approve', { type: 'button' });
-      const rejectBtn = el('button', 'Reject', { type: 'button' });
-      const finish = (approved) => {
-        dlg.close();
-        dlg.remove();
-        void call('resolve_tool_approval', { id: payload.id, approved });
-      };
-      approveBtn.addEventListener('click', () => finish(true));
-      rejectBtn.addEventListener('click', () => finish(false));
-      dlg.addEventListener('cancel', (e) => {
-        e.preventDefault();
-        finish(false);
-      });
-      actions.append(approveBtn, ' ', rejectBtn);
-      dlg.append(title, desc, actions);
-      document.body.append(dlg);
-      dlg.showModal();
-    });
-
+    const offs = []; // the listeners this turn adds, taken away when it ends however it ends
     let updated;
     try {
+      offs.push(
+        await listen('llm:stream', ({ payload }) => {
+          if (!active || !payload || payload.noteId !== targetId) return;
+          stream.push(payload.kind, payload.text);
+        }),
+      );
+      offs.push(
+        await listen('llm:tool-approval', ({ payload }) => {
+          if (active && payload && payload.noteId === targetId) askToolApproval(payload);
+        }),
+      );
       updated = await call('llm_chat', { noteId: targetId, prompt: text });
     } catch (e) {
+      setMessage(String(e));
+    } finally {
       active = false;
       llmSending = false;
       stream.stop();
-      unlisten();
-      unlistenApproval();
-      setMessage(String(e));
-      await paintView();
-      return;
+      for (const off of offs) off();
     }
-    active = false;
-    llmSending = false;
-    stream.stop();
-    unlisten();
-    unlistenApproval();
-    if (updated.id === note.id) {
-      applySaved(updated);
-      if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content } });
-    }
+    if (!updated) return paintView();
+    if (updated.id === note.id) applySaved(updated);
     setMessage('');
     await paintView();
     paintModeline();
@@ -1227,17 +1238,9 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   async function exitEdit() {
-    syncFromEditor();
     if (!(await save())) return; // stay in the editor if it could not be saved
     setCalendarState(note.id, null);
-    mode = 'view';
-    setEditable(false);
-    editEl.hidden = true;
-    viewEl.hidden = false;
-    if (document.activeElement) document.activeElement.blur();
-    doubleEsc.reset();
-    await paintView();
-    paintModeline();
+    await showInView({ sidebar: false }); // saving has already refreshed the list
   }
 
   // ---- commands: :w, :saveas, :lock ---------------------------------------
@@ -1362,21 +1365,9 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Show a blank note, in view mode, with nothing saved behind it. */
   async function showBlank() {
-    prefab = null;
     stage.close();
-    everSaved = false;
-    promise = null;
-    loadBlank();
-    mode = 'view';
-    setEditable(false);
-    editEl.hidden = true;
-    viewEl.hidden = false;
-    if (document.activeElement) document.activeElement.blur();
-    doubleEsc.reset();
-    setMessage('');
-    await paintView();
-    paintModeline();
-    await refreshSidebar();
+    putOnPage(blankNote(), { saved: false });
+    await showInView();
   }
 
   /** File ▸ Delete Note: after asking, delete the note on show, and show a blank one. */
@@ -1472,28 +1463,8 @@ export function showNote(root, status, onLock, notice = '') {
     // a day with no note yet: shown, and kept only once something is written in it
     stage.close();
     const n = opened.note;
-    note.id = n.id;
-    note.title = n.title;
-    note.content_type = n.content_type;
-    note.media = false;
-    note.content = n.content;
-    note.tags = n.tags;
-    note.fields = [];
-    everSaved = false;
-    promise = null;
-    prefab = { title: n.title, content: n.content, tags: [...n.tags] };
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
-    titleInput.value = note.title;
-    mode = 'view';
-    setEditable(false);
-    editEl.hidden = true;
-    viewEl.hidden = false;
-    if (document.activeElement) document.activeElement.blur();
-    doubleEsc.reset();
-    setMessage('');
-    await paintView();
-    paintModeline();
-    await refreshSidebar();
+    putOnPage({ ...n, media: false, fields: [] }, { saved: false, prefab: { title: n.title, content: n.content, tags: [...n.tags] } });
+    await showInView();
   }
 
   /** Open a note from the sidebar, by id. */
@@ -1518,68 +1489,25 @@ export function showNote(root, status, onLock, notice = '') {
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
     if (note.id && note.id !== n.id && note.title && !isReplNote()) lastTitle = note.title;
-    prefab = null;
     stage.close();
-    note.id = n.id;
-    note.title = n.title;
-    note.content_type = n.content_type || noteType();
-    note.media = Boolean(n.media);
-    note.content = n.content;
-    note.tags = n.tags;
-    note.fields = n.fields.map(fieldShape);
-    everSaved = true;
-    promise = null;
-    mode = 'view';
-    if (view) {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: note.content }, selection: { anchor: 0 } });
-    }
-    titleInput.value = note.title;
-    editEl.hidden = true;
-    viewEl.hidden = false;
-    if (document.activeElement) document.activeElement.blur();
-    doubleEsc.reset();
-    setMessage('');
-    await paintView();
-    paintModeline();
-    await refreshSidebar();
+    putOnPage(n, { saved: true });
+    await showInView();
   }
 
   /** Start the note a missing link promises: a blank draft with that title, in the editor. */
   async function promiseNote(title) {
-    prefab = null;
     stage.close();
-    syncFromEditor();
     if (!(await save())) return;
-    note.id = crypto.randomUUID();
-    note.title = title;
-    note.content_type = noteType();
-    note.media = false;
-    note.content = '';
-    note.tags = [];
-    note.fields = [];
-    everSaved = false;
-    promise = title;
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
+    putOnPage(blankNote(title), { saved: false, promised: title });
     mode = 'view';
     enterEdit();
   }
 
   /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
   async function newNote() {
-    prefab = null;
     stage.close();
-    syncFromEditor();
     if (!(await save())) return;
-    note.id = crypto.randomUUID();
-    note.title = '';
-    note.content_type = noteType();
-    note.media = false;
-    note.content = '';
-    note.tags = [];
-    note.fields = [];
-    everSaved = false;
-    promise = null;
-    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: { anchor: 0 } });
+    putOnPage(blankNote(), { saved: false });
     mode = 'view';
     viewEl.hidden = true;
     enterEdit(true);
@@ -1629,39 +1557,37 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  /** Run a command with the arguments it was given. Each command takes what it needs and ignores the rest. */
-  async function runCommandWith(name, args = []) {
-    if (name === 'w' || name === 'write') {
-      await save();
-    } else if (name === 'c' || name === 'close') await closeNote();
-    else if (name === 'saveas' || name === 'sav') openSaveAs();
-    else if (name === 'lock') await lockVault();
-    else if (name === 'restore-initial-notes') await restoreInitialNotes();
-    else if (name === 'o' || name === 'open') await openNote(args.join(' '));
-    else if (name === 'journal') await openJournal(args[0] || '');
-    else if (name === 'calendar' || name === 'cal') await openCalendar(args.join(' '));
-    else if (name === 'chat') await openChat();
-    else if (name === 'repl') await openRepl();
-    else if (name === 'mcp') await mcpCommand(args[0] || '');
-    else if (name) setMessage(`Not an editor command: ${name}`);
-  }
+  /**
+   * The editor commands: the one list, read both by the `:` box in view mode and by Vim's `:` in the editor. `name` is
+   * the full name, `short` the shortest prefix Vim takes for it (and a name the `:` box knows too). Each command takes
+   * the words typed after it.
+   */
+  const COMMANDS = [
+    { name: 'write', short: 'w', run: () => save() },
+    { name: 'close', short: 'c', run: () => closeNote() },
+    { name: 'saveas', short: 'sav', run: () => openSaveAs() },
+    { name: 'lock', short: 'lock', run: () => lockVault() },
+    { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
+    { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
+    { name: 'journal', short: 'journal', run: (args) => openJournal(args[0] || '') },
+    { name: 'calendar', short: 'cal', run: (args) => openCalendar(args.join(' ')) },
+    { name: 'chat', short: 'chat', run: () => openChat() },
+    { name: 'repl', short: 'repl', run: () => openRepl() },
+    { name: 'mcp', short: 'mcp', run: (args) => mcpCommand(args[0] || '') },
+  ];
 
   /** A command line, as typed after `:`: the first word is the command, the rest are its arguments. */
   async function runCommand(text) {
     const [name, ...args] = text.trim().split(/\s+/);
-    await runCommandWith(name, args);
+    if (!name) return;
+    const command = COMMANDS.find((c) => c.name === name || c.short === name);
+    if (!command) return setMessage(`Not an editor command: ${name}`);
+    await command.run(args);
   }
 
-  Vim.defineEx('write', 'w', () => enqueue(() => runCommand('w')));
-  Vim.defineEx('saveas', 'sav', () => enqueue(() => runCommand('saveas')));
-  Vim.defineEx('lock', 'lock', () => enqueue(() => runCommand('lock')));
-  Vim.defineEx('open', 'o', (cm, params) => enqueue(() => runCommand(`open ${params.argString || ''}`)));
-  Vim.defineEx('mcp', 'mcp', (cm, params) => enqueue(() => runCommand(`mcp ${params.argString || ''}`)));
-  Vim.defineEx('close', 'c', () => enqueue(() => runCommand('close')));
-  Vim.defineEx('journal', 'journal', (cm, params) => enqueue(() => runCommand(`journal ${params.argString || ''}`)));
-  Vim.defineEx('calendar', 'cal', (cm, params) => enqueue(() => runCommand(`calendar ${params.argString || ''}`)));
-  Vim.defineEx('chat', 'chat', () => enqueue(() => runCommand('chat')));
-  Vim.defineEx('repl', 'repl', () => enqueue(() => runCommand('repl')));
+  for (const { name, short } of COMMANDS) {
+    Vim.defineEx(name, short, (cm, params) => enqueue(() => runCommand(`${name} ${params?.argString || ''}`)));
+  }
 
   // `:` in view mode opens a small command line with the same commands.
   function openCmd() {
@@ -1801,54 +1727,44 @@ export function showNote(root, status, onLock, notice = '') {
   // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
   const events = createEvents(listen);
   wireDisplay(events);
-  const unlistenNew = listen('new-note', fromMenu(newNote));
-  const unlistenReplChat = listen('repl:chat', ({ payload }) => enqueue(() => onReplChat(payload)));
-  const unlistenThoughts = listen('remove-thought-blocks', fromMenu(removeThoughts));
-  const menuItems = [
-    ['new-chat', openChat],
-    ['new-repl', openRepl],
-    ['save-note', saveNote],
-    ['save-note-as', async () => saveNoteAs()],
-    ['clone', cloneNote],
-    ['edit-note', async () => editNote()],
-    ['copy-note', copyNote],
-    ['extract-transclude', async () => !editEl.hidden && extract('transclude')],
-    ['extract-link', async () => !editEl.hidden && extract('link')],
-  ].map(([name, action]) => listen(name, fromMenu(action)));
-  const unlistenChatUpdated = listen('chat:updated', ({ payload }) => {
-    if (payload && payload.noteId === note.id) void refreshChatFromBackend();
-  });
-  // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
-  const unlistenSave = listen(
-    'save',
-    fromMenu(async () => {
-      syncFromEditor();
-      if (scratch) openSaveAs();
-      else await save();
-    }),
-  );
-  const unlistenDeleteNote = listen('delete-note', fromMenu(deleteNote));
-  const unlistenDeleteVault = listen('delete-vault', fromMenu(deleteVault));
-  const unlistenPasteImage = listen(
-    'paste-image',
-    fromMenu(async () => {
+  // The backend's messages this page listens for: what each one does. Every one is taken away again in teardown.
+  const LISTENERS = [
+    // the menu
+    ['new-note', fromMenu(newNote)],
+    ['remove-thought-blocks', fromMenu(removeThoughts)],
+    ['new-chat', fromMenu(openChat)],
+    ['new-repl', fromMenu(openRepl)],
+    ['save-note', fromMenu(saveNote)],
+    ['save-note-as', fromMenu(async () => saveNoteAs())],
+    ['clone', fromMenu(cloneNote)],
+    ['edit-note', fromMenu(async () => editNote())],
+    ['copy-note', fromMenu(copyNote)],
+    ['extract-transclude', fromMenu(async () => !editEl.hidden && extract('transclude'))],
+    ['extract-link', fromMenu(async () => !editEl.hidden && extract('link'))],
+    // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
+    ['save', fromMenu(async () => (scratch ? openSaveAs() : save()))],
+    ['delete-note', fromMenu(deleteNote)],
+    ['delete-vault', fromMenu(deleteVault)],
+    ['paste-image', fromMenu(async () => {
       if (mode === 'edit' && vimMode === 'insert' && view) await insertClipboardImage(view, null);
-    }),
-  );
+    })],
+    // what goes on in the vault
+    ['repl:chat', ({ payload }) => enqueue(() => onReplChat(payload))],
+    ['chat:updated', ({ payload }) => {
+      if (payload && payload.noteId === note.id) void refreshChatFromBackend();
+    }],
+  ];
+  const listening = LISTENERS.map(([name, handler]) => listen(name, handler));
   teardown = () => {
-    unlistenNew.then((off) => off());
-    unlistenReplChat.then((off) => off());
-    unlistenThoughts.then((off) => off());
-    for (const u of menuItems) u.then((off) => off());
-    unlistenChatUpdated.then((off) => off());
+    for (const off of listening) off.then((f) => f());
     events.dispose();
-    unlistenDeleteNote.then((off) => off());
-    unlistenDeleteVault.then((off) => off());
-    unlistenPasteImage.then((off) => off());
-    unlistenSave.then((off) => off());
+    endChat();
+    dropLlmComposer();
+    activeReplComposer?.destroy();
     document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
     viewEl.removeEventListener('scroll', onScroll);
+    stageEl.removeEventListener('scroll', onScroll);
     stage.close();
     root.removeEventListener('mousemove', hintEdge);
     root.removeEventListener('mousedown', startResize);

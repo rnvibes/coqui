@@ -27,6 +27,8 @@ function hasPhosphorIcon(name) {
 export function createSidebar({ aside, noteList, getCurrentId, call, setMessage, onOpen }) {
   let listTicket = 0;
   const collapsedGroups = new Set();
+  // the image notes by title, as the last refresh found them: other parts of the page look an image up here
+  let mediaByTitle = new Map();
 
   const appendNoteIcon = (target, n, fallback) => {
     if (n.icon?.startsWith('icon:')) {
@@ -80,7 +82,7 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
     if (ticket !== listTicket) return;
 
     const poolById = new Map(notes.map((n) => [n.id, n]));
-    const mediaByTitle = new Map(notes.filter((n) => n.media && n.title).map((n) => [n.title, n.id]));
+    mediaByTitle = new Map(notes.filter((n) => n.media && n.title).map((n) => [n.title, n.id]));
     const resolveGroupIcon = (raw) => {
       if (!raw) return null;
       if (raw.startsWith('icon:')) return raw;
@@ -139,5 +141,9 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
     onOpen(a.dataset.id);
   });
 
-  return { refresh };
+  return {
+    refresh,
+    /** The id of the image note titled `title`, as of the last refresh, or null. */
+    mediaNoteId: (title) => mediaByTitle.get(title) ?? null,
+  };
 }
