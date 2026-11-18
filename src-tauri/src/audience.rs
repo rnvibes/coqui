@@ -138,6 +138,63 @@ mod tests {
     }
 
     #[test]
+    fn note_read_gives_the_value_or_false() {
+        let c = world();
+        // the note in scope when it is left out, a title, or a note
+        assert_eq!(user(&c, "(note:read :book.dose)"), "5", "a field holding a number is a number");
+        assert_eq!(user(&c, "(note:read \"Gohan\" :book.dose)"), "5");
+        assert_eq!(user(&c, "(note:read (note \"Gohan\") :title)"), "Gohan");
+        assert_eq!(user(&c, "(note:read :content)"), "<link to=\"Goku\"/> <link to=\"Secret\"/> <link to=\"Nobody\"/>");
+        assert_eq!(user(&c, "(note:read :tags)"), "(\"Hidden\" \"Saiyan\" \"loose\")");
+        assert_eq!(user(&c, "(note:read :links)"), "(\"Goku\" \"Secret\" \"Nobody\")");
+        assert_eq!(user(&c, "(note:read \"Goku\" :backlinks)"), "(\"Gohan\")");
+        // nothing there is #f, whether the field or the note is missing
+        assert_eq!(user(&c, "(note:read :book.nope)"), "#false");
+        assert_eq!(user(&c, "(note:read \"Nobody\" :title)"), "#false");
+        assert!(user(&c, "(note:read)").contains("which field?"));
+    }
+
+    #[test]
+    fn note_field_exists_gives_the_value_so_it_is_both_a_test_and_a_read() {
+        let c = world();
+        put(&c, "vegeta", "Vegeta", "", &[], &[("power-level", "9001"), ("pride", "")]);
+        assert_eq!(user(&c, "(note:field-exists? \"Vegeta\" :power-level)"), "9001");
+        assert_eq!(user(&c, "(if (note:field-exists? \"Vegeta\" :pride) 'there 'missing)"), "there", "an empty field is there");
+        assert_eq!(user(&c, "(note:field-exists? \"Vegeta\" :humility)"), "#false");
+        assert_eq!(user(&c, "(equal? (note:field-exists? \"Vegeta\" :power-level) 9001)"), "#true");
+        assert_eq!(user(&c, "(note:field-exists? \"Nobody\" :power-level)"), "#false");
+    }
+
+    #[test]
+    fn note_links_tags_existence_and_age() {
+        let c = world();
+        assert_eq!(user(&c, "(note:links)"), "(\"Goku\" \"Secret\" \"Nobody\")");
+        assert_eq!(user(&c, "(note:backlinks)"), "(\"Fan\" \"Secret\")");
+        assert_eq!(user(&c, "(note:links \"Nobody\")"), "()");
+        assert_eq!(user(&c, "(note:exists? \"Goku\")"), "#true");
+        assert_eq!(user(&c, "(note:exists? \"Nobody\")"), "#false");
+        assert_eq!(user(&c, "(note:tag-exists? :Saiyan)"), "#true");
+        assert_eq!(user(&c, "(note:tag-exists? \"Gohan\" \"Saiyan\")"), "#true");
+        assert_eq!(user(&c, "(note:tag-exists? \"Namekian\")"), "#false");
+        let age: f64 = user(&c, "(note:age)").parse().unwrap();
+        assert!((0.0..60.0).contains(&age), "{age}");
+        assert_eq!(user(&c, "(note:age \"Nobody\")"), "#false");
+    }
+
+    #[test]
+    fn the_note_functions_hide_what_a_narrow_audience_may_not_see() {
+        let c = world();
+        assert_eq!(mcp(&c, "(note:exists? \"Secret\")"), "#false");
+        assert_eq!(mcp(&c, "(note:read \"Secret\" :title)"), "#false", "the same answer as for a note that is not there");
+        assert_eq!(mcp(&c, "(note:field-exists? \"Secret\" :title)"), "#false");
+        assert_eq!(mcp(&c, "(note:links)"), "(\"Goku\")");
+        assert_eq!(mcp(&c, "(note:backlinks)"), "(\"Fan\")");
+        assert_eq!(mcp(&c, "(note:read :tags)"), "(\"Saiyan\")");
+        assert_eq!(mcp(&c, "(note:tag-exists? \"Hidden\")"), "#false");
+        assert_eq!(mcp(&c, "(note:age \"Secret\")"), "#false");
+    }
+
+    #[test]
     fn a_note_has_an_age_in_seconds() {
         let c = world();
         let age: f64 = user(&c, "(coqui:note-age)").parse().unwrap();

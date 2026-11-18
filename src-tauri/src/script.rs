@@ -218,6 +218,44 @@ const PRELUDE: &str = r##"
   (let ([n (__as-note n0)]) (if n (__edges (__note-id n) #t) '())))
 (define (coqui:note-age [n0 *self*])
   (let ([n (__as-note n0)]) (if n (__age (__note-created n)) #f)))
+;; The `note:` functions. Each takes the note first, as a note or a title; leave it out and it is the note in scope:
+;; (note:read :title) is (note:read *self* :title). A field is named by a keyword, `:power-level`.
+(define (__note-and-rest args)
+  (if (and (pair? args) (or (__note? (car args)) (string? (car args))))
+      (cons (__as-note (car args)) (cdr args))
+      (cons *self* args)))
+;; a field of a note, or one of what every note has: #f when the note or the field is not there
+(define (__read n name)
+  (cond [(not n) #f]
+        [(equal? name "id") (__note-id n)]
+        [(equal? name "title") (__note-title n)]
+        [(equal? name "content") (__note-content n)]
+        [(equal? name "content-type") (__note-content-type n)]
+        [(equal? name "created") (__note-created n)]
+        [(equal? name "modified") (__note-modified n)]
+        [(equal? name "tags") (__visible-tags (__note-tags n))]
+        [(equal? name "links") (__edges (__note-id n) #f)]
+        [(equal? name "backlinks") (__edges (__note-id n) #t)]
+        [else (hash-try-get (__note-fields n) name)]))
+(define (__field-arg who rest)
+  (if (null? rest) (error! (string-append who ": which field? as in (" who " :title)")) (__field-name (car rest))))
+;; (note:read n :power-level): the value of the field, or #f when there is no such field or note
+(define (note:read . args)
+  (let ([na (__note-and-rest args)]) (__read (car na) (__field-arg "note:read" (cdr na)))))
+;; the same: the value, which is true whenever the field is there (an empty field is ""), or #f
+(define (note:field-exists? . args)
+  (let ([na (__note-and-rest args)]) (__read (car na) (__field-arg "note:field-exists?" (cdr na)))))
+(define (note:links . args) (or (__read (car (__note-and-rest args)) "links") '()))
+(define (note:backlinks . args) (or (__read (car (__note-and-rest args)) "backlinks") '()))
+;; how long ago the note was made, in seconds, or #f
+(define (note:age . args)
+  (let ([n (car (__note-and-rest args))]) (if n (__age (__note-created n)) #f)))
+;; whether there is such a note: a title, or a note
+(define (note:exists? n) (if (string? n) (if (note n) #t #f) (__note? n)))
+;; (note:tag-exists? n tag): whether the note has the tag
+(define (note:tag-exists? . args)
+  (let* ([na (__note-and-rest args)] [tags (__read (car na) "tags")])
+    (if (and tags (member (__field-arg "note:tag-exists?" (cdr na)) tags)) #t #f)))
 (define (__note-id-of n)
   (if (__note? n) (__note-id n) (error! "select-notes: the source must be a list of notes")))
 (struct __all-notes ())

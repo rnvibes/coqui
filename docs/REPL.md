@@ -86,20 +86,27 @@ place are errors that say so.
 
 ## Reading
 
-`(coqui:read-field :dose)` is what `(field :dose)` is short for, and `(coqui:read)` is the text of the note. Both take
-`:note` (a note, or a title in quotes) and read the REPL note itself when it is left out: `(field :dose :note "Gohan")`.
-`(note "Title")`, `(select-notes :tag "x")`, `note-title`, `note-tags` and the rest of the functions of a note's scripts are
-there too. A REPL sees every note.
+The `note:` functions read a note. Each takes the note first, as a note or a title in quotes, and reads the note in
+scope (the REPL note itself) when it is left out. A field is named by a keyword.
 
 | Call | Gives |
 |---|---|
-| `(coqui:note-exists? note)` | whether the note exists |
-| `(coqui:field-exists? field :note n)` | whether it has the field (a built-in property always counts) |
-| `(coqui:tag-exists? tag :note n)` | whether it has the tag |
-| `(coqui:note-tags [note])` | its tags |
-| `(coqui:note-links [note])` | the titles it links to, computed links included |
-| `(coqui:note-backlinks [note])` | the titles that link to it |
-| `(coqui:note-age [note])` | seconds since it was made |
+| `(note:read [note] :power-level)` | the field's value, or `#f` when the field or the note is not there |
+| `(note:field-exists? [note] :power-level)` | the same: the value, which counts as true whenever the field is there (an empty field is `""`), or `#f` |
+| `(note:links [note])` | the titles it links to, computed links included |
+| `(note:backlinks [note])` | the titles that link to it |
+| `(note:tag-exists? [note] tag)` | whether it has the tag |
+| `(note:exists? note)` | whether there is such a note |
+| `(note:age [note])` | seconds since it was made |
+
+What every note has is read the same way: `:id`, `:title`, `:content` (what the page shows), `:content-type`,
+`:created`, `:modified`, `:tags`, `:links` and `:backlinks`. A field holding a number is a number, so
+`(equal? (note:read "Vegeta" :power-level) 9001)` tests a value.
+
+`(note "Title")`, `(select-notes :tag "x")`, `field`, `note-title`, `note-tags` and the rest of the functions of a note's
+scripts are there too, and the `coqui:` readers they replace (`coqui:read`, `coqui:read-field`, `coqui:note-exists?`,
+`coqui:field-exists?`, `coqui:tag-exists?`, `coqui:note-tags`, `coqui:note-links`, `coqui:note-backlinks`,
+`coqui:note-age`) still work. A REPL sees every note.
 
 ## Writing
 
