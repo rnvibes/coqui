@@ -886,7 +886,7 @@ export function showNote(root, status, onLock, notice = '') {
       activeChatComposer.destroy();
       activeChatComposer = null;
     }
-    viewEl.querySelector('.llm-composer')?.remove();
+    document.querySelector('#app > .llm-composer')?.remove();
     const isChat = mode === 'view' && !stage.current && isLlmNote();
     viewEl.classList.toggle('llm-chat', isChat);
     if (!isChat) return;
@@ -905,7 +905,8 @@ export function showNote(root, status, onLock, notice = '') {
       onRefreshSidebar: () => refreshSidebar(),
       setMessage,
     });
-    viewEl.append(activeChatComposer.el);
+    // beside the page, not in it: the box is laid over the foot of the page's cell (see layout.css)
+    viewEl.after(activeChatComposer.el);
   }
 
   // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
@@ -925,14 +926,12 @@ export function showNote(root, status, onLock, notice = '') {
         const id = note.id;
         const fresh = await call('get_note', { id });
         if (!fresh || llmSending || note.id !== id || mode !== 'view') return;
-        const composer = viewEl.querySelector('.llm-composer');
         const atEnd = viewEl.scrollHeight - viewEl.scrollTop - viewEl.clientHeight < 120;
         applySaved(fresh);
         const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
         if (llmSending || note.id !== id) return;
         viewEl.innerHTML = html;
         decorate(viewEl);
-        if (composer) viewEl.append(composer); // the same box, so what is typed in it stays
         if (atEnd) viewEl.scrollTop = viewEl.scrollHeight;
       } while (chatRefresh.again);
     } catch (e) {
@@ -946,15 +945,9 @@ export function showNote(root, status, onLock, notice = '') {
     syncFromEditor();
     if (!(await save())) return;
     const targetId = note.id;
-    const composer = viewEl.querySelector('.llm-composer');
     const userPreview = el('div', '', { className: 'llm-user-preview' });
     const streamBox = el('div', '', { className: 'llm-streaming' });
-    if (composer) {
-      viewEl.insertBefore(userPreview, composer);
-      viewEl.insertBefore(streamBox, composer);
-    } else {
-      viewEl.append(userPreview, streamBox);
-    }
+    viewEl.append(userPreview, streamBox);
     const quoted = text
       .trim()
       .split('\n')
@@ -1491,7 +1484,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     await showLoaded(created);
     void refreshSidebar();
-    viewEl.querySelector('.llm-composer textarea')?.focus();
+    document.querySelector('#app > .llm-composer textarea')?.focus();
   }
 
   async function openCalendar(title) {

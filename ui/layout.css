@@ -765,13 +765,8 @@
   }
 
   #note-view.llm-chat:not([hidden]) {
-    --composer-fade: 2.5rem;
     display: flex;
     flex-direction: column;
-  }
-
-  #note-view.llm-chat > :nth-last-child(2):not(.llm-composer) {
-    margin-bottom: calc(var(--composer-fade) + 0.5rem);
   }
 
   /* a REPL note reads like a terminal: one monospace page of what was typed and answered, the prompt on the line after
@@ -867,31 +862,24 @@
     margin: 0;
   }
 
-  /* the box sits at the foot of the page whatever else follows it in the markup (order), and what scrolls under it is
-     covered all the way down (the shadow), so no text shows below it */
-  .llm-composer {
-    order: 9999;
-    margin-top: auto;
-    position: sticky;
-    bottom: 0;
+  /* the box is laid over the foot of the page's own cell, 1rem off the bottom, on a backing that covers what scrolls under
+     it; the page leaves room for it at the end so the last message is never behind it */
+  #app:has(> #modeline) > form.llm-composer {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
     z-index: 3;
     display: flex;
     gap: 0.4rem;
     align-items: stretch;
+    margin: 0;
+    border: 0;
+    padding: 0.5rem 1.2rem 1rem 0;
     background: var(--bg-surface);
-    padding: 0.4rem 0 0.4rem;
-    box-shadow: 0 100vh 0 0 var(--bg-surface);
   }
 
-  .llm-composer::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 100%;
-    height: var(--composer-fade, 2.5rem);
-    pointer-events: none;
-    background: linear-gradient(to bottom, color-mix(in srgb, var(--bg-surface) 0%, transparent), var(--bg-surface));
+  #note-view.llm-chat:not([hidden]) {
+    padding-bottom: 11rem;
   }
 
   .llm-composer-editor {
