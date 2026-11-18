@@ -833,5 +833,29 @@ export async function runChecks() {
   await wait(200);
   check('repl: another kind of note has no REPL box', !$('#note-view .repl-composer'), $('#note-view')?.className);
 
+  // File and Edit menu items: New Chat, New Repl, Clone, Edit Note
+  seed('MN', 'Menu note', 'some text');
+  await command('open Menu note');
+  await wait(300);
+  await emit('clone');
+  await wait(400);
+  check('menu: Clone copies the note under Title/1 and shows the copy', title() === 'Menu note/1' && M().notes.get('MN').content === 'some text' && Boolean(byTitleIn('Menu note/1')), { title: title(), message: message() });
+  await command('open Menu note');
+  await wait(300);
+  await emit('clone');
+  await wait(400);
+  check('menu: a second Clone takes the next free title', title() === 'Menu note/2', title());
+  await emit('edit-note');
+  await wait(300);
+  check('menu: Edit Note opens the editor', !$('#note-edit').hidden, null);
+  await escEsc();
+  await wait(300);
+  await emit('new-chat');
+  await wait(400);
+  check('menu: New Chat opens a chat note', Boolean($('#note-view .llm-composer')), $('#note-view')?.className);
+  await emit('new-repl');
+  await wait(400);
+  check('menu: New Repl opens a REPL note', Boolean($('#note-view .repl-composer')), $('#note-view')?.className);
+
   return out;
 }

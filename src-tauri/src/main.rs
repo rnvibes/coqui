@@ -52,10 +52,20 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     use tauri::menu::{Menu, MenuItem, Submenu};
     let menu = Menu::default(app)?;
     let new_note = MenuItem::with_id(app, "new-note", "New Note", true, Some("CmdOrCtrl+N"))?;
+    let new_chat = MenuItem::with_id(app, "new-chat", "New Chat", true, None::<&str>)?;
+    let new_repl = MenuItem::with_id(app, "new-repl", "New Repl", true, None::<&str>)?;
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
+    let save_note = MenuItem::with_id(app, "save-note", "Save Note", true, None::<&str>)?;
+    let save_note_as = MenuItem::with_id(app, "save-note-as", "Save Note As", true, None::<&str>)?;
+    let clone = MenuItem::with_id(app, "clone", "Clone", true, None::<&str>)?;
     let delete_note = MenuItem::with_id(app, "delete-note", "Delete Note…", true, Some("CmdOrCtrl+Backspace"))?;
     let delete_vault = MenuItem::with_id(app, "delete-vault", "Delete Vault…", true, Some("CmdOrCtrl+Shift+Backspace"))?;
     let paste_image = MenuItem::with_id(app, "paste-image", "Paste Image", true, Some("CmdOrCtrl+Shift+V"))?;
+    let edit_note = MenuItem::with_id(app, "edit-note", "Edit Note", true, None::<&str>)?;
+    let copy_note = MenuItem::with_id(app, "copy-note", "Copy Note", true, None::<&str>)?;
+    let remove_thought_blocks = MenuItem::with_id(app, "remove-thought-blocks", "Remove Thought Blocks", true, None::<&str>)?;
+    let extract_transclude = MenuItem::with_id(app, "extract-transclude", "Extract Transclude...", true, None::<&str>)?;
+    let extract_link = MenuItem::with_id(app, "extract-link", "Extract Link...", true, None::<&str>)?;
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     // Put them at the top of the default File menu, or make a File menu if there is none.
     let mut placed = false;
@@ -63,18 +73,28 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
         if let tauri::menu::MenuItemKind::Submenu(sub) = item {
             if sub.text()? == "File" {
                 sub.insert(&new_note, 0)?;
-                sub.insert(&save, 1)?;
-                sub.insert(&separator, 2)?;
-                sub.insert(&delete_note, 3)?;
-                sub.insert(&delete_vault, 4)?;
+                sub.insert(&new_chat, 1)?;
+                sub.insert(&new_repl, 2)?;
+                sub.insert(&save, 3)?;
+                sub.insert(&save_note, 4)?;
+                sub.insert(&save_note_as, 5)?;
+                sub.insert(&clone, 6)?;
+                sub.insert(&separator, 7)?;
+                sub.insert(&delete_note, 8)?;
+                sub.insert(&delete_vault, 9)?;
                 placed = true;
             } else if sub.text()? == "Edit" {
                 sub.append(&paste_image)?;
+                sub.append(&edit_note)?;
+                sub.append(&copy_note)?;
+                sub.append(&remove_thought_blocks)?;
+                sub.append(&extract_transclude)?;
+                sub.append(&extract_link)?;
             }
         }
     }
     if !placed {
-        let file = Submenu::with_items(app, "File", true, &[&new_note, &save, &separator, &delete_note, &delete_vault])?;
+        let file = Submenu::with_items(app, "File", true, &[&new_note, &new_chat, &new_repl, &save, &save_note, &save_note_as, &clone, &separator, &delete_note, &delete_vault])?;
         menu.insert(&file, 1)?;
     }
     Ok(menu)
@@ -155,7 +175,7 @@ fn main() {
         .menu(build_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image") {
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link") {
                 let _ = app.emit(id, ());
             }
         })

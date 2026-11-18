@@ -389,7 +389,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   // Extract: the selection becomes a note of its own (in a modal, tagged with this note), and is replaced here
   // by a transclusion of it. Only the new note is saved; this one is saved as it always is.
-  async function extract() {
+  async function extract(kind = 'transclude') {
     if (!view || dialogEl.open) return;
     const { from, to } = view.state.selection.main;
     const text = view.state.sliceDoc(from, to);
@@ -407,7 +407,7 @@ export function showNote(root, status, onLock, notice = '') {
       source,
       commit: (n) => call('save_note', { note: n }),
       done: (title) => {
-        const insert = transcludeOf(title);
+        const insert = kind === 'link' ? `[[${title}]]` : transcludeOf(title);
         view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
         view.focus();
         void refreshSidebar();
@@ -788,6 +788,79 @@ export function showNote(root, status, onLock, notice = '') {
     await paintView();
     paintModeline();
     setMessage(`Removed ${plural(removed, 'thought block')}.`);
+  }
+
+  /** Save the note itself: never asks about the vault, whatever File ▸ Save does for a scratch vault. */
+  async function saveNote() {
+    syncFromEditor();
+    if (await save()) setMessage('Saved.');
+  }
+
+  /** Copy the note as a new note of its own, under `title`, and show it. */
+  async function cloneTo(title) {
+    syncFromEditor();
+    if (!(await save())) return false;
+    let id;
+    try {
+      id = await call('clone_note_command', { id: note.id, title });
+    } catch (e) {
+      setMessage(String(e));
+      return false;
+    }
+    await showLoaded(await call('get_note', { id }));
+    void refreshSidebar();
+    return true;
+  }
+
+  /** File ▸ Clone: a copy under the next free title, `Title/1`, `Title/2`... */
+  async function cloneNote() {
+    if (!note.title) return setMessage('Save the note under a title before cloning it.');
+    const base = note.title;
+    for (let n = 1; n < 100; n++) {
+      const before = note.id;
+      if (await cloneTo(`${base}/${n}`)) return setMessage(`Cloned ${base}.`);
+      if (note.id !== before || !/already exists/.test(message.textContent)) return;
+    }
+  }
+
+  /** File ▸ Save Note As: ask for a title, and keep a copy under it. */
+  function saveNoteAs() {
+    if (dialogEl.open) return;
+    const input = el('input', '', { type: 'text', name: 'title', autocomplete: 'off', value: note.title });
+    const label = el('label', 'Title: ');
+    label.append(input);
+    const err = el('p', '', { role: 'alert' });
+    const cancel = el('button', 'Cancel', { type: 'button' });
+    cancel.addEventListener('click', () => dialogEl.close());
+    const form = el('form', '', { method: 'dialog' });
+    form.append(el('h2', 'Save note as'), label, err, el('button', 'Save', { type: 'submit' }), ' ', cancel);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const title = input.value.trim();
+      if (!title) return void (err.textContent = 'Give the copy a title.');
+      dialogEl.close();
+      enqueue(() => cloneTo(title));
+    });
+    dialogEl.replaceChildren(form);
+    dialogEl.showModal();
+    input.focus();
+    input.select();
+  }
+
+  /** Edit ▸ Edit Note. */
+  function editNote() {
+    if (mode !== 'edit' && !isReplNote()) enterEdit();
+  }
+
+  /** Edit ▸ Copy Note: the note's text, on the clipboard. */
+  async function copyNote() {
+    syncFromEditor();
+    try {
+      await navigator.clipboard.writeText(note.content);
+      setMessage('Copied the note.');
+    } catch (e) {
+      setMessage(`Could not copy: ${e}`);
+    }
   }
 
   /** `:repl`: a new REPL note, made from the template `@:/template/repl`. */
@@ -1778,6 +1851,17 @@ export function showNote(root, status, onLock, notice = '') {
   const unlistenNew = listen('new-note', fromMenu(newNote));
   const unlistenReplChat = listen('repl:chat', ({ payload }) => enqueue(() => onReplChat(payload)));
   const unlistenThoughts = listen('remove-thought-blocks', fromMenu(removeThoughts));
+  const menuItems = [
+    ['new-chat', openChat],
+    ['new-repl', openRepl],
+    ['save-note', saveNote],
+    ['save-note-as', async () => saveNoteAs()],
+    ['clone', cloneNote],
+    ['edit-note', async () => editNote()],
+    ['copy-note', copyNote],
+    ['extract-transclude', async () => !editEl.hidden && extract('transclude')],
+    ['extract-link', async () => !editEl.hidden && extract('link')],
+  ].map(([name, action]) => listen(name, fromMenu(action)));
   const unlistenChatUpdated = listen('chat:updated', ({ payload }) => {
     if (payload && payload.noteId === note.id) void refreshChatFromBackend();
   });
@@ -1802,6 +1886,7 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenNew.then((off) => off());
     unlistenReplChat.then((off) => off());
     unlistenThoughts.then((off) => off());
+    for (const u of menuItems) u.then((off) => off());
     unlistenChatUpdated.then((off) => off());
     unlistenDeleteNote.then((off) => off());
     unlistenDeleteVault.then((off) => off());

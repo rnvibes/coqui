@@ -104,6 +104,14 @@ const handlers = {
   },
   get_last_viewed_file: () => M.lastViewedFile ?? null,
   note_label: ({ id, title }) => title.trim() || `Untitled (${id.slice(0, 8)})`,
+  clone_note_command: ({ id, title }) => {
+    const src = M.notes.get(id);
+    if (!src) throw 'there is no note to clone';
+    if ([...M.notes.values()].some((n) => n.title === title)) throw `a note titled "${title}" already exists`;
+    const copy = { ...structuredClone(src), id: `clone-${M.notes.size + 1}`, title };
+    M.notes.set(copy.id, copy);
+    return copy.id;
+  },
   get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
   import_image: ({ noteId, at }) => {
     const note = M.notes.get(noteId);
