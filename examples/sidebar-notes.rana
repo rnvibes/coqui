@@ -4,6 +4,7 @@
 ; (:tag, :type, :has, :starts-with, :untagged, :sort, :limit ...), or a preset such as (recent 10). :icon is a
 ; Phosphor icon name. A group written inside another is its child.
 
+; A note that is in none of the groups below, an untagged one for instance, is listed first, above them, on its own.
 (all
   ; nothing is in Pinned until you give a note the tag "pinned"
   (group "Pinned"      :icon "star"      :tag "pinned")
@@ -16,7 +17,5 @@
   (group "Calendars"   :icon "calendar"  :type "calendar")
   (group "Media"       :icon "image"     :type "image")
   (group "Templates"   :icon "copy"      :tag "template")
-  ; the app's own notes carry no tags either, but they are listed under System, not here
-  (group "Untagged"    :icon "tray"      :untagged :not-system)
   (group "System"      :icon "gear"      :system
     (group "Fonts"     :tag "font-setting")))
