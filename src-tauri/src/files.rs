@@ -129,6 +129,12 @@ pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> R
     Ok(Some(Viewed { html: crate::note::render_sync(&state, &content, None, None), session: None, quotable: false, importable: crate::import::importable(&path), kept: kept() }))
 }
 
+/// Try a password on a locked PDF; when it opens, the viewer can be asked for the file again.
+#[tauri::command]
+pub fn pdf_unlock(path: String, password: String) -> Result<(), String> {
+    crate::pdf::unlock(&path, &password)
+}
+
 /// The next piece of a long file being viewed, and whether another follows after it.
 #[tauri::command]
 pub fn view_more(session: u64) -> (String, bool) {

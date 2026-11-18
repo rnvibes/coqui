@@ -188,6 +188,38 @@ export function createStage({
     watch.observe(end);
   }
 
+  /** A locked PDF: the stage holds a password prompt; a right password opens the file, a wrong one asks again. */
+  function askPassword(entry, restore, wrong) {
+    close(); // another file was on it
+    const form = el('form', '', { className: 'pdf-unlock' });
+    const input = el('input', '', { type: 'password', name: 'password', autocomplete: 'off', required: true });
+    input.setAttribute('aria-label', 'PDF password');
+    const submit = el('button', 'Unlock', { type: 'submit' });
+    const note = el('p', wrong ? 'That password did not open it. Try again.' : '', { role: 'alert' });
+    form.append(el('h4', entry.name), el('p', 'This PDF is password protected.'), input, ' ', submit, note);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!input.value) return;
+      submit.disabled = true;
+      try {
+        await call('pdf_unlock', { path: entry.path, password: input.value });
+      } catch (e) {
+        submit.disabled = false;
+        input.value = '';
+        input.focus();
+        note.textContent = /PDF_PASSWORD_INVALID/.test(String(e)) ? 'That password did not open it. Try again.' : String(e);
+        return;
+      }
+      await viewFile(entry, restore);
+    });
+    stageEl.hidden = false;
+    viewEl.hidden = true;
+    editEl.hidden = true;
+    stageEl.replaceChildren(form);
+    setMessage('');
+    input.focus();
+  }
+
   /** A file from the Files tab on the stage; the backend says what it is. */
   async function viewFile(entry, restore = null) {
     if (isDialogOpen()) return;
@@ -195,6 +227,7 @@ export function createStage({
     try {
       viewed = await call('view_file', { path: entry.path });
     } catch (e) {
+      if (/PDF_PASSWORD_(?:REQUIRED|INVALID)/.test(String(e))) return askPassword(entry, restore, /INVALID/.test(String(e)));
       return setMessage(String(e));
     }
     if (viewed === null) return; // not a kind of file the viewer opens

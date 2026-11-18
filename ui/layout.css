@@ -471,6 +471,12 @@
     margin-right: auto;
   }
 
+  /* the password prompt for a locked PDF */
+  .pdf-unlock {
+    max-width: 24rem;
+    margin: 2rem auto;
+  }
+
   .stage-hint {
     font-size: 0.8rem;
     opacity: 0.7;

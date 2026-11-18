@@ -112,6 +112,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             files::view_file,
             files::view_more,
             files::view_close,
+            files::pdf_unlock,
             import::import_image,
             import::import_pasted_image,
             import::import_clipboard_image,

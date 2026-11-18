@@ -1,7 +1,9 @@
 //! PDF text and layout extraction via `pdfium-render` (dynamically loaded `libpdfium`),
 //! normalized into `doc_ir` for chunked viewing, quote annotation, and Rana import.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use pdfium_render::prelude::*;
 
@@ -43,6 +45,50 @@ pub(crate) struct PdfLine {
     pub spans: Vec<PdfSpan>,
 }
 
+/// What an open of a password-protected PDF fails with when no password, or a wrong one, was given. The viewer
+/// watches for these to ask for the password.
+pub const PASSWORD_REQUIRED: &str = "PDF_PASSWORD_REQUIRED";
+pub const PASSWORD_INVALID: &str = "PDF_PASSWORD_INVALID";
+
+/// Passwords the user has given this run, by path. Kept in memory only, so the later pages of a long file open too.
+/// Leaked on purpose: pdfium's document borrows its password for as long as it lives, and a few bytes per unlock is all it costs.
+fn passwords() -> &'static Mutex<HashMap<String, &'static str>> {
+    static PASSWORDS: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    PASSWORDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_password_error(e: &PdfiumError) -> bool {
+    matches!(e, PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError))
+}
+
+fn load<'a>(pdfium: &'a Pdfium, path: &str) -> Result<PdfDocument<'a>, String> {
+    let known: Option<&'static str> = passwords().lock().unwrap().get(path).copied();
+    match pdfium.load_pdf_from_file(path, known) {
+        Ok(doc) => Ok(doc),
+        Err(e) if is_password_error(&e) => {
+            Err(if known.is_some() { PASSWORD_INVALID } else { PASSWORD_REQUIRED }.to_string())
+        }
+        Err(e) => Err(format!("cannot open PDF {path}: {e}")),
+    }
+}
+
+/// Try `password` on the PDF at `path`; when it opens the file it is kept for this run.
+pub fn unlock(path: &str, password: &str) -> Result<(), String> {
+    let pdfium = bind_pdfium()?;
+    let opened = pdfium.load_pdf_from_file(path, Some(password)).map(|_| ());
+    match opened {
+        Ok(()) => {
+            passwords().lock().unwrap().insert(path.to_string(), Box::leak(password.to_string().into_boxed_str()));
+            Ok(())
+        }
+        Err(e) if is_password_error(&e) => {
+            passwords().lock().unwrap().remove(path);
+            Err(PASSWORD_INVALID.to_string())
+        }
+        Err(e) => Err(format!("cannot open PDF {path}: {e}")),
+    }
+}
+
 fn bind_pdfium() -> Result<Pdfium, String> {
     let lib_name = Pdfium::pdfium_platform_library_name();
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -79,9 +125,7 @@ fn bind_pdfium() -> Result<Pdfium, String> {
 /// Extract PDF metadata and plain text from the first `head_pages` and last `tail_pages`.
 pub fn extract_bookends(path: &str, head_pages: usize, tail_pages: usize) -> Result<PdfBookends, String> {
     let pdfium = bind_pdfium()?;
-    let doc = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|e| format!("cannot open PDF {path}: {e}"))?;
+    let doc = load(&pdfium, path)?;
     let meta = doc.metadata();
     let get_meta = |tag: PdfDocumentMetadataTagType| {
         meta.get(tag)
@@ -140,9 +184,7 @@ pub fn extract_bookends(path: &str, head_pages: usize, tail_pages: usize) -> Res
 /// Inspect a PDF file and return `(total_pages, median_font_size)`.
 pub fn inspect(path: &str) -> Result<(usize, f32), String> {
     let pdfium = bind_pdfium()?;
-    let doc = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|e| format!("cannot open PDF {path}: {e}"))?;
+    let doc = load(&pdfium, path)?;
     let total = doc.pages().len() as usize;
     let sample_end = total.min(5);
     let mut sizes = Vec::new();
@@ -165,9 +207,7 @@ pub fn inspect(path: &str) -> Result<(usize, f32), String> {
 /// Render `pages` (0-based range `start..end`) of `path` to an HTML fragment via `doc_ir`.
 pub fn render_pages(path: &str, start: usize, end: usize, median_size: f32, total_pages: usize) -> Result<Node, String> {
     let pdfium = bind_pdfium()?;
-    let doc = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|e| format!("cannot open PDF {path}: {e}"))?;
+    let doc = load(&pdfium, path)?;
     let mut blocks = Vec::new();
     let clamped_end = end.min(doc.pages().len() as usize);
     for idx in start..clamped_end {
@@ -193,9 +233,7 @@ pub fn render_pages(path: &str, start: usize, end: usize, median_size: f32, tota
 /// Convert a single 1-based `page_num` of a PDF file into Rana markup (`text/vnd.coqui`).
 pub fn to_rana_page(path: &str, page_num: usize) -> Result<PdfImport, String> {
     let pdfium = bind_pdfium()?;
-    let doc = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|e| format!("cannot open PDF {path}: {e}"))?;
+    let doc = load(&pdfium, path)?;
     let title = doc
         .metadata()
         .get(PdfDocumentMetadataTagType::Title)
@@ -231,9 +269,7 @@ pub fn to_rana_page(path: &str, page_num: usize) -> Result<PdfImport, String> {
 /// Convert a PDF file into Rana markup (`text/vnd.coqui`) for importing into the vault.
 pub fn to_rana(path: &str) -> Result<PdfImport, String> {
     let pdfium = bind_pdfium()?;
-    let doc = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|e| format!("cannot open PDF {path}: {e}"))?;
+    let doc = load(&pdfium, path)?;
     let title = doc
         .metadata()
         .get(PdfDocumentMetadataTagType::Title)
