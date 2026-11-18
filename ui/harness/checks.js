@@ -857,5 +857,21 @@ export async function runChecks() {
   await wait(400);
   check('menu: New Repl opens a REPL note', Boolean($('#note-view .repl-composer')), $('#note-view')?.className);
 
+  // events: a script's (display :toast ...) arrives on the one channel, and the page shows it where it is told, or at the pointer
+  const fireEvent = (event) => Promise.all((window.__listeners['coqui:event'] || []).map((f) => f({ payload: event })));
+  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 150, clientY: 120 }));
+  await fireEvent({ topic: 'display', payload: { kind: 'toast', text: 'Hello, world!' } });
+  const toasts = $$('.toast');
+  check('event: display :toast shows the text', toasts.length === 1 && toasts[0].textContent === 'Hello, world!', toasts.map((t) => t.textContent));
+  const near = toasts[0]?.getBoundingClientRect();
+  check('event: a toast with no place is at the pointer', near && Math.abs(near.left - 162) < 2 && Math.abs(near.top - 132) < 2, near && [near.left, near.top]);
+  await fireEvent({ topic: 'display', payload: { kind: 'toast', text: 'There', x: 100, y: 300 } });
+  const there = $$('.toast').find((t) => t.textContent === 'There')?.getBoundingClientRect();
+  check('event: a toast with x and y is there', there && Math.abs(there.left - 100) < 2 && Math.abs(there.top - 300) < 2, there && [there.left, there.top]);
+  await fireEvent({ topic: 'nobody-listens', payload: {} });
+  await fireEvent({ topic: 'display', payload: { kind: 'unknown' } });
+  check('event: a topic or kind nobody shows is left alone', $$('.toast').length === 2, $$('.toast').length);
+  for (const t of $$('.toast')) t.click(); // a click puts a toast away
+
   return out;
 }

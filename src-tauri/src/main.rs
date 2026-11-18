@@ -12,6 +12,7 @@ mod deps;
 mod dialect;
 mod doc_ir;
 mod epub;
+mod events;
 mod writes;
 mod files;
 mod fonts;

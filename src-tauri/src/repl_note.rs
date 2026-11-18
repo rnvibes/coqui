@@ -264,6 +264,8 @@ pub struct Outcome {
     pub note: NoteOut,
     pub notice: Option<String>,
     pub chats: Vec<crate::chat_jobs::ChatRequest>,
+    /// What the input asked the page to show (`(display :toast ...)`), to send now that the vault is no longer held.
+    pub events: Vec<crate::events::Event>,
 }
 
 /// `run_input_full`, for the note alone (what the tests ask for).
@@ -315,6 +317,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     let mut notice: Option<String> = None;
     let mut unkept: Option<String> = None;
     let mut chats: Vec<crate::chat_jobs::ChatRequest> = Vec::new();
+    let mut events: Vec<crate::events::Event> = Vec::new();
     let mut keep: Vec<String> = Vec::new();
     let mut body = String::new();
     let mut printed = String::new();
@@ -332,6 +335,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
         Some(Ok(done)) => {
             let worked = !done.edits.is_empty() || !done.chats.is_empty();
             crate::writes::apply(conn, done.edits)?;
+            events = done.events;
             for call in done.chats {
                 chats.push(chat_for(conn, id, call)?);
             }
@@ -437,7 +441,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
             None => u,
         });
     }
-    Ok(Outcome { note: load_repl(conn, id)?, notice, chats })
+    Ok(Outcome { note: load_repl(conn, id)?, notice, chats, events })
 }
 
 /// The prompt of a REPL note, for the page to show before the box.
@@ -485,6 +489,9 @@ pub fn repl_run<R: tauri::Runtime>(
     for req in out.chats {
         crate::chat_jobs::start(app.clone(), state.session.clone(), req);
     }
+    for event in &out.events {
+        crate::events::emit(&app, event);
+    }
     Ok(RunOut { note: out.note, notice: out.notice, chat })
 }
 
@@ -516,6 +523,65 @@ mod tests {
 
     fn run(conn: &Connection, input: &str) -> NoteOut {
         run_input(conn, "r", input, None, now()).unwrap()
+    }
+
+    fn events_of(conn: &Connection, input: &str) -> Result<(Vec<crate::events::Event>, String), String> {
+        run_input_full(conn, "r", input, None, now()).map(|o| (o.events, o.note.content))
+    }
+
+    #[test]
+    fn display_toast_asks_the_page_to_show_the_text_and_logs_nothing() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let (events, log) = events_of(&conn, "(display :toast \"Hello, world!\")").unwrap();
+        assert_eq!(events, vec![crate::events::Event::toast("Hello, world!", None)]);
+        assert_eq!(log, "", "a toast is shown, not printed");
+    }
+
+    #[test]
+    fn display_toast_with_x_and_y_names_the_place() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let (events, _) = events_of(&conn, "(display :toast \"Hello, world!\" :x 100 :y 300)").unwrap();
+        assert_eq!(events, vec![crate::events::Event::toast("Hello, world!", Some((100.0, 300.0)))]);
+        let (events, _) = events_of(&conn, "(display :toast \"hi\" :y 2.5 :x 7)").unwrap();
+        assert_eq!(events, vec![crate::events::Event::toast("hi", Some((7.0, 2.5)))], "in either order, and a fraction is fine");
+    }
+
+    #[test]
+    fn display_toast_that_is_asked_wrongly_says_how_and_sends_nothing() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        for (input, says) in [
+            ("(display :toast)", "needs its text"),
+            ("(display :toast 5)", "needs its text"),
+            ("(display :flash \"x\")", "there is no :flash"),
+            ("(display :toast \"x\" :x 1)", "together"),
+            ("(display :toast \"x\" :x \"a\" :y 2)", "number of pixels"),
+            ("(display :toast \"x\" :z 1)", "not :z"),
+            ("(display :toast \"x\" :x)", "needs a value"),
+        ] {
+            let err = events_of(&conn, input).expect_err(input);
+            assert!(err.contains("display:") && err.contains(says), "{input}: {err}");
+        }
+        assert_eq!(load_repl(&conn, "r").unwrap().content, "", "a failed input logs nothing");
+    }
+
+    #[test]
+    fn display_of_anything_else_still_prints_and_sends_no_event() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let (events, log) = events_of(&conn, "(display \"plain\")").unwrap();
+        assert!(events.is_empty());
+        assert_eq!(log, "<code>\nplain\n</code>");
+    }
+
+    #[test]
+    fn a_toast_in_the_prelude_is_not_the_inputs() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[("prelude", "(display :toast \"every time\")")]);
+        let (events, _) = events_of(&conn, "(+ 1 2)").unwrap();
+        assert!(events.is_empty(), "{events:?}");
     }
 
     #[test]

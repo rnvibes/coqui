@@ -72,6 +72,18 @@ A prelude that does not run is named as the problem instead of being mistaken fo
 A note of type **Scheme** is a library. `(require "@:/lib/units")` loads it by title, as if it were a file; it brings in the
 names the note `provide`s. Put the `require` in `prelude` and it is there for every input. See [SCRIPTS.md](SCRIPTS.md).
 
+## Showing
+
+`(display :toast "Hello, world!")` shows the text briefly at the pointer, as a small box that a click puts away. It is
+not logged. `(display :toast "Hello, world!" :x 100 :y 300)` puts it there instead: `:x` and `:y` are pixels from the top
+left of the window, and are given together. A toast is always kept inside the window. Before the pointer has moved it is
+in the middle of the window.
+
+This is the first of Coqui's events (see `src-tauri/src/events.rs`): the script asks, once the input has run, and the page
+shows it. Only a REPL's input does: a page's script, and a prelude, are drawn without showing anything. A `display` whose
+first argument is not a keyword prints as before. A keyword other than `:toast`, a toast with no text, and a half-given
+place are errors that say so.
+
 ## Reading
 
 `(coqui:read-field :dose)` is what `(field :dose)` is short for, and `(coqui:read)` is the text of the note. Both take

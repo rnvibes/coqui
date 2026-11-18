@@ -1036,6 +1036,29 @@
     overflow-wrap: anywhere;
   }
 
+  /* a toast: a line of text shown briefly at a point (see toast.js); a click on it puts it away */
+  .toast {
+    position: fixed;
+    z-index: 1000;
+    max-width: 24rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small, 5px);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: var(--shadow-popup);
+    font-family: var(--font-system, sans-serif);
+    font-size: 0.85rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: opacity 250ms ease-out;
+  }
+
+  .toast.toast-going {
+    opacity: 0;
+  }
+
   .llm-note-error {
     color: var(--color-danger);
     font-weight: 700;

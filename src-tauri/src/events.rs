@@ -1,0 +1,59 @@
+//! Coqui's events: what the backend says has happened or should be shown, in one shape, on one channel.
+//!
+//! An event is a topic and a payload of plain data. The page listens on a single channel (`CHANNEL`) and hands each event to
+//! whoever asked for its topic (see `ui/events.js`), so a new kind of event is a topic and a payload, not another listener.
+//!
+//! The first topic is `display`: a script asks for something to be shown, and the page shows it.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Runtime};
+
+/// The one channel the page listens on for events.
+pub const CHANNEL: &str = "coqui:event";
+
+/// The topic of a request to show something (`(display :toast "...")`).
+pub const DISPLAY: &str = "display";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Event {
+    pub topic: String,
+    pub payload: Value,
+}
+
+impl Event {
+    /// A toast: text shown briefly near a point. With no `x` and `y` the page puts it at the pointer; `x` and `y` are in pixels
+    /// from the top left of the window.
+    pub fn toast(text: &str, at: Option<(f64, f64)>) -> Event {
+        let payload = match at {
+            Some((x, y)) => json!({ "kind": "toast", "text": text, "x": x, "y": y }),
+            None => json!({ "kind": "toast", "text": text }),
+        };
+        Event { topic: DISPLAY.into(), payload }
+    }
+}
+
+/// Tell the page. An event nobody is listening for is simply not seen.
+pub fn emit<R: Runtime>(app: &AppHandle<R>, event: &Event) {
+    let _ = app.emit(CHANNEL, event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_toast_is_a_display_event_with_its_text_and_a_place_only_if_it_was_given_one() {
+        let e = Event::toast("Hello, world!", None);
+        assert_eq!(e.topic, "display");
+        assert_eq!(e.payload, json!({ "kind": "toast", "text": "Hello, world!" }));
+        let e = Event::toast("Hello, world!", Some((100.0, 300.0)));
+        assert_eq!(e.payload, json!({ "kind": "toast", "text": "Hello, world!", "x": 100.0, "y": 300.0 }));
+    }
+
+    #[test]
+    fn the_page_gets_the_topic_and_the_payload_as_they_are() {
+        let sent = serde_json::to_value(Event::toast("hi", None)).unwrap();
+        assert_eq!(sent, json!({ "topic": "display", "payload": { "kind": "toast", "text": "hi" } }));
+    }
+}

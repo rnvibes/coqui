@@ -119,6 +119,8 @@ enum Msg {
     Output(String),
     /// What was printed so far is not the input's (the prelude's): forget it.
     OutputClear,
+    /// A script asked for an event (`(display :toast "...")`): kept for the REPL to send, and dropped by anything else.
+    Event(crate::events::Event),
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String, bool),
     /// A script defined a tool via `def-tool`.
@@ -1545,7 +1547,56 @@ fn printed(args: &[SteelVal], as_written: bool) -> String {
     out
 }
 
+/// `(display :toast "text")` and `(display :toast "text" :x 100 :y 300)`: not printed, but asked of the page, which shows the
+/// text briefly at the pointer, or at the point given (pixels from the top left of the window). Like what a script prints, it is
+/// kept for a REPL to send and dropped by a page's script, so a page being drawn never shows one. `display` with anything else
+/// first prints, as it always did.
+fn display_event(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, format!("display: {m}"));
+    let SteelVal::SymbolV(kind) = &args[0] else { unreachable!("display_event is called with a keyword first") };
+    let kind = kind.strip_prefix("#:").unwrap_or(kind.as_str());
+    if kind != "toast" {
+        return Err(fail(format!("there is no :{kind} to show; use :toast")));
+    }
+    let Some(SteelVal::StringV(text)) = args.get(1) else {
+        return Err(fail("a :toast needs its text in quotes: (display :toast \"Hello, world!\")".into()));
+    };
+    let number = |v: &SteelVal, key: &str| -> steel::rvals::Result<f64> {
+        match v {
+            SteelVal::IntV(n) => Ok(*n as f64),
+            SteelVal::NumV(n) if n.is_finite() => Ok(*n),
+            other => Err(fail(format!(":{key} is a number of pixels, not {other}"))),
+        }
+    };
+    let (mut x, mut y) = (None, None);
+    let mut rest = args[2..].iter();
+    while let Some(key) = rest.next() {
+        let name = match key {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").unwrap_or(k.as_str()),
+            other => return Err(fail(format!("expected :x or :y, not {other}"))),
+        };
+        let Some(value) = rest.next() else { return Err(fail(format!(":{name} needs a value"))) };
+        match name {
+            "x" => x = Some(number(value, "x")?),
+            "y" => y = Some(number(value, "y")?),
+            other => return Err(fail(format!("a :toast has :x and :y, not :{other}"))),
+        }
+    }
+    let at = match (x, y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        (None, None) => None,
+        _ => return Err(fail("give :x and :y together, or neither for the pointer".into())),
+    };
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Event(crate::events::Event::toast(text.as_str(), at)));
+    }
+    Ok(SteelVal::Void)
+}
+
 fn out_display(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    if matches!(args.first(), Some(SteelVal::SymbolV(k)) if k.starts_with("#:")) {
+        return display_event(args);
+    }
     emit_output(printed(args, false))
 }
 fn out_displayln(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
@@ -1871,6 +1922,8 @@ pub struct Session<'v> {
     /// Whether it was a symbol.
     note_is_symbol: bool,
     chats: Vec<ChatCall>,
+    /// The events it asked for, in order.
+    events: Vec<crate::events::Event>,
     /// What the input printed, and whether it printed more than `MAX_OUTPUT`.
     output: String,
     output_cut: bool,
@@ -1898,6 +1951,7 @@ impl<'v> Session<'v> {
             note_is_page: false,
             note_is_symbol: false,
             chats: Vec::new(),
+            events: Vec::new(),
             output: String::new(),
             output_cut: false,
             claimed: Vec::new(),
@@ -1926,6 +1980,7 @@ impl<'v> Session<'v> {
             note_is_page: false,
             note_is_symbol: false,
             chats: Vec::new(),
+            events: Vec::new(),
             output: String::new(),
             output_cut: false,
             claimed: Vec::new(),
@@ -1981,6 +2036,7 @@ impl<'v> Session<'v> {
         self.note_is_page = false;
         self.note_is_symbol = false;
         self.chats.clear();
+        self.events.clear();
         self.output.clear();
         self.output_cut = false;
         self.claimed.clear();
@@ -2056,6 +2112,7 @@ impl<'v> Session<'v> {
                     self.note_is_symbol = symbol;
                 }
                 Ok(Msg::Chat(call)) => self.chats.push(call),
+                Ok(Msg::Event(event)) => self.events.push(event),
                 Ok(Msg::Claim(wanted, reply)) => {
                     let taken = |t: &str| self.claimed.iter().any(|c| c == t) || self.vault.load(t).is_some();
                     let got = match wanted.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -2079,6 +2136,7 @@ impl<'v> Session<'v> {
                 Ok(Msg::OutputClear) => {
                     self.output.clear();
                     self.output_cut = false;
+                    self.events.clear();
                 }
                 Ok(Msg::Output(text)) => {
                     if !self.output_cut {
@@ -2650,6 +2708,8 @@ pub struct Inspected {
     pub output_cut: bool,
     /// The chats it asked for, in order.
     pub chats: Vec<ChatCall>,
+    /// The events it asked for (`(display :toast ...)`), in order.
+    pub events: Vec<crate::events::Event>,
 }
 
 /// The engine is never a shared one, so the writes exist here and in no note's scripts.
@@ -2657,7 +2717,7 @@ pub struct Inspected {
 pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
     let value = session.inspect(setup, source)?;
-    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats), output: std::mem::take(&mut session.output), output_cut: session.output_cut })
+    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats), events: std::mem::take(&mut session.events), output: std::mem::take(&mut session.output), output_cut: session.output_cut })
 }
 
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.

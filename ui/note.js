@@ -30,6 +30,8 @@ import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
 import { createChatStream } from './chat-stream.js';
+import { createEvents } from './events.js';
+import { wireDisplay } from './display.js';
 import { buildReplComposer } from './repl-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
@@ -1794,6 +1796,9 @@ export function showNote(root, status, onLock, notice = '') {
   const fromMenu = (action) => () => {
     if (!dialogEl.open) enqueue(action);
   };
+  // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
+  const events = createEvents(listen);
+  wireDisplay(events);
   const unlistenNew = listen('new-note', fromMenu(newNote));
   const unlistenReplChat = listen('repl:chat', ({ payload }) => enqueue(() => onReplChat(payload)));
   const unlistenThoughts = listen('remove-thought-blocks', fromMenu(removeThoughts));
@@ -1834,6 +1839,7 @@ export function showNote(root, status, onLock, notice = '') {
     unlistenThoughts.then((off) => off());
     for (const u of menuItems) u.then((off) => off());
     unlistenChatUpdated.then((off) => off());
+    events.dispose();
     unlistenDeleteNote.then((off) => off());
     unlistenDeleteVault.then((off) => off());
     unlistenPasteImage.then((off) => off());
