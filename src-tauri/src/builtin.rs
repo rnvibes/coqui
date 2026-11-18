@@ -532,12 +532,12 @@ mod tests {
 
     #[test]
     fn the_seeded_sidebar_evaluates_and_groups_notes() {
-        use crate::script::SidebarNode::{All, Group};
+        use crate::script::SidebarNode::{All, Flat, Group};
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
         let tree = crate::note::sidebar_tree_in(&conn).unwrap();
-        let names: Vec<&str> = tree.iter().map(|n| if let Group { name, .. } = n { name.as_str() } else { "(all)" }).collect();
-        assert_eq!(names, ["(all)", "Pinned", "Recent", "Chats", "REPL", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "Untagged", "System"]);
+        let names: Vec<&str> = tree.iter().map(|n| match n { Group { name, .. } => name.as_str(), Flat { .. } => "(untagged)", _ => "(all)" }).collect();
+        assert_eq!(names, ["(all)", "(untagged)", "Pinned", "Recent", "Chats", "REPL", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "System"]);
         assert_eq!(tree[0], All);
         let ids = |name: &str| tree.iter().find_map(|n| match n { Group { name: g, note_ids, .. } if g == name => Some(note_ids.clone()), _ => None }).unwrap();
         assert_eq!(
@@ -546,7 +546,8 @@ mod tests {
         );
         assert!(ids("System").contains(&"builtin:settings".to_string()));
         assert!(ids("Chats").is_empty() && ids("REPL").is_empty() && ids("Pinned").is_empty());
-        assert!(!ids("Untagged").contains(&"builtin:settings".to_string()), "system notes are under System only");
+        let flat = tree.iter().find_map(|n| if let Flat { note_ids } = n { Some(note_ids.clone()) } else { None }).unwrap();
+        assert!(!flat.contains(&"builtin:settings".to_string()), "system notes are under System only");
         assert!(!ids("Templates").is_empty() && !ids("System").contains(&"builtin:template-chat".to_string()), "a template is not a system note");
         let Some(Group { children, .. }) = tree.last() else { panic!() };
         assert!(matches!(&children[0], Group { name, note_ids, .. } if name == "Fonts" && note_ids.len() == 3));

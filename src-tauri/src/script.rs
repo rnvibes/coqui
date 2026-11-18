@@ -2236,6 +2236,8 @@ pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Show
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SidebarNode {
     All,
+    /// Notes listed on their own, not in a folder.
+    Flat { note_ids: Vec<String> },
     Group {
         name: String,
         icon: Option<String>,
@@ -2298,6 +2300,8 @@ const SIDEBAR_PRELUDE: &str = r##"
        (if (null? (cdr rest)) (error! "sidebar: :notes needs a value") (loop (cddr rest) icon (cadr rest) query kids))]
       [(__sidebar-node? (car rest)) (loop (cdr rest) icon notes query (cons (car rest) kids))]
       [else (loop (cdr rest) icon notes (cons (car rest) query) kids)])))
+;; (flat <query keywords>): the notes a query picks, listed on their own where this stands, not in a folder.
+(define (flat . query) (list "flat" (__sidebar-note-ids (apply select-notes query))))
 ;; (all group...): the built-in All group, then these.
 (define (all . groups) (cons (list "all") groups))
 ;; presets: a few notes, ready to be a group's notes
@@ -2625,6 +2629,19 @@ fn sidebar_node_from_val(v: &SteelVal) -> Result<SidebarNode, String> {
     };
     match kind.as_str() {
         "all" => Ok(SidebarNode::All),
+        "flat" => {
+            let Some(SteelVal::ListV(id_vals)) = items.get(1) else {
+                return Err("sidebar: malformed flat node".into());
+            };
+            let note_ids = id_vals
+                .iter()
+                .map(|v| match v {
+                    SteelVal::StringV(id) => Ok(id.to_string()),
+                    _ => Err("sidebar: note id was not a string".to_string()),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(SidebarNode::Flat { note_ids })
+        }
         "group" => {
             if items.len() != 5 {
                 return Err("sidebar: malformed group node".into());
@@ -2664,7 +2681,7 @@ fn sidebar_nodes_from_val(v: SteelVal) -> Result<Vec<SidebarNode>, String> {
             if items.is_empty() {
                 return Ok(vec![]);
             }
-            if matches!(items.first(), Some(SteelVal::StringV(s)) if s.as_str() == "all" || s.as_str() == "group") {
+            if matches!(items.first(), Some(SteelVal::StringV(s)) if matches!(s.as_str(), "all" | "group" | "flat")) {
                 return Ok(vec![sidebar_node_from_val(&v)?]);
             }
             items.iter().map(sidebar_node_from_val).collect()
