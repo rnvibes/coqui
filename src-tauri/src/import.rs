@@ -203,6 +203,8 @@ fn keep_image_bytes(conn: &Connection, source: &str, mime: &str, bytes: &[u8], m
     if bytes.len() as u64 > max {
         return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(bytes.len() as u64), megabytes(max)));
     }
+    // an image is never kept larger than the vault allows a side to be
+    let bytes = &crate::image_meta::shrunk(mime, bytes);
     let hash = sha256_hex(bytes);
     match existing(conn, &hash, bytes)? {
         Some(title) => Ok(title),
@@ -528,6 +530,7 @@ fn normalize_pasted_image(mime: &str, bytes: &[u8], max: u64) -> Result<(String,
     } else {
         return Err("clipboard item is not an image".to_string());
     };
+    let final_bytes = crate::image_meta::shrunk(&final_mime, &final_bytes);
     if final_bytes.len() as u64 > max {
         return Err(format!(
             "pasted image is {}, over the {} an image kept in the vault may be",

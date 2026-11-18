@@ -16,6 +16,7 @@ import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
+import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
 import { addLogInputs } from './log-input.js';
@@ -490,6 +491,7 @@ export function showNote(root, status, onLock, notice = '') {
   function decorate(target) {
     renderMath(target, katex.render);
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
+    addImageThumbs(target, call);
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
     addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
     wireUiWidgets(target);

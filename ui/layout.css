@@ -1068,6 +1068,66 @@
     text-decoration: underline dotted var(--border-subtle);
   }
 
+  /* an image kept in the vault is a thumbnail on a page; pressed, it opens its note */
+  img.image-thumb {
+    max-width: 10rem;
+    max-height: 10rem;
+    object-fit: cover;
+    border: 1px solid var(--border-subtle);
+    cursor: zoom-in;
+    vertical-align: bottom;
+  }
+
+  img.image-thumb:hover,
+  img.image-thumb:focus-visible {
+    border-color: var(--border-strong);
+    outline: 2px solid var(--border-strong);
+  }
+
+  dialog.image-modal {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: var(--shadow-popup);
+    border-radius: 6px;
+    padding: 0.85rem 1rem;
+    max-width: min(60rem, 92vw);
+    max-height: 90vh;
+    overflow: auto;
+  }
+
+  dialog.image-modal::backdrop {
+    background: color-mix(in srgb, var(--color-black) 40%, transparent);
+  }
+
+  .image-modal-close {
+    float: right;
+  }
+
+  .image-modal-picture img {
+    max-width: 100%;
+    max-height: 70vh;
+  }
+
+  .image-modal-title {
+    margin: 0.5rem 0 0.2rem;
+  }
+
+  .image-modal-fields {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.1rem 0.8rem;
+    margin: 0.4rem 0 0;
+  }
+
+  .image-modal-fields dt {
+    color: var(--text-muted, inherit);
+  }
+
+  .image-modal-fields dd {
+    margin: 0;
+  }
+
   dialog.paste-image-modal {
     border: 1px solid var(--border-strong);
     background: var(--bg-surface);

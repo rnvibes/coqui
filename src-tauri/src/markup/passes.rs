@@ -499,7 +499,7 @@ fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
             // what the image note says of itself: its `caption` is the alt text, or its title when it has none (and
             // the tooltip when there is one); its `description` is the aria-label. An alt written on the tag itself is the more specific, and is kept.
             let field = |name: &str| vault.value(&l.id, &format!("fields.{name}")).map(|t| plain(&t)).filter(|t| !t.is_empty());
-            let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::note_url(&l.id))];
+            let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::note_url(&l.id)), ("data-note-id".into(), l.id.clone())];
             for (k, v) in attrs.iter().filter(|(k, _)| k != "data-note-image") {
                 if k == "alt" && v.is_empty() {
                     out.push((k.clone(), field("caption").unwrap_or_else(|| title.to_string())));

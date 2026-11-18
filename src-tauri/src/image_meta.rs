@@ -18,6 +18,53 @@ pub fn fields(bytes: &[u8]) -> Vec<(String, String)> {
     out
 }
 
+/// The longest side an image kept in the vault may have, in pixels.
+pub const MAX_SIDE: u32 = 1024;
+
+/// The image with its longest side no more than `MAX_SIDE`, in the format it came in, its proportions kept. An image
+/// that is small enough, one that cannot be told the size of, a format that is not a still picture of pixels (an
+/// animation, a drawing), and one the system will not shrink are given back as they were.
+pub fn shrunk(mime: &str, bytes: &[u8]) -> Vec<u8> {
+    let ext = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/bmp" => "bmp",
+        _ => return bytes.to_vec(),
+    };
+    match imagesize::blob_size(bytes) {
+        Ok(size) if size.width.max(size.height) > MAX_SIDE as usize => {}
+        _ => return bytes.to_vec(),
+    }
+    match shrink_with_sips(ext, bytes) {
+        Ok(smaller) => smaller,
+        Err(e) => {
+            eprintln!("could not scale an image down to {MAX_SIDE}px, keeping it as it is: {e}");
+            bytes.to_vec()
+        }
+    }
+}
+
+fn shrink_with_sips(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let id = uuid::Uuid::new_v4();
+    let tmp_in = std::env::temp_dir().join(format!("coqui-shrink-in-{id}.{ext}"));
+    let tmp_out = std::env::temp_dir().join(format!("coqui-shrink-out-{id}.{ext}"));
+    std::fs::write(&tmp_in, bytes).map_err(|e| e.to_string())?;
+    let output = std::process::Command::new("/usr/bin/sips")
+        .args(["-Z", &MAX_SIDE.to_string()])
+        .arg(&tmp_in)
+        .arg("--out")
+        .arg(&tmp_out)
+        .output();
+    let _ = std::fs::remove_file(&tmp_in);
+    let out = match output {
+        Ok(o) if o.status.success() => std::fs::read(&tmp_out).map_err(|e| e.to_string()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    let _ = std::fs::remove_file(&tmp_out);
+    out
+}
+
 fn bits(n: u8) -> String {
     format!("{n}-bit")
 }
@@ -244,5 +291,40 @@ mod tests {
         assert_eq!(iso("2024:05:01"), None);
         assert_eq!(iso("yesterday at noon"), None);
         assert!(exif_fields(&png(1, 1, 8, 2)).is_empty(), "no EXIF is no fields, and no error");
+    }
+
+    /// A plain 24-bit BMP, `w` by `h`, every pixel one colour.
+    fn bmp(w: u32, h: u32) -> Vec<u8> {
+        let row = (w * 3).div_ceil(4) * 4;
+        let size = 54 + row * h;
+        let mut b = Vec::with_capacity(size as usize);
+        b.extend(b"BM");
+        b.extend(size.to_le_bytes());
+        b.extend([0u8; 4]);
+        b.extend(54u32.to_le_bytes());
+        b.extend(40u32.to_le_bytes());
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend(1u16.to_le_bytes());
+        b.extend(24u16.to_le_bytes());
+        b.extend([0u8; 24]);
+        b.resize(size as usize, 0x80);
+        b
+    }
+
+    #[test]
+    fn a_large_image_is_scaled_down_and_keeps_its_proportions() {
+        let out = shrunk("image/bmp", &bmp(2000, 1000));
+        let size = imagesize::blob_size(&out).unwrap();
+        // sips writes a BMP upside down (a negative height), which is still the size it is
+        assert_eq!((size.width, (size.height as u32 as i32).unsigned_abs() as usize), (1024, 512));
+    }
+
+    #[test]
+    fn a_small_image_and_an_animation_are_left_as_they_are() {
+        let small = bmp(800, 600);
+        assert_eq!(shrunk("image/bmp", &small), small);
+        let big = bmp(2000, 1000);
+        assert_eq!(shrunk("image/gif", &big), big);
     }
 }
