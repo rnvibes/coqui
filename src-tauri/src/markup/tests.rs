@@ -377,6 +377,8 @@ fn the_guide_shows_every_built_in_tag_without_running_any() {
     assert!(p.errors.is_empty(), "{:?}", p.errors);
     let html = to_html(&p.tree);
     assert!(!html.contains("<transclude") && !html.contains("<script"));
+    // a code tag's body is raw up to its first closing tag, so a closing tag that has nothing to close shows up as a line of text
+    assert!(!html.contains("<p>&lt;/code&gt;</p>"), "a closing code tag is left over in the guide");
 }
 
 #[test]

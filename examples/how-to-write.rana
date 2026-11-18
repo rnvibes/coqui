@@ -179,10 +179,10 @@ The double-bracket form is the short way to write a link: `[[Title]]`, or `[[Lab
 
 ### Code
 
-<code>
+A block of code goes between `<code>` and `</code>`. Add `lang="scheme"` to name its language and `highlight` to colour it. This one is written as `<code lang="scheme" highlight>`:
+
 <code lang="scheme" highlight>
 (define (square x) (* x x))
-</code>
 </code>
 
 The body of a code tag is shown exactly as typed, and nothing in it is a mark or a tag. Add `inline` to put it in a paragraph: <code inline>*as typed*</code>.
