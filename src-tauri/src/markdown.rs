@@ -345,11 +345,24 @@ pub fn to_rana(src: &str) -> String {
         if let Some(top) = blocks.last_mut() {
             match top {
                 BlockCtx::Root(v) | BlockCtx::Quote(v) => v.push(block),
-                BlockCtx::Item { subitems, .. } => {
-                    if let DocBlock::List(items) = block {
-                        subitems.extend(items);
+                BlockCtx::Item { inlines, subitems, .. } => match block {
+                    DocBlock::List(items) => subitems.extend(items),
+                    // a list whose items are separated by blank lines (a loose one, as models write them) has a paragraph in each item,
+                    // and an item holds one run of text: the paragraphs go into it, one line each, and none is lost
+                    DocBlock::Paragraph(text) | DocBlock::Heading { inlines: text, .. } => {
+                        if !inlines.is_empty() {
+                            inlines.push(DocInline::Break);
+                        }
+                        inlines.extend(text);
                     }
-                }
+                    DocBlock::Code { body, .. } | DocBlock::Pre(body) => {
+                        if !inlines.is_empty() {
+                            inlines.push(DocInline::Break);
+                        }
+                        inlines.push(DocInline::Code(body.trim_end().to_string()));
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -594,6 +607,29 @@ mod tests {
         assert_eq!(md("0. zero\n1. one"), "<ol start=\"0\"><li>zero</li><li>one</li></ol>");
         assert_eq!(md("line one  \nline two"), "<p>line one<br>line two</p>");
         assert_eq!(md("###### six"), "<h6>six</h6>");
+    }
+
+    #[test]
+    fn a_loose_list_keeps_the_text_of_its_items() {
+        // items separated by blank lines have a paragraph each; those used to come out empty
+        assert_eq!(to_rana("- one\n\n- two\n"), "* one\n* two");
+        assert_eq!(to_rana("1. one\n\n2. two\n\n3. three\n"), "+ one\n+ two\n+ three");
+        assert_eq!(to_rana("- a\n\n  - b\n\n  - c\n"), "* a\n** b\n** c");
+        // a tight list, as before
+        assert_eq!(to_rana("- a\n- b\n  - c"), "* a\n* b\n** c");
+    }
+
+    #[test]
+    fn a_loose_item_with_more_than_one_paragraph_keeps_each_on_a_line_of_its_own() {
+        let rana = to_rana("1. **A**\n\n   text under A\n\n2. B\n");
+        assert!(rana.contains("**A**") && rana.contains("text under A") && rana.contains("B"), "{rana}");
+        assert_eq!(rana.lines().filter(|l| l.starts_with('+')).count(), 2, "two items: {rana}");
+    }
+
+    #[test]
+    fn a_code_block_in_an_item_is_kept_as_code_and_not_dropped() {
+        let rana = to_rana("- run this:\n\n  ```\n  make\n  ```\n");
+        assert!(rana.contains("run this") && rana.contains("make"), "{rana}");
     }
 
     #[test]
