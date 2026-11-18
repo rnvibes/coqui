@@ -872,9 +872,10 @@
     display: flex;
     gap: 0.4rem;
     align-items: stretch;
-    margin: 0;
+    /* the margin on the right leaves the page's scrollbar uncovered */
+    margin: 0 1rem 0 0;
     border: 0;
-    padding: 0.5rem 1.2rem 1rem 0;
+    padding: 0.5rem 0.4rem 1rem 0;
     background: var(--bg-surface);
   }
 
