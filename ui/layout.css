@@ -879,8 +879,13 @@
     background: var(--bg-surface);
   }
 
-  #note-view.llm-chat:not([hidden]) {
-    padding-bottom: 11rem;
+  /* the end of the page is the top of the box: a block as tall as the box (its height is kept in --composer-h, see note.js)
+     and a little over, so the last lines can be scrolled clear of it. It is a block of its own, not padding, so that a
+     theme's padding on the page cannot take it away */
+  #note-view.llm-chat:not([hidden])::after {
+    content: '';
+    flex: none;
+    height: calc(var(--composer-h, 10rem) + 0.75rem);
   }
 
   .llm-composer-editor {

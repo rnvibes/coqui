@@ -911,8 +911,13 @@ export function showNote(root, status, onLock, notice = '') {
       onRefreshSidebar: () => refreshSidebar(),
       setMessage,
     });
-    // beside the page, not in it: the box is laid over the foot of the page's cell (see layout.css)
-    viewEl.after(activeChatComposer.el);
+    // beside the page, not in it: the box is laid over the foot of the page's cell (see layout.css), and the page keeps
+    // room at its end as tall as the box is, whatever its height becomes
+    const box = activeChatComposer.el;
+    viewEl.after(box);
+    const room = () => viewEl.style.setProperty('--composer-h', `${box.offsetHeight}px`);
+    room();
+    new ResizeObserver(room).observe(box);
   }
 
   // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
