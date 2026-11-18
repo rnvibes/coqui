@@ -77,6 +77,14 @@ export function showNote(root, status, onLock, notice = '') {
 
   // ---- elements -----------------------------------------------------------
   const viewEl = el('div', '', { id: 'note-view' });
+  // the note as it is read: what Coqui puts above it, the page, and what Coqui puts under it (the prompt box of a chat or a
+  // REPL), all one page that scrolls together
+  const noteEl = el('note');
+  const headerEl = el('header');
+  const bodyEl = el('div', '', { className: 'note-body' });
+  const footerEl = el('footer');
+  noteEl.append(headerEl, bodyEl, footerEl);
+  viewEl.append(noteEl);
   const editEl = el('div', '', { id: 'note-edit', hidden: true });
   const stageEl = el('div', '', { id: 'stage-view', hidden: true }); // a file being looked at, in place of the note
   const message = el('p', '', { role: 'alert' });
@@ -648,11 +656,11 @@ export function showNote(root, status, onLock, notice = '') {
     try {
       const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
       if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
-      viewEl.innerHTML = html;
-      decorate(viewEl);
+      bodyEl.innerHTML = html;
+      decorate(bodyEl);
     } catch (e) {
       if (ticket !== paintTicket) return;
-      viewEl.textContent = '';
+      bodyEl.textContent = '';
       setMessage(String(e));
     }
     paintLlmComposer();
@@ -674,7 +682,7 @@ export function showNote(root, status, onLock, notice = '') {
   function paintReplComposer() {
     activeReplComposer?.destroy();
     activeReplComposer = null;
-    viewEl.querySelector('.repl-composer')?.remove();
+    footerEl.querySelector('.repl-composer')?.remove();
     const isRepl = mode === 'view' && !stage.current && isReplNote();
     viewEl.classList.toggle('repl-note', isRepl);
     if (!isRepl) return;
@@ -684,7 +692,7 @@ export function showNote(root, status, onLock, notice = '') {
       history: replHistory.get(note.id),
       onSubmit: (text) => enqueue(() => runRepl(text)),
     });
-    viewEl.append(activeReplComposer.el);
+    footerEl.append(activeReplComposer.el);
     showChatNotice(); // a chat still going on is said again when the page is drawn again
   }
 
@@ -898,18 +906,15 @@ export function showNote(root, status, onLock, notice = '') {
 
   const isLlmNote = () => note.content_type === 'vnd.note-chat';
   let activeChatComposer = null;
-  let composerObserver = null; // keeps the page's room for the box as tall as the box
 
   function dropLlmComposer() {
-    composerObserver?.disconnect();
-    composerObserver = null;
     activeChatComposer?.destroy();
+    activeChatComposer?.el.remove();
     activeChatComposer = null;
   }
 
   function paintLlmComposer() {
     dropLlmComposer();
-    document.querySelector('#app > .llm-composer')?.remove();
     const isChat = mode === 'view' && !stage.current && isLlmNote();
     viewEl.classList.toggle('llm-chat', isChat);
     if (!isChat) return;
@@ -928,14 +933,8 @@ export function showNote(root, status, onLock, notice = '') {
       onRefreshSidebar: () => refreshSidebar(),
       setMessage,
     });
-    // beside the page, not in it: the box is laid over the foot of the page's cell (see layout.css), and the page keeps
-    // room at its end as tall as the box is, whatever its height becomes
-    const box = activeChatComposer.el;
-    viewEl.after(box);
-    const room = () => viewEl.style.setProperty('--composer-h', `${box.offsetHeight}px`);
-    room();
-    composerObserver = new ResizeObserver(room);
-    composerObserver.observe(box);
+    // in the note's footer, after the last message: part of the page, not laid over it
+    footerEl.append(activeChatComposer.el);
   }
 
   // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
@@ -959,8 +958,8 @@ export function showNote(root, status, onLock, notice = '') {
         applySaved(fresh);
         const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
         if (llmSending || note.id !== id) return;
-        viewEl.innerHTML = html;
-        decorate(viewEl);
+        bodyEl.innerHTML = html;
+        decorate(bodyEl);
         if (atEnd) viewEl.scrollTop = viewEl.scrollHeight;
       } while (chatRefresh.again);
     } catch (e) {
@@ -1001,7 +1000,7 @@ export function showNote(root, status, onLock, notice = '') {
     const targetId = note.id;
     const userPreview = el('div', '', { className: 'llm-user-preview' });
     const streamBox = el('div', '', { className: 'llm-streaming' });
-    viewEl.append(userPreview, streamBox);
+    bodyEl.append(userPreview, streamBox);
     const quoted = text
       .trim()
       .split('\n')
@@ -1432,7 +1431,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     await showLoaded(created);
     void refreshSidebar();
-    document.querySelector('#app > .llm-composer textarea')?.focus();
+    footerEl.querySelector('.llm-composer textarea')?.focus();
   }
 
   async function openCalendar(title) {

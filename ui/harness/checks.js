@@ -652,20 +652,28 @@ export async function runChecks() {
   M().notes.get('SC').content_type = 'vnd.note-chat';
   await command('open Streaming chat');
   await wait(300);
-  const chatBox = $('#app > .llm-composer');
+  const chatBox = $('#note-view footer > .llm-composer');
   const chatSay = (payload) => Promise.all((window.__listeners['chat:updated'] || []).map((f) => f({ payload })));
   M().notes.get('SC').content = '> q\n\n<thought>\nstill thinking about it\n</thought>';
   await chatSay({ noteId: M().notes.get('SC').id });
   await wait(400);
   check(
     'chat: a chat page shows what a REPL-started turn has written into the note so far, and keeps its own box',
-    view().includes('still thinking about it') && chatBox && $('#app > .llm-composer') === chatBox,
-    { view: view().slice(-120), sameBox: $('#app > .llm-composer') === chatBox },
+    view().includes('still thinking about it') && chatBox && $('#note-view footer > .llm-composer') === chatBox,
+    { view: view().slice(-120), sameBox: $('#note-view footer > .llm-composer') === chatBox },
   );
   M().notes.get('SC').content = '> q\n\n<thought>\nstill thinking about it\n</thought>\n\nthe answer';
   await chatSay({ noteId: M().notes.get('SC').id });
   await wait(300);
   check('chat: and the next update, the answer', view().includes('the answer'), view().slice(-80));
+  // the box is the note's footer, after the last message: in the page's flow, not laid over it
+  const footBox = $('#note-view footer > .llm-composer');
+  const lastMessage = $('#note-view > note > .note-body')?.lastElementChild;
+  check(
+    'chat: the prompt box is in the note footer, under the last message, not over it',
+    footBox && getComputedStyle(footBox).position === 'static' && lastMessage && lastMessage.getBoundingClientRect().bottom <= footBox.getBoundingClientRect().top + 0.5,
+    { position: footBox && getComputedStyle(footBox).position, last: lastMessage?.getBoundingClientRect().bottom, box: footBox?.getBoundingClientRect().top },
+  );
   await chatSay({ noteId: 'some other note' });
   await wait(100);
 
@@ -852,7 +860,7 @@ export async function runChecks() {
   await wait(300);
   await emit('new-chat');
   await wait(400);
-  check('menu: New Chat opens a chat note', Boolean($('#app > .llm-composer')), $('#note-view')?.className);
+  check('menu: New Chat opens a chat note', Boolean($('#note-view footer > .llm-composer')), $('#note-view')?.className);
   await emit('new-repl');
   await wait(400);
   check('menu: New Repl opens a REPL note', Boolean($('#note-view .repl-composer')), $('#note-view')?.className);

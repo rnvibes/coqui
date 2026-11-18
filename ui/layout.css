@@ -863,30 +863,31 @@
     margin: 0;
   }
 
-  /* the box is laid over the foot of the page's own cell, 1rem off the bottom, on a backing that covers what scrolls under
-     it; the page leaves room for it at the end so the last message is never behind it */
-  #app:has(> #modeline) > form.llm-composer {
-    grid-column: 2;
-    grid-row: 1;
-    align-self: end;
-    z-index: 3;
-    display: flex;
-    gap: 0.4rem;
-    align-items: stretch;
-    /* the margin on the right leaves the page's scrollbar uncovered */
-    margin: 0 1rem 0 0;
-    border: 0;
-    padding: 0.5rem 0.4rem 1rem 0;
+  /* the note as it is read: header, page and footer, one block that scrolls in #note-view */
+  #note-view > note {
+    display: block;
+  }
+
+  /* a REPL's prompt stays in sight at the foot of the page while the log is scrolled up */
+  #note-view.repl-note > note > footer {
+    position: sticky;
+    bottom: 0;
     background: var(--bg-surface);
   }
 
-  /* the end of the page is the top of the box: a block as tall as the box (its height is kept in --composer-h, see note.js)
-     and a little over, so the last lines can be scrolled clear of it. It is a block of its own, not padding, so that a
-     theme's padding on the page cannot take it away */
-  #note-view.llm-chat:not([hidden])::after {
-    content: '';
-    flex: none;
-    height: calc(var(--composer-h, 10rem) + 0.75rem);
+  #note-view > note > header:empty,
+  #note-view > note > footer:empty {
+    display: none;
+  }
+
+  /* a chat's prompt box is the end of the note, after the last message, on the page's own background */
+  #note-view footer > form.llm-composer {
+    display: flex;
+    gap: 0.4rem;
+    align-items: stretch;
+    margin: 0.75rem 0 0;
+    border: 0;
+    padding: 0 0 1rem;
   }
 
   .llm-composer-editor {
