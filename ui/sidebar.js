@@ -91,11 +91,6 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
     const placed = new Set();
     const resolveNode = (node) => {
       if (node.kind === 'all') return { kind: 'all' };
-      if (node.kind === 'flat') {
-        const items = (node.note_ids || []).map((id) => poolById.get(id)).filter(Boolean);
-        for (const n of items) placed.add(n.id);
-        return { kind: 'flat', items };
-      }
       const children = (node.children || []).map(resolveNode);
       const items = [];
       for (const id of node.note_ids || []) {
@@ -131,13 +126,10 @@ export function createSidebar({ aside, noteList, getCurrentId, call, setMessage,
     };
     const renderNode = (node, path = '') => {
       if (node.kind === 'all') return remaining.map(renderNoteItem);
-      if (node.kind === 'flat') return node.items.map(renderNoteItem);
       return [renderGroupItem(node, path)];
     };
 
-    // notes listed on their own come first, above the notes no group took and above every group
-    const ordered = [...resolved.filter((n) => n.kind === 'flat'), ...resolved.filter((n) => n.kind !== 'flat')];
-    noteList.replaceChildren(...ordered.flatMap((n) => renderNode(n)));
+    noteList.replaceChildren(...resolved.flatMap((n) => renderNode(n)));
   }
 
   aside.addEventListener('click', (e) => {

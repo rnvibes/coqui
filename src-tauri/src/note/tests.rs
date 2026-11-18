@@ -2380,17 +2380,3 @@ fn the_group_form_names_a_group_with_a_string_and_takes_the_same_queries_and_pre
     assert_eq!(tree[4], group("Picked", None, &["t1"], vec![group("Inner", None, &["sidebar", "p1"], vec![])]), "{:?}", tree[4]);
     assert_eq!(tree[5], group("Empty", None, &[], vec![]));
 }
-
-#[test]
-fn the_flat_form_lists_the_notes_a_query_picks_on_their_own_before_the_groups() {
-    use crate::script::SidebarNode::{All, Flat, Group};
-    let conn = crate::db::open_scratch().unwrap();
-    save(&conn, "p1", "Plain", "", &[], &[]);
-    save(&conn, "t1", "Tagged", "", &["x"], &[]);
-    let spec = "(all (flat :untagged) (group \"X\" :tag \"x\"))";
-    write_note(&conn, &NoteIn { id: "sidebar".into(), title: super::render::SIDEBAR_NOTES_TITLE.into(), content: spec.into(), tags: vec![], fields: vec![], content_type: crate::content_type::SYSTEM.into() }).unwrap();
-    let tree = super::render::sidebar_tree_in(&conn).unwrap();
-    assert_eq!(tree[0], All);
-    assert!(matches!(&tree[1], Flat { note_ids } if note_ids.contains(&"p1".to_string()) && !note_ids.contains(&"t1".to_string())), "{tree:?}");
-    assert!(matches!(&tree[2], Group { name, note_ids, .. } if name == "X" && note_ids == &["t1".to_string()]), "{tree:?}");
-}
