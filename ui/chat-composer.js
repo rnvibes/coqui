@@ -515,7 +515,7 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
       keymap.of([...defaultKeymap, ...historyKeymap]),
       submitKeymap,
       languageFor('text/vnd.coqui'),
-      placeholder('Message (Rana)… Enter to send, Shift+Enter for newline, Cmd+V to paste image'),
+      placeholder('Ask a question or paste a blob of text'),
       EditorView.lineWrapping,
       imagePreviewPlugin,
       EditorView.domEventHandlers({

@@ -770,7 +770,7 @@
     flex-direction: column;
   }
 
-  #note-view.llm-chat > :nth-last-child(2) {
+  #note-view.llm-chat > :nth-last-child(2):not(.llm-composer) {
     margin-bottom: calc(var(--composer-fade) + 0.5rem);
   }
 
@@ -867,15 +867,20 @@
     margin: 0;
   }
 
+  /* the box sits at the foot of the page whatever else follows it in the markup (order), and what scrolls under it is
+     covered all the way down (the shadow), so no text shows below it */
   .llm-composer {
+    order: 9999;
     margin-top: auto;
     position: sticky;
     bottom: 0;
+    z-index: 3;
     display: flex;
     gap: 0.4rem;
-    align-items: flex-end;
+    align-items: stretch;
     background: var(--bg-surface);
-    padding-top: 0.4rem;
+    padding: 0.4rem 0 0.4rem;
+    box-shadow: 0 100vh 0 0 var(--bg-surface);
   }
 
   .llm-composer::before {
@@ -897,9 +902,15 @@
     background: var(--bg-surface);
   }
 
+  .llm-composer-editor:focus-within {
+    border-color: var(--border-strong);
+  }
+
+  /* five lines high, the full width beside the buttons; a longer message scrolls inside it */
   .llm-composer-editor .cm-editor {
-    max-height: 12rem;
-    min-height: 2.8rem;
+    height: 8.5rem;
+    height: calc(5lh + 0.6rem);
+    outline: none;
   }
 
   .llm-composer-editor .cm-scroller {
@@ -910,14 +921,48 @@
   .llm-composer-controls {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.4rem;
     align-items: stretch;
+    width: 5rem;
+    flex: none;
+  }
+
+  .llm-composer-controls button {
+    font-family: var(--font-system, sans-serif);
+    font-size: 0.85rem;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    cursor: pointer;
+  }
+
+  .llm-composer-controls button:hover:not(:disabled) {
+    background: var(--bg-hatch);
+  }
+
+  .llm-composer-controls button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .llm-composer-controls .llm-send-btn {
+    flex: 1;
+    background: var(--accent, var(--text-main));
+    color: var(--on-accent, var(--bg-surface));
+    border-color: var(--accent, var(--text-main));
+    font-weight: 600;
+  }
+
+  .llm-composer-controls .llm-send-btn:hover:not(:disabled) {
+    background: var(--accent, var(--text-main));
+    opacity: 0.9;
   }
 
   .llm-vim-toggle {
     font-size: 0.75rem;
     opacity: 0.65;
-    padding: 0.15rem 0.45rem;
   }
 
   .llm-vim-toggle.active {
