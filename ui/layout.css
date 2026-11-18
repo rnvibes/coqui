@@ -976,6 +976,12 @@
     border: 1px solid var(--border-subtle);
   }
 
+  /* what is still being written: plain text that grows, until its block is finished and drawn as markup */
+  .llm-stream-tail {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .llm-note-error {
     color: var(--color-danger);
     font-weight: 700;

@@ -29,6 +29,7 @@ import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
+import { createChatStream } from './chat-stream.js';
 import { buildReplComposer } from './repl-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
@@ -961,76 +962,18 @@ export function showNote(root, status, onLock, notice = '') {
     }
     viewEl.scrollTop = viewEl.scrollHeight;
 
-    let thoughtEl = null;
-    let bodyEl = null;
-    let streamedThought = '';
-    let streamedMd = '';
-    let renderedThoughtLen = 0;
-    let renderedMdLen = 0;
-    let renderTimer = null;
-    let rendering = false;
-    let needsRender = false;
+    const stream = createChatStream({
+      box: streamBox,
+      scroller: viewEl,
+      render: (content) => call('render_chat_markdown', { content }),
+      decorate,
+    });
     let active = true;
     llmSending = true;
 
-    async function flushStreamRender() {
-      if (!active || rendering) {
-        needsRender = true;
-        return;
-      }
-      rendering = true;
-      needsRender = false;
-      try {
-        if (streamedThought.length !== renderedThoughtLen) {
-          const snap = streamedThought;
-          const html = await call('render_chat_markdown', { content: snap });
-          if (!active) return;
-          renderedThoughtLen = snap.length;
-          if (!thoughtEl) {
-            thoughtEl = document.createElement('thought');
-            streamBox.prepend(thoughtEl);
-          }
-          thoughtEl.innerHTML = html;
-          decorate(thoughtEl);
-        }
-        if (streamedMd.length !== renderedMdLen) {
-          const snap = streamedMd;
-          const html = await call('render_chat_markdown', { content: snap });
-          if (!active) return;
-          renderedMdLen = snap.length;
-          if (!bodyEl) {
-            bodyEl = el('div', '', { className: 'llm-stream-body' });
-            streamBox.append(bodyEl);
-          }
-          bodyEl.innerHTML = html;
-          decorate(bodyEl);
-        }
-        viewEl.scrollTop = viewEl.scrollHeight;
-      } catch {
-        // ignore transient render failure while streaming
-      } finally {
-        rendering = false;
-        if (active && (needsRender || streamedThought.length !== renderedThoughtLen || streamedMd.length !== renderedMdLen)) {
-          void flushStreamRender();
-        }
-      }
-    }
-
     const unlisten = await listen('llm:stream', ({ payload }) => {
       if (!active || !payload || payload.noteId !== targetId) return;
-      if (payload.kind === 'thought') {
-        streamedThought += payload.text;
-      } else if (payload.kind === 'delta') {
-        streamedMd += payload.text;
-      } else {
-        return;
-      }
-      if (!renderTimer) {
-        renderTimer = setTimeout(() => {
-          renderTimer = null;
-          void flushStreamRender();
-        }, 60);
-      }
+      stream.push(payload.kind, payload.text);
     });
 
     const unlistenApproval = await listen('llm:tool-approval', ({ payload }) => {
@@ -1064,7 +1007,7 @@ export function showNote(root, status, onLock, notice = '') {
     } catch (e) {
       active = false;
       llmSending = false;
-      if (renderTimer) clearTimeout(renderTimer);
+      stream.stop();
       unlisten();
       unlistenApproval();
       setMessage(String(e));
@@ -1073,7 +1016,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     active = false;
     llmSending = false;
-    if (renderTimer) clearTimeout(renderTimer);
+    stream.stop();
     unlisten();
     unlistenApproval();
     if (updated.id === note.id) {
