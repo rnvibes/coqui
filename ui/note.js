@@ -921,10 +921,6 @@ export function showNote(root, status, onLock, notice = '') {
     if (!isChat) return;
     activeChatComposer = buildChatComposer({
       call,
-      getMediaNoteUrl: (title) => {
-        const id = sidebar.mediaNoteId(title);
-        return id ? `media://localhost/note/${encodeURIComponent(id)}` : null;
-      },
       onSubmit: (text) => enqueue(() => sendLlmMessage(text)),
       onRefreshSidebar: () => refreshSidebar(),
       setMessage,

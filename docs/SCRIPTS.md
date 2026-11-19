@@ -143,7 +143,8 @@ In the text of a note, `@(...)` runs Scheme where it stands: `Power: @(field 'po
 In a chat, `@(...)` in your message or in the `system-prompt` field runs just before it is sent, and the model gets
 what it gives as text: `@(note "Vegeta")` is the note's text as written, `@(note-field "Vegeta" 'power-level)` the
 value, `@(weather :zip "04462")` the tool's answer. It sees only the notes the model may (see `coqui:permissions`).
-`\@(` keeps an `@(` as text.
+`@(image "Vegeta")` and `@(audio "Clip")` give the model the picture or the sound, where the call stands, when its
+model can take them; a model that cannot is told their names. `\@(` keeps an `@(` as text.
 
 ## Previews: thumbnails
 
@@ -160,8 +161,12 @@ note, its thumbnail:
 Its text is a Scheme function. It is given the call's own arguments, and what it gives is the preview; an error shows
 the call underlined, with the message. The function called never runs while you type: only its thumbnail does, so a
 tool that goes out to the network can preview as a label instead. A call whose function has no thumbnail is not
-previewed. Coqui ships `@:/thumbnail/note` and `@:/thumbnail/note-field`; a thumbnail of your own for the same name
-comes before the app's.
+previewed. Coqui ships `@:/thumbnail/note`, `@:/thumbnail/note-field` and `@:/thumbnail/image`, which draws the image
+after the call; a thumbnail of your own for the same name comes before the app's.
+
+Nothing is worked out to make a preview: a thumbnail is given only arguments that are written out, text, numbers,
+`#t`, keywords and quoted data. An argument that is a call or a name is shown as `<?>`, in bold and underlined, and the
+thumbnail is not run: `@(image (note-field "Vegeta" 'portrait))` previews as **(image <?>)**.
 
 In a REPL, `def-thumbnail` makes one:
 
@@ -288,11 +293,14 @@ them are content, and a keyword with a value is an attribute:
 The functions: `h1` to `h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`,
 `table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`,
 `blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`,
-`figure`, `figcaption`, and `link`. Controls come from `<input>`, not from scripts.
+`figure`, `figcaption`, `link`, `image` and `audio`. Controls come from `<input>`, not from scripts.
 
 - `(link "label" :to "Title")` is a link to a note, shown found or missing like a written
   one. With an `http`, `https` or `mailto` address it is a web link. The label defaults to the
   target.
+- `(image "Title")` is the image kept in that note, as `<image note="Title"/>` writes it. `(image :path "~/a.png")`
+  is a file on disk and `(image :src "https://...")` one on the web. `:alt`, `:width`, `:height` and `:title` are
+  kept. `(audio "Title")` and `(audio :path "~/a.wav")` are a sound the same way, and take `:loop` and `:muted`.
 - `:open #t` makes a bare attribute, and `#f` leaves it out. `br`, `hr` and `img` take no
   content.
 - Text is always escaped, and every call is checked: an unknown attribute, an event handler

@@ -201,6 +201,62 @@ fn link(args: &[SteelVal]) -> SteelResult<NodeVal> {
     Ok(NodeVal(Node::Element { tag: "a".into(), attrs: vec![(attr.to_string(), to)], children: kids }))
 }
 
+/// `(image "Title")`, `(image :path "~/a.png")`, `(image :src "https://...")`, and `(audio ...)` the same way: an image or
+/// a sound kept in a note, in a file on disk, or (an image) on the web, as `<image>` writes it. `:alt`, `:width`,
+/// `:height` and `:title` are kept; a sound also takes `:loop` and `:muted`.
+fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
+    let (attrs, kids) = parts(args)?;
+    let mut title = match kids.as_slice() {
+        [] => None,
+        [Node::Text(t)] => Some(t.clone()),
+        _ => return fail(format!("({tag}) takes one title, the note the {tag} is kept in")),
+    };
+    let (mut path, mut src) = (None, None);
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for (name, value) in attrs {
+        match name.as_str() {
+            "note" => title = Some(value),
+            "path" => path = Some(value),
+            "src" if tag == "image" => src = Some(value),
+            "alt" if tag == "image" => kept.push((name, value)),
+            "loop" | "muted" if tag == "audio" => kept.push((name, value)),
+            "width" | "height" | "title" => kept.push((name, value)),
+            other => return fail(format!("({tag}) has no attribute `{other}`")),
+        }
+    }
+    let title = title.filter(|t| !t.trim().is_empty());
+    let mut out: Vec<(String, String)> = match (title, path, src) {
+        (Some(t), None, None) => vec![(format!("data-note-{tag}"), t)],
+        (None, Some(p), None) => {
+            let p = crate::markup::expand_path(p.trim());
+            if !std::path::Path::new(&p).is_absolute() {
+                return fail(format!("({tag}) needs an absolute path (or one starting with ~/), not {p}"));
+            }
+            if !std::path::Path::new(&p).is_file() {
+                return fail(format!("({tag}) can't read {p}: there is no such file"));
+            }
+            vec![("src".into(), crate::media::file_url(&p))]
+        }
+        (None, None, Some(s)) if url_ok(&s) => vec![("src".into(), s)],
+        (None, None, Some(s)) => return fail(format!("({tag}) can't show {s}")),
+        (None, None, None) => {
+            let what = if tag == "image" { "a note's title, :path or :src" } else { "a note's title or :path" };
+            return fail(format!("({tag}) needs {what}"));
+        }
+        _ => return fail(format!("({tag}) takes one of a note's title, :path or :src")),
+    };
+    if tag == "image" && !kept.iter().any(|(k, _)| k == "alt") {
+        out.push(("alt".into(), String::new()));
+    }
+    if tag == "audio" {
+        out.push(("controls".into(), String::new()));
+    }
+    out.extend(kept);
+    count(1)?;
+    let element = if tag == "image" { "img" } else { tag };
+    Ok(NodeVal(Node::Element { tag: element.into(), attrs: out, children: vec![] }))
+}
+
 /// `(view :note "Vegeta" :field 'power-level fallback ...)`, as `<view note="Vegeta" field="power-level">fallback</view>`
 /// writes it: the note is the one in scope when it is "" or "self", and the field is the content of another note when it
 /// is "". The note in scope with no field shows only the fallback. It is shown when the page is resolved.
@@ -364,6 +420,16 @@ fn link_value(args: &[SteelVal]) -> SteelResult<SteelVal> {
     link(args)?.into_steelval()
 }
 
+fn image_value(args: &[SteelVal]) -> SteelResult<SteelVal> {
+    use steel::rvals::IntoSteelVal;
+    media("image", args)?.into_steelval()
+}
+
+fn audio_value(args: &[SteelVal]) -> SteelResult<SteelVal> {
+    use steel::rvals::IntoSteelVal;
+    media("audio", args)?.into_steelval()
+}
+
 /// The function that builds the element `tag`, if scripts can build it.
 pub fn constructor(tag: &str) -> Option<SteelVal> {
     CONSTRUCTORS.iter().find(|(t, _)| *t == tag).map(|(_, f)| SteelVal::FuncV(*f))
@@ -381,6 +447,8 @@ pub fn register(engine: &mut Engine) {
         engine.register_value(tag, SteelVal::FuncV(*f));
     }
     engine.register_value("link", SteelVal::FuncV(link_value));
+    engine.register_value("image", SteelVal::FuncV(image_value));
+    engine.register_value("audio", SteelVal::FuncV(audio_value));
     engine.register_fn("node?", |v: SteelVal| NodeVal::from_steelval(&v).is_ok());
     engine.register_fn("__view", view);
     engine.register_fn("render", render);

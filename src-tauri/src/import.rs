@@ -667,28 +667,6 @@ pub fn commit_pasted_image(
     commit_pasted_image_in(&session.conn, &title, tags, fields, &mime, &bytes, MAX_IMAGE_BYTES)
 }
 
-/// Resolve an image target (vault note title or local file path) to a displayable `media://` URL, or `None`.
-#[tauri::command]
-pub fn resolve_image_preview(state: State<AppState>, target: String) -> Result<Option<String>, String> {
-    let trimmed = target.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let guard = state.session.lock().unwrap();
-    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    if let Ok(id) = crate::note::find_note_id(&session.conn, trimmed) {
-        if image_of(&session.conn, &id)?.is_some() {
-            return Ok(Some(crate::media::note_url(&id)));
-        }
-    }
-    let expanded = crate::llm::expand_tilde(trimmed);
-    let path = std::path::Path::new(&expanded);
-    if path.is_file() && crate::content_type::is_media(crate::media::mime_of(&expanded)) {
-        return Ok(Some(crate::media::file_url(&expanded)));
-    }
-    Ok(None)
-}
-
 /// Save a pasted clipboard image into the vault and return its note title.
 #[tauri::command]
 pub fn import_pasted_image(state: State<AppState>, mime: String, bytes: Vec<u8>) -> Result<String, String> {

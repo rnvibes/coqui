@@ -411,76 +411,6 @@ fn parse_u32_field(note: &NoteOut, name: &str, default: u32, min: u32) -> u32 {
     raw.parse::<u32>().map(|v| v.max(min)).unwrap_or(default)
 }
 
-fn xml_attr_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-fn is_file_ref(arg: &str) -> bool {
-    let t = arg.trim();
-    t.starts_with("~/")
-        || t.starts_with('/')
-        || t.starts_with("./")
-        || t.starts_with("../")
-        || t.starts_with("file://")
-}
-
-/// Convert chat shorthand `\image{...}`, `\audio{...}`, `\link{...}` into Rana markup.
-pub fn expand_chat_commands(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(pos) = rest.find('\\') {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + 1..];
-        let matched = ["image", "audio", "link"].into_iter().find_map(|cmd| {
-            let tail = after.strip_prefix(cmd)?.strip_prefix('{')?;
-            let mut depth = 1usize;
-            let mut escaped = false;
-            let mut end = None;
-            for (idx, ch) in tail.char_indices() {
-                if escaped {
-                    escaped = false;
-                    continue;
-                }
-                match ch {
-                    '\\' => escaped = true,
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = Some(idx);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let close = end?;
-            let arg = tail[..close].trim();
-            let tag = match cmd {
-                "link" => format!("<link to=\"{}\"/>", xml_attr_escape(arg)),
-                "image" if is_file_ref(arg) => format!("<image src=\"{}\"/>", xml_attr_escape(arg)),
-                "image" => format!("<image note=\"{}\"/>", xml_attr_escape(arg)),
-                "audio" if is_file_ref(arg) => format!("<audio src=\"{}\"/>", xml_attr_escape(arg)),
-                "audio" => format!("<audio note=\"{}\"/>", xml_attr_escape(arg)),
-                _ => unreachable!(),
-            };
-            Some((tag, &tail[close + 1..]))
-        });
-        if let Some((tag, next)) = matched {
-            out.push_str(&tag);
-            rest = next;
-        } else {
-            out.push('\\');
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// The most text one `@(...)` may put in what is sent to the model.
 pub fn max_expansion_bytes(context_window: u32) -> usize {
     (context_window as usize).saturating_mul(2).clamp(4_096, 65_536)
@@ -490,6 +420,33 @@ pub fn max_expansion_bytes(context_window: u32) -> usize {
 /// shows is the note's text as written (`@(note "Vegeta")`), a field its value, a tool's answer the answer. It sees only
 /// the notes the model may (see `LlmVault`). `\@(` stays `@(`, as text; an `@(` never closed is text.
 pub fn expand_calls(conn: &Connection, input: &str, context_window: u32) -> String {
+    let (text, media) = expand_calls_with_media(conn, input, context_window);
+    let mut media = media.into_iter();
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match (c, c == CALL_MEDIA) {
+            (_, true) => out.push_str(&format!("[{}]", media.next().map(|m| m.label).unwrap_or_default())),
+            (c, false) => out.push(c),
+        }
+    }
+    out
+}
+
+/// Where a picture or a sound written in a post stands, in the text for the model: a tag `<image note="X"/>`.
+const TAG_MEDIA: char = '\u{1}';
+/// Where a picture or a sound a call gives stands: `@(image "X")`.
+const CALL_MEDIA: char = '\u{2}';
+
+/// A picture or a sound a call gives, for the model: kept in a note, or in a file.
+struct CallMedia {
+    label: String,
+    note: Option<String>,
+    path: Option<String>,
+}
+
+/// `expand_calls`, with the pictures and sounds the calls give, each where it stands marked `CALL_MEDIA`.
+fn expand_calls_with_media(conn: &Connection, input: &str, context_window: u32) -> (String, Vec<CallMedia>) {
+    let mut media = Vec::new();
     let max_bytes = max_expansion_bytes(context_window);
     let inner = ConnVault::new(conn);
     let vault = LlmVault { inner: &inner };
@@ -509,7 +466,7 @@ pub fn expand_calls(conn: &Connection, input: &str, context_window: u32) -> Stri
                     Ok(crate::script::Shown::Text(t)) => t,
                     Ok(crate::script::Shown::Page(node)) => {
                         let mut t = String::new();
-                        model_text(&node, &vault, max_bytes, &mut t);
+                        model_text(&node, &vault, max_bytes, &mut t, &mut media);
                         t
                     }
                     Err(err) => format!("({expr} failed: {err})"),
@@ -527,15 +484,16 @@ pub fn expand_calls(conn: &Connection, input: &str, context_window: u32) -> Stri
         out.push(c);
         i += c.len_utf8().max(1);
     }
-    out
+    (out, media)
 }
 
-/// A page from `@(...)` as text for the model: a note shown is its text as written, a field its value.
-fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes: usize, out: &mut String) {
+/// A page from `@(...)` as text for the model: a note shown is its text as written, a field its value. A picture or a
+/// sound is put in `media`, and marked where it stands.
+fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes: usize, out: &mut String, media: &mut Vec<CallMedia>) {
     use crate::node::Node;
     match node {
         Node::Text(t) => out.push_str(t),
-        Node::Fragment(kids) => kids.iter().for_each(|k| model_text(k, vault, max_bytes, out)),
+        Node::Fragment(kids) => kids.iter().for_each(|k| model_text(k, vault, max_bytes, out, media)),
         Node::Element { tag, attrs, children } => {
             let attr = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
             match tag.as_str() {
@@ -557,7 +515,25 @@ fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes: usize, out
                     }
                 }
                 "note-markup" => out.push_str(attr("source").unwrap_or_default()),
-                _ => children.iter().for_each(|k| model_text(k, vault, max_bytes, out)),
+                "img" | "audio" => {
+                    let kind = if tag == "img" { "image" } else { "audio" };
+                    if let Some(title) = attr(&format!("data-note-{kind}")) {
+                        match vault.load(title) {
+                            Some(l) if crate::content_type::is_media(&l.content_type) => {
+                                media.push(CallMedia { label: format!("{kind}: {title}"), note: Some(title.to_string()), path: None });
+                                out.push(CALL_MEDIA);
+                            }
+                            Some(_) => out.push_str(&format!("(note {title}) is not media.")),
+                            None => out.push_str(&format!("(note {title}) does not exist.")),
+                        }
+                    } else if let Some(path) = attr("src").and_then(crate::media::path_of) {
+                        media.push(CallMedia { label: format!("{kind}: {path}"), note: None, path: Some(path) });
+                        out.push(CALL_MEDIA);
+                    } else {
+                        out.push_str(&format!("[{kind}: {}]", attr("src").unwrap_or_default()));
+                    }
+                }
+                _ => children.iter().for_each(|k| model_text(k, vault, max_bytes, out, media)),
             }
         }
     }
@@ -699,13 +675,50 @@ fn parse_tag_attr(attrs: &str, name: &str) -> Option<String> {
     None
 }
 
-/// Extract `<image .../>` and `<audio .../>` attachments from Rana user text, resolving note bytes or `~/` paths.
-pub fn extract_turn_media(conn: &Connection, rana_text: &str, has_mmproj: bool) -> Result<(String, Vec<String>), String> {
+/// What the model is given for a post: its calls run and its `<image>` and `<audio>` tags read, with the pictures and
+/// sounds they give, as files, in the order they are written. Where each stands is `<__media__>` when the model can take
+/// them, else it is named, `[image: Vegeta]`.
+pub fn turn_text(conn: &Connection, text: &str, has_mmproj: bool, context_window: u32) -> Result<(String, Vec<String>), String> {
+    let text: String = text.chars().filter(|c| *c != TAG_MEDIA && *c != CALL_MEDIA).collect();
+    let (tagged_text, tagged) = extract_turn_media(conn, &text)?;
+    let (text, called) = expand_calls_with_media(conn, &tagged_text, context_window);
+    let (mut tagged, mut called) = (tagged.into_iter(), called.into_iter());
+    let (mut out, mut paths) = (String::with_capacity(text.len()), Vec::new());
+    for c in text.chars() {
+        let found = match c {
+            TAG_MEDIA => tagged.next(),
+            CALL_MEDIA => match called.next() {
+                Some(CallMedia { label, note: Some(title), .. }) => Some((materialize_media_note(conn, &title)?, label)),
+                Some(CallMedia { label, path: Some(path), .. }) => Some((path, label)),
+                _ => None,
+            },
+            c => {
+                out.push(c);
+                continue;
+            }
+        };
+        if let Some((path, label)) = found {
+            paths.push(path);
+            out.push_str(&if has_mmproj { "<__media__>".to_string() } else { format!("[{label}]") });
+        }
+    }
+    Ok((out, paths))
+}
+
+/// The `<image .../>` and `<audio .../>` tags of a post as files, each a note's bytes or a path, with its label; where each
+/// stood is `TAG_MEDIA`. A tag in code, or in a call, is left as it is.
+fn extract_turn_media(conn: &Connection, rana_text: &str) -> Result<(String, Vec<(String, String)>), String> {
     let mut out = String::with_capacity(rana_text.len());
     let mut media = Vec::new();
     let mut rest = rana_text;
-    while let Some(pos) = rest.find(['<', '`']) {
+    while let Some(pos) = rest.find(['<', '`', '@']) {
         out.push_str(&rest[..pos]);
+        if rest.as_bytes()[pos] == b'@' {
+            let len = rest[pos + 1..].starts_with('(').then(|| rana::markup::inline::sexpr_len(&rest[pos + 1..])).flatten().unwrap_or(0);
+            out.push_str(&rest[pos..pos + 1 + len]);
+            rest = &rest[pos + 1 + len..];
+            continue;
+        }
         if rest.as_bytes()[pos] == b'`' {
             let tick_len = rest[pos..].bytes().take_while(|&b| b == b'`').count();
             let ticks = &rest[pos..pos + tick_len];
@@ -766,12 +779,8 @@ pub fn extract_turn_media(conn: &Connection, rana_text: &str, has_mmproj: bool) 
         };
 
         if let Some((path, label)) = resolved {
-            media.push(path);
-            if has_mmproj {
-                out.push_str("<__media__>");
-            } else {
-                out.push_str(&format!("[{tag_name}: {label}]"));
-            }
+            media.push((path, format!("{tag_name}: {label}")));
+            out.push(TAG_MEDIA);
         } else {
             out.push_str(&rest[pos..pos + 1 + gt + 1]);
         }
@@ -1346,17 +1355,15 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         for msg in raw_history {
             match msg {
                 Message::User { text, images } if images.is_empty() => {
-                    let (clean, extracted) = extract_turn_media(&session.conn, &text, has_mmproj)?;
-                    history.push(Message::User { text: expand_calls(&session.conn, &clean, context_window), images: extracted });
+                    let (text, images) = turn_text(&session.conn, &text, has_mmproj, context_window)?;
+                    history.push(Message::User { text, images });
                 }
                 other => history.push(other),
             }
         }
-        let expanded_prompt = expand_chat_commands(&prompt_trimmed);
-        let (prompt_clean, prompt_images) = extract_turn_media(&session.conn, &expanded_prompt, has_mmproj)?;
-        let prompt_for_llm = expand_calls(&session.conn, &prompt_clean, context_window);
+        let (prompt_for_llm, prompt_images) = turn_text(&session.conn, &prompt_trimmed, has_mmproj, context_window)?;
         let tools = ConnVault::new(&session.conn).global_scripts().tools.clone();
-        let with_user = append_user_post(&note.content, &expanded_prompt);
+        let with_user = append_user_post(&note.content, &prompt_trimmed);
         write_note(&session.conn, &note_to_in(&note, with_user.clone()))?;
         // whether it thinks: what this turn says, else what the note says
         let thinking = hooks.thinking.unwrap_or_else(|| thinking_of(&note));
@@ -1608,20 +1615,6 @@ mod tests {
     }
 
     #[test]
-    fn expands_chat_backslash_commands_to_rana() {
-        assert_eq!(
-            expand_chat_commands(
-                r"What brand t-shirt is she wearing in \image{Vegeta} and \audio{~/clip.wav} see \link{Notes} and \unknown{x}?"
-            ),
-            "What brand t-shirt is she wearing in <image note=\"Vegeta\"/> and <audio src=\"~/clip.wav\"/> see <link to=\"Notes\"/> and \\unknown{x}?"
-        );
-        assert_eq!(
-            expand_chat_commands(r"\image{/tmp/a.png}"),
-            "<image src=\"/tmp/a.png\"/>"
-        );
-    }
-
-    #[test]
     fn extracts_media_from_note_and_file_paths() {
         let conn = crate::db::open_scratch().unwrap();
         conn.execute(
@@ -1630,15 +1623,34 @@ mod tests {
         )
         .unwrap();
 
-        let (text, paths) = extract_turn_media(&conn, "Look at <image note=\"Vegeta\" />!", true).unwrap();
+        let turn = |text: &str, mmproj: bool| turn_text(&conn, text, mmproj, DEFAULT_CONTEXT_WINDOW);
+        let (text, paths) = turn("Look at <image note=\"Vegeta\" />!", true).unwrap();
         assert_eq!(text, "Look at <__media__>!");
         assert_eq!(paths.len(), 1);
         assert!(Path::new(&paths[0]).is_file());
 
-        let (text_no_mmproj, _) = extract_turn_media(&conn, "Look at <image note=\"Vegeta\" />!", false).unwrap();
+        let (text_no_mmproj, _) = turn("Look at <image note=\"Vegeta\" />!", false).unwrap();
         assert_eq!(text_no_mmproj, "Look at [image: Vegeta]!");
 
-        assert!(extract_turn_media(&conn, "<image note=\"Missing\"/>", true).is_err());
+        assert!(turn("<image note=\"Missing\"/>", true).is_err());
+
+        // a call that gives a picture is one, where it is written, after a tag written before it
+        let file = std::env::temp_dir().join("coqui-turn-text-test.png");
+        std::fs::write(&file, b"png").unwrap();
+        let path = file.to_string_lossy().to_string();
+        let (text, paths) = turn(&format!("<image note=\"Vegeta\"/> then @(image :path \"{path}\") and @(image \"Vegeta\")"), true).unwrap();
+        assert_eq!(text, "<__media__> then <__media__> and <__media__>");
+        assert_eq!(paths.len(), 3);
+        assert_eq!(paths[1], path);
+        assert_eq!(paths[0], paths[2]);
+        let (text, _) = turn("@(image \"Vegeta\")", false).unwrap();
+        assert_eq!(text, "[image: Vegeta]");
+        // a call naming no note says so, and gives nothing
+        let (text, paths) = turn("@(image \"Nobody\")", true).unwrap();
+        assert_eq!((text.as_str(), paths.len()), ("(note Nobody) does not exist.", 0));
+        // a tag inside a call is the call's, not the post's
+        let (_, paths) = turn("@(string-length \"<image note=\\\"Vegeta\\\"/>\")", true).unwrap();
+        assert!(paths.is_empty());
     }
 
     #[test]
@@ -1756,11 +1768,8 @@ mod tests {
         .unwrap();
 
         let prompt = "Use `<image note=\"diagram.png\"/>` and ```\n<audio note=\"clip.wav\"/>\n``` with @(note \"How to write a note\")";
-        let (clean, media) = extract_turn_media(&conn, prompt, true).unwrap();
+        let (expanded, media) = turn_text(&conn, prompt, true, DEFAULT_CONTEXT_WINDOW).unwrap();
         assert!(media.is_empty(), "code-span tags must not be materialized as media");
-        assert_eq!(clean, prompt);
-
-        let expanded = expand_calls(&conn, &clean, DEFAULT_CONTEXT_WINDOW);
         assert!(expanded.contains("missing-diagram.png"), "{expanded}");
         assert!(expanded.contains("diagram.png"), "{expanded}");
     }

@@ -1,5 +1,5 @@
-import { EditorState, Compartment, Prec, StateEffect } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } from '@codemirror/view';
+import { EditorState, Compartment, Prec } from '@codemirror/state';
+import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { vim } from '@replit/codemirror-vim';
 import { el, icon } from './dom.js';
@@ -8,53 +8,6 @@ import { languageFor } from './lang/language.js';
 import { thumbnailPreviews } from './lang/thumbnails.js';
 
 const CHAT_VIM_STORAGE_KEY = 'coqui.chat.vim';
-const IMAGE_CMD_RE = /\\image\{([^}\n]+)\}/g;
-
-const refreshImagesEffect = StateEffect.define();
-
-class ChatImageWidget extends WidgetType {
-  constructor(url, target) {
-    super();
-    this.url = url;
-    this.target = target;
-  }
-
-  eq(other) {
-    return other instanceof ChatImageWidget && other.url === this.url && other.target === this.target;
-  }
-
-  toDOM() {
-    const wrap = el('span', '', {
-      className: 'llm-inline-image-chip',
-      title: `\\image{${this.target}}`,
-    });
-    const img = el('img', '', {
-      className: 'llm-inline-thumb',
-      src: this.url,
-      alt: this.target,
-    });
-    wrap.append(img);
-    return wrap;
-  }
-
-  ignoreEvent() {
-    return false;
-  }
-}
-
-/**
- * Scan `text` for `\image{target}` spans and return their `{ from, to, target }` ranges.
- * Exported for unit testing.
- */
-export function findImageCommands(text) {
-  const out = [];
-  IMAGE_CMD_RE.lastIndex = 0;
-  let m;
-  while ((m = IMAGE_CMD_RE.exec(text)) !== null) {
-    out.push({ from: m.index, to: m.index + m[0].length, target: m[1] });
-  }
-  return out;
-}
 
 export function loadChatVimPref() {
   try {
@@ -242,19 +195,17 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
 /**
  * Create the CodeMirror-powered chat composer for `vnd.note-chat` notes.
  * Supports:
- * - Inline 128x128 thumbnails for resolved `\image{...}` commands (backspacing reveals raw text; re-closing restores thumbnail)
+ * - Previews of calls `@(...)` as they are typed (see lang/thumbnails.js): `@(image "Vegeta")` shows the image
  * - Live Vim mode toggle persisted in localStorage
  * - Cmd+V image paste -> editable note modal before saving to vault
  */
-export function buildChatComposer({ call, getMediaNoteUrl, onSubmit, onRefreshSidebar, setMessage }) {
+export function buildChatComposer({ call, onSubmit, onRefreshSidebar, setMessage }) {
   const form = el('form', '', { className: 'llm-composer' });
   const editorHost = el('div', '', { className: 'llm-composer-editor' });
   const controls = el('div', '', { className: 'llm-composer-controls' });
 
   let vimEnabled = loadChatVimPref();
   const vimCompartment = new Compartment();
-  const resolvedCache = new Map(); // target -> url | null
-  const pendingLookups = new Set();
 
   // a switch: a label that says what it is, and the checkbox drawn as a pill (see `.llm-vim-switch` in layout.css)
   const vimBtn = el('input', '', {
@@ -273,101 +224,10 @@ export function buildChatComposer({ call, getMediaNoteUrl, onSubmit, onRefreshSi
   let editorView = null;
   let disabled = false;
 
-  const resolveSync = (target) => {
-    const trimmed = target.trim();
-    if (!trimmed) return null;
-    const noteUrl = getMediaNoteUrl?.(trimmed) ?? null;
-    if (noteUrl) {
-      resolvedCache.set(trimmed, noteUrl);
-      return noteUrl;
-    }
-    if (resolvedCache.has(trimmed)) {
-      return resolvedCache.get(trimmed);
-    }
-    if (!pendingLookups.has(trimmed)) {
-      pendingLookups.add(trimmed);
-      void call('resolve_image_preview', { target: trimmed })
-        .then((url) => {
-          resolvedCache.set(trimmed, url || null);
-        })
-        .catch(() => {
-          resolvedCache.set(trimmed, null);
-        })
-        .finally(() => {
-          pendingLookups.delete(trimmed);
-          if (editorView) {
-            editorView.dispatch({ effects: refreshImagesEffect.of(null) });
-          }
-        });
-    }
-    return null;
-  };
-
-  function buildImageDecorations(state) {
-    const text = state.doc.toString();
-    const cmds = findImageCommands(text);
-    const builder = [];
-    for (const cmd of cmds) {
-      const url = resolveSync(cmd.target);
-      if (!url) continue;
-      // If any selection head/anchor is strictly inside (from, to), show raw text so the user can edit it
-      const editingInside = state.selection.ranges.some((r) => {
-        const min = Math.min(r.from, r.to);
-        const max = Math.max(r.from, r.to);
-        return (min > cmd.from && min < cmd.to) || (max > cmd.from && max < cmd.to);
-      });
-      if (editingInside) continue;
-      builder.push(
-        Decoration.replace({
-          widget: new ChatImageWidget(url, cmd.target),
-          inclusive: false,
-        }).range(cmd.from, cmd.to),
-      );
-    }
-    return Decoration.set(builder, true);
-  }
-
-  const imagePreviewPlugin = ViewPlugin.fromClass(
-    class {
-      constructor(view) {
-        this.decorations = buildImageDecorations(view.state);
-      }
-      update(update) {
-        if (
-          update.docChanged ||
-          update.selectionSet ||
-          update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshImagesEffect)))
-        ) {
-          this.decorations = buildImageDecorations(update.state);
-        }
-      }
-    },
-    { decorations: (v) => v.decorations },
-  );
-
-  // Backspacing immediately after a rendered `\image{...}` widget deletes only the trailing `}`,
-  // revealing the raw `\image{name` text so the user can edit or continue deleting naturally.
-  const backspaceUnwrapsImage = {
-    key: 'Backspace',
-    run(view) {
-      const sel = view.state.selection.main;
-      if (!sel.empty) return false;
-      const pos = sel.head;
-      const text = view.state.doc.toString();
-      const cmds = findImageCommands(text);
-      const hit = cmds.find((c) => c.to === pos && resolveSync(c.target));
-      if (!hit) return false;
-      view.dispatch({
-        changes: { from: pos - 1, to: pos, insert: '' },
-        selection: { anchor: pos - 1 },
-      });
-      return true;
-    },
-  };
-
-  const insertImageCommand = (title) => {
+  // a pasted image, kept in a note, is shown in the post by a call: `@(image "Title")`
+  const insertImageCall = (title) => {
     if (!editorView) return;
-    const cmd = `\\image{${title}}`;
+    const cmd = `@(image "${title.replace(/[\\"]/g, (c) => `\\${c}`)}")`;
     const sel = editorView.state.selection.main;
     editorView.dispatch({
       changes: { from: sel.from, to: sel.to, insert: cmd },
@@ -392,7 +252,7 @@ export function buildChatComposer({ call, getMediaNoteUrl, onSubmit, onRefreshSi
         setMessage,
         onSaved: (title, createdNew) => {
           if (createdNew) void onRefreshSidebar?.();
-          insertImageCommand(title);
+          insertImageCall(title);
         },
         onCancel: () => {
           editorView?.focus();
@@ -423,7 +283,6 @@ export function buildChatComposer({ call, getMediaNoteUrl, onSubmit, onRefreshSi
 
   const submitKeymap = Prec.highest(
     keymap.of([
-      backspaceUnwrapsImage,
       {
         key: 'Enter',
         run() {
@@ -455,7 +314,6 @@ export function buildChatComposer({ call, getMediaNoteUrl, onSubmit, onRefreshSi
       languageFor('text/vnd.coqui'),
       placeholder('Ask a question or paste a blob of text'),
       EditorView.lineWrapping,
-      imagePreviewPlugin,
       thumbnailPreviews('chat', call),
       EditorView.domEventHandlers({
         paste: onPaste,

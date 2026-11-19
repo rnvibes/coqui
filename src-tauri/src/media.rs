@@ -21,6 +21,12 @@ pub fn file_url(path: &str) -> String {
     format!("{BASE}/file/{}", utf8_percent_encode(path, COMPONENT))
 }
 
+/// The file `file_url` gives the address of, for an address of one.
+pub fn path_of(url: &str) -> Option<String> {
+    let encoded = url.strip_prefix(BASE)?.strip_prefix("/file/")?;
+    percent_decode_str(encoded).decode_utf8().ok().map(|p| p.into_owned())
+}
+
 /// The address the page loads the image kept in the note `id` from.
 pub fn note_url(id: &str) -> String {
     format!("{BASE}/note/{}", utf8_percent_encode(id, COMPONENT))

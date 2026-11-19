@@ -542,20 +542,24 @@ pub(super) fn plain(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `<image note="Title">`: the image kept in the vault as a note, shown from there. A title that names no note, or a
-/// note that is not an image, is an error in the place of the image.
-fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
-    let title = attrs.iter().find(|(k, _)| k == "data-note-image").map(|(_, v)| v.as_str()).unwrap_or_default();
+/// `<image note="Title">`, or `(audio "Title")`: the image or sound kept in the vault as a note, shown from there. A
+/// title that names no note, or a note that is not media, is an error in its place.
+fn note_image(tag: &str, attrs: &[(String, String)], vault: &dyn Vault) -> Node {
+    let key = if tag == "img" { "data-note-image" } else { "data-note-audio" };
+    let title = attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).unwrap_or_default();
     let problem = |class: &str, msg: String| Node::el_attrs("span", vec![("class", class.to_string())], vec![Node::text(msg)]);
     match vault.load(title) {
         None => problem("missing", format!("no image note titled \"{title}\" yet")),
-        Some(l) if !crate::content_type::is_media(&l.content_type) => problem("error", format!("\"{title}\" is a note, not an image")),
+        Some(l) if !crate::content_type::is_media(&l.content_type) => {
+            let what = if tag == "img" { "an image" } else { "a sound" };
+            problem("error", format!("\"{title}\" is a note, not {what}"))
+        }
         Some(l) => {
             // what the image note says of itself: its `caption` is the alt text, or its title when it has none (and
             // the tooltip when there is one); its `description` is the aria-label. An alt written on the tag itself is the more specific, and is kept.
             let field = |name: &str| vault.value(&l.id, &format!("fields.{name}")).map(|t| plain(&t)).filter(|t| !t.is_empty());
             let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::note_url(&l.id)), ("data-note-id".into(), l.id.clone())];
-            for (k, v) in attrs.iter().filter(|(k, _)| k != "data-note-image") {
+            for (k, v) in attrs.iter().filter(|(k, _)| k != key) {
                 if k == "alt" && v.is_empty() {
                     out.push((k.clone(), field("caption").unwrap_or_else(|| title.to_string())));
                 } else {
@@ -569,7 +573,7 @@ fn note_image(attrs: &[(String, String)], vault: &dyn Vault) -> Node {
             if let (Some(caption), false) = (field("caption"), out.iter().any(|(k, _)| k == "title")) {
                 out.push(("title".into(), caption));
             }
-            Node::Element { tag: "img".into(), attrs: out, children: vec![] }
+            Node::Element { tag: tag.into(), attrs: out, children: vec![] }
         }
     }
 }
@@ -630,8 +634,10 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 *node = tree;
                 return;
             }
-            if tag == "img" && attrs.iter().any(|(k, _)| k == "data-note-image") {
-                *node = note_image(attrs, vault);
+            if (tag == "img" && attrs.iter().any(|(k, _)| k == "data-note-image"))
+                || (tag == "audio" && attrs.iter().any(|(k, _)| k == "data-note-audio"))
+            {
+                *node = note_image(&tag.clone(), attrs, vault);
                 return;
             }
             if tag == "note-script" {

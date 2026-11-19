@@ -265,6 +265,15 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:kind", "thumbnail"), ("name", "note-field"), ("show", "hover"), ("target", "chat editor"), ("label", "Note Field Thumbnail")],
         tags: &[],
     },
+    // What `@(image ...)` previews as: the image, drawn after the call.
+    Builtin {
+        id: "builtin:thumbnail-image",
+        title: "@:/thumbnail/image",
+        content: "image\n",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("name", "image"), ("show", "inline"), ("target", "chat editor"), ("label", "Image Thumbnail")],
+        tags: &[],
+    },
 ];
 
 /// The `app_data` key (namespace `builtin`) that records the user deleted this built-in note.

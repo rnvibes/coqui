@@ -1040,23 +1040,6 @@
     cursor: default;
   }
 
-  .llm-inline-image-chip {
-    display: inline-block;
-    vertical-align: middle;
-    margin: 2px 3px;
-  }
-
-  .llm-inline-thumb {
-    max-width: 128px;
-    max-height: 128px;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    display: block;
-    border-radius: 4px;
-    border: 1px solid var(--border-subtle);
-  }
-
   /* what is still being written: plain text that grows, until its block is finished and drawn as markup */
   .llm-stream-tail {
     white-space: pre-wrap;
@@ -1103,6 +1086,17 @@
     border-radius: 4px;
     font-size: 0.9em;
     vertical-align: baseline;
+  }
+
+  /* a call shown with `<?>` where an argument would have to be worked out first: nothing ran */
+  .thumbnail-inline .thumbnail-unknown {
+    font-weight: bold;
+    text-decoration: underline;
+  }
+
+  .thumbnail-inline img {
+    max-height: 4em;
+    vertical-align: middle;
   }
 
   /* an image kept in the vault is a thumbnail on a page; pressed, it opens its note */

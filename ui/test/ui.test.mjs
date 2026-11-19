@@ -295,17 +295,6 @@ test('isThemeNote requires text/css and coqui:theme = true', async () => {
   assert.deepEqual(mergeSettingFields(merged, { [THEME_KEY]: '' }), []);
 });
 
-test('findImageCommands matches closed single-line spans', async () => {
-  const { findImageCommands } = await import('../chat-composer.js');
-  assert.deepEqual(findImageCommands('Look at \\image{vegeta.png} and \\image{goku.png}!'), [
-    { from: 8, to: 26, target: 'vegeta.png' },
-    { from: 31, to: 47, target: 'goku.png' },
-  ]);
-  // Backspacing `}` leaves `\image{vegeta.png` unclosed, so it matches nothing and reveals raw text
-  assert.deepEqual(findImageCommands('Look at \\image{vegeta.png'), []);
-  assert.deepEqual(findImageCommands('\\image{}'), []);
-});
-
 test('callsIn finds the closed @(...) calls, and not one in code or escaped', async () => {
   const { callsIn } = await import('../lang/thumbnails.js');
   const { languageFor } = await import('../lang/language.js');

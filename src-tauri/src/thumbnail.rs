@@ -8,7 +8,9 @@
 //! - and as its content, a Scheme function. It is given the call's own arguments and what it gives is the preview: text,
 //!   or a page such as `(image ...)`. An error is the preview too, shown as a mistake.
 //!
-//! The function called never runs while it is typed: only its thumbnail does. A call whose function has no thumbnail is
+//! The function called never runs while it is typed: only its thumbnail does, and only with arguments that are written
+//! out (text, numbers, `#t`, keywords, quoted data). An argument that would have to be worked out first, a call or a
+//! name, is never run: the call is shown with `<?>` in its place, `(image <?>)`. A call whose function has no thumbnail is
 //! not previewed. A note of the user's comes before one of the app's, so a built-in thumbnail is changed by editing it or
 //! by making another; two of the user's for one name is a mistake, and the preview says so.
 
@@ -64,6 +66,97 @@ pub fn call_parts(expr: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((name, &inner[end..]))
+}
+
+/// The length of the bracketed datum `s` starts with (`(...)`, `[...]`), strings, comments and characters in it not
+/// counting. None when it is never closed.
+fn bracketed(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut depth, mut i) = (0usize, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b';' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'#' if b.get(i + 1) == Some(&b'\\') => i += 2,
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The arguments of a call as they are shown, each as written, or `<?>` where it would have to be worked out (a call,
+/// or a name); and whether every one is written out.
+pub fn written_args(args: &str) -> (Vec<String>, bool) {
+    let delimiter = |c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | ';');
+    let (mut shown, mut all) = (Vec::new(), true);
+    let mut rest = args;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if rest.starts_with(';') {
+            rest = rest.find('\n').map_or("", |e| &rest[e..]);
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("#|") {
+            rest = after.find("|#").map_or("", |e| &after[e + 2..]);
+            continue;
+        }
+        // the length of the argument, and whether it is written out
+        let (len, literal) = if rest.starts_with('"') {
+            let b = rest.as_bytes();
+            let mut i = 1;
+            while i < b.len() && b[i] != b'"' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            ((i + 1).min(rest.len()), true)
+        } else if let Some(after) = rest.strip_prefix('\'') {
+            let datum = after.trim_start();
+            let lead = after.len() - datum.len();
+            let n = if datum.starts_with(['(', '[']) { bracketed(datum).unwrap_or(datum.len()) } else { datum.find(delimiter).unwrap_or(datum.len()) };
+            (1 + lead + n, true)
+        } else if rest.starts_with("#\\") {
+            let n = rest[3..].find(delimiter).unwrap_or(rest.len() - 3);
+            (3 + n.max(usize::from(rest.len() > 3)), true)
+        } else if rest.starts_with("#(") {
+            (1 + bracketed(&rest[1..]).unwrap_or(rest.len() - 1), true)
+        } else if rest.starts_with(['(', '[']) {
+            (bracketed(rest).unwrap_or(rest.len()), false)
+        } else if rest.starts_with([')', ']']) {
+            (1, false)
+        } else {
+            let n = rest.find(delimiter).unwrap_or(rest.len());
+            let atom = &rest[..n];
+            let literal = atom.starts_with(':')
+                || atom.starts_with("#:")
+                || matches!(atom, "#t" | "#f" | "#true" | "#false")
+                || atom.parse::<f64>().is_ok();
+            (n, literal)
+        };
+        let len = len.clamp(1, rest.len());
+        shown.push(if literal { rest[..len].to_string() } else { "<?>".to_string() });
+        all &= literal;
+        rest = &rest[len..];
+    }
+    (shown, all)
 }
 
 fn texts(conn: &Connection, id: &str, field: &str) -> Vec<String> {
@@ -144,6 +237,13 @@ pub fn preview(conn: &Connection, safe_mode: bool, expr: &str, place: &str) -> O
     if !thumb.places.iter().any(|p| p == place) {
         return None;
     }
+    // what would have to be worked out first is not run: the call is shown with `<?>` in its place
+    let (shown, written) = written_args(args);
+    if !written {
+        let text = format!("({})", std::iter::once(name.to_string()).chain(shown).collect::<Vec<_>>().join(" "));
+        let html = crate::node::to_html(&Node::el_attrs("strong", vec![("class", "thumbnail-unknown".to_string())], vec![Node::text(&text)]));
+        return Some(Preview { ok: true, show: "inline".into(), text, html });
+    }
     // the thumbnail's function applied to the call's own arguments. It is named first: Steel loses an empty rest argument
     // of a lambda applied where it is written. A line break, so a comment at its end ends there.
     let source = format!("(let ([__thumbnail {}\n]) (__thumbnail {args}))", thumb.content.trim());
@@ -199,6 +299,19 @@ mod tests {
     }
 
     #[test]
+    fn only_arguments_that_are_written_out_are_previewed() {
+        let shown = |a: &str| written_args(a);
+        let yes = |a: &str| assert!(shown(a).1, "{a} is written out: {:?}", shown(a));
+        let no = |a: &str, as_shown: &[&str]| assert_eq!(shown(a), (as_shown.iter().map(|s| s.to_string()).collect(), false), "{a}");
+        for a in [" \"diagram.png\"", " \"a \\\" b\" 3 -2.5 #t #false", " :src \"~/x.png\" #:alt \"x\"", " 'power-level '(chat (editor)) #\\a #(1 2)", " \"x\" ; a comment (f)\n", ""] {
+            yes(a);
+        }
+        no(" (note-field \"Vegeta\" 'portrait)", &["<?>"]);
+        no(" :src path", &[":src", "<?>"]);
+        no(" \"a\" (f (g)) 'b x", &["\"a\"", "<?>", "'b", "<?>"]);
+    }
+
+    #[test]
     fn a_call_previews_as_its_thumbnail_says_and_the_function_never_runs() {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
@@ -231,6 +344,14 @@ mod tests {
         let p = preview(&conn, false, "(weather :zip \"04462\")", "chat").unwrap();
         assert_eq!((p.ok, p.show.as_str(), p.text.as_str()), (true, "inline", "weather for 04462"), "{p:?}");
         assert_eq!(preview(&conn, false, "(weather :zip \"04462\")", "editor"), None);
+        // an image previews as itself, from the note it is kept in
+        let p = preview(&conn, false, "(image \"Nobody\")", "editor").unwrap();
+        assert_eq!((p.ok, p.show.as_str()), (true, "inline"), "{p:?}");
+        assert!(p.html.contains("no image note titled"), "{p:?}");
+        // an argument to work out is not run: the call is shown with <?>
+        let p = preview(&conn, false, "(note (string-append \"Veg\" \"eta\"))", "chat").unwrap();
+        assert_eq!((p.ok, p.show.as_str(), p.text.as_str()), (true, "inline", "(note <?>)"), "{p:?}");
+        assert!(p.html.contains("thumbnail-unknown"), "{p:?}");
         // nothing runs in safe mode
         assert_eq!(preview(&conn, true, "(note \"Vegeta\")", "chat"), None);
 

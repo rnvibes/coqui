@@ -150,10 +150,6 @@ const handlers = {
     M.notes.set(id, n);
     return n;
   },
-  resolve_image_preview: ({ target }) => {
-    const n = [...M.notes.values()].find((x) => x.media && x.title === target);
-    return n ? `media://localhost/note/${n.id}` : null;
-  },
   // what a call previews as: the note `@(note "Title")` names, as the built-in thumbnail gives it
   preview_call: ({ expr }) => {
     const m = /^\(note "([^"]*)"\)$/.exec((expr || '').trim());

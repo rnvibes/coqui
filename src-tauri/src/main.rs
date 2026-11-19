@@ -123,7 +123,6 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             import::prepare_pasted_image,
             import::prepare_clipboard_image,
             import::commit_pasted_image,
-            import::resolve_image_preview,
             bake::bake_script,
             journal::journal,
             journal::log_entry,
