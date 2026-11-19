@@ -1213,7 +1213,7 @@ fn builtin_ui_primitives_render_in_pure_rust() {
     let toc_html = resolved("<toc/>\n\n# Introduction\n\n## Details");
     assert_eq!(
         toc_html,
-        "<nav class=\"ui-toc\" aria-label=\"Table of contents\" data-toc-max=\"4\"><ul class=\"ui-toc-list\"><li class=\"ui-toc-item ui-toc-h1\"><a href=\"#cq_page-introduction\">Introduction</a></li><li class=\"ui-toc-item ui-toc-h2\"><a href=\"#cq_page-details\">Details</a></li></ul></nav><h1 id=\"cq_page-introduction\">Introduction</h1><h2 id=\"cq_page-details\">Details</h2>"
+        "<nav class=\"ui-toc\" aria-label=\"Table of contents\" data-toc-max=\"4\"><ul class=\"ui-toc-list\"><li class=\"ui-toc-item ui-toc-h1\"><a href=\"#introduction\">Introduction</a></li><li class=\"ui-toc-item ui-toc-h2\"><a href=\"#details\">Details</a></li></ul></nav><h1 id=\"introduction\">Introduction</h1><h2 id=\"details\">Details</h2>"
     );
     let backlinks_html = resolved("<backlinks title=\"Linked From\"/>");
     assert_eq!(
@@ -1250,7 +1250,7 @@ fn builtin_ui_primitives_work_in_scheme() {
     );
     assert_eq!(
         resolved("<script>\n(toc :max 3)\n</script>\n\n# Intro"),
-        "<nav class=\"ui-toc\" aria-label=\"Table of contents\" data-toc-max=\"3\"><ul class=\"ui-toc-list\"><li class=\"ui-toc-item ui-toc-h1\"><a href=\"#cq_page-intro\">Intro</a></li></ul></nav><h1 id=\"cq_page-intro\">Intro</h1>"
+        "<nav class=\"ui-toc\" aria-label=\"Table of contents\" data-toc-max=\"3\"><ul class=\"ui-toc-list\"><li class=\"ui-toc-item ui-toc-h1\"><a href=\"#intro\">Intro</a></li></ul></nav><h1 id=\"intro\">Intro</h1>"
     );
 }
 
@@ -1419,20 +1419,3 @@ fn links_in_random_text_are_always_well_formed() {
     }
 }
 
-#[test]
-fn a_notes_ids_are_its_own_on_the_drawn_page() {
-    let vault = TestVault(vec![(
-        "Other",
-        "<script>(def-css w :selector \"#warning\" :color \"red\")</script>\n\n<mark id=\"warning\">theirs</mark>",
-    )]);
-    let mut tree = parse_full("<mark id=\"warning\">mine</mark>\n\n<view note=\"Other\"/>").tree;
-    resolve(&mut tree, &vault, Some("me"), &mut Vec::new());
-    let html = crate::node::to_html(&tree);
-    // two notes write `warning`: on the page they are two ids
-    assert!(html.contains("<mark id=\"cq_me-warning\">mine</mark>"), "{html}");
-    assert!(html.contains("<mark id=\"cq_id-Other-warning\">theirs</mark>"), "{html}");
-    // a rule that says `#warning` reaches its own note's, and keeps an id's weight
-    assert!(html.contains("#cq_id-Other-warning { color: red }"), "{html}");
-    // the note itself is as it was written
-    assert_eq!(vault.0[0].1.matches("id=\"warning\"").count(), 1);
-}

@@ -171,86 +171,18 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     super::ui::populate_toc(node);
     stamp_tasks(node, scope);
     stamp_imports(node, scope);
-    let prefix = id_prefix(scope);
-    scope_ids(node, &prefix);
-    scope_styles(node, scope, &session, &prefix);
-}
-
-/// What a note's ids start with on the drawn page: `cq_<note>-`, so that `id="warning"` in two notes on
-/// one page are two ids. A note writes the plain name, and its rules say `#warning`; both are given the
-/// start here, so a rule keeps the weight of an id.
-fn id_prefix(scope: Option<&str>) -> String {
-    format!("{}{}-", rana::markup::views::HOST_ID, crate::node::scope_id(scope.unwrap_or("page")))
-}
-
-/// A note's own ids, and what in it names them (`href="#..."`, `for`, and the `aria-` names that take
-/// ids), given the note's start. An id that has one already was given it by the note it came from.
-fn scope_ids(node: &mut Node, prefix: &str) {
-    let own = |name: &str| format!("{prefix}{name}");
-    let fresh = |name: &str| !name.is_empty() && !name.starts_with(rana::markup::views::HOST_ID);
-    match node {
-        Node::Text(_) => {}
-        Node::Fragment(children) => children.iter_mut().for_each(|c| scope_ids(c, prefix)),
-        Node::Element { attrs, children, .. } => {
-            for (k, v) in attrs.iter_mut() {
-                match k.as_str() {
-                    "id" | "for" if fresh(v.trim()) => *v = own(v.trim()),
-                    "href" => {
-                        if let Some(name) = v.strip_prefix('#').filter(|n| fresh(n)) {
-                            *v = format!("#{}", own(name));
-                        }
-                    }
-                    "aria-labelledby" | "aria-describedby" | "aria-controls" | "aria-owns" | "aria-activedescendant" => {
-                        *v = v.split_whitespace().map(|n| if fresh(n) { own(n) } else { n.to_string() }).collect::<Vec<_>>().join(" ");
-                    }
-                    _ => {}
-                }
-            }
-            children.iter_mut().for_each(|c| scope_ids(c, prefix));
-        }
-    }
-}
-
-/// `#name` in a selector, as `scope_ids` names the element: outside `[...]` and quotes, and not a name
-/// that has a start already.
-fn scope_selector(selector: &str, prefix: &str) -> String {
-    let mut out = String::with_capacity(selector.len());
-    let (mut bracket, mut quote) = (0usize, None);
-    let mut chars = selector.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        match (quote, c) {
-            (Some(q), _) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '[') => bracket += 1,
-            (None, ']') => bracket = bracket.saturating_sub(1),
-            (None, '#') if bracket == 0 => {
-                let mut name = String::new();
-                while let Some(&n) = chars.peek().filter(|n| n.is_alphanumeric() || matches!(n, '-' | '_')) {
-                    name.push(n);
-                    chars.next();
-                }
-                if !name.is_empty() && !name.starts_with(rana::markup::views::HOST_ID) {
-                    out.push_str(prefix);
-                }
-                out.push_str(&name);
-            }
-            _ => {}
-        }
-    }
-    out
+    scope_styles(node, scope, &session);
 }
 
 /// A note that wrote style rules gets a marker around its page, and the rules inside it: the rules
 /// reach only what is inside the marker, and not another note's marker nested in it.
-fn scope_styles(node: &mut Node, scope: Option<&str>, session: &crate::script::Session, prefix: &str) {
+fn scope_styles(node: &mut Node, scope: Option<&str>, session: &crate::script::Session) {
     if session.styles().is_empty() {
         return;
     }
     let id = crate::node::scope_id(scope.unwrap_or("page"));
     let mut attrs = vec![("@scope".to_string(), id.clone())];
-    attrs.extend(session.styles().iter().map(|(selector, decls)| (scope_selector(selector, prefix), decls.clone())));
+    attrs.extend(session.styles().iter().cloned());
     let rules = Node::Element { tag: crate::node::RULES.into(), attrs, children: vec![] };
     let page = std::mem::replace(node, Node::Fragment(vec![]));
     *node = Node::el_attrs("div", vec![("data-css", id)], vec![rules, page]);
