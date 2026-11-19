@@ -110,57 +110,35 @@ export function showNote(root, status, onLock, notice = '') {
   const fieldsEl = el('div', '', { className: 'fields-grid' });
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
   editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, mediaEl, fieldsEl);
-  const { aside, pages } = buildAside(
-    (entry) => enqueue(() => stage.viewFile(entry)),
-    (tab) => {
-      if (tab === 'files' && !stage.current) {
-        enqueue(async () => {
-          if (stage.current) return;
-          const last = await call('get_last_viewed_file').catch(() => null);
-          if (last && !stage.current) {
-            await stage.viewFile({ path: last.path, name: last.name }, { scrollTop: last.scroll_top, chunks: last.chunks });
-          }
-        });
-      }
-    },
-  );
-  // the Notes page holds one box, `.notes-list-aside`, around the whole list
-  const noteList = el('ul');
-  pages.notes.append(el('div', '', { className: 'notes-list-aside' }));
-  pages.notes.firstChild.append(noteList);
+  const { aside, rail, panel } = buildAside();
   root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
-
-  // The sidebar's right border is its handle: take the edge and drag it, and the
-  // grid follows. The 4px slack makes the thin border easy to catch.
-  const nearEdge = (e) => Math.abs(e.clientX - aside.getBoundingClientRect().right) <= 4;
-  const hintEdge = (e) => {
-    root.style.cursor = nearEdge(e) ? 'col-resize' : '';
-  };
-  const startResize = (e) => {
-    if (e.button !== 0 || !nearEdge(e)) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = aside.getBoundingClientRect().width;
-    const move = (ev) => {
-      root.style.gridTemplateColumns = `${Math.max(0, startWidth + ev.clientX - startX)}px minmax(0, 1fr)`;
-    };
-    const up = () => {
-      document.removeEventListener('mousemove', move);
-      document.removeEventListener('mouseup', up);
-    };
-    document.addEventListener('mousemove', move);
-    document.addEventListener('mouseup', up);
-  };
-  root.addEventListener('mousemove', hintEdge);
-  root.addEventListener('mousedown', startResize);
 
   const sidebar = createSidebar({
     aside,
-    noteList,
-    getCurrentId: () => note.id,
+    rail,
+    panel,
     call,
-    setMessage: (text) => setMessage(text),
+    decorate: (target) => decorate(target),
+    getCurrentId: () => note.id,
     onOpen: (id) => enqueue(() => openById(id)),
+    onLink: (e) => onLinkClick(e),
+    onFile: (entry) => enqueue(() => stage.viewFile(entry)),
+    // opening Files shows the file last read, unless one is open already
+    onFilesShown: () => {
+      if (stage.current) return;
+      enqueue(async () => {
+        if (stage.current) return;
+        const last = await call('get_last_viewed_file').catch(() => null);
+        if (last && !stage.current) {
+          await stage.viewFile({ path: last.path, name: last.name }, { scrollTop: last.scroll_top, chunks: last.chunks });
+        }
+      });
+    },
+    // leaving Files gives the stage up, and the note is back in its place
+    onFilesLeft: () => {
+      if (stage.current) enqueue(async () => stage.close());
+    },
+    setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
 
@@ -1758,9 +1736,6 @@ export function showNote(root, status, onLock, notice = '') {
     viewEl.removeEventListener('scroll', onScroll);
     stageEl.removeEventListener('scroll', onScroll);
     stage.close();
-    root.removeEventListener('mousemove', hintEdge);
-    root.removeEventListener('mousedown', startResize);
-    root.style.cursor = '';
     if (view) view.destroy();
     teardown = null;
   };

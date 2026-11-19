@@ -4,7 +4,7 @@
 //! - `coqui:kind` = `thumbnail`,
 //! - `name`, the function whose calls it previews (`note`, `weather`),
 //! - `show`, `hover` (a tooltip, the default) or `inline` (drawn after the call),
-//! - `target`, where it previews: `chat`, `editor` or both (`chat` when it says nothing),
+//! - `locations`, where it previews: `chat`, `editor` or both (`chat` when it says nothing),
 //! - and as its content, a Scheme function. It is given the call's own arguments and what it gives is the preview: text,
 //!   or a page such as `(image ...)`. An error is the preview too, shown as a mistake.
 //!
@@ -20,10 +20,10 @@ use crate::node::Node;
 use crate::note::ConnVault;
 use crate::script::Shown;
 
-pub const KIND_FIELD: &str = "coqui:kind";
+pub use crate::component::KIND_FIELD;
 pub const NAME_FIELD: &str = "name";
 pub const SHOW_FIELD: &str = "show";
-pub const TARGET_FIELD: &str = "target";
+pub use crate::component::LOCATIONS_FIELD;
 pub const KIND: &str = "thumbnail";
 /// Where a thumbnail note is made by `def-thumbnail`, after its name.
 pub const TITLE_PREFIX: &str = "@:/thumbnail/";
@@ -159,14 +159,6 @@ pub fn written_args(args: &str) -> (Vec<String>, bool) {
     (shown, all)
 }
 
-fn texts(conn: &Connection, id: &str, field: &str) -> Vec<String> {
-    let Ok(mut stmt) = conn.prepare("SELECT value_text FROM note_field WHERE note_id = ?1 AND name = ?2 AND value_type = 'text' ORDER BY ord")
-    else {
-        return Vec::new();
-    };
-    stmt.query_map(params![id, field], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
-}
-
 /// The thumbnail of a function, if one is meant for it: the user's own note, else the app's.
 fn find(conn: &Connection, name: &str) -> Result<Option<Thumbnail>, String> {
     let sql = "SELECT n.id, n.title, n.content FROM notes n
@@ -185,20 +177,16 @@ fn find(conn: &Connection, name: &str) -> Result<Option<Thumbnail>, String> {
         return Err(format!("{} are all thumbnails of `{name}`: keep one", titles.join(" and ")));
     }
     let Some((id, title, content)) = own.into_iter().next().or_else(|| app.into_iter().next()) else { return Ok(None) };
-    let show = texts(conn, &id, SHOW_FIELD).into_iter().next().map(|s| s.trim().to_lowercase()).unwrap_or_else(|| "hover".into());
+    let show = crate::component::field_texts(conn, &id, SHOW_FIELD).into_iter().next().map(|s| s.trim().to_lowercase()).unwrap_or_else(|| "hover".into());
     if show != "hover" && show != "inline" {
         return Err(format!("\"{title}\": `{SHOW_FIELD}` is `hover` or `inline`, not `{show}`"));
     }
-    let mut places: Vec<String> = texts(conn, &id, TARGET_FIELD)
-        .iter()
-        .flat_map(|t| t.split(|c: char| c == ',' || c.is_whitespace()).map(|w| w.trim_start_matches(':').to_lowercase()).collect::<Vec<_>>())
-        .filter(|w| !w.is_empty())
-        .collect();
+    let mut places = crate::component::locations_of(conn, &id).map_err(|e| format!("\"{title}\": {e}"))?;
     if places.is_empty() {
         places.push("chat".into());
     }
     if let Some(bad) = places.iter().find(|p| *p != "chat" && *p != "editor") {
-        return Err(format!("\"{title}\": `{TARGET_FIELD}` lists `chat` and `editor`, not `{bad}`"));
+        return Err(format!("\"{title}\": `{LOCATIONS_FIELD}` lists `chat` and `editor`, not `{bad}`"));
     }
     if content.trim().is_empty() {
         return Err(format!("\"{title}\" is a thumbnail with no function in it"));
@@ -368,5 +356,11 @@ mod tests {
         put(&conn, "t4", "Bad", "(lambda (x) x)", &[(KIND_FIELD, KIND), (NAME_FIELD, "bad"), (SHOW_FIELD, "sideways")]);
         let p = preview(&conn, false, "(bad 1)", "chat").unwrap();
         assert!(!p.ok && p.text.contains("`hover` or `inline`"), "{p:?}");
+        // where it previews is its locations: the editor only, or a place it cannot be
+        put(&conn, "t5", "Editor only", "(lambda (x) \"e\")", &[(KIND_FIELD, KIND), (NAME_FIELD, "ed"), (LOCATIONS_FIELD, "editor")]);
+        assert_eq!(preview(&conn, false, "(ed 1)", "chat"), None);
+        assert_eq!(preview(&conn, false, "(ed 1)", "editor").unwrap().text, "e");
+        put(&conn, "t6", "Nowhere", "(lambda (x) x)", &[(KIND_FIELD, KIND), (NAME_FIELD, "nw"), (LOCATIONS_FIELD, "Side Bar")]);
+        assert!(preview(&conn, false, "(nw 1)", "chat").unwrap().text.contains("is not a location"));
     }
 }

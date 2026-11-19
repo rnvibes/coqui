@@ -156,7 +156,7 @@ note, its thumbnail:
 | `coqui:kind` | `thumbnail` |
 | `name` | the function whose calls it previews, like `note` |
 | `show` | `hover`, a tooltip (the default), or `inline`, drawn after the call |
-| `target` | where it previews: `chat`, `editor`, or both (`chat` when it says nothing) |
+| `locations` | where it previews, words separated by spaces: `chat`, `editor`, or `chat editor` (`chat` when it says nothing) |
 
 Its text is a Scheme function. It is given the call's own arguments, and what it gives is the preview; an error shows
 the call underlined, with the message. The function called never runs while you type: only its thumbnail does, so a
@@ -171,7 +171,7 @@ thumbnail is not run: `@(image (note-field "Vegeta" 'portrait))` previews as **(
 In a REPL, `def-thumbnail` makes one:
 
 ```scheme
-(def-thumbnail weather :show 'inline :target '(chat editor)
+(def-thumbnail weather :show 'inline :locations '(chat editor)
   (lambda (:zip zip) (string-append "weather for " zip)))
 ```
 
@@ -213,6 +213,27 @@ note, and is the default.
          (note-query :tag "anime" :sort :title)))
 </script>
 ```
+
+## The sidebar: lists of notes
+
+Each list in the sidebar's Notes panel is a note. Its script is a query, and the notes it finds are the list:
+
+| Field | Is |
+|---|---|
+| `coqui:kind` | `component` |
+| `component` | `note-list` |
+| `locations` | where it goes: `sidebar.notes.` and a name of your own, like `sidebar.notes.reading` |
+| `label` | the heading, if it is not the note's title |
+| `icon` | a [Phosphor](https://phosphoricons.com) icon by name, like `book-open` |
+
+```scheme
+(note-query :tag "reading")
+```
+
+A new list appears without anything else being changed. It comes after the lists the panel's note names in its `order`
+field, ordered by name; adding its name to that field puts it where you like. A list whose script gives a page shows
+the page. A list of your own at the same place as one the app ships is used in its place. Two of your own at one place
+is a mistake, and the place says to keep one.
 
 ## Tables
 

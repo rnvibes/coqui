@@ -10,6 +10,11 @@ export const key = (target, k, init = {}) => target.dispatchEvent(new KeyboardEv
 /** Fire a menu event and wait for every listener to be called. */
 export const emit = (name) => Promise.all((window.__listeners[name] || []).map((f) => f({})));
 
+/** Open the sidebar panel at `sidebar.<name>`, from its icon on the rail (an open panel's icon would fold it). */
+export const panel = (name) => {
+  const icon = $(`[data-panel="sidebar.${name}"]`);
+  if (icon && icon.getAttribute('aria-pressed') !== 'true') icon.click();
+};
 export const button = (label) => $$('button').find((b) => b.textContent === label);
 export const click = async (element, ms = 100) => {
   element.click();

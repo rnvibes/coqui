@@ -1,0 +1,352 @@
+<pre>/* Title: @:/ui/styles/everforest-light
+ * Type:  CSS (text/css)
+ * Field: coqui:theme = true
+ * Field: label = Everforest Light
+ *
+ * Everforest Light: comfortable, warm green-tinted light palette.
+ * It is an ordinary note: copy it, rename it, and change what you like. Settings -&gt; Theme picks which
+ * theme note is in use; Settings -&gt; Sidebar Icon Size and the font rows still apply on top of it.
+ *
+ * Every theme here shares sections 2 to 5 (type, chrome, reading, widgets). Only this token section
+ * differs, so to make your own theme, copy a theme and change the tokens.
+ *
+ * Sections:  1 tokens   2 type   3 chrome   4 reading   5 widgets
+ */
+
+/* 1. Tokens ------------------------------------------------------------------------------
+ * Surfaces and ink are a small set. Each status kind has a color for edges and fills, and an
+ * -ink for text and icons (the same hue, deep enough to read). --syn-* color the editor. */
+:root {
+  color-scheme: light;
+
+  --bg-surface: #fdf6e3;
+  --bg-hatch: #f4f0d9;
+  --text-main: #5c6a72;
+  --text-muted: #829181;
+  --border-strong: #5c6a72;
+  --border-subtle: #e0dcc7;
+  --border-faint: #efebd4;
+  --shadow-popup: 0 4px 16px rgb(92 106 114 / 0.14);
+
+  --accent: #8da101;
+  --on-accent: #fdf6e3; /* text on the accent (the mode pill) */
+  --on-status: #fdf6e3; /* text on a solid status fill (the banner) */
+
+  --status-info: #3a94c5;
+  --status-info-ink: #2c7399;
+  --status-warn: #dfa000;
+  --status-warn-ink: #a67700;
+  --status-tip: #8da101;
+  --status-tip-ink: #6b7a00;
+  --status-danger: #f85552;
+  --status-danger-ink: #c93532;
+  --status-note: #df69ba;
+  --status-note-ink: #b0458e;
+
+  --syn-heading: #3a94c5;
+  --syn-keyword: #c93532;
+  --syn-string: #6b7a00;
+  --syn-number: #b0458e;
+  --syn-tag: #c75a26;
+  --syn-attr: #a67700;
+  --syn-prop: #2a8c62;
+  --syn-accent: #c75a26;
+  --syn-comment: #939f91;
+  --syn-punct: #829181;
+
+  --radius: 8px;
+  --radius-small: 5px;
+  --gap: 0.75rem;
+
+  --tint: 9%; /* how much status color is mixed into the surface */
+}
+
+/* 2. Type ---------------------------------------------------------------------------------
+ * One sans family for everything, a mono for code. Settings -&gt; fonts override these. */
+:root {
+  --font-sans: Inter, system-ui, -apple-system, &quot;Segoe UI&quot;, sans-serif;
+  --font-monospace-default: &quot;JetBrains Mono&quot;, ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace;
+
+  --text-ui: 13px;
+  --text-body: 15px;
+  --text-code: 13px;
+  --lh-ui: 1.3;
+  --lh-body: 1.55;
+  --lh-code: 1.5;
+
+  --font-system-size: var(--text-ui);
+  --font-system-line-height: var(--lh-ui);
+  --font-baseline-size: var(--text-body);
+  --font-baseline-line-height: var(--lh-body);
+  --font-mono-size: var(--text-code);
+  --font-mono-line-height: var(--lh-code);
+}
+
+body {
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 3. Chrome -------------------------------------------------------------------------------- */
+
+/* Links outside the note page (sidebar, modeline) take the text color, not the browser's blue and purple. */
+a:link,
+a:visited {
+  color: inherit;
+}
+
+#app &gt; * {
+  border-color: var(--border-subtle);
+}
+
+aside {
+  background: var(--bg-hatch);
+}
+
+#modeline {
+  font-size: 12px;
+}
+
+/* 4. Reading ------------------------------------------------------------------------------- */
+#note-view {
+  padding: 1.25rem 1.5rem 3rem;
+}
+
+#note-view &gt; * {
+  max-width: 46rem; /* a reading measure; widgets that want more can say so */
+}
+
+#note-view h1,
+#note-view h2,
+#note-view h3,
+#note-view h4 {
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0.15em 0;
+}
+
+#note-view h1 { font-size: 1.6em; }
+#note-view h2 { font-size: 1.3em; }
+#note-view h3 { font-size: 1.1em; }
+#note-view h4 { font-size: 1em; color: var(--text-muted); }
+
+#note-view p { margin: 0.7em 0; }
+
+#note-view blockquote {
+  margin: 1em 0;
+  padding: 0.1em 1em;
+  border-left: 3px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+#note-view code {
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-small);
+  background: var(--bg-hatch);
+}
+
+#note-view pre {
+  padding: 0.8em 1em;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius);
+  background: var(--bg-hatch);
+  overflow-x: auto;
+}
+
+#note-view pre code {
+  padding: 0;
+  background: none;
+}
+
+#note-view hr {
+  border: 0;
+  border-top: 1px solid var(--border-faint);
+  margin: 1.5em 0;
+}
+
+#note-view table {
+  border-collapse: collapse;
+  margin: 1em 0;
+}
+
+#note-view th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.8em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+#note-view th,
+#note-view td {
+  padding: 0.4em 0.8em;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+#note-view a {
+  color: var(--accent);
+  text-underline-offset: 0.15em;
+}
+
+/* 5. Widgets ------------------------------------------------------------------------------- */
+
+/* A kind sets two colors: --k, the edge and fill, and --ki, the same hue made dark (or light) enough to read as text. */
+.ui-callout,
+.ui-banner,
+.ui-badge { --k: var(--status-note); --ki: var(--status-note-ink); }
+
+.ui-callout-info { --k: var(--status-info); --ki: var(--status-info-ink); }
+.ui-callout-warn { --k: var(--status-warn); --ki: var(--status-warn-ink); }
+.ui-callout-tip { --k: var(--status-tip); --ki: var(--status-tip-ink); }
+.ui-callout-danger { --k: var(--status-danger); --ki: var(--status-danger-ink); }
+
+.ui-badge[data-color=&quot;info&quot;], .ui-badge[data-color=&quot;blue&quot;] { --k: var(--status-info); --ki: var(--status-info-ink); }
+.ui-badge[data-color=&quot;warn&quot;], .ui-badge[data-color=&quot;warning&quot;], .ui-badge[data-color=&quot;orange&quot;], .ui-badge[data-color=&quot;yellow&quot;] { --k: var(--status-warn); --ki: var(--status-warn-ink); }
+.ui-badge[data-color=&quot;tip&quot;], .ui-badge[data-color=&quot;success&quot;], .ui-badge[data-color=&quot;green&quot;] { --k: var(--status-tip); --ki: var(--status-tip-ink); }
+.ui-badge[data-color=&quot;danger&quot;], .ui-badge[data-color=&quot;error&quot;], .ui-badge[data-color=&quot;red&quot;] { --k: var(--status-danger); --ki: var(--status-danger-ink); }
+
+/* Callout: in the flow of the page. A tinted box with a strong left edge; the title carries the color. */
+.ui-callout {
+  margin: 1em 0;
+  padding: 0.7em 1em;
+  border: 1px solid color-mix(in srgb, var(--k) 35%, var(--bg-surface));
+  border-left: 3px solid var(--k);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--k) var(--tint), var(--bg-surface));
+}
+
+.ui-callout-title {
+  font-weight: 600;
+  color: var(--ki);
+  cursor: default;
+}
+
+details.ui-callout &gt; summary { cursor: pointer; list-style: none; }
+details.ui-callout &gt; summary::-webkit-details-marker { display: none; }
+details.ui-callout &gt; summary::after {
+  content: &quot;›&quot;;
+  margin-left: auto;
+  transition: transform 0.12s;
+}
+details.ui-callout[open] &gt; summary::after { transform: rotate(90deg); }
+
+.ui-callout-icon { color: var(--ki); }
+.ui-callout-body &gt; :first-child { margin-top: 0.4em; }
+.ui-callout-body &gt; :last-child { margin-bottom: 0; }
+
+/* A callout with no title puts the icon beside the body. */
+aside.ui-callout:not(:has(&gt; .ui-callout-title)) {
+  display: flex;
+  gap: 0.6em;
+  align-items: baseline;
+}
+aside.ui-callout:not(:has(&gt; .ui-callout-title)) .ui-callout-body &gt; :first-child { margin-top: 0; }
+
+/* Banner: a page-level strip, solid, no edge. For states (&quot;read-only&quot;), not for asides. */
+.ui-banner {
+  display: flex;
+  gap: 0.6em;
+  padding: 0.55em 1em;
+  border-radius: var(--radius-small);
+  background: var(--k);
+  color: var(--on-status);
+}
+.ui-banner-title { font-weight: 600; }
+.ui-banner-body { opacity: 0.9; }
+.ui-banner-icon { flex: none; }
+
+/* Badge and pill: small, quiet, one line; they never change the line height. */
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0 0.5em;
+  border: 1px solid color-mix(in srgb, var(--k) 40%, var(--bg-surface));
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--k) calc(var(--tint) + 3%), var(--bg-surface));
+  color: var(--ki);
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  vertical-align: 0.08em;
+  white-space: nowrap;
+}
+.ui-badge.ui-pill { border-radius: 999px; padding: 0 0.7em; }
+
+/* Keyboard key */
+.ui-kbd {
+  display: inline-block;
+  padding: 0 0.45em;
+  border: 1px solid var(--border-subtle);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-small);
+  background: var(--bg-surface);
+  font-size: 0.85em;
+}
+
+/* Stat: a number over its label */
+.ui-stat { gap: 0.1em; margin: 0.25em 1.5em 0.25em 0; }
+.ui-stat-label { font-size: 0.78em; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+.ui-stat-value { font-size: 1.7em; font-weight: 600; line-height: 1.1; }
+.ui-stat-unit { font-size: 0.8em; color: var(--text-muted); }
+.ui-stat-delta { font-size: 0.85em; font-weight: 600; color: var(--status-tip-ink); }
+
+/* Progress */
+.ui-progress progress {
+  appearance: none;
+  width: 9rem;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--border-faint);
+  overflow: hidden;
+}
+.ui-progress progress::-webkit-progress-bar { background: var(--border-faint); }
+.ui-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+.ui-progress-label { font-size: 0.85em; color: var(--text-muted); }
+
+/* Spoiler: a block of ink until clicked; focusable */
+.ui-spoiler { border-radius: 3px; }
+.ui-spoiler:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Tabs */
+.ui-tab-bar { gap: 0; border-bottom: 1px solid var(--border-faint); margin-bottom: 0.75em; }
+.ui-tab-btn {
+  padding: 0.3em 0.9em;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+}
+.ui-tab-btn.active { font-weight: 600; text-decoration: none; color: var(--text-main); border-bottom-color: var(--accent); }
+
+/* Cards and wells */
+.ui-card {
+  margin: 1em 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+}
+.ui-card-header, .ui-card-body, .ui-card-footer { padding: 0.6em 1em; }
+.ui-card-header { border-bottom: 1px solid var(--border-faint); }
+.ui-card-footer { border-top: 1px solid var(--border-faint); color: var(--text-muted); }
+.ui-card-title { font-weight: 600; }
+.ui-card-subtitle { color: var(--text-muted); font-size: 0.85em; }
+.ui-well {
+  margin: 1em 0;
+  padding: 0.8em 1em;
+  border-radius: var(--radius);
+  background: var(--bg-hatch);
+}
+
+/* Table of contents and backlinks */
+.ui-toc, .ui-backlinks { margin: 1em 0; font-size: 0.9em; }
+.ui-toc-title, .ui-backlinks-title { font-weight: 600; font-size: 0.8em; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+.ui-toc-h2 { padding-left: 0.8em; }
+.ui-toc-h3 { padding-left: 1.6em; }
+.ui-toc-empty, .ui-backlinks-empty { color: var(--text-muted); font-style: italic; }
+
+/* Citations */
+.ui-citation-error { color: var(--status-danger-ink); }
+</pre>

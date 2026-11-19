@@ -3,7 +3,7 @@
 
 import { EditorView } from 'codemirror';
 import { startCompletion, currentCompletions } from '@codemirror/autocomplete';
-import { $, $$, M, button, byTitleIn, command, editor, emit, escEsc, key, message, seed, setDoc, setTitle, title, view, wait, editing } from './drive.js';
+import { $, $$, M, button, panel, byTitleIn, command, editor, emit, escEsc, key, message, seed, setDoc, setTitle, title, view, wait, editing } from './drive.js';
 
 const calls = (...names) => M().calls.map(([c, a]) => (a.title ? `${c}:${a.title}` : c)).filter((c) => names.some((n) => c.startsWith(n)));
 
@@ -244,7 +244,7 @@ export async function runChecks() {
   );
   const afterImg = $('#note-view img');
   check('import: the page now shows the vault copy, with no button', afterImg && afterImg.getAttribute('src') === `media://localhost/note/${kept.id}` && !$('#note-view .importable') && !$('#note-view button'), $('#note-view').innerHTML);
-  check('import: the sidebar lists the new note with an image icon', $$('.notes-list-aside li').some((li) => li.textContent.trim() === 'pic.png' && li.querySelector('i.ph-image')), $$('.notes-list-aside li').map((li) => li.outerHTML));
+  check('import: the sidebar lists the new note with an image icon', $$('.notes-list-aside li').some((li) => li.textContent.trim() === 'pic.png' && li.querySelector('.ph-image')), $$('.notes-list-aside li').map((li) => li.outerHTML));
   await command('open pic.png');
   await wait(200);
   check('import: opening the image note shows the picture', $('#note-view img')?.getAttribute('src') === `media://localhost/note/${kept.id}` && title() === 'pic.png', $('#note-view').innerHTML);
@@ -309,17 +309,13 @@ export async function runChecks() {
   await command('close'); // back to a blank note (a note that has a title cannot be blanked)
   await wait(150);
 
-  // the aside: two tabs, each its own page; only the selected one is shown
-  const tabs = () => $$('aside > nav > button').map((b) => `${b.textContent}:${b.getAttribute('aria-selected')}`);
-  const pages = () => $$('aside > section').map((s) => !s.hidden);
-  check('aside: two tabs, Notes first and selected, its page shown', JSON.stringify(tabs()) === '["Notes:true","Files:false"]' && JSON.stringify(pages()) === '[true,false]', { tabs: tabs(), pages: pages() });
-  button('Files').click();
-  await wait(50);
-  check(
-    'aside: Files shows its own page, and Notes is hidden',
-    JSON.stringify(tabs()) === '["Notes:false","Files:true"]' && JSON.stringify(pages()) === '[false,true]' && $$('aside > section')[1].children.length === 1 && $('aside > section div.file-explorer'),
-    { tabs: tabs(), pages: pages() },
-  );
+  // the sidebar: a rail with an icon for each panel, Notes first and open; one panel is shown beside it
+  const rail = () => $$('aside .rail [data-panel]').map((a) => `${a.dataset.panel}:${a.getAttribute('aria-pressed')}`);
+  const pages = () => [!!$('aside .aside-panel .notes-list-aside'), !!$('aside .aside-panel div.file-explorer')];
+  check('aside: the rail has Notes then Files, Notes open, its panel shown', JSON.stringify(rail()) === '["sidebar.notes:true","sidebar.files:false"]' && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
+  panel('files');
+  await wait(80);
+  check('aside: Files shows its own panel in place of Notes', JSON.stringify(rail()) === '["sidebar.notes:false","sidebar.files:true"]' && JSON.stringify(pages()) === '[false,true]', { rail: rail(), pages: pages() });
   // the top of the list: `.` and `..`; `..` makes the folder above the top, until there is none
   const fileRow = (name) => $$('.file-explorer li > span').find((r) => r.textContent.trim() === name);
   const rows = () => $$('.file-explorer > ul > li > span').map((r) => r.textContent.trim());
@@ -450,13 +446,13 @@ export async function runChecks() {
   check('markdown: a short file is one piece with nothing to read on', !$('#stage-view').hidden && !$('#stage-view .view-end') && viewing().textContent === 'Short', null);
   window.__mock.markdown = { '/Read.md': { pieces: [tall(1), tall(2)] } };
   M().closed = [];
-  // switching to the Notes tab gives the stage up too
+  // switching to the Notes panel gives the stage up too
   fileRow('Read.md').click();
   await wait(150);
-  button('Notes').click();
+  panel('notes');
   await wait(50);
-  check('stage: the Notes tab lets the stage go, with the note back in its place', $('#stage-view').hidden && !$('#note-view').hidden && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
-  button('Files').click();
+  check('stage: the Notes panel lets the stage go, with the note back in its place', $('#stage-view').hidden && !$('#note-view').hidden && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
+  panel('files');
   await wait(50);
   fileRow('Read.md').click();
   await wait(150);
@@ -487,7 +483,7 @@ export async function runChecks() {
   );
   M().notes.delete(keptImage.id);
   window.__mock.markdown = { '/Read.md': { pieces: ['<p>Read this</p>'] } };
-  button('Files').click();
+  panel('files');
   await wait(50);
   fileRow('Read.md').click();
   await wait(150);
@@ -500,7 +496,7 @@ export async function runChecks() {
     text,
   );
   // a file already kept says so in the corner, and the button opens that note instead of making another
-  button('Files').click();
+  panel('files');
   await wait(50);
   const before = M().notes.size;
   fileRow('Read.md').click();
@@ -512,7 +508,7 @@ export async function runChecks() {
   check('import: the marker opens the note it was kept as, and makes no other', $('#stage-view').hidden && !$('#note-view').hidden && title() === 'Read.md' && M().notes.size === before, { title: title(), size: M().notes.size, before });
   // the file changed since: it can be kept again, as a new note, and the corner says what it was kept as before
   window.__mock.changed = ['/Read.md'];
-  button('Files').click();
+  panel('files');
   await wait(50);
   fileRow('Read.md').click();
   await wait(150);
@@ -523,7 +519,7 @@ export async function runChecks() {
   window.__mock.changed = [];
   for (const n of [...M().notes.values()].filter((n) => n.fromFile)) M().notes.delete(n.id);
 
-  button('Notes').click();
+  panel('notes');
   await wait(50);
   check('aside: Notes again', JSON.stringify(pages()) === '[true,false]', pages());
 
@@ -549,11 +545,11 @@ export async function runChecks() {
 
   // the Notes page: the whole list is in `.notes-list-aside`, each item has the note icon before its name,
   // there are no bullets and no indent, and the other notes are still links
-  const box = $('aside > section .notes-list-aside');
+  const box = $('aside .aside-panel .notes-list-aside');
   const list = box && $('ul', box);
   check(
     'aside: the list is inside .notes-list-aside, with an icon on each item',
-    box && box.children.length === 1 && list === box.firstElementChild && $$('li', box).length >= 2 && $$('li', box).every((li) => li.firstElementChild?.matches('i.ph.ph-note')),
+    box && box.children.length === 1 && list === box.firstElementChild && $$('li', box).length >= 2 && $$('li', box).every((li) => li.firstElementChild?.matches('.ph.ph-note')),
     { html: box && box.outerHTML.slice(0, 300) },
   );
   check(
@@ -577,7 +573,7 @@ export async function runChecks() {
   await wait(80);
 
   // B-014: a failing sidebar refresh says so
-  M().fail = { list_notes: 'the database is on fire' };
+  M().fail = { draw_component: 'the database is on fire' };
   await emit('new-note');
   await wait(300);
   check('B-014 a real error is shown', message() === 'the database is on fire', message());
@@ -794,7 +790,8 @@ export async function runChecks() {
     { text: said?.textContent, cls: said?.className, logged: logged() },
   );
   // the order on the page is: the question that was asked, how the chat is going, then the prompt; nothing is covered
-  const aboveBox = $('#note-view .repl-composer').previousElementSibling.getBoundingClientRect();
+  // (the prompt is in the note's footer, so what is above it is the last of the page before the footer)
+  const aboveBox = $('#note-view .repl-composer').closest('footer').previousElementSibling.getBoundingClientRect();
   const sayBox = said.getBoundingClientRect();
   const rowBox = replBox().getBoundingClientRect();
   check(

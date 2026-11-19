@@ -1,7 +1,6 @@
 use rusqlite::Connection;
 use tauri::State;
 
-use super::no_vault;
 use crate::vault::AppState;
 
 /// The vault, as a page sees it while it is resolved.
@@ -265,39 +264,6 @@ pub async fn render(state: State<'_, AppState>, content: String, content_type: O
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-pub const SIDEBAR_NOTES_TITLE: &str = "@:/ui/sidebar/notes";
-
-/// Evaluate `@:/ui/sidebar/notes` if present, or default to `[All]`.
-pub fn sidebar_tree_in(conn: &Connection) -> Result<Vec<crate::script::SidebarNode>, String> {
-    use rusqlite::OptionalExtension;
-    let id: Option<String> = conn
-        .query_row("SELECT id FROM notes WHERE title = ?1", [SIDEBAR_NOTES_TITLE], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some(id) = id else {
-        return Ok(vec![crate::script::SidebarNode::All]);
-    };
-    let Some(note) = super::load_note(conn, &id)? else {
-        return Ok(vec![crate::script::SidebarNode::All]);
-    };
-    crate::script::eval_sidebar_tree(&note.content, &ConnVault::new(conn), Some(&note.id))
-}
-
-#[tauri::command]
-pub async fn sidebar_tree(state: State<'_, AppState>) -> Result<Vec<crate::script::SidebarNode>, String> {
-    let session = state.session.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
-        let s = guard.as_ref().ok_or_else(no_vault)?;
-        if s.safe_mode {
-            return Ok(vec![crate::script::SidebarNode::All]);
-        }
-        sidebar_tree_in(&s.conn)
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.

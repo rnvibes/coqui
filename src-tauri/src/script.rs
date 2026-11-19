@@ -813,7 +813,8 @@ thread_local! {
 enum Job {
     Begin { global_sources: Vec<String>, reply: Sender<Msg> },
     Eval { source: String, reply: Sender<Msg> },
-    EvalSidebarTree { source: String, reply: Sender<Msg> },
+    /// Run a component's note: its value as `{"notes": [ids]}` when it is a list of notes, else `{"text": ...}` or a page.
+    EvalComponent { source: String, reply: Sender<Msg> },
     /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
     Inspect { setup: String, source: String, reply: Sender<Msg> },
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
@@ -838,7 +839,7 @@ const PROMPT_PRELUDE: &str = r##"
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
 (define (coqui:make-note content . opts) (__make-note content opts))
-;; (def-thumbnail note :show 'hover :target '(chat editor) (lambda (title . rest) ...)): the note @:/thumbnail/note
+;; (def-thumbnail note :show 'hover :locations '(chat editor) (lambda (title . rest) ...)): the note @:/thumbnail/note
 (define-syntax def-thumbnail
   (syntax-rules ()
     ((_ name . rest) (__def-thumbnail 'name 'rest))))
@@ -987,11 +988,11 @@ fn make_note(content: String, opts: Vec<SteelVal>) -> steel::rvals::Result<Strin
     Ok(title)
 }
 
-/// `(__def-thumbnail 'name '(:show hover :target (chat editor) (lambda ...)))`: makes the note `@:/thumbnail/name`, the
+/// `(__def-thumbnail 'name '(:show hover :locations (chat editor) (lambda ...)))`: makes the note `@:/thumbnail/name`, the
 /// thumbnail of calls of `name` (see thumbnail.rs), with the function as its text. A note of that title that is there
 /// already is the thumbnail to edit, and is left as it is: what is given here never writes over it.
 fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<String> {
-    use crate::thumbnail::{TARGET_FIELD, KIND, KIND_FIELD, NAME_FIELD, SHOW_FIELD, TITLE_PREFIX};
+    use crate::thumbnail::{KIND, KIND_FIELD, LOCATIONS_FIELD, NAME_FIELD, SHOW_FIELD, TITLE_PREFIX};
     let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
     // a quoted value, as `'(chat editor)` is written inside what is quoted already, is the value
     let unquote = |v: &SteelVal| match v {
@@ -1015,7 +1016,7 @@ fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<Stri
             SteelVal::SymbolV(k) if k.starts_with("#:") => k[2..].to_string(),
             other => {
                 if i + 1 != items.len() {
-                    return Err(fail(format!("def-thumbnail: the function comes last, after :show and :target, not {other}")));
+                    return Err(fail(format!("def-thumbnail: the function comes last, after :show and :locations, not {other}")));
                 }
                 body = Some(other.to_string());
                 break;
@@ -1025,15 +1026,15 @@ fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<Stri
         i += 2;
         match key.as_str() {
             "show" => show = word(&value).ok_or_else(|| fail(format!("def-thumbnail: :show is hover or inline, not {value}")))?,
-            "target" => {
+            "locations" => {
                 let list: Vec<SteelVal> = match &value {
                     SteelVal::ListV(l) => l.iter().cloned().collect(),
                     other => vec![other.clone()],
                 };
                 let words: Option<Vec<String>> = list.iter().map(word).collect();
-                places = words.ok_or_else(|| fail(format!("def-thumbnail: :target lists where it previews, like '(chat editor), not {value}")))?.join(" ");
+                places = words.ok_or_else(|| fail(format!("def-thumbnail: :locations lists where it previews, like '(chat editor), not {value}")))?.join(" ");
             }
-            other => return Err(fail(format!("def-thumbnail: :{other} is not one of its keywords: :show and :target"))),
+            other => return Err(fail(format!("def-thumbnail: :{other} is not one of its keywords: :show and :locations"))),
         }
     }
     if show != "hover" && show != "inline" {
@@ -1054,7 +1055,7 @@ fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<Stri
             key(KIND_FIELD), text(KIND),
             key(NAME_FIELD), text(&name),
             key(SHOW_FIELD), text(&show),
-            key(TARGET_FIELD), text(&places),
+            key(LOCATIONS_FIELD), text(&places),
         ],
     )
 }
@@ -1824,7 +1825,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
             Job::End => return,
             Job::Begin { reply, .. }
             | Job::Eval { reply, .. }
-            | Job::EvalSidebarTree { reply, .. }
+            | Job::EvalComponent { reply, .. }
             | Job::Inspect { reply, .. }
             | Job::Expand { reply, .. } => reply.clone(),
         };
@@ -1860,12 +1861,24 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 Some(e) => run(e, &crate::dialect::rewrite(&source)).map(shown),
                 None => Err("the scripts of this page were stopped".into()),
             },
-            Job::EvalSidebarTree { source, .. } => match engine.as_mut() {
-                Some(e) => run(e, SIDEBAR_PRELUDE)
-                    .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
-                    .and_then(sidebar_nodes_from_val)
-                    .and_then(|nodes| serde_json::to_string(&nodes).map_err(|err| err.to_string()))
-                    .map(Shown::Text),
+            Job::EvalComponent { source, .. } => match engine.as_mut() {
+                Some(e) => run(e, COMPONENT_PRELUDE).and_then(|_| run(e, &crate::dialect::rewrite(&source))).and_then(|v| {
+                    let ids = e.call_function_by_name_with_args("__component-notes", vec![v.clone()]).map_err(|err| err.to_string())?;
+                    let text = |s: String| serde_json::json!({ "text": s }).to_string();
+                    Ok(match ids {
+                        SteelVal::ListV(ids) => {
+                            let ids: Vec<String> = ids.iter().map(|i| match i {
+                                SteelVal::StringV(s) => s.to_string(),
+                                other => other.to_string(),
+                            }).collect();
+                            Shown::Text(serde_json::json!({ "notes": ids }).to_string())
+                        }
+                        _ => match shown(v) {
+                            Shown::Text(t) => Shown::Text(text(t)),
+                            page => page,
+                        },
+                    })
+                }),
                 None => Err("the scripts of this page were stopped".into()),
             },
             Job::Inspect { setup, source, .. } => match engine.as_mut() {
@@ -2385,79 +2398,60 @@ pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Show
     Session::new(vault, scope, is_pure(source)).eval(source)
 }
 
-/// A node in the `@:/ui/sidebar/notes` sidebar tree.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SidebarNode {
-    All,
-    Group {
-        name: String,
-        icon: Option<String>,
-        note_ids: Vec<String>,
-        children: Vec<SidebarNode>,
-    },
+/// What a component's note gives when its text is run: the notes it found, or what any script shows.
+#[derive(Debug)]
+pub enum Given {
+    Notes(Vec<String>),
+    Shown(Shown),
 }
 
-const SIDEBAR_PRELUDE: &str = r##"
-(define @ note-query)
-(define (__sidebar-note-ids v)
-  (cond [(or (null? v) (not v)) '()]
-        [(list? v)
-         (map (lambda (n)
-                (if (__note? n)
-                    (__note-id n)
-                    (error! "sidebar: expected a list of notes, '(), or nil")))
-              v)]
-        [else (error! "sidebar: expected a list of notes, '(), or nil")]))
-(define (__sidebar-notes xs)
-  (cond [(or (null? xs) (not xs)) '()]
-        [(list? xs)
-         (let loop ([rest xs] [out '()])
-           (if (null? rest)
-               (reverse out)
-               (let* ([x (car rest)]
-                      [n (cond [(__note? x) x]
-                               [(string? x) (__note-of x)]
-                               [else (error! "sidebar: :notes items must be note titles or notes")])])
-                 (loop (cdr rest) (if n (cons n out) out)))))]
-        [else (error! "sidebar: :notes must be a list of note titles or notes")]))
-(define (__sidebar-group name icon notes children)
-  (list "group"
-        name
-        (cond [(not icon) #f]
-              [(string? icon) icon]
-              [(symbol? icon) (symbol->string icon)]
-              [else (error! "sidebar: :icon must be a string or symbol")])
-        (__sidebar-note-ids notes)
-        children))
-(define (__sidebar-node? x)
-  (and (list? x) (not (null? x)) (equal? (car x) "group")))
-;; (group "Name" :icon "star" <query keywords | a list of notes> <child groups>...): the one form every shorthand
-;; means. The name is a string; the notes come from the same keywords as note-query, or from a list of notes
-;; (a preset such as (recent 10)), or from :notes (titles or notes), and the groups inside it are its children.
-(define (group name . args)
-  (if (not (string? name)) (error! "sidebar: a group's name is a string, as in (group \"Pinned\" ...)") #t)
-  (let loop ([rest args] [icon #f] [notes #f] [query '()] [kids '()])
-    (cond
-      [(null? rest)
-       (let* ([query (reverse query)]
-              [found (cond [(and notes (null? query)) (__sidebar-notes notes)]
-                           [notes (apply note-query (cons (__sidebar-notes notes) query))]
-                           [(null? query) '()]
-                           [else (apply note-query query)])])
-         (__sidebar-group name icon found (reverse kids)))]
-      [(equal? (car rest) '#:icon)
-       (if (null? (cdr rest)) (error! "sidebar: :icon needs a value") (loop (cddr rest) (cadr rest) notes query kids))]
-      [(equal? (car rest) '#:notes)
-       (if (null? (cdr rest)) (error! "sidebar: :notes needs a value") (loop (cddr rest) icon (cadr rest) query kids))]
-      [(__sidebar-node? (car rest)) (loop (cdr rest) icon notes query (cons (car rest) kids))]
-      [else (loop (cdr rest) icon notes (cons (car rest) query) kids)])))
-;; (all group...): the built-in All group, then these.
-(define (all . groups) (cons (list "all") groups))
-;; presets: a few notes, ready to be a group's notes
-(define (recent n) (note-query #:sort #:modified #:desc #t #:limit n))
-(define (untagged) (note-query #:untagged))
+/// Turns what a component's note gives into note ids, when it is a list of notes.
+const COMPONENT_PRELUDE: &str = r##"
+(define (__all-notes? v) (cond [(null? v) #t] [(__note? (car v)) (__all-notes? (cdr v))] [else #f]))
+(define (__component-notes v) (if (and (list? v) (__all-notes? v)) (map __note-id v) #f))
 "##;
+
+/// Run the text of a component's note (see component/): a list of notes, as `(note-query :tag "pinned")` gives, is
+/// those notes; anything else is shown as a script's value is.
+pub fn eval_component(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Given, String> {
+    // a script that defines nothing runs on an engine from the pool, as any such script does
+    let mut session = Session::new(vault, scope, is_pure(source));
+    run_component(&mut session, source)
+}
+
+/// Run the texts of several component notes, `(note id, text)`, each for its own note, as `eval_component` does. The
+/// ones that define nothing share one engine, so drawing a place with many lists starts one engine, not one each.
+pub fn eval_components(scripts: &[(String, String)], vault: &dyn Vault) -> Vec<Result<Given, String>> {
+    let mut shared = Session::new(vault, None, true);
+    scripts
+        .iter()
+        .map(|(id, source)| {
+            if !is_pure(source) {
+                return eval_component(source, vault, Some(id));
+            }
+            shared.scope = Some(id.clone());
+            run_component(&mut shared, source)
+        })
+        .collect()
+}
+
+fn run_component(session: &mut Session, source: &str) -> Result<Given, String> {
+    let worker = session.engine()?;
+    let source = source.to_string();
+    let (out, gave_up) = session.exchange(&worker, move |reply| Job::EvalComponent { source, reply });
+    session.worker_after(gave_up);
+    match out? {
+        Shown::Text(json) => {
+            let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            match (v.get("notes"), v.get("text")) {
+                (Some(ids), _) => Ok(Given::Notes(serde_json::from_value(ids.clone()).map_err(|e| e.to_string())?)),
+                (_, Some(t)) => Ok(Given::Shown(Shown::Text(t.as_str().unwrap_or_default().to_string()))),
+                _ => Err("a component's script gave nothing readable".into()),
+            }
+        }
+        page => Ok(Given::Shown(page)),
+    }
+}
 
 fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() {
@@ -2504,7 +2498,7 @@ fn sexpr_end(src: &str, start: usize) -> Result<usize, String> {
         loop {
             i = skip_ws_and_comments(bytes, i);
             if i >= bytes.len() {
-                return Err("sidebar: unclosed '(' in @:/ui/sidebar/notes".into());
+                return Err("a query has an unclosed '('".into());
             }
             if bytes[i] == close {
                 return Ok(i + 1);
@@ -2521,7 +2515,7 @@ fn sexpr_end(src: &str, start: usize) -> Result<usize, String> {
                 _ => i += 1,
             }
         }
-        return Err("sidebar: unclosed string in @:/ui/sidebar/notes".into());
+        return Err("a query has an unclosed string".into());
     }
     let mut i = start;
     while i < bytes.len() {
@@ -2649,198 +2643,6 @@ pub fn parse_query_source(src: &str) -> Result<Query, String> {
         vals.push(parse_query_token(f)?);
     }
     parse_query(&vals)
-}
-
-enum GroupHead<'a> {
-    All,
-    Query(&'a str),
-    Select(&'a str),
-}
-
-fn group_head(form: &str) -> Option<GroupHead<'_>> {
-    let trimmed = form.trim();
-    if !((trimmed.starts_with('(') && trimmed.ends_with(')')) || (trimmed.starts_with('[') && trimmed.ends_with(']'))) {
-        return None;
-    }
-    let inner = trimmed[1..trimmed.len() - 1].trim_start();
-    let first_end = inner
-        .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | ';'))
-        .unwrap_or(inner.len());
-    let head = &inner[..first_end];
-    if let Some(name) = head.strip_prefix(':').filter(|name| !name.is_empty()) {
-        return Some(if name == "all" { GroupHead::All } else { GroupHead::Query(name) });
-    }
-    head.strip_prefix('@').filter(|name| !name.is_empty()).map(GroupHead::Select)
-}
-
-fn scheme_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-fn rewrite_sidebar_node(form: &str) -> Result<String, String> {
-    let trimmed = form.trim();
-    let Some(head) = group_head(trimmed) else {
-        return Ok(trimmed.to_string());
-    };
-    let items = split_list_items(trimmed)?;
-    let (name, is_select) = match head {
-        GroupHead::All => {
-            let mut out = vec!["(list \"all\")".to_string()];
-            for child in &items[1..] {
-                out.push(rewrite_sidebar_node(child)?);
-            }
-            return Ok(format!("(list {})", out.join(" ")));
-        }
-        GroupHead::Query(n) => (n, false),
-        GroupHead::Select(n) => (n, true),
-    };
-    let mut icon = "#f".to_string();
-    let mut notes_expr: Option<&str> = None;
-    let mut query_args: Vec<&str> = Vec::new();
-    let mut children = Vec::new();
-    let mut i = 1;
-    while i < items.len() {
-        let item = items[i].trim();
-        if item == ":icon" {
-            let val = items
-                .get(i + 1)
-                .ok_or_else(|| format!("sidebar: {name} has :icon without a value"))?;
-            icon = val.trim().to_string();
-            i += 2;
-        } else if is_select && item == ":notes" {
-            let val = items
-                .get(i + 1)
-                .ok_or_else(|| format!("sidebar: @{name} has :notes without a value"))?;
-            notes_expr = Some(val.trim());
-            i += 2;
-        } else if group_head(item).is_some() {
-            children.push(rewrite_sidebar_node(item)?);
-            i += 1;
-        } else {
-            query_args.push(item);
-            i += 1;
-        }
-    }
-    let query_src = if let Some(expr) = notes_expr {
-        let base = format!("(__sidebar-notes {expr})");
-        if query_args.is_empty() {
-            base
-        } else {
-            format!("(note-query {base} {})", query_args.join(" "))
-        }
-    } else if query_args.is_empty() {
-        "'()".to_string()
-    } else if !is_select {
-        if query_args.len() > 1 {
-            return Err(format!("sidebar: :{name} can have at most one query expression before its child groups"));
-        }
-        query_args[0].to_string()
-    } else if query_args.len() == 1 && !query_args[0].starts_with(':') {
-        let arg = query_args[0];
-        if (arg.starts_with("'(") && arg != "'()") || arg.starts_with("(q:") {
-            format!("(note-query {arg})")
-        } else {
-            arg.to_string()
-        }
-    } else {
-        format!("(note-query {})", query_args.join(" "))
-    };
-    let children_src = if children.is_empty() { "'()".to_string() } else { format!("(list {})", children.join(" ")) };
-    Ok(format!("(__sidebar-group {} {} {} {})", scheme_string(name), icon, query_src, children_src))
-}
-
-fn rewrite_sidebar_source(source: &str) -> Result<String, String> {
-    let forms = split_top_forms(source)?;
-    if forms.is_empty() {
-        return Ok(String::new());
-    }
-    let mut out = String::new();
-    for &(start, end) in &forms[..forms.len() - 1] {
-        out.push_str(&source[start..end]);
-        out.push('\n');
-    }
-    let (last_start, last_end) = forms[forms.len() - 1];
-    let last_raw = source[last_start..last_end].trim();
-    let last_unquoted = last_raw.strip_prefix('\'').map(str::trim_start).unwrap_or(last_raw);
-    if group_head(last_unquoted).is_some() {
-        out.push_str(&rewrite_sidebar_node(last_unquoted)?);
-    } else {
-        out.push_str(last_raw);
-    }
-    Ok(out)
-}
-
-fn sidebar_node_from_val(v: &SteelVal) -> Result<SidebarNode, String> {
-    let SteelVal::ListV(items) = v else {
-        return Err("sidebar: expected a group or :all node".into());
-    };
-    let Some(SteelVal::StringV(kind)) = items.first() else {
-        return Err("sidebar: expected a group or :all node".into());
-    };
-    match kind.as_str() {
-        "all" => Ok(SidebarNode::All),
-        "group" => {
-            if items.len() != 5 {
-                return Err("sidebar: malformed group node".into());
-            }
-            let SteelVal::StringV(name) = &items[1] else {
-                return Err("sidebar: group name must be a string".into());
-            };
-            let icon = match &items[2] {
-                SteelVal::BoolV(false) => None,
-                SteelVal::StringV(s) => {
-                    let s = s.trim();
-                    if s.is_empty() { None } else { Some(s.to_string()) }
-                }
-                _ => return Err("sidebar: :icon must be a string or #f".into()),
-            };
-            let SteelVal::ListV(id_vals) = &items[3] else {
-                return Err("sidebar: group note IDs must be a list".into());
-            };
-            let mut note_ids = Vec::with_capacity(id_vals.len());
-            for id_val in id_vals {
-                let SteelVal::StringV(id) = id_val else {
-                    return Err("sidebar: note id was not a string".into());
-                };
-                note_ids.push(id.to_string());
-            }
-            let children = sidebar_nodes_from_val(items[4].clone())?;
-            Ok(SidebarNode::Group { name: name.to_string(), icon, note_ids, children })
-        }
-        other => Err(format!("sidebar: unknown node kind '{other}'")),
-    }
-}
-
-fn sidebar_nodes_from_val(v: SteelVal) -> Result<Vec<SidebarNode>, String> {
-    match v {
-        SteelVal::BoolV(false) | SteelVal::Void => Ok(vec![]),
-        SteelVal::ListV(ref items) => {
-            if items.is_empty() {
-                return Ok(vec![]);
-            }
-            if matches!(items.first(), Some(SteelVal::StringV(s)) if s.as_str() == "all" || s.as_str() == "group") {
-                return Ok(vec![sidebar_node_from_val(&v)?]);
-            }
-            items.iter().map(sidebar_node_from_val).collect()
-        }
-        _ => Err("sidebar: expected (:all ...) or a list of sidebar groups".into()),
-    }
-}
-
-/// Evaluate `@:/ui/sidebar/notes` and return the structured sidebar tree.
-pub fn eval_sidebar_tree(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Vec<SidebarNode>, String> {
-    let rewritten = rewrite_sidebar_source(source)?;
-    if rewritten.trim().is_empty() {
-        return Ok(vec![SidebarNode::All]);
-    }
-    let mut session = Session::new(vault, scope, false);
-    let worker = session.engine()?;
-    let (out, gave_up) = session.exchange(&worker, move |reply| Job::EvalSidebarTree { source: rewritten, reply });
-    session.worker_after(gave_up);
-    match out? {
-        Shown::Text(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
-        Shown::Page(_) => Err("sidebar: expected a sidebar tree, not a page".into()),
-    }
 }
 
 /// Run one input of the RANA prompt: the value Steel sees, as Steel writes it.

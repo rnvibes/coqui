@@ -559,7 +559,8 @@ fn display_label(id: &str, title: &str, custom_label: Option<&str>) -> String {
 /// Every note, titled/labeled ones first by display label (ignoring case), untitled ones last.
 pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     conn.prepare(
-        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type, lbl.value_text, si.value_text \
+        "SELECT n.id, n.title, n.content_type, f.value_text, t.id, t.content_type, lbl.value_text, si.value_text, \
+                EXISTS (SELECT 1 FROM note_field k WHERE k.note_id = n.id AND k.name = 'coqui:kind' AND trim(k.value_text) = 'component') \
          FROM notes n \
          LEFT JOIN (SELECT note_id, value_text FROM note_field WHERE name = 'icon' GROUP BY note_id) f ON f.note_id = n.id \
          LEFT JOIN notes t ON t.title = f.value_text AND f.value_text != '' \
@@ -575,7 +576,11 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
         let system_icon: Option<String> = r.get(7)?;
         let raw_icon: Option<String> = if id.starts_with("builtin:") && system_icon.is_some() { system_icon } else { r.get(3)? };
         let custom_label: Option<String> = r.get(6)?;
-        let icon = if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
+        // a component note is a piece of the interface, marked so in every list; its own `icon` is the icon of what it draws
+        let component: bool = r.get(8)?;
+        let icon = if component {
+            Some("icon:puzzle-piece".to_string())
+        } else if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
             let name = name.trim();
             if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
                 Some(format!("icon:{name}"))

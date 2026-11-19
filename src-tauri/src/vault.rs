@@ -29,7 +29,7 @@ pub struct Session {
     pub pages: crate::pages::PageCache,
     /// The last file viewed from the Files tab and its scroll/chunk location.
     pub last_viewed_file: Option<LastViewedFile>,
-    /// When true, the vault was opened in safe mode: no scripts or `@:/ui/sidebar/notes` run.
+    /// When true, the vault was opened in safe mode: no scripts run, the sidebar's lists included.
     pub safe_mode: bool,
 }
 

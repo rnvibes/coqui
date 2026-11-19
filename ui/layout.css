@@ -127,15 +127,25 @@
     position: relative;
     min-width: 0;
     resize: none;
-    /* the tab bar stays at the top; the page of the selected tab scrolls under it. The
+    /* the rail down its left edge, and the open panel beside it, which scrolls. The
        sidebar takes the height of its row and adds nothing to it, so a long list never
        stretches the page */
     height: 0;
     min-height: 100%;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     overflow: hidden;
     overflow-wrap: anywhere;
+  }
+
+  /* folded, the sidebar is its rail */
+  #app:has(> #modeline):has(> aside.folded) {
+    grid-template-columns: var(--rail-width, 2.75rem) minmax(0, 1fr);
+  }
+
+  aside.folded > .aside-panel,
+  aside.folded > .aside-resizer {
+    display: none;
   }
 
   .aside-resizer {
@@ -323,36 +333,82 @@
     display: contents;
   }
 
-  /* drop the browser's 1em vertical margin on lists in notes so headings and paragraphs set the rhythm */
+  /* drop the browser's 1em vertical margin on lists in notes so themes and paragraphs set the rhythm */
   #note-view ul,
   #note-view ol {
     margin-block: 0;
   }
+
+  /* drop the browser's default margins on headings in notes so themes set the rhythm */
+  #note-view h1,
+  #note-view h2,
+  #note-view h3,
+  #note-view h4,
+  #note-view h5,
+  #note-view h6 {
+    margin: 0;
+  }
 }
 
 @layer components {
-  /* the tab bar: the tabs share its width, and the selected one is marked by its bottom edge */
-  aside > nav {
+  /* the rail: an icon for each panel at the top, the fold control at the bottom; the open panel's icon is marked */
+  .aside-rail {
+    flex: 0 0 var(--rail-width, 2.75rem);
     display: flex;
+    border-right: 1px solid var(--border-subtle);
   }
 
-  aside > nav > button {
-    flex: 1;
-    white-space: nowrap; /* a label never breaks, so a narrow sidebar is never narrower than its tabs */
+  .aside-rail > .rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    padding: 0.4rem 0;
   }
 
-  aside > nav > button[aria-selected="true"] {
-    border-bottom: 3px solid var(--border-strong);
+  .rail-panels {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
   }
 
-  aside > section {
+  .rail a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 6px;
+    color: inherit;
+    text-decoration: none;
+    font-size: 1.15rem;
+  }
+
+  .rail a:hover {
+    background: var(--current-bg);
+  }
+
+  .rail a[aria-pressed="true"] {
+    background: var(--current-bg);
+    box-shadow: inset 2px 0 0 var(--border-strong);
+  }
+
+  .rail .rail-fold {
+    margin-top: auto;
+  }
+
+  .aside-panel {
     flex: 1 1 0;
+    min-width: 0;
     min-height: 0;
     overflow-y: auto;
   }
 
-  aside > section[hidden] {
-    display: none;
+  /* what went wrong with a component, in its place */
+  .component-error {
+    margin: 0.25em 0.4em;
+    color: var(--color-danger);
+    font-size: 0.9em;
   }
 
   /* the Files tab: nested lists with no bullets */
@@ -379,21 +435,26 @@
   }
 
   .file-explorer li > span.active,
-  .notes-list-aside li:not(.sidebar-group-item):has(> strong) {
+  .notes-list-aside li.current:not(.sidebar-group-item) {
     /* --file-active-* are the old names, still read so an older theme keeps working */
     background: var(--file-active-bg, var(--current-bg));
     border-color: var(--file-active-border, var(--current-border));
   }
 
-  /* the Notes tab: the list with no bullets and no indent; the links are left as links */
+  /* the note being read, in any list */
+  .notes-list-aside li.current > a {
+    font-weight: bold;
+  }
+
+  /* the Notes panel: the list with no bullets and no indent; the links are left as links */
   .notes-list-aside ul {
     list-style: none;
     padding: 0;
   }
 
   /* the size of the icons in the sidebar, in both tabs: --sidebar-icon-size, from Settings or a theme; with none, a glyph is as big as the text */
-  .notes-list-aside i.ph,
-  .file-explorer i.ph {
+  .notes-list-aside .ph,
+  .file-explorer .ph {
     font-size: var(--sidebar-icon-size, 1em);
     vertical-align: middle;
   }

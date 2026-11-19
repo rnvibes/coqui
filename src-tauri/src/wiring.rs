@@ -87,7 +87,7 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
 
     let listed = ok("list_notes", json!({}));
     let labels: Vec<&str> = listed.as_array().unwrap().iter().map(|n| n["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Annotation Template", "Baseline Font", "Chat Template", "Coqui Dark", "Coqui Default", "Dune", "Event Template", "Fixed Width Font", "How to write a note", "Image Thumbnail", "Journal Template", "Note Field Thumbnail", "Note Thumbnail", "Other", "Raw Telemetry", "Reference Template", "REPL Template", "Settings", "Sidebar", "System Font", "Tomorrow Day", "Tomorrow Night"], "builtins are in every vault");
+    assert_eq!(labels, ["Annotation Template", "Annotations", "Baseline Font", "Calendars", "Catppuccin Latte", "Catppuccin Mocha", "Chat Template", "Chats", "Coqui Dark", "Coqui Default", "Dracula", "Dune", "Event Template", "Everforest Dark", "Everforest Light", "Files", "Fixed Width Font", "Fonts", "Gruvbox Dark", "Gruvbox Light", "How to write a note", "Image Thumbnail", "Journal", "Journal Template", "Kanagawa", "Media", "Nord", "Note Field Thumbnail", "Note Thumbnail", "Notes", "One Dark", "Other", "Pinned", "Raw Telemetry", "Reference Template", "References", "REPL", "REPL Template", "Rosé Pine", "Rosé Pine Dawn", "Settings", "Sidebar Rail", "Solarized Dark", "Solarized Light", "System", "System Font", "Templates", "Tokyo Night", "Tomorrow Day", "Tomorrow Night"], "builtins are in every vault");
     assert_eq!(ok("get_note", json!({ "id": "n1" }))["tags"], json!(["book"]));
     assert_eq!(ok("open_note", json!({ "title": "Dun" }))["id"], "n1");
     assert_eq!(ok("note_label", json!({ "id": "abcdef123456", "title": "" })), "Untitled (abcdef12)");

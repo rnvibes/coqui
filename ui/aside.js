@@ -1,50 +1,18 @@
-// The aside: a tab bar across the top, and a mini page for each tab. Only the page of the
-// selected tab is shown. A tab's page is its own element, so what it holds never touches
-// another's.
+// The aside: the rail of panels down its left edge, and the panel it has open beside it (see sidebar.js, which fills
+// both from the app's components). Its right edge is a handle that sets the panel's width.
 
 import { invoke } from '@tauri-apps/api/core';
 import { el, icon } from './dom.js';
 
-/** The tabs, in order: an id and what the tab says. */
-export const ASIDE_TABS = [
-  ['notes', 'Notes'],
-  ['files', 'Files'],
-];
-
-/**
- * Build the aside. `onFile(entry)` is called when a file in the Files tab is clicked, `onTab(id)` when a tab is. `pages` has one `<section>` for each tab id, for the caller to fill; `show(id)`
- * selects a tab. The Notes tab is shown first.
- */
-export function buildAside(onFile = () => {}, onTab = () => {}) {
+/** Build the aside: `rail` and `panel` are for sidebar.js to fill. */
+export function buildAside() {
   const aside = el('aside');
-  const bar = el('nav', '', { role: 'tablist' });
-  const tabs = {};
-  const pages = {};
-  const files = fileExplorer(onFile);
-  const show = (selected) => {
-    for (const [id] of ASIDE_TABS) {
-      tabs[id].setAttribute('aria-selected', String(id === selected));
-      pages[id].hidden = id !== selected;
-    }
-    if (selected === 'files') void files.refresh();
-  };
-  for (const [id, label] of ASIDE_TABS) {
-    tabs[id] = el('button', label, { type: 'button', role: 'tab' });
-    tabs[id].addEventListener('click', () => {
-      show(id);
-      onTab(id);
-    });
-    pages[id] = el('section', '', { role: 'tabpanel' });
-    bar.append(tabs[id]);
-  }
-  pages.files.append(files.root);
-  window.addEventListener('focus', () => {
-    if (!pages.files.hidden) void files.refresh();
-  });
+  const rail = el('div', '', { className: 'aside-rail' });
+  const panel = el('section', '', { className: 'aside-panel' });
   const resizer = el('div', '', { className: 'aside-resizer', 'aria-hidden': 'true' });
   resizer.addEventListener('pointerdown', (e) => {
     const app = aside.parentElement;
-    if (!app) return;
+    if (!app || aside.classList.contains('folded')) return;
     e.preventDefault();
     resizer.setPointerCapture(e.pointerId);
     const startX = e.clientX;
@@ -64,16 +32,15 @@ export function buildAside(onFile = () => {}, onTab = () => {}) {
     resizer.addEventListener('pointerup', stop);
     resizer.addEventListener('pointercancel', stop);
   });
-  aside.append(bar, ...ASIDE_TABS.map(([id]) => pages[id]), resizer);
-  show('notes');
-  return { aside, pages, show };
+  aside.append(rail, panel, resizer);
+  return { aside, rail, panel };
 }
 
 /**
  * A file explorer starting at the current working directory; folders load when first opened. The top
  * of the list is `.` (read this folder again) and `..` (make the folder above it the top).
  */
-function fileExplorer(onFile) {
+export function fileExplorer(onFile) {
   const root = el('div', '', { className: 'file-explorer' });
   const expanded = new Set();
   let currentPath = null;

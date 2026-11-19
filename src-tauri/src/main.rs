@@ -26,6 +26,7 @@ mod links;
 mod llm;
 mod template;
 mod thumbnail;
+mod component;
 mod markdown;
 mod mcp;
 mod mdview;
@@ -165,7 +166,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::get_last_viewed_file,
             note::list_notes,
             note::list_themes,
-            note::sidebar_tree,
+            component::draw_component,
             note::note_label,
             note::open_note,
             note::prettify,

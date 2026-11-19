@@ -62,14 +62,6 @@ pub const BUILTINS: &[Builtin] = &[
         tags: &[],
     },
     // The Notes tab of the sidebar: groups for what most note apps offer. Without this note the tab is a flat list.
-    Builtin {
-        id: "builtin:sidebar-notes",
-        title: "@:/ui/sidebar/notes",
-        content: include_str!("../../examples/sidebar-notes.rana"),
-        content_type: crate::content_type::SYSTEM,
-        fields: &[("coqui:system", "sidebar"), ("label", "Sidebar")],
-        tags: &[],
-    },
     // What a new chat starts as. `New chat` clones it (see template.rs), so editing it sets the model and the
     // parameters every later chat begins with. The values are the shipped ones, as in `llm::open_chat_in`.
     Builtin {
@@ -225,6 +217,126 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tomorrow Night")],
         tags: &[],
     },
+    Builtin {
+        id: "builtin:theme-gruvbox-dark",
+        title: "@:/ui/styles/gruvbox-dark",
+        content: include_str!("../../examples/gruvbox-dark.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Gruvbox Dark")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-gruvbox-light",
+        title: "@:/ui/styles/gruvbox-light",
+        content: include_str!("../../examples/gruvbox-light.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Gruvbox Light")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-solarized-dark",
+        title: "@:/ui/styles/solarized-dark",
+        content: include_str!("../../examples/solarized-dark.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Solarized Dark")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-solarized-light",
+        title: "@:/ui/styles/solarized-light",
+        content: include_str!("../../examples/solarized-light.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Solarized Light")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-nord",
+        title: "@:/ui/styles/nord",
+        content: include_str!("../../examples/nord.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Nord")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-dracula",
+        title: "@:/ui/styles/dracula",
+        content: include_str!("../../examples/dracula.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Dracula")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-tokyo-night",
+        title: "@:/ui/styles/tokyo-night",
+        content: include_str!("../../examples/tokyo-night.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tokyo Night")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-catppuccin-mocha",
+        title: "@:/ui/styles/catppuccin-mocha",
+        content: include_str!("../../examples/catppuccin-mocha.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Catppuccin Mocha")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-catppuccin-latte",
+        title: "@:/ui/styles/catppuccin-latte",
+        content: include_str!("../../examples/catppuccin-latte.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Catppuccin Latte")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-one-dark",
+        title: "@:/ui/styles/one-dark",
+        content: include_str!("../../examples/one-dark.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "One Dark")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-everforest-dark",
+        title: "@:/ui/styles/everforest-dark",
+        content: include_str!("../../examples/everforest-dark.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Everforest Dark")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-everforest-light",
+        title: "@:/ui/styles/everforest-light",
+        content: include_str!("../../examples/everforest-light.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Everforest Light")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-kanagawa",
+        title: "@:/ui/styles/kanagawa",
+        content: include_str!("../../examples/kanagawa.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Kanagawa")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-rose-pine",
+        title: "@:/ui/styles/rose-pine",
+        content: include_str!("../../examples/rose-pine.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Rosé Pine")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-rose-pine-dawn",
+        title: "@:/ui/styles/rose-pine-dawn",
+        content: include_str!("../../examples/rose-pine-dawn.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Rosé Pine Dawn")],
+        tags: &[],
+    },
     // A hand-written theme in a different spirit: flat black and white, two signal colors, hard shadows. It does not
     // share the other themes' body, so it is not part of that test.
     Builtin {
@@ -248,7 +360,7 @@ pub const BUILTINS: &[Builtin] = &[
           [else (error! (string-append "there is no note titled " title))])))
 "#,
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("name", "note"), ("show", "hover"), ("target", "chat editor"), ("label", "Note Thumbnail")],
+        fields: &[("coqui:kind", "thumbnail"), ("name", "note"), ("show", "hover"), ("locations", "chat editor"), ("label", "Note Thumbnail")],
         tags: &[],
     },
     // What `@(note-field ...)` previews as: the value it reads.
@@ -262,7 +374,7 @@ pub const BUILTINS: &[Builtin] = &[
           [else (error! (string-append "there is no note titled " title))])))
 "#,
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("name", "note-field"), ("show", "hover"), ("target", "chat editor"), ("label", "Note Field Thumbnail")],
+        fields: &[("coqui:kind", "thumbnail"), ("name", "note-field"), ("show", "hover"), ("locations", "chat editor"), ("label", "Note Field Thumbnail")],
         tags: &[],
     },
     // What `@(image ...)` previews as: the image, drawn after the call.
@@ -271,7 +383,134 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/thumbnail/image",
         content: "image\n",
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("name", "image"), ("show", "inline"), ("target", "chat editor"), ("label", "Image Thumbnail")],
+        fields: &[("coqui:kind", "thumbnail"), ("name", "image"), ("show", "inline"), ("locations", "chat editor"), ("label", "Image Thumbnail")],
+        tags: &[],
+    },
+    // The sidebar, as components (see component/ and docs/UI.design.md). The rail: an icon for each panel beside it, in its `order`.
+    Builtin {
+        id: "builtin:component-rail",
+        title: "@:/component/sidebar/rail",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "rail"), ("locations", "sidebar.collapsed"), ("label", "Sidebar Rail"), ("order", "notes files")],
+        tags: &[],
+    },
+    // The Notes panel: the lists under it, in its `order`, with the notes none of them lists first.
+    Builtin {
+        id: "builtin:component-notes",
+        title: "@:/component/sidebar/notes",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-sections"), ("locations", "sidebar.notes"), ("label", "Notes"), ("icon", "notebook"), ("order", "pinned chats repl annotations references journal calendars media templates system")],
+        tags: &[],
+    },
+    // The Files panel.
+    Builtin {
+        id: "builtin:component-files",
+        title: "@:/component/sidebar/files",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "files"), ("locations", "sidebar.files"), ("label", "Files"), ("icon", "folder")],
+        tags: &[],
+    },
+    // A list in the Notes panel: what its query finds.
+    Builtin {
+        id: "builtin:component-pinned",
+        title: "@:/component/sidebar/pinned",
+        content: r#"(note-query :tag "pinned")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.pinned"), ("label", "Pinned"), ("icon", "star")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-chats",
+        title: "@:/component/sidebar/chats",
+        content: r#"(note-query :type "chat" :sort :modified :desc #t)
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.chats"), ("label", "Chats"), ("icon", "chat")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-repl",
+        title: "@:/component/sidebar/repl",
+        content: r#"(note-query :type "repl" :sort :modified :desc #t)
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.repl"), ("label", "REPL"), ("icon", "terminal")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-annotations",
+        title: "@:/component/sidebar/annotations",
+        content: r#"(note-query :tag "annotation")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.annotations"), ("label", "Annotations"), ("icon", "highlighter")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-references",
+        title: "@:/component/sidebar/references",
+        content: r#"(note-query :tag "bibtex")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.references"), ("label", "References"), ("icon", "books")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-journal",
+        title: "@:/component/sidebar/journal",
+        content: r#"(note-query :tag "Journal")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.journal"), ("label", "Journal"), ("icon", "notebook")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendars",
+        title: "@:/component/sidebar/calendars",
+        content: r#"(note-query :type "calendar")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.calendars"), ("label", "Calendars"), ("icon", "calendar")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-media",
+        title: "@:/component/sidebar/media",
+        content: r#"(note-query :type "image")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.media"), ("label", "Media"), ("icon", "image")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-templates",
+        title: "@:/component/sidebar/templates",
+        content: r#"(note-query :tag "template")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.templates"), ("label", "Templates"), ("icon", "copy")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-system",
+        title: "@:/component/sidebar/system",
+        content: r#"(note-query :system)
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.system"), ("label", "System"), ("icon", "gear"), ("order", "fonts")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-fonts",
+        title: "@:/component/sidebar/fonts",
+        content: r#"(note-query :tag "font-setting")
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.system.fonts"), ("label", "Fonts"), ("icon", "text-aa")],
         tags: &[],
     },
 ];
@@ -458,7 +697,7 @@ mod tests {
         seed(&conn).unwrap();
         let tail = |c: &str| c[c.find("/* 2. Type").unwrap()..].to_string();
         let themes: Vec<_> = BUILTINS.iter().filter(|b| b.id.starts_with("builtin:theme-") && b.id != "builtin:theme-raw-telemetry").collect();
-        assert_eq!(themes.len(), 4);
+        assert_eq!(themes.len(), 19);
         let base = tail(load_note(&conn, "builtin:theme-default").unwrap().unwrap().content.as_str());
         for b in themes {
             let n = load_note(&conn, b.id).unwrap().unwrap();
@@ -570,28 +809,6 @@ mod tests {
     }
 
     #[test]
-    fn the_seeded_sidebar_evaluates_and_groups_notes() {
-        use crate::script::SidebarNode::{All, Group};
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        let tree = crate::note::sidebar_tree_in(&conn).unwrap();
-        let names: Vec<&str> = tree.iter().map(|n| if let Group { name, .. } = n { name.as_str() } else { "(all)" }).collect();
-        assert_eq!(names, ["(all)", "Pinned", "Chats", "REPL", "Annotations", "References", "Journal", "Calendars", "Media", "Templates", "System"]);
-        assert_eq!(tree[0], All);
-        let ids = |name: &str| tree.iter().find_map(|n| match n { Group { name: g, note_ids, .. } if g == name => Some(note_ids.clone()), _ => None }).unwrap();
-        assert_eq!(
-            ids("Templates"),
-            ["builtin:template-annotation", "builtin:template-chat", "builtin:template-event", "builtin:template-journal", "builtin:template-reference", "builtin:template-repl"]
-        );
-        assert!(ids("System").contains(&"builtin:settings".to_string()));
-        assert!(ids("Chats").is_empty() && ids("REPL").is_empty() && ids("Pinned").is_empty());
-        assert!(ids("System").contains(&"builtin:settings".to_string()) && !ids("Templates").contains(&"builtin:settings".to_string()), "system notes are under System only");
-        assert!(!ids("Templates").is_empty() && !ids("System").contains(&"builtin:template-chat".to_string()), "a template is not a system note");
-        let Some(Group { children, .. }) = tree.last() else { panic!() };
-        assert!(matches!(&children[0], Group { name, note_ids, .. } if name == "Fonts" && note_ids.len() == 3));
-    }
-
-    #[test]
     fn raw_telemetry_is_a_seeded_theme_note() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
@@ -695,7 +912,7 @@ mod tests {
         seed(&conn).unwrap();
         let kind = |id: &str| load_note(&conn, id).unwrap().unwrap().fields.iter().find(|f| f.name == SYSTEM_FIELD).map(|f| f.text.clone());
         assert_eq!(kind("builtin:settings").as_deref(), Some("setting"));
-        assert_eq!(kind("builtin:sidebar-notes").as_deref(), Some("sidebar"));
+        assert_eq!(kind("builtin:component-notes").as_deref(), Some("internal"));
         assert_eq!(kind("builtin:font-mono").as_deref(), Some("font"));
         assert_eq!(kind("builtin:template-chat"), None, "a template is a note of its own kind, not a system note");
         // a user's save that carries it is refused, and the note is not stored

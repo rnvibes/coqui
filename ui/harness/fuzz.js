@@ -5,7 +5,7 @@
 //
 //   ?suite=fuzz&seed=7&steps=80        the same seed and steps make the same run, so a failure can be replayed
 
-import { $, $$, M, button, editing, editor, emit, escEsc, key, seed as seedNote, setDoc, setTitle, wait } from './drive.js';
+import { $, $$, M, button, panel, editing, editor, emit, escEsc, key, seed as seedNote, setDoc, setTitle, wait } from './drive.js';
 
 const PIECES = ['word ', '**bold** ', '_it_ ', '\n\n', '# Head\n', '* [ ] task\n', '[[Alpha]] ', '<link to="Beta"/> ', '&darr; ', 'x -> y ', '`code` ', '<view note="Alpha"/>\n\n', '| a | b |\n|---|---|\n', '<script>(+ 1 2)</script>\n', '<image path="/pics/f.png" alt="f"/> ', '<image path="/pics/g.png"/>\n\n', 'é😀 '];
 const TITLES = ['Alpha', 'Beta', 'Gamma', 'a b', 'Dune', ''];
@@ -40,7 +40,8 @@ function problems(errors) {
   if (dialog && dialog.open && !dialog.querySelector('form')) out.push('a dialog is open with nothing in it');
   const titles = [...M().notes.values()].map((n) => n.title).filter(Boolean);
   if (new Set(titles).size !== titles.length) out.push(`two saved notes share a title: ${titles}`);
-  if (JSON.stringify(sidebar()) !== JSON.stringify(labels())) out.push(`the sidebar ${JSON.stringify(sidebar())} is not what is saved ${JSON.stringify(labels())}`);
+  // only the open panel is drawn, so the list is checked while the Notes panel is open
+  if ($('.notes-list-aside') && JSON.stringify(sidebar()) !== JSON.stringify(labels())) out.push(`the sidebar ${JSON.stringify(sidebar())} is not what is saved ${JSON.stringify(labels())}`);
   // in View, the note on show is a saved one (or a blank one that was never worth saving)
   if (view && !view.hidden) {
     const shown = $('input[name=title]').value.trim();
@@ -91,6 +92,8 @@ export async function runFuzz(seed, steps) {
       $('dialog').open && button('Cancel')?.click();
     }],
     ['open a note from the sidebar', 4, async () => {
+      panel('notes');
+      await wait(60);
       const links = $$('.notes-list-aside a[data-id]');
       if (links.length) r.pick(links).click();
     }],
@@ -107,10 +110,10 @@ export async function runFuzz(seed, steps) {
       await wait(80);
       if ($('dialog').open) (r.chance(0.7) ? button('Delete note') : button('Cancel'))?.click();
     }],
-    ['switch the aside tab', 2, async () => button(r.pick(['Notes', 'Files']))?.click()],
+    ['switch the sidebar panel', 2, async () => panel(r.pick(['notes', 'files']))],
     ['click a file', 1, async () => {
-      button('Files')?.click();
-      await wait(40);
+      panel('files');
+      await wait(60);
       $$('.file-explorer li > span')[r.below(5)]?.click();
       await wait(80);
       $('dialog').open && $('dialog button')?.click();

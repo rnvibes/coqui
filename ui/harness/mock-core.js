@@ -98,7 +98,26 @@ const handlers = {
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
   },
-  sidebar_tree: () => [{ kind: 'all' }],
+  // the sidebar as the app draws it with its shipped components and no lists: the rail, the Notes panel listing every
+  // note, and the Files panel's mount point (see src-tauri/src/component)
+  draw_component: ({ location }) => {
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    if (location === 'sidebar.collapsed') {
+      const panel = (at, label, icon) => `<a href="#" role="button" class="rail-panel" data-panel="${at}" title="${label}" aria-label="${label}"><span class="ph ph-${icon}" aria-hidden="true"></span></a>`;
+      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${panel('sidebar.files', 'Files', 'folder')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
+    }
+    if (location === 'sidebar.files') return '<div class="file-explorer-mount" data-mount="files" data-location="sidebar.files"></div>';
+    if (location !== 'sidebar.notes') return `<p class="component-error">no component is at ${esc(location)}</p>`;
+    const items = handlers.list_notes().map((n) => {
+      const pic = n.icon?.startsWith('icon:')
+        ? `<span class="ph ph-${n.icon.slice(5)}" aria-hidden="true"></span>`
+        : n.icon
+          ? `<img class="note-icon" src="media://localhost/note/${esc(n.icon)}" alt="">`
+          : `<span class="ph ph-${n.media ? 'image' : 'note'}" aria-hidden="true"></span>`;
+      return `<li>${pic} <a href="#" data-id="${esc(n.id)}">${esc(n.label)}</a></li>`;
+    });
+    return `<div class="notes-list-aside" data-location="sidebar.notes"><ul>${items.join('')}</ul></div>`;
+  },
   set_last_viewed_file: ({ file }) => {
     M.lastViewedFile = file ?? null;
   },

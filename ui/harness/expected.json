@@ -3,7 +3,7 @@
   "label": "start: a blank scratch note",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p></p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
@@ -20,16 +20,18 @@
    "content_types",
    "list_vaults",
    "new_scratch",
-   "list_dir",
    "render",
-   "list_notes"
+   "draw_component",
+   "draw_component",
+   "list_font_settings",
+   "open_note:{\"title\":\"@:/settings\"}"
   ]
  },
  {
   "label": "i: into the editor, insert mode",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p></p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
   "type": "text/vnd.coqui",
   "modeline": "INSERT ▸ Untitled Note ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
@@ -48,7 +50,7 @@
   "label": "typed a title and text (edit mode)",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p></p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "First",
   "type": "text/vnd.coqui",
   "modeline": "INSERT ▸ First ▸ scratch  ‖  4 words ◂ Ln 1, Col 1 ◂ All",
@@ -67,7 +69,7 @@
   "label": "Esc Esc: saved and back to the view",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
@@ -84,7 +86,8 @@
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "render"
   ]
  },
@@ -92,7 +95,7 @@
   "label": "clicked a missing link: a promised note, in the editor",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "INSERT ▸ Other ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
@@ -109,14 +112,15 @@
   "focus": "div(editor)",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes"
+   "draw_component",
+   "draw_component"
   ]
  },
  {
   "label": "wrote it and left: two notes in the sidebar",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
@@ -134,7 +138,8 @@
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "render"
   ]
  },
@@ -142,7 +147,7 @@
   "label": "opened First from the sidebar",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
@@ -160,17 +165,19 @@
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "get_note:{\"id\":\"<id>\"}",
    "render",
-   "list_notes"
+   "draw_component",
+   "draw_component"
   ]
  },
  {
   "label": "File > New Note: blank, in the editor, on the title",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "",
   "type": "text/vnd.coqui",
   "modeline": "NORMAL ▸ Untitled Note ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
@@ -185,18 +192,20 @@
   "tags": "Tags: ",
   "fields": "",
   "editorDoc": "",
-  "focus": "input[title]",
+  "focus": "input[title][Untitled: saved as Note]",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
-   "list_notes"
+   "draw_component",
+   "draw_component",
+   "draw_component",
+   "draw_component"
   ]
  },
  {
   "label": "left that blank new note for First: nothing saved for it",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
@@ -215,14 +224,15 @@
   "calls": [
    "get_note:{\"id\":\"<id>\"}",
    "render",
-   "list_notes"
+   "draw_component",
+   "draw_component"
   ]
  },
  {
   "label": ": opens the command line",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
@@ -244,7 +254,7 @@
   "label": ":open Oth opens Other",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
@@ -262,17 +272,19 @@
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "open_note:{\"title\":\"Oth\"}",
    "render",
-   "list_notes"
+   "draw_component",
+   "draw_component"
   ]
  },
  {
   "label": ":nonsense is not a command",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
@@ -294,7 +306,7 @@
   "label": "in the editor: added a tag and a field",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "INSERT ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ Ln 1, Col 1 ◂ All",
@@ -307,7 +319,7 @@
   "commandLineOpen": false,
   "toolbarHidden": false,
   "tags": "Tags: x× ",
-  "fields": "5",
+  "fields": "",
   "editorDoc": "other body",
   "focus": "input[field name]",
   "calls": []
@@ -316,7 +328,7 @@
   "label": "left: tag and field saved",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
@@ -329,12 +341,13 @@
   "commandLineOpen": false,
   "toolbarHidden": false,
   "tags": "Tags: x× ",
-  "fields": "5",
+  "fields": "",
   "editorDoc": "other body",
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.coqui\",\"tags\":[\"x\"],\"fields\":[{\"name\":\"dose\",\"text\":\"5\"}]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "render"
   ]
  },
@@ -342,7 +355,7 @@
   "label": "Delete Note: asks first (Cancel focused)",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
@@ -355,7 +368,7 @@
   "commandLineOpen": false,
   "toolbarHidden": false,
   "tags": "Tags: x× ",
-  "fields": "5",
+  "fields": "",
   "editorDoc": "other body",
   "focus": "button",
   "calls": []
@@ -364,7 +377,7 @@
   "label": "Cancel: nothing deleted",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>other body</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
@@ -377,7 +390,7 @@
   "commandLineOpen": false,
   "toolbarHidden": false,
   "tags": "Tags: x× ",
-  "fields": "5",
+  "fields": "",
   "editorDoc": "other body",
   "focus": "body",
   "calls": []
@@ -386,7 +399,7 @@
   "label": "Delete note: gone, a blank note shown",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p></p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
@@ -398,20 +411,21 @@
   "commandLineOpen": false,
   "toolbarHidden": false,
   "tags": "Tags: x× ",
-  "fields": "5",
+  "fields": "",
   "editorDoc": "",
   "focus": "body",
   "calls": [
    "delete_note",
    "render",
-   "list_notes"
+   "draw_component",
+   "draw_component"
   ]
  },
  {
   "label": "a title that is taken: the error, and still in the editor",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p></div><footer></footer></note>",
   "title": "Dup",
   "type": "text/vnd.coqui",
   "modeline": "NORMAL ▸ Dup ▸ scratch  ‖  1 word ◂ Ln 1, Col 1 ◂ All",
@@ -425,17 +439,21 @@
   "tags": "Tags: ",
   "fields": "",
   "editorDoc": "second",
-  "focus": "input[title]",
+  "focus": "input[title][Untitled: saved as Note]",
   "calls": [
    "get_note:{\"id\":\"<id>\"}",
    "render",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "render",
    "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
-   "list_notes",
+   "draw_component",
+   "draw_component",
+   "draw_component",
+   "draw_component",
    "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"second\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
    "status"
   ]
@@ -444,7 +462,7 @@
   "label": "renamed: saved",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>second</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
@@ -462,7 +480,8 @@
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"Dup two\",\"content\":\"second\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "render"
   ]
  },
@@ -470,7 +489,7 @@
   "label": "Cmd+S on scratch: the save-as dialog",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>second</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
@@ -492,7 +511,7 @@
   "label": "type changed to plain text: the toolbar goes",
   "viewHidden": true,
   "editHidden": false,
-  "viewHtml": "<p>second</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
   "type": "text/plain",
   "modeline": "INSERT ▸ Dup two ▸ scratch  ‖  1 word ◂ Ln 1, Col 1 ◂ All",
@@ -514,7 +533,7 @@
   "label": "saved as plain text",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>second</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
   "type": "text/plain",
   "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
@@ -532,7 +551,8 @@
   "focus": "body",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"Dup two\",\"content\":\"second\",\"content_type\":\"text/plain\",\"tags\":[],\"fields\":[]}",
-   "list_notes",
+   "draw_component",
+   "draw_component",
    "render"
   ]
  },
@@ -540,7 +560,7 @@
   "label": "Delete Vault: asks first",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p>second</p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
   "type": "text/plain",
   "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
@@ -562,7 +582,7 @@
   "label": "Delete vault: back to a fresh scratch note",
   "viewHidden": false,
   "editHidden": true,
-  "viewHtml": "<p></p>",
+  "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
   "type": "text/vnd.coqui",
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
@@ -580,9 +600,11 @@
    "content_types",
    "list_vaults",
    "new_scratch",
-   "list_dir",
    "render",
-   "list_notes"
+   "draw_component",
+   "draw_component",
+   "list_font_settings",
+   "open_note:{\"title\":\"@:/settings\"}"
   ]
  }
 ]

@@ -1955,6 +1955,22 @@ fn icon_field_resolves_to_an_image_note_and_follows_renames() {
     .unwrap();
     let list = list_notes_in(&conn).unwrap();
     assert_eq!(list.iter().find(|n| n.id == "n4").unwrap().icon, Some("icon:book-open".into()));
+
+    // a component note is marked with a puzzle piece, whatever its own `icon` (that is the icon of what it draws)
+    write_note(&conn, &NoteIn {
+        id: "n5".into(),
+        title: "Reading".into(),
+        content: "(note-query :tag \"reading\")".into(),
+        content_type: crate::content_type::NOTE.into(),
+        tags: vec![],
+        fields: vec![
+            FieldIn { name: "coqui:kind".into(), text: "component".into() },
+            FieldIn { name: "icon".into(), text: "book-open".into() },
+        ],
+    })
+    .unwrap();
+    let list = list_notes_in(&conn).unwrap();
+    assert_eq!(list.iter().find(|n| n.id == "n5").unwrap().icon, Some("icon:puzzle-piece".into()));
 }
 
 #[test]
@@ -2047,217 +2063,6 @@ fn global_script_decl_shares_and_shadows() {
     );
     assert!(!n1_removed.contains("<blockquote"), "{n1_removed}");
     assert!(!n1_removed.contains("updated global"), "{n1_removed}");
-}
-
-#[test]
-fn sidebar_tree_defaults_and_evaluates_nested_groups() {
-    let conn = crate::db::open_scratch().unwrap();
-    assert_eq!(super::render::sidebar_tree_in(&conn).unwrap(), vec![crate::script::SidebarNode::All]);
-
-    save(&conn, "a1", "Capital", "", &["annotation"], &[("bibtex-title", "Das Kapital")]);
-    save(&conn, "s1", "Vegeta", "", &["saiyans"], &[]);
-    save(&conn, "n1", "Heart Failure", "", &["nursing", "cardiology"], &[]);
-    save(&conn, "n2", "General Care", "", &["nursing"], &[]);
-
-    let spec = r#"
-(define saiyan-tag "saiyans")
-(:all
-  (@annotations :tag "annotation" :has :bibtex-title)
-  (:saiyans :icon "fire" (note-query :tag saiyan-tag))
-  (@nursing :tag "nursing"
-    (@cardiology :tag "cardiology")
-    (@neurology nil))
-  (@empty))
-"#;
-    write_note(
-        &conn,
-        &NoteIn {
-            id: "sidebar".into(),
-            title: super::render::SIDEBAR_NOTES_TITLE.into(),
-            content: spec.into(),
-            tags: vec![],
-            fields: vec![],
-            content_type: crate::content_type::SYSTEM.into(),
-        },
-    )
-    .unwrap();
-
-    let tree = super::render::sidebar_tree_in(&conn).unwrap();
-    assert_eq!(
-        tree,
-        vec![
-            crate::script::SidebarNode::All,
-            crate::script::SidebarNode::Group {
-                name: "annotations".into(),
-                icon: None,
-                note_ids: vec!["a1".into()],
-                children: vec![],
-            },
-            crate::script::SidebarNode::Group {
-                name: "saiyans".into(),
-                icon: Some("fire".into()),
-                note_ids: vec!["s1".into()],
-                children: vec![],
-            },
-            crate::script::SidebarNode::Group {
-                name: "nursing".into(),
-                icon: None,
-                note_ids: vec!["n2".into(), "n1".into()],
-                children: vec![
-                    crate::script::SidebarNode::Group {
-                        name: "cardiology".into(),
-                        icon: None,
-                        note_ids: vec!["n1".into()],
-                        children: vec![],
-                    },
-                    crate::script::SidebarNode::Group {
-                        name: "neurology".into(),
-                        icon: None,
-                        note_ids: vec![],
-                        children: vec![],
-                    },
-                ],
-            },
-            crate::script::SidebarNode::Group {
-                name: "empty".into(),
-                icon: None,
-                note_ids: vec![],
-                children: vec![],
-            },
-        ]
-    );
-
-    // Quoted top-level form also works, and non-list-of-notes errors cleanly.
-    write_note(
-        &conn,
-        &NoteIn {
-            id: "sidebar".into(),
-            title: super::render::SIDEBAR_NOTES_TITLE.into(),
-            content: "'(:all (:saiyans (@ :tag \"saiyans\")))".into(),
-            tags: vec![],
-            fields: vec![],
-            content_type: crate::content_type::SYSTEM.into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        super::render::sidebar_tree_in(&conn).unwrap(),
-        vec![
-            crate::script::SidebarNode::All,
-            crate::script::SidebarNode::Group {
-                name: "saiyans".into(),
-                icon: None,
-                note_ids: vec!["s1".into()],
-                children: vec![],
-            },
-        ]
-    );
-
-    write_note(
-        &conn,
-        &NoteIn {
-            id: "sidebar".into(),
-            title: super::render::SIDEBAR_NOTES_TITLE.into(),
-            content: "(:all (@adhoc :icon \"star\" :notes '(\"Vegeta\" \"Missing\" \"Capital\")))".into(),
-            tags: vec![],
-            fields: vec![],
-            content_type: crate::content_type::SYSTEM.into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        super::render::sidebar_tree_in(&conn).unwrap(),
-        vec![
-            crate::script::SidebarNode::All,
-            crate::script::SidebarNode::Group {
-                name: "adhoc".into(),
-                icon: Some("star".into()),
-                note_ids: vec!["s1".into(), "a1".into()],
-                children: vec![],
-            },
-        ]
-    );
-
-    save(&conn, "sys", "@:/settings", "", &[], &[]);
-    save(&conn, "img", "Goku.png", "", &[], &[]);
-    write_note(
-        &conn,
-        &NoteIn {
-            id: "sidebar".into(),
-            title: super::render::SIDEBAR_NOTES_TITLE.into(),
-            content: "(:all (@system :starts-with \"@:/\") (@images :ends-with \".png\"))".into(),
-            tags: vec![],
-            fields: vec![],
-            content_type: crate::content_type::SYSTEM.into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        super::render::sidebar_tree_in(&conn).unwrap(),
-        vec![
-            crate::script::SidebarNode::All,
-            crate::script::SidebarNode::Group {
-                name: "system".into(),
-                icon: None,
-                note_ids: vec!["sys".into(), "sidebar".into()],
-                children: vec![],
-            },
-            crate::script::SidebarNode::Group {
-                name: "images".into(),
-                icon: None,
-                note_ids: vec!["img".into()],
-                children: vec![],
-            },
-        ]
-    );
-
-    // Boolean expressions in note-query and @group
-    assert_eq!(
-        run_script(&conn, "(map note-title (note-query '(or (:tag \"saiyans\") (:has :bibtex-title)) :sort :title))"),
-        "(\"Capital\" \"Vegeta\")"
-    );
-    assert_eq!(
-        run_script(&conn, "(map note-title (note-query (q:and '(:tag \"nursing\") (q:not '(:tag \"cardiology\"))) :sort :title))"),
-        "(\"General Care\")"
-    );
-    write_note(
-        &conn,
-        &NoteIn {
-            id: "sidebar".into(),
-            title: super::render::SIDEBAR_NOTES_TITLE.into(),
-            content: "(:all (@combo '(or (:tag \"saiyans\") (:ends-with \".png\")) :sort :title))".into(),
-            tags: vec![],
-            fields: vec![],
-            content_type: crate::content_type::SYSTEM.into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        super::render::sidebar_tree_in(&conn).unwrap(),
-        vec![
-            crate::script::SidebarNode::All,
-            crate::script::SidebarNode::Group {
-                name: "combo".into(),
-                icon: None,
-                note_ids: vec!["img".into(), "s1".into()],
-                children: vec![],
-            },
-        ]
-    );
-
-    write_note(
-        &conn,
-        &NoteIn {
-            id: "sidebar".into(),
-            title: super::render::SIDEBAR_NOTES_TITLE.into(),
-            content: "(:all (:bad \"not-a-list\"))".into(),
-            tags: vec![],
-            fields: vec![],
-            content_type: crate::content_type::SYSTEM.into(),
-        },
-    )
-    .unwrap();
-    assert!(super::render::sidebar_tree_in(&conn).is_err());
 }
 
 #[test]
@@ -2373,35 +2178,6 @@ fn builtin_settings_renders_bound_controls_and_lists_themes() {
     assert!(html.contains(r#"data-note="builtin:settings""#), "{html}");
     assert!(html.contains(r#"<option value="warm-paper.css">Warm Paper</option>"#), "{html}");
     assert!(html.contains(r#"<option value="Slate">Slate</option>"#), "{html}");
-}
-
-#[test]
-fn the_group_form_names_a_group_with_a_string_and_takes_the_same_queries_and_presets() {
-    use crate::script::SidebarNode::{All, Group};
-    let conn = crate::db::open_scratch().unwrap();
-    save(&conn, "a1", "Capital", "", &["annotation"], &[]);
-    save(&conn, "p1", "Plain", "", &[], &[]);
-    save(&conn, "t1", "Tagged", "", &["x"], &[]);
-    let spec = r#"
-(all
-  (group "Annotated Notes" :icon "highlighter" :tag "annotation")
-  (group "Untagged" :icon "tray" (untagged))
-  (group "Recent" (recent 1))
-  (group "Picked" :notes '("Plain" "Tagged") :tag "x"
-    (group "Inner" :untagged))
-  (group "Empty"))
-"#;
-    write_note(&conn, &NoteIn { id: "sidebar".into(), title: super::render::SIDEBAR_NOTES_TITLE.into(), content: spec.into(), tags: vec![], fields: vec![], content_type: crate::content_type::SYSTEM.into() }).unwrap();
-    let tree = super::render::sidebar_tree_in(&conn).unwrap();
-    let group = |name: &str, icon: Option<&str>, ids: &[&str], children: Vec<crate::script::SidebarNode>| Group { name: name.into(), icon: icon.map(Into::into), note_ids: ids.iter().map(|s| s.to_string()).collect(), children };
-    // the sidebar note itself has no tags, so it is among the untagged ones
-    let untagged: Vec<String> = match &tree[2] { Group { note_ids, .. } => note_ids.clone(), _ => panic!("{tree:?}") };
-    assert!(untagged.contains(&"p1".to_string()) && !untagged.contains(&"t1".to_string()), "{untagged:?}");
-    assert_eq!(tree[0], All);
-    assert_eq!(tree[1], group("Annotated Notes", Some("highlighter"), &["a1"], vec![]));
-    assert!(matches!(&tree[3], Group { name, note_ids, .. } if name == "Recent" && note_ids.len() == 1));
-    assert_eq!(tree[4], group("Picked", None, &["t1"], vec![group("Inner", None, &["sidebar", "p1"], vec![])]), "{:?}", tree[4]);
-    assert_eq!(tree[5], group("Empty", None, &[], vec![]));
 }
 
 #[test]

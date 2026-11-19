@@ -16,6 +16,10 @@
 <body>
 <div id="app"></div>
 <pre id="results">running…</pre>
+<script>
+  // every run starts with the sidebar as it first is, not as the last run left it
+  try { localStorage.removeItem('coqui.sidebar'); } catch {}
+</script>
 <script type="module" src="../main.js"></script>
 <script type="module" src="./run.js"></script>
 </body>

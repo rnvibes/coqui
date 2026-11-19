@@ -1,149 +1,148 @@
-import { el } from './dom.js';
+// The sidebar, drawn from components (see src-tauri/src/component and docs/UI.design.md). The app draws each place as a
+// page, `draw_component(location)`: the rail at `sidebar.collapsed`, and the panel it opens, such as `sidebar.notes`.
+// What the user can do is said in the page by `data-*` attributes, and acted on here: `data-panel` opens a panel,
+// `data-fold` folds the sidebar, `a[data-id]` opens a note. What the user changes in a place (a list folded, the panel
+// open) is that place's own, kept by its location.
 
-let phosphorNames = null;
-function hasPhosphorIcon(name) {
-  if (!phosphorNames) {
-    phosphorNames = new Set();
-    for (const sheet of document.styleSheets) {
-      let rules;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        continue;
-      }
-      for (const rule of rules || []) {
-        const m = rule.selectorText?.match(/^\.ph\.ph-([a-z0-9-]+)::?before$/);
-        if (m) phosphorNames.add(m[1]);
-      }
-    }
+import { fileExplorer } from './aside.js';
+
+const STATE_KEY = 'coqui.sidebar';
+const RAIL = 'sidebar.collapsed';
+const FIRST_PANEL = 'sidebar.notes';
+
+/** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
+export function loadSidebarState() {
+  const fresh = { panel: FIRST_PANEL, folded: false, closed: [] };
+  try {
+    const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+    return {
+      panel: typeof kept.panel === 'string' && kept.panel ? kept.panel : fresh.panel,
+      folded: kept.folded === true,
+      closed: Array.isArray(kept.closed) ? kept.closed.filter((l) => typeof l === 'string') : [],
+    };
+  } catch {
+    return fresh;
   }
-  return phosphorNames.size === 0 || phosphorNames.has(name);
+}
+
+export function saveSidebarState(state) {
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify(state));
+  } catch {
+    // the sidebar works the same without it; it only starts as it first was
+  }
+}
+
+/** Mark the note being read, wherever a list in `root` shows it. */
+export function markCurrent(root, id) {
+  for (const li of root.querySelectorAll('li.current')) li.classList.remove('current');
+  if (!id) return;
+  for (const a of root.querySelectorAll('a[data-id]')) {
+    if (a.dataset.id === id) a.closest('li')?.classList.add('current');
+  }
 }
 
 /**
- * Sidebar note list and tree: renders notes grouped by `sidebar_tree`, preserving
- * collapsed group state and opening notes when links are clicked.
+ * The sidebar in `aside`: the rail in `rail`, the open panel in `panel`. `call` asks the app, `decorate` wires a page
+ * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
+ * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, noteList, getCurrentId, call, setMessage, onOpen }) {
-  let listTicket = 0;
-  const collapsedGroups = new Set();
-  // the image notes by title, as the last refresh found them: other parts of the page look an image up here
-  let mediaByTitle = new Map();
+export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, setMessage }) {
+  const state = loadSidebarState();
+  let files = null;
+  let ticket = 0;
 
-  const appendNoteIcon = (target, n, fallback) => {
-    if (n.icon?.startsWith('icon:')) {
-      const name = n.icon.slice(5);
-      target.append(hasPhosphorIcon(name) ? el('i', '', { className: `ph ph-${name}` }) : fallback());
-    } else if (n.icon) {
-      const img = el('img', '', {
-        className: 'note-icon',
-        src: `media://localhost/note/${encodeURIComponent(n.icon)}`,
-        alt: '',
-        loading: 'lazy',
+  const paintRail = () => {
+    aside.classList.toggle('folded', state.folded);
+    for (const a of rail.querySelectorAll('[data-panel]')) {
+      a.setAttribute('aria-pressed', String(!state.folded && a.dataset.panel === state.panel));
+    }
+  };
+
+  const paintPanel = (html) => {
+    panel.innerHTML = html;
+    for (const d of panel.querySelectorAll('details[data-location]')) {
+      if (state.closed.includes(d.dataset.location)) d.open = false;
+      d.addEventListener('toggle', () => {
+        const at = d.dataset.location;
+        state.closed = state.closed.filter((l) => l !== at);
+        if (!d.open) state.closed.push(at);
+        saveSidebarState(state);
       });
-      img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
-      target.append(img);
-    } else {
-      target.append(fallback());
     }
+    const mount = panel.querySelector('[data-mount="files"]');
+    if (mount) {
+      files ??= fileExplorer(onFile);
+      mount.append(files.root);
+    }
+    decorate(panel);
+    markCurrent(panel, getCurrentId());
   };
 
-  const renderNoteItem = (n) => {
-    const item = el('li');
-    appendNoteIcon(item, n, () => el('i', '', { className: `ph ph-${n.media ? 'image' : 'note'}` }));
-    item.append(' ');
-    if (n.id === getCurrentId()) {
-      item.append(el('strong', n.label));
-    } else {
-      const link = el('a', n.label, { href: '#' });
-      link.dataset.id = n.id;
-      item.append(link);
-    }
-    return item;
-  };
-
+  /** Draw the rail and the open panel again, as the vault is now. */
   async function refresh() {
-    const ticket = ++listTicket;
-    let notes;
-    try {
-      notes = await call('list_notes');
-    } catch (e) {
-      setMessage(String(e)); // with no vault open `call` has already taken over the window
-      return;
-    }
-    if (ticket !== listTicket) return; // a newer refresh has started; this answer is old
-    let tree;
-    try {
-      tree = await call('sidebar_tree');
-    } catch (e) {
-      setMessage(String(e));
-      tree = [{ kind: 'all' }];
-    }
-    if (ticket !== listTicket) return;
-
-    const poolById = new Map(notes.map((n) => [n.id, n]));
-    mediaByTitle = new Map(notes.filter((n) => n.media && n.title).map((n) => [n.title, n.id]));
-    const resolveGroupIcon = (raw) => {
-      if (!raw) return null;
-      if (raw.startsWith('icon:')) return raw;
-      if (mediaByTitle.has(raw)) return mediaByTitle.get(raw);
-      return hasPhosphorIcon(raw) ? `icon:${raw}` : null;
-    };
-    // A note is listed in every group whose query picks it up. `placed` is only what the All group is left with.
-    const placed = new Set();
-    const resolveNode = (node) => {
-      if (node.kind === 'all') return { kind: 'all' };
-      const children = (node.children || []).map(resolveNode);
-      const items = [];
-      for (const id of node.note_ids || []) {
-        const match = poolById.get(id);
-        if (match) {
-          placed.add(id);
-          items.push(match);
-        }
-      }
-      const empty = items.length === 0 && children.every((c) => c.kind === 'group' && c.empty);
-      return { kind: 'group', name: node.name, icon: resolveGroupIcon(node.icon), items, children, empty };
-    };
-    const resolved = (Array.isArray(tree) && tree.length ? tree : [{ kind: 'all' }]).map(resolveNode);
-    const remaining = notes.filter((n) => !placed.has(n.id));
-
-    const renderGroupItem = (g, path) => {
-      const key = `${path}/${g.name}`;
-      const details = el('details', '', { className: g.empty ? 'sidebar-group sidebar-group-empty' : 'sidebar-group' });
-      details.open = !collapsedGroups.has(key);
-      details.addEventListener('toggle', () => {
-        if (details.open) collapsedGroups.delete(key);
-        else collapsedGroups.add(key);
+    const mine = ++ticket;
+    const draw = (location) =>
+      call('draw_component', { location }).catch((e) => {
+        setMessage(String(e));
+        return '';
       });
-      const summary = el('summary');
-      appendNoteIcon(summary, { icon: g.icon }, () => document.createTextNode('@'));
-      summary.append(g.icon ? ` ${g.name}` : g.name);
-      const list = el('ul');
-      list.append(...g.items.map(renderNoteItem), ...g.children.map((c) => renderNode(c, key)).flat());
-      details.append(summary, list);
-      const groupItem = el('li', '', { className: 'sidebar-group-item' });
-      groupItem.append(details);
-      return groupItem;
-    };
-    const renderNode = (node, path = '') => {
-      if (node.kind === 'all') return remaining.map(renderNoteItem);
-      return [renderGroupItem(node, path)];
-    };
+    const [railHtml, panelHtml] = await Promise.all([draw(RAIL), draw(state.panel)]);
+    if (mine !== ticket) return; // a newer refresh has started; this answer is old
+    rail.innerHTML = railHtml;
+    // a panel that is no longer on the rail is not opened again: the first one there is
+    const first = rail.querySelector('[data-panel]');
+    if (first && !rail.querySelector(`[data-panel="${CSS.escape(state.panel)}"]`)) {
+      state.panel = first.dataset.panel;
+      saveSidebarState(state);
+      return refresh();
+    }
+    paintRail();
+    paintPanel(panelHtml);
+  }
 
-    noteList.replaceChildren(...resolved.flatMap((n) => renderNode(n)));
+  async function openPanel(location) {
+    // the open panel's icon folds the sidebar, as the fold control does
+    if (location === state.panel && !state.folded) return fold();
+    state.panel = location;
+    state.folded = false;
+    saveSidebarState(state);
+    paintRail();
+    await refresh();
+    if (panel.querySelector('[data-mount="files"]')) {
+      void files?.refresh();
+      onFilesShown?.();
+    } else {
+      onFilesLeft?.();
+    }
+  }
+
+  function fold() {
+    state.folded = !state.folded;
+    saveSidebarState(state);
+    paintRail();
   }
 
   aside.addEventListener('click', (e) => {
-    const a = e.target.closest && e.target.closest('a[data-id]');
-    if (!a) return;
+    const at = e.target.closest && e.target.closest('[data-panel], [data-fold], a[data-id]');
+    if (!at) {
+      onLink(e);
+      return;
+    }
     e.preventDefault();
-    onOpen(a.dataset.id);
+    if (at.dataset.panel) void openPanel(at.dataset.panel);
+    else if (at.hasAttribute('data-fold')) fold();
+    else onOpen(at.dataset.id);
+  });
+  aside.addEventListener('auxclick', onLink); // a middle click must not open a window either
+  window.addEventListener('focus', () => {
+    if (!state.folded && panel.querySelector('[data-mount="files"]')) void files?.refresh();
   });
 
+  paintRail();
   return {
     refresh,
-    /** The id of the image note titled `title`, as of the last refresh, or null. */
-    mediaNoteId: (title) => mediaByTitle.get(title) ?? null,
+    /** Mark the note being read in the open panel, without drawing it again. */
+    markCurrent: () => markCurrent(panel, getCurrentId()),
   };
 }
