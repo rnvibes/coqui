@@ -1075,13 +1075,13 @@ mod tests {
     fn def_thumbnail_makes_the_thumbnail_note_once_and_never_writes_over_it() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
-        let n = run(&conn, "(def-thumbnail weather :show 'inline :in '(chat editor) (lambda (#:zip zip) (string-append \"weather for \" zip)))");
+        let n = run(&conn, "(def-thumbnail weather :show 'inline :target '(chat editor) (lambda (#:zip zip) (string-append \"weather for \" zip)))");
         assert_eq!(n.content, "<code>\n@:/thumbnail/weather\n</code>", "it gives the title");
         let made = note::load_note(&conn, &note::find_note_id(&conn, "@:/thumbnail/weather").unwrap()).unwrap().unwrap();
         assert_eq!(made.content_type, crate::content_type::SCHEME);
         let get = |name: &str| made.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
         assert_eq!(
-            (get("coqui:kind").as_deref(), get("coqui:name").as_deref(), get("coqui:show").as_deref(), get("coqui:in").as_deref()),
+            (get("coqui:kind").as_deref(), get("name").as_deref(), get("show").as_deref(), get("target").as_deref()),
             (Some("thumbnail"), Some("weather"), Some("inline"), Some("chat editor"))
         );
         // the note is the thumbnail: what it says is what a call previews as

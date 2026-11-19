@@ -151,9 +151,9 @@ note, its thumbnail:
 | Field | Is |
 |---|---|
 | `coqui:kind` | `thumbnail` |
-| `coqui:name` | the function whose calls it previews, like `note` |
-| `coqui:show` | `hover`, a tooltip (the default), or `inline`, drawn after the call |
-| `coqui:in` | where it previews: `chat`, `editor`, or both (`chat` when it says nothing) |
+| `name` | the function whose calls it previews, like `note` |
+| `show` | `hover`, a tooltip (the default), or `inline`, drawn after the call |
+| `target` | where it previews: `chat`, `editor`, or both (`chat` when it says nothing) |
 
 Its text is a Scheme function. It is given the call's own arguments, and what it gives is the preview; an error shows
 the call underlined, with the message. The function called never runs while you type: only its thumbnail does, so a
@@ -164,7 +164,7 @@ comes before the app's.
 In a REPL, `def-thumbnail` makes one:
 
 ```scheme
-(def-thumbnail weather :show 'inline :in '(chat editor)
+(def-thumbnail weather :show 'inline :target '(chat editor)
   (lambda (:zip zip) (string-append "weather for " zip)))
 ```
 

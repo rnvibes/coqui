@@ -248,7 +248,7 @@ pub const BUILTINS: &[Builtin] = &[
           [else (error! (string-append "there is no note titled " title))])))
 "#,
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:name", "note"), ("coqui:show", "hover"), ("coqui:in", "chat editor"), ("label", "Note Thumbnail")],
+        fields: &[("coqui:kind", "thumbnail"), ("name", "note"), ("show", "hover"), ("target", "chat editor"), ("label", "Note Thumbnail")],
         tags: &[],
     },
     // What `@(note-field ...)` previews as: the value it reads.
@@ -262,7 +262,7 @@ pub const BUILTINS: &[Builtin] = &[
           [else (error! (string-append "there is no note titled " title))])))
 "#,
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:name", "note-field"), ("coqui:show", "hover"), ("coqui:in", "chat editor"), ("label", "Note Field Thumbnail")],
+        fields: &[("coqui:kind", "thumbnail"), ("name", "note-field"), ("show", "hover"), ("target", "chat editor"), ("label", "Note Field Thumbnail")],
         tags: &[],
     },
 ];

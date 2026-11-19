@@ -2,9 +2,9 @@
 //!
 //! The slot is the app's and a note fills it. A thumbnail is a note with
 //! - `coqui:kind` = `thumbnail`,
-//! - `coqui:name`, the function whose calls it previews (`note`, `weather`),
-//! - `coqui:show`, `hover` (a tooltip, the default) or `inline` (drawn after the call),
-//! - `coqui:in`, where it previews: `chat`, `editor` or both (`chat` when it says nothing),
+//! - `name`, the function whose calls it previews (`note`, `weather`),
+//! - `show`, `hover` (a tooltip, the default) or `inline` (drawn after the call),
+//! - `target`, where it previews: `chat`, `editor` or both (`chat` when it says nothing),
 //! - and as its content, a Scheme function. It is given the call's own arguments and what it gives is the preview: text,
 //!   or a page such as `(image ...)`. An error is the preview too, shown as a mistake.
 //!
@@ -19,9 +19,9 @@ use crate::note::ConnVault;
 use crate::script::Shown;
 
 pub const KIND_FIELD: &str = "coqui:kind";
-pub const NAME_FIELD: &str = "coqui:name";
-pub const SHOW_FIELD: &str = "coqui:show";
-pub const IN_FIELD: &str = "coqui:in";
+pub const NAME_FIELD: &str = "name";
+pub const SHOW_FIELD: &str = "show";
+pub const TARGET_FIELD: &str = "target";
 pub const KIND: &str = "thumbnail";
 /// Where a thumbnail note is made by `def-thumbnail`, after its name.
 pub const TITLE_PREFIX: &str = "@:/thumbnail/";
@@ -96,7 +96,7 @@ fn find(conn: &Connection, name: &str) -> Result<Option<Thumbnail>, String> {
     if show != "hover" && show != "inline" {
         return Err(format!("\"{title}\": `{SHOW_FIELD}` is `hover` or `inline`, not `{show}`"));
     }
-    let mut places: Vec<String> = texts(conn, &id, IN_FIELD)
+    let mut places: Vec<String> = texts(conn, &id, TARGET_FIELD)
         .iter()
         .flat_map(|t| t.split(|c: char| c == ',' || c.is_whitespace()).map(|w| w.trim_start_matches(':').to_lowercase()).collect::<Vec<_>>())
         .filter(|w| !w.is_empty())
@@ -105,7 +105,7 @@ fn find(conn: &Connection, name: &str) -> Result<Option<Thumbnail>, String> {
         places.push("chat".into());
     }
     if let Some(bad) = places.iter().find(|p| *p != "chat" && *p != "editor") {
-        return Err(format!("\"{title}\": `{IN_FIELD}` lists `chat` and `editor`, not `{bad}`"));
+        return Err(format!("\"{title}\": `{TARGET_FIELD}` lists `chat` and `editor`, not `{bad}`"));
     }
     if content.trim().is_empty() {
         return Err(format!("\"{title}\" is a thumbnail with no function in it"));

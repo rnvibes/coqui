@@ -829,7 +829,7 @@ const PROMPT_PRELUDE: &str = r##"
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
 (define (coqui:make-note content . opts) (__make-note content opts))
-;; (def-thumbnail note :show 'hover :in '(chat editor) (lambda (title . rest) ...)): the note @:/thumbnail/note
+;; (def-thumbnail note :show 'hover :target '(chat editor) (lambda (title . rest) ...)): the note @:/thumbnail/note
 (define-syntax def-thumbnail
   (syntax-rules ()
     ((_ name . rest) (__def-thumbnail 'name 'rest))))
@@ -978,11 +978,11 @@ fn make_note(content: String, opts: Vec<SteelVal>) -> steel::rvals::Result<Strin
     Ok(title)
 }
 
-/// `(__def-thumbnail 'name '(:show hover :in (chat editor) (lambda ...)))`: makes the note `@:/thumbnail/name`, the
+/// `(__def-thumbnail 'name '(:show hover :target (chat editor) (lambda ...)))`: makes the note `@:/thumbnail/name`, the
 /// thumbnail of calls of `name` (see thumbnail.rs), with the function as its text. A note of that title that is there
 /// already is the thumbnail to edit, and is left as it is: what is given here never writes over it.
 fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<String> {
-    use crate::thumbnail::{IN_FIELD, KIND, KIND_FIELD, NAME_FIELD, SHOW_FIELD, TITLE_PREFIX};
+    use crate::thumbnail::{TARGET_FIELD, KIND, KIND_FIELD, NAME_FIELD, SHOW_FIELD, TITLE_PREFIX};
     let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
     // a quoted value, as `'(chat editor)` is written inside what is quoted already, is the value
     let unquote = |v: &SteelVal| match v {
@@ -1006,7 +1006,7 @@ fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<Stri
             SteelVal::SymbolV(k) if k.starts_with("#:") => k[2..].to_string(),
             other => {
                 if i + 1 != items.len() {
-                    return Err(fail(format!("def-thumbnail: the function comes last, after :show and :in, not {other}")));
+                    return Err(fail(format!("def-thumbnail: the function comes last, after :show and :target, not {other}")));
                 }
                 body = Some(other.to_string());
                 break;
@@ -1016,15 +1016,15 @@ fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<Stri
         i += 2;
         match key.as_str() {
             "show" => show = word(&value).ok_or_else(|| fail(format!("def-thumbnail: :show is hover or inline, not {value}")))?,
-            "in" => {
+            "target" => {
                 let list: Vec<SteelVal> = match &value {
                     SteelVal::ListV(l) => l.iter().cloned().collect(),
                     other => vec![other.clone()],
                 };
                 let words: Option<Vec<String>> = list.iter().map(word).collect();
-                places = words.ok_or_else(|| fail(format!("def-thumbnail: :in lists where it previews, like '(chat editor), not {value}")))?.join(" ");
+                places = words.ok_or_else(|| fail(format!("def-thumbnail: :target lists where it previews, like '(chat editor), not {value}")))?.join(" ");
             }
-            other => return Err(fail(format!("def-thumbnail: :{other} is not one of its keywords: :show and :in"))),
+            other => return Err(fail(format!("def-thumbnail: :{other} is not one of its keywords: :show and :target"))),
         }
     }
     if show != "hover" && show != "inline" {
@@ -1045,7 +1045,7 @@ fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<Stri
             key(KIND_FIELD), text(KIND),
             key(NAME_FIELD), text(&name),
             key(SHOW_FIELD), text(&show),
-            key(IN_FIELD), text(&places),
+            key(TARGET_FIELD), text(&places),
         ],
     )
 }
