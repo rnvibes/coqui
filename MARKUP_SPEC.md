@@ -150,7 +150,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `ul` | `class`, `style`, `title`, ... | `<ul>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<ul>hi</ul>` is `(ul "hi")`. A `<p>` written in the body stays one |
 | `ol` | `class`, `style`, `title`, ... | `<ol>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<ol>hi</ol>` is `(ol "hi")`. A `<p>` written in the body stays one |
 | `li` | `class`, `style`, `title`, ... | `<li>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<li>hi</li>` is `(li "hi")`. A `<p>` written in the body stays one |
-| `dl` | `class`, `style`, `title`, ... | `<dl>`, from the body read as blocks. Also written `:: term` and `: definition` |
+| `dl` | `class`, `style`, `title`, ... | `<dl>`, from the body read as blocks. Also written `: term` and `:: definition` |
 | `dt` | `class`, `style`, `title`, ... | `<dt>`, from the body read as inline text |
 | `dd` | `class`, `style`, `title`, ... | `<dd>`, from the body read as blocks |
 | `pre` | `class`, `style`, `title`, ... | `<pre>`, the body verbatim (one newline after the open tag and one before the close are dropped) |
@@ -421,7 +421,7 @@ and shows nothing. The draft must start its line and end its line, so the text g
 draft any more, a draft already disabled, and a draft with no text are refused, and nothing changes.
 
 The text of a page is written by `markup/print.rs`, the other direction of the parser. It writes what a note can say
-(`h1`-`h6`, `p`, `blockquote`, `ul`/`ol` and nested lists with their task boxes, `dl` as `::` / `:` lines, tables with a head and per-column
+(`h1`-`h6`, `p`, `blockquote`, `ul`/`ol` and nested lists with their task boxes, `dl` as `:` / `::` lines, tables with a head and per-column
 alignment, `strong`, `em`, `del`, underline, `code`, `a` as `[[Label|Target]]`, `hr`), escapes the text it writes
 (`\* \_ \~ \` \< \|` always, `\[` before `[`, `\&` before an entity, `\-` before `-` or `>`, `\.` for `...`, `\#`
 `\>` `\+` at the start of a paragraph line, `\=` at the start of a cell), and then **reads its own text back with the

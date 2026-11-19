@@ -915,8 +915,8 @@ fn corpus_inputs() -> Vec<String> {
         "@(f)", "a @(f x) b", "a@(f)", "ann@site.com and @ann", "@", "@(", "@(open", "\\@(f)", "@(display \")\") x", "@(list #\\) 1)", "`@(f)`", "**@(f)**", "@(f) @(g (h))",
         "a <!-- x --> b", "<!-- x -->", "<!--\n| a | b |\n-->", "`<!-- x -->`", "<!-- open", "\\<!-- x -->", "<!-- a --> **b** <!-- c -->",
         "@(f \"<!-- x -->\")", "<span title=\"<!-- x -->\">s</span>", "<!-- [[T]] -->", "x <!-- -> -- ... --> y",
-        ":: Vegeta\n: The Saiyan prince\n: Rival to Goku\n:: Nappa\n: Vegeta's partner.", ": alone", ":: **T** -- t", "  : indented", ":) hi", "::: x",
-        "\\: x", "a:: b", ":x", "prose\n:: T\n: d", ":: [[Vegeta]]\n: ~gone~",
+        ": Vegeta\n:: The Saiyan prince\n:: Rival to Goku\n: Nappa\n:: Vegeta's partner.", ":: alone", ": **T** -- t", "  :: indented", ":) hi", "::: x",
+        "\\: x", "a:: b", ":x", "prose\n: T\n:: d", ": [[Vegeta]]\n:: ~gone~",
     ]
     .iter()
     .map(|s| s.to_string())

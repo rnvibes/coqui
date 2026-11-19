@@ -1800,7 +1800,7 @@
     }
   },
   {
-    "src": ":: Vegeta\n: The Saiyan prince\n: Rival to Goku\n:: Nappa\n: Vegeta's partner.",
+    "src": ": Vegeta\n:: The Saiyan prince\n:: Rival to Goku\n: Nappa\n:: Vegeta's partner.",
     "found": {
       "Strong": 0,
       "Emphasis": 0,
@@ -1818,7 +1818,7 @@
     }
   },
   {
-    "src": ": alone",
+    "src": ":: alone",
     "found": {
       "Strong": 0,
       "Emphasis": 0,
@@ -1836,7 +1836,7 @@
     }
   },
   {
-    "src": ":: **T** -- t",
+    "src": ": **T** -- t",
     "found": {
       "Strong": 1,
       "Emphasis": 0,
@@ -1854,7 +1854,7 @@
     }
   },
   {
-    "src": "  : indented",
+    "src": "  :: indented",
     "found": {
       "Strong": 0,
       "Emphasis": 0,
@@ -1962,7 +1962,7 @@
     }
   },
   {
-    "src": "prose\n:: T\n: d",
+    "src": "prose\n: T\n:: d",
     "found": {
       "Strong": 0,
       "Emphasis": 0,
@@ -1980,7 +1980,7 @@
     }
   },
   {
-    "src": ":: [[Vegeta]]\n: ~gone~",
+    "src": ": [[Vegeta]]\n:: ~gone~",
     "found": {
       "Strong": 0,
       "Emphasis": 0,

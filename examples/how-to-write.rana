@@ -120,23 +120,23 @@ An item can go one level deeper than the one above it, at most. Put a backslash 
 
 ## Definition lists
 
-A line starting with `::` and a space is a term, and one starting with `:` and a space is a definition of the term above it. A term can have more than one definition. Like a list item, a line that follows without a mark continues the one above it, and a blank line ends the list.
+A line starting with `:` and a space is a term, and one starting with `::` and a space is a definition of the term above it, set in under it like a nested list item. A term can have more than one definition. Like a list item, a line that follows without a mark continues the one above it, and a blank line ends the list.
 
 <code>
-:: Vegeta
-: The Saiyan prince
-: Rival to Goku
-:: Nappa
-: Vegeta's partner.
+: Vegeta
+:: The Saiyan prince
+:: Rival to Goku
+: Nappa
+:: Vegeta's partner.
 </code>
 
 Which gives:
 
-:: Vegeta
-: The Saiyan prince
-: Rival to Goku
-:: Nappa
-: Vegeta's partner.
+: Vegeta
+:: The Saiyan prince
+:: Rival to Goku
+: Nappa
+:: Vegeta's partner.
 
 Put a backslash before the colon, as in `\: text`, to keep it as text.
 

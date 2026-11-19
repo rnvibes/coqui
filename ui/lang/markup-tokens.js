@@ -49,7 +49,7 @@ function lineStartsWithPipe(input) {
   return false;
 }
 
-/** Marks at the start of a line: `#`, `>`, `*` and `+` chains, the task box, `::` and `:`, and the bars of a table. */
+/** Marks at the start of a line: `#`, `>`, `*` and `+` chains, the task box, `:` and `::`, and the bars of a table. */
 export const blockMarks = new ExternalTokenizer(
   (input, stack) => {
     const c = input.next;
@@ -64,7 +64,7 @@ export const blockMarks = new ExternalTokenizer(
     } else if (c === COLON && stack.canShift(TermMark) && onlyBefore(input, (p) => p === SPACE || p === TAB)) {
       const n = input.peek(1) === COLON ? 2 : 1;
       const after = input.peek(n);
-      if (after === SPACE || after === TAB) input.acceptToken(n === 2 ? TermMark : DefinitionMark, n);
+      if (after === SPACE || after === TAB) input.acceptToken(n === 1 ? TermMark : DefinitionMark, n);
     } else if (c === GT && stack.canShift(QuoteMark) && onlyBefore(input, (p) => p === SPACE || p === GT)) {
       input.acceptToken(QuoteMark, 1);
     } else if (c === LBRACKET && stack.canShift(TaskMark)) {
