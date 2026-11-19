@@ -150,6 +150,9 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `ul` | `class`, `style`, `title`, ... | `<ul>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<ul>hi</ul>` is `(ul "hi")`. A `<p>` written in the body stays one |
 | `ol` | `class`, `style`, `title`, ... | `<ol>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<ol>hi</ol>` is `(ol "hi")`. A `<p>` written in the body stays one |
 | `li` | `class`, `style`, `title`, ... | `<li>`, from the body read as blocks. Loose text at the start of the body is not wrapped in a paragraph, so `<li>hi</li>` is `(li "hi")`. A `<p>` written in the body stays one |
+| `dl` | `class`, `style`, `title`, ... | `<dl>`, from the body read as blocks. Also written `:: term` and `: definition` |
+| `dt` | `class`, `style`, `title`, ... | `<dt>`, from the body read as inline text |
+| `dd` | `class`, `style`, `title`, ... | `<dd>`, from the body read as blocks |
 | `pre` | `class`, `style`, `title`, ... | `<pre>`, the body verbatim (one newline after the open tag and one before the close are dropped) |
 | `br` | `class`, `style`, `title`, ... | `<br>`. No body: `<br/>`. Flows in the paragraph |
 
@@ -418,7 +421,7 @@ and shows nothing. The draft must start its line and end its line, so the text g
 draft any more, a draft already disabled, and a draft with no text are refused, and nothing changes.
 
 The text of a page is written by `markup/print.rs`, the other direction of the parser. It writes what a note can say
-(`h1`-`h6`, `p`, `blockquote`, `ul`/`ol` and nested lists with their task boxes, tables with a head and per-column
+(`h1`-`h6`, `p`, `blockquote`, `ul`/`ol` and nested lists with their task boxes, `dl` as `::` / `:` lines, tables with a head and per-column
 alignment, `strong`, `em`, `del`, underline, `code`, `a` as `[[Label|Target]]`, `hr`), escapes the text it writes
 (`\* \_ \~ \` \< \|` always, `\[` before `[`, `\&` before an entity, `\-` before `-` or `>`, `\.` for `...`, `\#`
 `\>` `\+` at the start of a paragraph line, `\=` at the start of a cell), and then **reads its own text back with the
@@ -541,7 +544,7 @@ A script builds a page with one function per allowed tag, and `link`:
 (a :href "https://example.org" :class "ext" "a web link")
 ```
 
-- `h1`-`h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`, `table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`, `blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`, `figure`, `figcaption`. Not `input`, `select`, `option`, `textarea`, `label`: controls come from `<input>`
+- `h1`-`h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol`, `li`, `dl`, `dt`, `dd`, `table`, `thead`, `tbody`, `tr`, `th`, `td`, `a`, `img`, `strong`, `em`, `code`, `pre`, `blockquote`, `sub`, `sup`, `small`, `mark`, `del`, `ins`, `br`, `hr`, `details`, `summary`, `figure`, `figcaption`. Not `input`, `select`, `option`, `textarea`, `label`: controls come from `<input>`
 - A keyword and its value is an attribute (`:class "x"`; `#t` makes a bare one such as `:open #t`, `#f` leaves it out). Everything else is content: text, numbers, nodes, or lists of these, so `(ul (map ...))` works
 - Each constructor checks its tag and attributes when called: an unknown attribute, an `on...` handler, a `javascript:` address or content in a void tag is an error at that call
 - `(link "label" :to "Title")` is a note link, marked found or missing like a written one; an `http`, `https` or `mailto` address makes a web link. The label defaults to the target
@@ -607,6 +610,6 @@ Not built. Measured on the dev profile with dependencies optimized; measure agai
 - **Build the engines for different notes in parallel.** A page that includes several notes that define something (`def`, `def-xml`, `def-css`) needs an engine for each, and only one is kept ready, so they are built one after another on demand: about 37 ms a note (5 notes in a chain took 185 ms). The notes a page includes are known from its text before its scripts run, so their engines could be started together. The page cache already makes the second view of each note free; this is for the first.
 
 **HTML's formatting tags.** `h1` to `h6`, `p`, `span`, `div`, `section`, `article`, `aside`, `header`, `footer`, `main`, `blockquote`, `figure`, `figcaption`,
-`details`, `summary`, `ul`, `ol`, `li`, `pre`, `br` and `hr` are built in, and each is the element a script builds with `(tag ...)`: `<h1 class="x">hi</h1>` and `(h1 "hi" :class "x")` give the
+`details`, `summary`, `ul`, `ol`, `li`, `dl`, `dt`, `dd`, `pre`, `br` and `hr` are built in, and each is the element a script builds with `(tag ...)`: `<h1 class="x">hi</h1>` and `(h1 "hi" :class "x")` give the
 same page (a test checks this for each). A note cannot define one of them with `def-xml`. Not included: `a` and `img` (use `link` and `image`), the table tags (a table is
 written with pipes), and the form controls.

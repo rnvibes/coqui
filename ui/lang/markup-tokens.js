@@ -4,7 +4,7 @@
 
 import { ExternalTokenizer } from '@lezer/lr';
 import {
-  HeadingMark, QuoteMark, ListMark, TaskMark, TableBar,
+  HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar,
   Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
   ScriptBody, CodeBody, MathBody,
   Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Escape,
@@ -12,7 +12,7 @@ import {
 
 const code = (c) => c.charCodeAt(0);
 const NL = 10, CR = 13, TAB = 9, SPACE = 32;
-const [AT, LPAREN, RPAREN, SEMI, BANG, DASH] = ['@', '(', ')', ';', '!', '-'].map(code);
+const [AT, LPAREN, RPAREN, SEMI, BANG, DASH, COLON] = ['@', '(', ')', ';', '!', '-', ':'].map(code);
 const [HASH, STAR, PLUS, GT, LT, SLASH, PIPE, LBRACKET, RBRACKET, BACKSLASH, BACKTICK, UNDERSCORE, TILDE, QUOTE1, QUOTE2] =
   ['#', '*', '+', '>', '<', '/', '|', '[', ']', '\\', '`', '_', '~', "'", '"'].map(code);
 
@@ -20,7 +20,7 @@ const isSpace = (c) => c === SPACE || c === TAB || c === NL || c === CR;
 const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isNameChar = (c) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
 const isPunct = (c) => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
-const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@'.split('').map(code));
+const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@:'.split('').map(code));
 /** What a format may open straight after, besides whitespace, as the Rust parser reads it. */
 const OPENS_AFTER = new Set('([{"\'“‘—–'.split('').map(code));
 
@@ -49,7 +49,7 @@ function lineStartsWithPipe(input) {
   return false;
 }
 
-/** Marks at the start of a line: `#`, `>`, `*` and `+` chains, the task box, and the bars of a table. */
+/** Marks at the start of a line: `#`, `>`, `*` and `+` chains, the task box, `::` and `:`, and the bars of a table. */
 export const blockMarks = new ExternalTokenizer(
   (input, stack) => {
     const c = input.next;
@@ -61,6 +61,10 @@ export const blockMarks = new ExternalTokenizer(
       let n = 1;
       while (input.peek(n) === STAR || input.peek(n) === PLUS) n++;
       if (input.peek(n) === SPACE) input.acceptToken(ListMark, n);
+    } else if (c === COLON && stack.canShift(TermMark) && onlyBefore(input, (p) => p === SPACE || p === TAB)) {
+      const n = input.peek(1) === COLON ? 2 : 1;
+      const after = input.peek(n);
+      if (after === SPACE || after === TAB) input.acceptToken(n === 2 ? TermMark : DefinitionMark, n);
     } else if (c === GT && stack.canShift(QuoteMark) && onlyBefore(input, (p) => p === SPACE || p === GT)) {
       input.acceptToken(QuoteMark, 1);
     } else if (c === LBRACKET && stack.canShift(TaskMark)) {

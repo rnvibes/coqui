@@ -58,6 +58,7 @@ HTML's own formatting tags work the same way, and `<h1>hi</h1>` is exactly what 
 | `<br/>` | a line break |
 | `<pre>` | the body exactly as written |
 | `<ul>` `<ol>` `<li>` | lists, with an `<li>` for each item |
+| `<dl>` `<dt>` `<dd>` | a definition list: a `<dt>` for each term, a `<dd>` for each definition |
 | `<div>` `<section>` `<article>` `<aside>` `<header>` `<footer>` `<main>` | containers that hold paragraphs and other tags |
 | `<blockquote>` | a quotation |
 | `<figure>` `<figcaption>` | a figure and its caption |
@@ -116,6 +117,28 @@ Put `[ ]` or `[x]` after the marks for a task:
 In the page, click a box to tick it: the `[ ]` in the note changes to `[x]`, and back.
 
 An item can go one level deeper than the one above it, at most. Put a backslash before a mark at the start of a line, as in `\* text`, to keep it as text.
+
+## Definition lists
+
+A line starting with `::` and a space is a term, and one starting with `:` and a space is a definition of the term above it. A term can have more than one definition. Like a list item, a line that follows without a mark continues the one above it, and a blank line ends the list.
+
+<code>
+:: Vegeta
+: The Saiyan prince
+: Rival to Goku
+:: Nappa
+: Vegeta's partner.
+</code>
+
+Which gives:
+
+:: Vegeta
+: The Saiyan prince
+: Rival to Goku
+:: Nappa
+: Vegeta's partner.
+
+Put a backslash before the colon, as in `\: text`, to keep it as text.
 
 ## Quotes
 

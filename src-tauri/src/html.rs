@@ -260,7 +260,7 @@ macro_rules! constructors {
 
 /// Every tag in `node::TAGS` that scripts may build, as the function that builds it.
 const CONSTRUCTORS: &[(&str, Constructor)] = constructors![
-    "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "aside", "header", "footer", "main", "nav", "ul", "ol", "li", "table", "thead", "tbody", "tr",
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "span", "section", "article", "aside", "header", "footer", "main", "nav", "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tr",
     "th", "td", "a", "img", "strong", "em", "code", "pre", "blockquote", "sub", "sup", "small", "mark", "del", "ins", "kbd", "cite", "progress", "br", "hr",
     "details", "summary", "figure", "figcaption",
 ];
