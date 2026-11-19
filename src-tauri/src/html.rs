@@ -201,8 +201,8 @@ fn link(args: &[SteelVal]) -> SteelResult<NodeVal> {
     Ok(NodeVal(Node::Element { tag: "a".into(), attrs: vec![(attr.to_string(), to)], children: kids }))
 }
 
-/// `(image "Title")`, `(image :path "~/a.png")`, `(image :src "https://...")`, and `(audio ...)` the same way: an image or
-/// a sound kept in a note, in a file on disk, or (an image) on the web, as `<image>` writes it. `:alt`, `:width`,
+/// `(image "Title")`, `(image :path "~/a.png")`, and `(audio ...)` the same way: an image or a sound kept in a note, or in
+/// a file on disk. Nothing is fetched from the web: a picture from there is imported into a note first. `:alt`, `:width`,
 /// `:height` and `:title` are kept; a sound also takes `:loop` and `:muted`.
 fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
     let (attrs, kids) = parts(args)?;
@@ -211,13 +211,13 @@ fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
         [Node::Text(t)] => Some(t.clone()),
         _ => return fail(format!("({tag}) takes one title, the note the {tag} is kept in")),
     };
-    let (mut path, mut src) = (None, None);
+    let mut path = None;
     let mut kept: Vec<(String, String)> = Vec::new();
     for (name, value) in attrs {
         match name.as_str() {
             "note" => title = Some(value),
             "path" => path = Some(value),
-            "src" if tag == "image" => src = Some(value),
+            "src" => return fail(format!("({tag}) shows nothing from the web: import it into a note, and give that note's title")),
             "alt" if tag == "image" => kept.push((name, value)),
             "loop" | "muted" if tag == "audio" => kept.push((name, value)),
             "width" | "height" | "title" => kept.push((name, value)),
@@ -225,9 +225,9 @@ fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
         }
     }
     let title = title.filter(|t| !t.trim().is_empty());
-    let mut out: Vec<(String, String)> = match (title, path, src) {
-        (Some(t), None, None) => vec![(format!("data-note-{tag}"), t)],
-        (None, Some(p), None) => {
+    let mut out: Vec<(String, String)> = match (title, path) {
+        (Some(t), None) => vec![(format!("data-note-{tag}"), t)],
+        (None, Some(p)) => {
             let p = crate::markup::expand_path(p.trim());
             if !std::path::Path::new(&p).is_absolute() {
                 return fail(format!("({tag}) needs an absolute path (or one starting with ~/), not {p}"));
@@ -237,13 +237,8 @@ fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
             }
             vec![("src".into(), crate::media::file_url(&p))]
         }
-        (None, None, Some(s)) if url_ok(&s) => vec![("src".into(), s)],
-        (None, None, Some(s)) => return fail(format!("({tag}) can't show {s}")),
-        (None, None, None) => {
-            let what = if tag == "image" { "a note's title, :path or :src" } else { "a note's title or :path" };
-            return fail(format!("({tag}) needs {what}"));
-        }
-        _ => return fail(format!("({tag}) takes one of a note's title, :path or :src")),
+        (None, None) => return fail(format!("({tag}) needs a note's title or :path")),
+        _ => return fail(format!("({tag}) takes a note's title or a :path, not both")),
     };
     if tag == "image" && !kept.iter().any(|(k, _)| k == "alt") {
         out.push(("alt".into(), String::new()));

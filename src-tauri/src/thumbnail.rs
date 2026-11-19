@@ -348,6 +348,9 @@ mod tests {
         let p = preview(&conn, false, "(image \"Nobody\")", "editor").unwrap();
         assert_eq!((p.ok, p.show.as_str()), (true, "inline"), "{p:?}");
         assert!(p.html.contains("no image note titled"), "{p:?}");
+        // nothing from the web
+        let p = preview(&conn, false, "(image :src \"https://example.com/a.png\")", "editor").unwrap();
+        assert!(!p.ok && p.text.contains("import it into a note"), "{p:?}");
         // an argument to work out is not run: the call is shown with <?>
         let p = preview(&conn, false, "(note (string-append \"Veg\" \"eta\"))", "chat").unwrap();
         assert_eq!((p.ok, p.show.as_str(), p.text.as_str()), (true, "inline", "(note <?>)"), "{p:?}");
