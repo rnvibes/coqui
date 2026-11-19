@@ -333,7 +333,7 @@ mod tests {
         assert!(html.contains(&format!("src=\"{}\" alt=\"abs\"", served("top.svg"))), "{html}");
         assert_eq!(html.matches("image not found").count(), 2, "{html}");
         assert!(html.contains("title=\"pics/missing.png\"") && html.contains("title=\"../nowhere/x.jpg\""), "{html}");
-        assert!(html.contains("src=\"https://x.org/i.png\""));
+        assert!(!html.contains("src=\"https://x.org/i.png\"") && html.contains("image on the web, not shown"), "{html}");
         // not a path to an image: just its text, as in any Markdown note
         assert!(!html.contains("data:") && !html.contains("notes.txt\""), "{html}");
         std::fs::remove_dir_all(&dir).unwrap();

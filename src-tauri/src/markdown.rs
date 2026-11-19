@@ -50,6 +50,13 @@ fn plain_text(nodes: &[Node], out: &mut String) {
 enum Pic {
     Src(String),
     Missing(String),
+    /// on the web: not loaded, so showing a page asks no server for anything
+    Web(String),
+}
+
+/// What stands in for an image that is not shown: what it says, and the address on hover.
+fn not_shown(url: String, says: &str) -> Node {
+    Node::el_attrs("span", vec![("class", "image-missing".into()), ("title", url)], vec![Node::el_attrs("span", vec![("class", "image-missing-text".into())], vec![Node::text(says)])])
 }
 
 /// A link label as the parser compares them: spaces collapsed, case folded.
@@ -65,10 +72,10 @@ fn has_scheme(url: &str) -> bool {
     }
 }
 
-/// An image address: a web one as it is; with a folder, a path to an image file (relative ones from the folder).
+/// An image address: a web one is not shown; with a folder, a path to an image file (relative ones from the folder).
 fn picture(url: &str, base: Option<&Path>) -> Option<Pic> {
     if scheme_ok(url, &["http://", "https://"]) {
-        return Some(Pic::Src(url.to_string()));
+        return Some(Pic::Web(url.to_string()));
     }
     let base = base?;
     let url = url.trim();
@@ -87,11 +94,8 @@ fn picture(url: &str, base: Option<&Path>) -> Option<Pic> {
 
 pub(crate) fn image_node(url: &str, alt: &str, base: Option<&Path>) -> Option<Node> {
     match picture(url, base)? {
-        Pic::Missing(u) => Some(Node::el_attrs(
-            "span",
-            vec![("class", "image-missing".into()), ("title", u)],
-            vec![Node::el_attrs("span", vec![("class", "image-missing-text".into())], vec![Node::text("image not found")])],
-        )),
+        Pic::Missing(u) => Some(not_shown(u, "image not found")),
+        Pic::Web(u) => Some(not_shown(u, "image on the web, not shown")),
         Pic::Src(src) => Some(Node::el_attrs("img", vec![("src", src), ("alt", alt.to_string())], vec![])),
     }
 }
@@ -230,7 +234,8 @@ fn to_node_opts(src: &str, base: Option<&Path>, defs: Option<&Defs>, options: Op
                         }
                     }
                     Kind::Frag => Node::Fragment(kids),
-                    Kind::Image(Some(Pic::Missing(url))) => Node::el_attrs("span", vec![("class", "image-missing".into()), ("title", url)], vec![Node::el_attrs("span", vec![("class", "image-missing-text".into())], vec![Node::text("image not found")])]),
+                    Kind::Image(Some(Pic::Missing(url))) => not_shown(url, "image not found"),
+                    Kind::Image(Some(Pic::Web(url))) => not_shown(url, "image on the web, not shown"),
                     Kind::Image(Some(Pic::Src(src))) => {
                         let mut alt = String::new();
                         plain_text(&kids, &mut alt);
@@ -666,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn only_web_and_mail_links_and_web_images_pass() {
+    fn only_web_and_mail_links_pass_and_web_images_are_not_shown() {
         assert_eq!(md("[x](https://example.org \"t\")"), "<p><a href=\"https://example.org\" title=\"t\">x</a></p>");
         assert_eq!(md("[m](mailto:a@b.c) <https://auto.link>"), "<p><a href=\"mailto:a@b.c\">m</a> <a href=\"https://auto.link\">https://auto.link</a></p>");
         for bad in ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "other.md", "Some-Note", "/etc/passwd", "file:///x", "#frag"] {
@@ -675,7 +680,8 @@ mod tests {
         }
         // a destination with a space is not a link at all in CommonMark: it stays as typed
         assert_eq!(md("[label](Some Note)"), "<p>[label](Some Note)</p>");
-        assert_eq!(md("![a pic](https://x.org/i.png)"), "<p><img src=\"https://x.org/i.png\" alt=\"a pic\"></p>");
+        let web = md("![a pic](https://x.org/i.png)");
+        assert!(!web.contains("<img") && web.contains("title=\"https://x.org/i.png\"") && web.contains("not shown"), "{web}");
         for bad in ["data:image/png;base64,AAAA", "pic.png", "javascript:x", "file:///x.png"] {
             assert_eq!(md(&format!("![alt text]({bad})")), "<p>alt text</p>", "{bad}");
         }

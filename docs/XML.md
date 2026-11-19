@@ -17,7 +17,7 @@ every built-in tag, making your own tags, and styling. For the basics of writing
   quotes, or bare. A name on its own is a **flag**.
 - A closing tag has the same name and may have spaces before the `>`. Tags of the same name
   nest.
-- A tag with no body ends with a slash: `<image src="…"/>`.
+- A tag with no body ends with a slash: `<image path="…"/>`.
 - A tag that is never closed is listed as an error above the note, and the note still shows.
 - To show a tag as text, put a backslash before the `<`, or use backticks.
 
@@ -89,9 +89,9 @@ A link to a note that does not exist shows in italics and starts that note when 
 
 ### image
 
-`<image src="https://example.org/diagram.png" alt="A diagram"/>`. `src` works for `http`, `https`
-and relative addresses. For a file on your computer use `path`:
-`<image path="~/Pictures/diagram.png" alt="A diagram"/>`. `width`, `height` and `title` work too.
+`<image path="~/Pictures/diagram.png" alt="A diagram"/>` is a file on your computer. `width`, `height` and
+`title` work too. Nothing is shown from the web, so there is no `src`: a picture from a website is saved, and kept
+in the vault as a note.
 
 `<image note="diagram.png"/>` shows an image kept in the vault as a note, by its title. It is a link to that note, so
 renaming the note renames it here too. To make one from a file, point at the image in View: a button appears

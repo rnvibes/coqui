@@ -200,8 +200,11 @@ fn a_link_without_a_target_is_an_error_and_keeps_its_label() {
 
 #[test]
 fn images_and_transclusions_are_void() {
-    assert_eq!(html("<image src=\"files/a.png\" alt=\"A\"/>"), "<p><img src=\"files/a.png\" alt=\"A\"></p>");
-    assert_eq!(html("a <image src=\"x.png\"></image> b"), "<p>a <img src=\"x.png\" alt=\"\"> b</p>");
+    assert_eq!(html("a <image note=\"x\"></image> b"), "<p>a <img data-note-image=\"x\" alt=\"\"> b</p>");
+    // nothing is shown from the web, nor from an address: a picture from there is imported into a note first
+    for src in ["https://x/y.png", "files/a.png"] {
+        assert!(html(&format!("<image src=\"{src}\"/>")).contains("takes no src"), "{src}");
+    }
     let p = parse_full("x\n\n<view note=\"Other\"/>\n\ny");
     assert_eq!(p.links.len(), 1);
     assert_eq!(p.links[0].target, "Other");
@@ -995,7 +998,7 @@ fn an_image_of_a_file_can_be_imported_and_one_of_a_note_is_an_edge() {
     assert!(p.imports.is_empty() && to_html(&p.tree).contains("data-note-image=\"Pic\""));
     assert_eq!(crate::links::rename_target(by_note, "Pic", "New"), "<image note=\"New\" alt=\"x\"/>");
     // more than one source is an error, and none says what is needed
-    assert!(html("<image path=\"/a.png\" note=\"x\"/>").contains("takes one of a path, a src or a note"));
+    assert!(html("<image path=\"/a.png\" note=\"x\"/>").contains("takes a path or a note, not both"));
     assert!(html("<image alt=\"x\"/>").contains("or note=&quot;...&quot; attribute"));
     assert!(html("<audio note=\"x\"/>").contains("needs a path"), "only images are kept in the vault");
     let _ = std::fs::remove_dir_all(dir);

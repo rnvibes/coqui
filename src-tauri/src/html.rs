@@ -18,7 +18,7 @@ use steel::steel_vm::register_fn::RegisterFn;
 use steel::SteelVal;
 use steel_derive::Steel;
 
-use crate::node::{attr_ok, url_ok, Node, VOID};
+use crate::node::{attr_ok, src_ok, url_ok, Node, VOID};
 
 /// A node a script holds. Opaque to Scheme: it can be passed around and put in
 /// another node, nothing more.
@@ -149,8 +149,11 @@ fn element(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
         if !attr_ok(name) {
             return fail(format!("<{tag}> has no attribute `{name}`"));
         }
-        if matches!(name.as_str(), "href" | "src") && !url_ok(value) {
+        if name == "href" && !url_ok(value) {
             return fail(format!("`{value}` is not a web, mail or relative address"));
+        }
+        if name == "src" && !src_ok(value) {
+            return fail(format!("({tag} :src \"{value}\") shows nothing from the web: import it into a note, and show it with (image \"Title\")"));
         }
         i += 1;
     }
@@ -484,6 +487,18 @@ mod tests {
             assert_eq!(built, !NOT_BUILT.contains(tag), "{tag}");
         }
         assert!(CONSTRUCTORS.iter().all(|(t, _)| TAGS.contains(t)));
+    }
+
+    #[test]
+    fn an_image_is_never_loaded_from_the_web() {
+        let img = |src: &str| element("img", &[SteelVal::SymbolV("#:src".into()), SteelVal::StringV(src.into())]);
+        for web in ["https://example.com/a.png", "//example.com/a.png"] {
+            let err = img(web).unwrap_err().to_string();
+            assert!(err.contains("import it into a note"), "{web}: {err}");
+        }
+        assert!(img("media://localhost/note/x").is_ok());
+        let image = |k: &str, v: &str| media("image", &[SteelVal::SymbolV(format!("#:{k}").into()), SteelVal::StringV(v.into())]);
+        assert!(image("src", "https://example.com/a.png").unwrap_err().to_string().contains("import it into a note"));
     }
 
     #[test]

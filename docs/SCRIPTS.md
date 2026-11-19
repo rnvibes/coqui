@@ -304,7 +304,7 @@ The functions: `h1` to `h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol
 - `:open #t` makes a bare attribute, and `#f` leaves it out. `br`, `hr` and `img` take no
   content.
 - Text is always escaped, and every call is checked: an unknown attribute, an event handler
-  (`on…`) or a `javascript:` address is an error at that call. A `:style` is cleaned when the
+  (`on…`) or a `javascript:` address is an error at that call, and so is an `img` with a `:src` on the web. A `:style` is cleaned when the
   page is written: a property the page does not allow is dropped and the rest stay. See
   [XML.md](XML.md) for the style rules.
 - A true/false value is not content; use `(if x node "")`.
