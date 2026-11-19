@@ -80,6 +80,10 @@ A backslash before a mark makes it plain text.
 | `\# not a heading` | \# not a heading |
 | `\<link to="x"/>` | \<link to="x"/> |
 
+## Comments
+
+`<!-- like this -->` is a comment: it is never shown, and it can run over many lines. Nothing in it counts, so a link, a script or a table in it is not there. In code, math, a script, `@(...)` or an attribute's value it is text, as written.
+
 ## Lists
 
 A list line starts with marks, then a space. `*` is a bullet and `+` is a numbered item. Each mark is one level of nesting, so the line says where it sits and the types can alternate. A single star is only ever a bullet. A line that follows without marks continues the item above it, and a blank line ends the list.
@@ -288,7 +292,7 @@ Most tags stand on their own lines (`block`). `link`, `image`, `input` and `<vie
 </script>
 </code>
 
-A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(note-field *self* :dose)` is this note's dose and `(note-title)` its title. `(note-field "Title" :dose)` reads another note's, and `(note "Title")` shows that note here, as `<view note="Title"/>` does.
+A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(note-field *self* :dose)` is this note's dose and `(note-title)` its title. `(note-field "Title" :dose)` reads another note's, and `(note "Title")` shows that note here, as `<view note="Title"/>` does. In the text, `@(...)` runs Scheme where it stands: `@(* 6 7)` is 42.
 
 A script builds a page with a function for each tag: `(ul (li "one") (li "two"))`, and `(link "label" :to "Title")` for a link. Text goes in as it is; attributes are a keyword and a value, like `:class "x"`.
 

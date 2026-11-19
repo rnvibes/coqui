@@ -5,14 +5,14 @@
 import { ExternalTokenizer } from '@lezer/lr';
 import {
   HeadingMark, QuoteMark, ListMark, TaskMark, TableBar,
-  TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
+  Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
   ScriptBody, CodeBody, MathBody,
   Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Escape,
 } from './markup-parser.terms.js';
 
 const code = (c) => c.charCodeAt(0);
 const NL = 10, CR = 13, TAB = 9, SPACE = 32;
-const [AT, LPAREN, RPAREN, SEMI] = ['@', '(', ')', ';'].map(code);
+const [AT, LPAREN, RPAREN, SEMI, BANG, DASH] = ['@', '(', ')', ';', '!', '-'].map(code);
 const [HASH, STAR, PLUS, GT, LT, SLASH, PIPE, LBRACKET, RBRACKET, BACKSLASH, BACKTICK, UNDERSCORE, TILDE, QUOTE1, QUOTE2] =
   ['#', '*', '+', '>', '<', '/', '|', '[', ']', '\\', '`', '_', '~', "'", '"'].map(code);
 
@@ -104,10 +104,21 @@ function tagCloses(input, from) {
   return false;
 }
 
-/** `<name`, and `</name>`. The three raw tags have tokens of their own, which the grammar gives a body. */
+/** The length of a comment, `<!--` to `-->`, that starts here; 0 when it is never closed. */
+function commentLength(input) {
+  if (input.peek(1) !== BANG || input.peek(2) !== DASH || input.peek(3) !== DASH) return 0;
+  for (let n = 4; input.peek(n) >= 0; n++) {
+    if (input.peek(n) === DASH && input.peek(n + 1) === DASH && input.peek(n + 2) === GT) return n + 3;
+  }
+  return 0;
+}
+
+/** A comment; `<name`, and `</name>`. The three raw tags have tokens of their own, which the grammar gives a body. */
 export const tags = new ExternalTokenizer(
   (input, stack) => {
     if (input.next !== LT) return;
+    const comment = stack.canShift(Comment) ? commentLength(input) : 0;
+    if (comment) return input.acceptToken(Comment, comment);
     const closing = input.peek(1) === SLASH;
     const start = closing ? 2 : 1;
     if (!isLetter(input.peek(start))) return;

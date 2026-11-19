@@ -913,6 +913,8 @@ fn corpus_inputs() -> Vec<String> {
         "->", "<-", "<->", "->->", "- > x", "a->b", "a<-b", "--", "---", "----", "...", "....", "a...b",
         "**bold** -> _it_ ... done -- ok", "~s~ `c` [[L|T]]", "~~", "~ ~", "``", "` `", "**", "__", "_", "*", "~",
         "@(f)", "a @(f x) b", "a@(f)", "ann@site.com and @ann", "@", "@(", "@(open", "\\@(f)", "@(display \")\") x", "@(list #\\) 1)", "`@(f)`", "**@(f)**", "@(f) @(g (h))",
+        "a <!-- x --> b", "<!-- x -->", "<!--\n| a | b |\n-->", "`<!-- x -->`", "<!-- open", "\\<!-- x -->", "<!-- a --> **b** <!-- c -->",
+        "@(f \"<!-- x -->\")", "<span title=\"<!-- x -->\">s</span>", "<!-- [[T]] -->", "x <!-- -> -- ... --> y",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -938,7 +940,7 @@ fn features(src: &str) -> serde_json::Value {
     let n = |needle: &str| out.matches(needle).count();
     serde_json::json!({
         "Strong": n("<strong>"), "Emphasis": n("<em>"), "Underline": n("text-decoration: underline"), "Strike": n("<del>"),
-        "InlineCode": n("<code>"), "InlineScript": parse_full(src).scripts.len(), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"),
+        "InlineCode": n("<code>"), "InlineScript": parse_full(src).scripts.len(), "Comment": rana::markup::comment::ranges(src).len(), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"),
     })
 }
 
