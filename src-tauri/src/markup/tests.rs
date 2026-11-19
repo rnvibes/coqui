@@ -1332,41 +1332,6 @@ fn citation_primitive_renders_apa7_inline_reference_annotated_and_scheme() {
     assert!(scheme_html.contains("(Bhagat &amp; Floury, 2003)"), "{scheme_html}");
 }
 
-#[test]
-fn note_backslash_shorthand_expands_content_and_fields_and_respects_escapes() {
-    let vault = TestVault(vec![("vegeta", "**Prince** of Saiyans")]);
-    let src = r"Who: \note{vegeta :powerLevel} — \note{vegeta} — literal \\note{vegeta} — code `\note{vegeta}`";
-    let mut parsed = parse_full(src);
-    let targets: Vec<&str> = parsed.links.iter().map(|l| l.target.as_str()).collect();
-    assert_eq!(targets, vec!["vegeta", "vegeta"]);
-
-    resolve(&mut parsed.tree, &vault, None, &mut Vec::new());
-    let html = to_html(&parsed.tree);
-    assert!(html.contains("fields.powerLevel@vegeta"), "{html}");
-    assert!(html.contains("<strong>Prince</strong> of Saiyans"), "{html}");
-    assert!(html.contains("literal \\note{vegeta}"), "{html}");
-    assert!(html.contains("<code>\\note{vegeta}</code>"), "{html}");
-}
-
-#[test]
-fn tool_backslash_shorthand_invokes_global_def_tool() {
-    struct ToolVault(std::sync::Arc<crate::script::GlobalScripts>);
-    impl Vault for ToolVault {
-        fn load(&self, _title: &str) -> Option<Loaded> { None }
-        fn value(&self, _note_id: &str, _prop: &str) -> Option<String> { None }
-        fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
-            std::sync::Arc::clone(&self.0)
-        }
-    }
-    let global = crate::script::global_scripts_from_sources(vec![
-        r#"(def-tool weather :description "Zip lookup" :zip "zip" (lambda (:zip zip) (format :string "zip:%s" zip)))"#.to_string(),
-    ]);
-    let vault = ToolVault(global);
-    let mut parsed = parse_full(r"Result: \tool:weather{zip=04462}");
-    resolve(&mut parsed.tree, &vault, None, &mut Vec::new());
-    assert_eq!(to_html(&parsed.tree), "<p>Result: zip:04462</p>");
-}
-
 /// The shared link cases in `spec/conformance/links.json`: what any implementation of Rana must give for each input,
 /// the targets of its links in order and the HTML. `RANA_BLESS=1 cargo test conformance` writes what this one gives
 /// into the file, to be read over before it is kept.

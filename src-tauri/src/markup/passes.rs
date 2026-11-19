@@ -630,16 +630,6 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 *node = tree;
                 return;
             }
-            if tag == "note-tool" {
-                let name = attrs.iter().find(|(k, _)| k == "name").map(|(_, v)| v.as_str()).unwrap_or_default();
-                let args_raw = attrs.iter().find(|(k, _)| k == "args").map(|(_, v)| v.as_str()).unwrap_or_default();
-                let args = crate::script::parse_tool_call_args(args_raw);
-                *node = match crate::script::run_tool_call(name, &args, vault, scope) {
-                    Ok((out, _)) => Node::text(out),
-                    Err(err) => error_node(format!("\\tool:{name}: {err}")),
-                };
-                return;
-            }
             if tag == "img" && attrs.iter().any(|(k, _)| k == "data-note-image") {
                 *node = note_image(attrs, vault);
                 return;
