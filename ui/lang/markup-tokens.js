@@ -204,7 +204,8 @@ function format(input, term, delim) {
 
 /**
  * The length of the Scheme expression that starts at offset `from` (its `(`), to the `)` that closes it: strings,
- * `;` comments and the characters `#\\(` and `#\\)` hold parentheses that do not count. 0 when it is never closed.
+ * `;` comments, `#| |#` comments (which nest) and the characters `#\\(` and `#\\)` hold parentheses that do not
+ * count. 0 when it is never closed.
  */
 function sexprLength(input, from) {
   let depth = 0;
@@ -216,7 +217,17 @@ function sexprLength(input, from) {
     } else if (c === SEMI) {
       while (input.peek(n + 1) >= 0 && input.peek(n + 1) !== NL) n++;
     } else if (c === HASH && input.peek(n + 1) === BACKSLASH) n += 2;
-    else if (c === LPAREN) depth++;
+    else if (c === HASH && input.peek(n + 1) === PIPE) {
+      // a `#| |#` comment, which nests
+      let open = 1;
+      for (n += 2; open > 0; n++) {
+        const d = input.peek(n);
+        if (d < 0) return 0;
+        if (d === HASH && input.peek(n + 1) === PIPE) open++, n++;
+        else if (d === PIPE && input.peek(n + 1) === HASH) open--, n++;
+      }
+      n--;
+    } else if (c === LPAREN) depth++;
     else if (c === RPAREN && --depth === 0) return n + 1 - from;
   }
   return 0;
