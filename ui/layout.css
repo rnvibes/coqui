@@ -316,6 +316,18 @@
   #app > p:empty {
     display: none;
   }
+
+  /* a transcluded note (<view>) stays an <article> semantically without adding a layout box or whitespace;
+     a theme that wants to style it as a box can set `display: block` */
+  #note-view article {
+    display: contents;
+  }
+
+  /* drop the browser's 1em vertical margin on lists in notes so headings and paragraphs set the rhythm */
+  #note-view ul,
+  #note-view ol {
+    margin-block: 0;
+  }
 }
 
 @layer components {
