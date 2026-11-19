@@ -17,7 +17,7 @@ mod tests;
 
 pub use interstitial_log::is_time_key;
 pub(crate) use interstitial_log::accepts_input as interstitial_log_accepts_input;
-pub use show::{cell, view_content_block};
+pub use show::{cell, root_stack, view_content_block};
 pub use sheet::column_key;
 pub(crate) use passes::script_sources;
 pub(crate) use ui::build_from_scheme;

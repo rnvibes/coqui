@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn finds_links_and_transclusions_in_order() {
         assert_eq!(
-            targets("a <link to=\"Berserk\">b</link> c <link to=\" Dune \"/> d <transclude note=\"Other\"/>"),
+            targets("a <link to=\"Berserk\">b</link> c <link to=\" Dune \"/> d <view note=\"Other\"/>"),
             ["Berserk", "Dune", "Other"]
         );
     }
@@ -110,10 +110,10 @@ mod tests {
 
     #[test]
     fn renaming_a_target_keeps_labels_and_leaves_lookalikes() {
-        let src = "<link to=\"Old\">x</link> <link to='Old'/> <link to=\"old\"/> <link to=\"Older\"/> `<link to=\"Old\"/>` <transclude note=\"Old\"/>";
+        let src = "<link to=\"Old\">x</link> <link to='Old'/> <link to=\"old\"/> <link to=\"Older\"/> `<link to=\"Old\"/>` <view note=\"Old\"/>";
         assert_eq!(
             rename_target(src, "Old", "New"),
-            "<link to=\"New\">x</link> <link to='New'/> <link to=\"old\"/> <link to=\"Older\"/> `<link to=\"Old\"/>` <transclude note=\"New\"/>"
+            "<link to=\"New\">x</link> <link to='New'/> <link to=\"old\"/> <link to=\"Older\"/> `<link to=\"Old\"/>` <view note=\"New\"/>"
         );
     }
 

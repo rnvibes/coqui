@@ -68,7 +68,7 @@ goes missing.
 | `script` | | runs a program: see [SCRIPTS.md](SCRIPTS.md) |
 | `hr` | `class`, `style` | a horizontal rule: `<hr />` |
 | `interstitial-log` | none | the log of the note's `hh:mm` fields, as a table with a box to log the next entry: `<interstitial-log/>`, `<interstitial-log sort="descending"/>` for the latest first, `<interstitial-log disabled/>` for the entries without the box, `<interstitial-log date="2026-11-13"/>` to switch itself off on any other day, and `disabled="false"` to keep the box regardless (see the journal in NOTES.md) |
-| `transclude` | `note` | another note's page, here |
+| `view` | `note`, `field`, `format`, `digits` | another note's page or a field's value, read-only |
 | `input` | `bind`, `type`, … | a control for a field of a note |
 | `view` | `note`, `field`, `format` | a value, read-only |
 | `em` `strong` `small` `mark` `sub` `sup` `del` `ins` | `class`, `style`, `title` | text styling |
@@ -139,12 +139,6 @@ The area is <math>A = \pi r^2</math>, and the sum:
 \sum_{i=1}^{n} i = \frac{n(n+1)}{2}
 </math>
 ```
-
-### transclude
-
-`<transclude note="Dose table"/>` puts that note's page in this place. It runs as itself, with
-its own scripts, tags and styles. A note that includes itself, however indirectly, shows an
-error there instead.
 
 ### input
 

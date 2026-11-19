@@ -883,10 +883,10 @@ mod tests {
         save(&conn, "in", "Inner", "<image note=\"k.png\"/>");
         let pages = crate::pages::PageCache::default();
         let host = |c: &str| crate::note::render_page_with(Some((&conn, &pages)), c, crate::content_type::NOTE, Some("h"));
-        let first = host("<transclude note=\"Inner\"/>");
+        let first = host("<view note=\"Inner\"/>");
         assert!(first.contains("alt=\"from the note\""), "{first}");
         set(&[("caption", "changed")]);
-        let second = host("<transclude note=\"Inner\"/>");
+        let second = host("<view note=\"Inner\"/>");
         assert!(second.contains("alt=\"changed\""), "a kept page must not outlive a caption: {second}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1077,12 +1077,12 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         let inner = format!("<image path=\"{}\"/>", file.display());
         save(&conn, "in", "Inner", &inner);
-        save(&conn, "out", "Outer", "<transclude note=\"Inner\"/>");
-        let page = render_page(Some(&conn), "<transclude note=\"Inner\"/>", crate::content_type::NOTE, Some("out"));
+        save(&conn, "out", "Outer", "<view note=\"Inner\"/>");
+        let page = render_page(Some(&conn), "<view note=\"Inner\"/>", crate::content_type::NOTE, Some("out"));
         assert!(page.contains("data-import-note=\"in\""), "the button belongs to the note the tag is written in: {page}");
         let done = import_image_in(&conn, "in", 0, MAX_IMAGE_BYTES).unwrap();
         assert_eq!(done.content, "<image note=\"deep.png\"/>");
-        assert_eq!(load_note(&conn, "out").unwrap().unwrap().content, "<transclude note=\"Inner\"/>");
+        assert_eq!(load_note(&conn, "out").unwrap().unwrap().content, "<view note=\"Inner\"/>");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -97,6 +97,17 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     // is moved to the new tag (and a vault that has none is left as it is)
     conn.execute("UPDATE notes SET content = replace(content, '<event-log', '<interstitial-log') WHERE content LIKE '%<event-log%'", [])
         .map_err(|e| e.to_string())?;
+    // `<transclude>` was merged into `<view>`: rewrite existing notes and fields
+    conn.execute(
+        "UPDATE notes SET content = replace(replace(content, '<transclude', '<view'), '</transclude>', '</view>') WHERE content LIKE '%<transclude%'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE note_field SET value_text = replace(replace(value_text, '<transclude', '<view'), '</transclude>', '</view>') WHERE value_text LIKE '%<transclude%'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
     // a time field keeps what was written (its wall-clock span, and the zone if it named one);
     // the UTC columns are what queries compare
     add_column(conn, "note_field", "value_zone", "TEXT")?;

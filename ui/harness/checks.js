@@ -295,7 +295,7 @@ export async function runChecks() {
   check('extract: the new note is saved, with the text and the original as its tag', made && made.content === 'cut that part,' && JSON.stringify(made.tags) === '["Source"]', made);
   check(
     'extract: the text is replaced by a transclusion, with the cursor after it, and the modal is closed',
-    !$('dialog').open && editor().state.doc.toString() === 'keep this and <transclude note="Cut"/> then more' && editor().state.selection.main.head === 14 + '<transclude note="Cut"/>'.length,
+    !$('dialog').open && editor().state.doc.toString() === 'keep this and <view note="Cut"/> then more' && editor().state.selection.main.head === 14 + '<view note="Cut"/>'.length,
     { doc: editor().state.doc.toString(), open: $('dialog').open },
   );
   setDoc('abc');
@@ -673,6 +673,15 @@ export async function runChecks() {
     'chat: the prompt box is in the note footer, under the last message, not over it',
     footBox && getComputedStyle(footBox).position === 'static' && lastMessage && lastMessage.getBoundingClientRect().bottom <= footBox.getBoundingClientRect().top + 0.5,
     { position: footBox && getComputedStyle(footBox).position, last: lastMessage?.getBoundingClientRect().bottom, box: footBox?.getBoundingClientRect().top },
+  );
+  // the note fills the view even when it is short, so the footer (and the prompt box in it) is at the bottom of the view
+  const viewBox = $('#note-view').getBoundingClientRect();
+  const noteBox = $('#note-view > note').getBoundingClientRect();
+  const footEl = $('#note-view > note > footer').getBoundingClientRect();
+  check(
+    'chat: the note is as tall as the view and its footer is at the bottom of it',
+    noteBox.height >= viewBox.height - 0.5 && Math.abs(footEl.bottom - viewBox.bottom) <= 1 || $('#note-view').scrollHeight > $('#note-view').clientHeight,
+    { view: viewBox.height, note: noteBox.height, footBottom: footEl.bottom, viewBottom: viewBox.bottom },
   );
   await chatSay({ noteId: 'some other note' });
   await wait(100);

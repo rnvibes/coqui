@@ -8,7 +8,6 @@
 use rusqlite::Connection;
 use tauri::State;
 
-use crate::markup::Vault;
 use crate::node::Node;
 use crate::note::{load_note, write_note_refreshing, ConnVault, FieldIn, NoteIn, NoteOut};
 use crate::vault::AppState;
@@ -65,7 +64,7 @@ pub fn bake_in(conn: &Connection, note_id: &str, at: usize) -> Result<NoteOut, S
     // built as a reader's page is: the box of this script holds the text
     let mut tree = crate::content_type::page(src, &note.content_type);
     let vault = ConnVault::new(conn);
-    let mut stack: Vec<String> = vault.value(note_id, "title").filter(|t| !t.is_empty()).into_iter().collect();
+    let mut stack = crate::markup::root_stack(Some(note_id));
     crate::markup::resolve(&mut tree, &vault, Some(note_id), &mut stack);
     let text = match box_text(&tree, at) {
         Some(Ok(t)) => t,

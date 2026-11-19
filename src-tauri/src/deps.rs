@@ -150,15 +150,15 @@ fn store(conn: &Connection, id: &str, deps: &Deps) -> Result<bool, String> {
 /// Build this note's page, running its scripts, and store what they read and the links
 /// they made. Says whether the computed links changed.
 pub fn refresh_note(conn: &Connection, id: &str) -> Result<bool, String> {
-    let row: Option<(String, String, String)> = conn
-        .query_row("SELECT title, content, content_type FROM notes WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    let row: Option<(String, String)> = conn
+        .query_row("SELECT content, content_type FROM notes WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(err)?;
-    let Some((title, content, content_type)) = row else { return Ok(false) };
+    let Some((content, content_type)) = row else { return Ok(false) };
     let vault = crate::note::ConnVault::new(conn);
     let mut tree = crate::content_type::page(&content, &content_type);
     // the note being resolved counts as already included, as when it is shown
-    let mut stack: Vec<String> = Some(title).filter(|t| !t.is_empty()).into_iter().collect();
+    let mut stack = crate::markup::root_stack(Some(id));
     crate::markup::resolve(&mut tree, &vault, Some(id), &mut stack);
     let deps = vault.deps.into_inner();
     store(conn, id, &deps)

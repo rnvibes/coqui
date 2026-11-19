@@ -9,7 +9,7 @@ import { languageFor } from './lang/language.js';
 import { tagsEditor } from './tags.js';
 
 /** What takes the place of the extracted text. The title cannot hold a quote: the backend refuses one. */
-export const transcludeOf = (title) => `<transclude note="${title}"/>`;
+export const transcludeOf = (title) => `<view note="${title}"/>`;
 
 /**
  * Show the form in `dialogEl`. `commit(note)` saves the new note and rejects with the reason it

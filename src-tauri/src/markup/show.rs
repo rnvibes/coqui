@@ -21,42 +21,52 @@ fn problem(block: bool, msg: String) -> Node {
     Node::el_attrs(tag, vec![("class", class.into())], vec![Node::text(msg)])
 }
 
-pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) -> Node {
+/// Initial inclusion stack for resolving a note's own page, so any `<view>`
+/// that includes the note itself (directly or through a chain) is caught.
+pub fn root_stack(note_id: Option<&str>) -> Vec<String> {
+    note_id.map(|id| format!("view:{id}:content")).into_iter().collect()
+}
+
+/// A view of a note's content: its own page, set apart as a note of its own. It says which note it
+/// is, so the list pass can merge a list-only article into the list beside it; that pass takes the
+/// mark off the article itself.
+fn article(note_id: &str, page: Node) -> Node {
+    Node::el_attrs("article", vec![(super::passes::VIEW_NOTE, note_id.to_string())], vec![page])
+}
+
+/// What a `<view>` shows, or `None` when it cannot show it: the note or the field is
+/// missing, or the view includes itself. The caller then shows the view's fallback.
+/// A view of a note's content is an `<article>`; a field's value that is not blocks is a
+/// `<data>` whose `value` is the value as stored.
+pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) -> Option<Node> {
     let block = attr(attrs, "block") == Some("1");
-    let id = match attr(attrs, "note") {
-        Some(title) => match vault.load(title) {
-            Some(loaded) => loaded.id,
-            None => {
-                let msg = format!("no note titled \"{title}\" yet");
-                return Node::el_attrs(if block { "div" } else { "span" }, vec![("class", "missing".into()), ("style", "font-style: italic".into())], vec![Node::text(msg)]);
-            }
-        },
-        None => match scope {
-            Some(id) => id.to_string(),
-            None => return Node::Fragment(vec![]),
-        },
+    let (id, loaded_content) = match attr(attrs, "note") {
+        Some(title) => {
+            let loaded = vault.load(title)?;
+            (loaded.id, Some((loaded.content, loaded.content_type)))
+        }
+        None => (scope?.to_string(), None),
     };
-    let Ok(prop) = canonical(attr(attrs, "field").unwrap_or("content")) else {
-        return Node::Fragment(vec![]);
+    let prop = canonical(attr(attrs, "field").unwrap_or("content")).ok()?;
+    let (text, loaded_ct) = if prop == "content" {
+        match loaded_content {
+            Some((content, ct)) => (Some(content), Some(ct)),
+            None => (vault.value(&id, "content"), None),
+        }
+    } else {
+        (vault.value(&id, &prop), None)
     };
-    // what is being shown, so a note that shows itself, in any loop, stops
-    let key = format!("view:{id}:{prop}");
-    if stack.contains(&key) || stack.len() >= 8 {
-        return problem(block, format!("showing {prop} loops or nests too deeply"));
-    }
-    let Some(text) = vault.value(&id, &prop).filter(|t| !t.is_empty()) else {
-        return Node::Fragment(vec![]);
-    };
+    let text = text.filter(|t| !t.is_empty())?;
 
     let digits = attr(attrs, "digits").and_then(|d| d.trim().parse::<usize>().ok());
     let category = format::category_of(&prop, &text);
     let default = format::default_for(category, &prop);
-    let mut problem = None;
+    let mut problem_msg = None;
     let fmt = match attr(attrs, "format").map(str::trim) {
         None => default,
         Some(f) if format::allowed(category).contains(&f) => f,
         Some(f) => {
-            problem = Some(format!(
+            problem_msg = Some(format!(
                 "`{f}` does not fit {}: this holds {}, so use {}",
                 prop.strip_prefix("fields.").unwrap_or(&prop),
                 category.named(),
@@ -66,22 +76,63 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
         }
     };
 
+    // what is being shown, so a note that shows itself as markup, in any loop, stops
+    let key = format!("view:{id}:{prop}");
+    if fmt == "markup" {
+        if stack.contains(&key) {
+            // what is shown depends on where it was included from, so the page is not kept
+            super::passes::record_loop();
+            return None;
+        }
+        if stack.len() >= 8 {
+            super::passes::record_loop();
+            return Some(problem(block, format!("showing {prop} nests too deeply")));
+        }
+    }
+
+    // Full-note content view in block mode: reuse the page cache
+    if prop == "content" && block && fmt == "markup" && problem_msg.is_none() {
+        if let Some(page) = vault.kept_page(&id, &text) {
+            return Some(article(&id, page));
+        }
+        let ct = loaded_ct.or_else(|| vault.value(&id, "content_type")).unwrap_or_default();
+        let mut tree = content_type::tree_with_inline(
+            &text,
+            &ct,
+            &vault.global_scripts().inline_tags,
+        );
+        stack.push(key);
+        let loops_before = super::passes::loops_count();
+        let reads = vault.reads_of(&mut || resolve(&mut tree, vault, Some(&id), stack));
+        stack.pop();
+        // a page with a loop/depth error in it depends on where it was included from: not kept
+        if super::passes::loops_count() == loops_before {
+            vault.keep_page(&id, &text, &tree, reads);
+        }
+        return Some(article(&id, tree));
+    }
+
+    let raw = text.clone();
     let mut tree = match fmt {
         "markup" => match (prop.as_str(), block) {
             ("content", true) => {
+                let ct = loaded_ct.or_else(|| vault.value(&id, "content_type")).unwrap_or_default();
                 let mut tree = content_type::tree_with_inline(
                     &text,
-                    &vault.value(&id, "content_type").unwrap_or_default(),
+                    &ct,
                     &vault.global_scripts().inline_tags,
                 );
                 // its boxes are that note's: ticking one changes that note
                 super::passes::own_tasks(&mut tree, &id);
                 tree
             }
-            ("content", false) => match vault.value(&id, "content_type").as_deref() {
-                Some(t) if !content_type::is_markup(t) => Node::text(text),
-                _ => Node::Fragment(inline_fragment(&text)),
-            },
+            ("content", false) => {
+                let ct = loaded_ct.or_else(|| vault.value(&id, "content_type"));
+                match ct.as_deref() {
+                    Some(t) if !content_type::is_markup(t) => Node::text(text),
+                    _ => Node::Fragment(inline_fragment(&text)),
+                }
+            }
             (_, true) => {
                 let mut tree = parse_full(&text).tree;
                 super::passes::disable_tasks(&mut tree);
@@ -104,29 +155,37 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
             Node::text(shown)
         }
     };
-    if let Some(msg) = problem {
-        let note = Node::el_attrs("span", vec![("class", "error".into())], vec![Node::text(msg)]);
-        tree = Node::Fragment(vec![tree, note]);
-    }
-    if block && !is_block(&tree) {
-        tree = Node::el("p", vec![tree]);
-    }
     stack.push(key);
     resolve(&mut tree, vault, Some(&id), stack);
     stack.pop();
-    tree
+    tree = if prop == "content" && block {
+        article(&id, tree)
+    } else if prop != "content" && !is_block(&tree) {
+        Node::el_attrs("data", vec![("value", raw)], vec![tree])
+    } else {
+        tree
+    };
+    if let Some(msg) = problem_msg {
+        let note = Node::el_attrs("span", vec![("class", "error".into())], vec![Node::text(msg)]);
+        tree = Node::Fragment(vec![tree, note]);
+    }
+    Some(tree)
 }
 
 /// A field of a note as `<view field="...">` shows it by default, for a table cell. A
 /// missing field gives nothing.
 pub fn cell(vault: &dyn Vault, note_id: &str, key: &str) -> Node {
     let attrs = vec![("field".to_string(), key.to_string())];
-    show(&attrs, vault, Some(note_id), &mut Vec::new())
+    show(&attrs, vault, Some(note_id), &mut Vec::new()).unwrap_or(Node::Fragment(vec![]))
 }
 
-/// A note's `content` as `<view note="..." block/>` shows it in place: its own scope,
+/// A note's `content` as `<view note="..."/>` shows it in place: its own scope,
 /// its own scripts and tags, and its own task boxes stamped with `note_id`.
 pub fn view_content_block(vault: &dyn Vault, note_id: &str, stack: &mut Vec<String>) -> Node {
     let attrs = vec![("field".to_string(), "content".to_string()), ("block".to_string(), "1".to_string())];
-    show(&attrs, vault, Some(note_id), stack)
+    match show(&attrs, vault, Some(note_id), stack) {
+        Some(Node::Element { tag, children, .. }) if tag == "article" => Node::Fragment(children),
+        Some(other) => other,
+        None => Node::Fragment(vec![]),
+    }
 }

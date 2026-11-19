@@ -532,29 +532,29 @@ fn rendering_resolves_links_includes_notes_and_marks_missing_ones() {
     write_note(&conn, &with_content("a", "A", "see <link to=\"Dose table\"/> and <link to=\"Nowhere\"/>")).unwrap();
     let html = render_page(
         Some(&conn),
-        "# Page\n\n<link to=\"A\">a</link> <link to=\"Gone\"/>\n\n<transclude note=\"Dose table\"/>\n\n<transclude note=\"Absent\"/>",
+        "# Page\n\n<link to=\"A\">a</link> <link to=\"Gone\"/>\n\n<view note=\"Dose table\"/>\n\n<view note=\"Absent\"/>",
         crate::content_type::NOTE,
         None,
     );
     assert!(html.contains("<a data-target=\"A\" href=\"#\">a</a>"), "{html}");
     assert!(html.contains("class=\"missing\""));
     assert!(html.contains("<td>5</td>"), "the included note's table is in the page");
-    assert!(html.contains("no note titled &quot;Absent&quot; yet"));
+    assert!(html.ends_with("</table></article>"), "a missing note with no fallback shows nothing: {html}");
     // links inside an included note are marked too
-    let html = render_page(Some(&conn), "<transclude note=\"A\"/>", crate::content_type::NOTE, None);
+    let html = render_page(Some(&conn), "<view note=\"A\"/>", crate::content_type::NOTE, None);
     assert!(html.contains("<a data-target=\"Dose table\" href=\"#\">Dose table</a>"), "{html}");
     assert!(html.contains("data-target=\"Nowhere\"") && html.contains("class=\"missing\""));
 }
 
 #[test]
-fn a_note_that_includes_itself_or_loops_renders_with_an_error_not_a_hang() {
+fn a_note_that_includes_itself_or_loops_falls_back_not_a_hang() {
     let conn = crate::db::open_scratch().unwrap();
-    write_note(&conn, &with_content("a", "A", "a: <transclude note=\"B\"/>")).unwrap();
-    write_note(&conn, &with_content("b", "B", "b: <transclude note=\"A\"/>")).unwrap();
-    let html = render_page(Some(&conn), "<transclude note=\"A\"/>", crate::content_type::NOTE, None);
-    assert!(html.contains("loops or nests too deeply"));
-    let own = render_page(Some(&conn), "<transclude note=\"A\"/>\n\n<transclude note=\"A\"/>", crate::content_type::NOTE, None);
-    assert_eq!(own.matches("loops or nests too deeply").count(), 2);
+    write_note(&conn, &with_content("a", "A", "a: <view note=\"B\"/>")).unwrap();
+    write_note(&conn, &with_content("b", "B", "b: <view note=\"A\">back to a</view>")).unwrap();
+    let html = render_page(Some(&conn), "<view note=\"A\"/>", crate::content_type::NOTE, None);
+    assert_eq!(html, "<article><p>a:</p><article><p>b:</p><p>back to a</p></article></article>");
+    let own = render_page(Some(&conn), "<view note=\"A\"/>\n\n<view note=\"A\"/>", crate::content_type::NOTE, None);
+    assert_eq!(own.matches("back to a").count(), 2, "{own}");
 }
 
 #[test]
@@ -563,7 +563,7 @@ fn an_included_page_is_kept_until_the_vault_changes() {
     let pages = crate::pages::PageCache::default();
     write_note(&conn, &with_content("x", "X", "one")).unwrap();
     write_note(&conn, &with_content("d", "D", "<script>(note-content (note \"X\"))</script>")).unwrap();
-    let host = "<transclude note=\"D\"/>\n\n<transclude note=\"D\"/>\n\n<transclude note=\"D\"/>";
+    let host = "<view note=\"D\"/>\n\n<view note=\"D\"/>\n\n<view note=\"D\"/>";
     let show = || render_page_with(Some((&conn, &pages)), host, crate::content_type::NOTE, None);
     let first = show();
     assert_eq!(first.matches("<pre class=\"result\">one</pre>").count(), 3, "{first}");
@@ -586,7 +586,7 @@ fn a_kept_page_still_counts_what_it_read_for_the_page_that_includes_it() {
     write_note(&conn, &with_content("d", "D", "<script>(note-title (note \"X\"))</script>")).unwrap();
     let reads = || {
         let vault = ConnVault::with_pages(&conn, &pages);
-        let mut tree = crate::content_type::page("<transclude note=\"D\"/>", crate::content_type::NOTE);
+        let mut tree = crate::content_type::page("<view note=\"D\"/>", crate::content_type::NOTE);
         crate::markup::resolve(&mut tree, &vault, None, &mut Vec::new());
         let deps = vault.deps.into_inner();
         (deps.titles.into_iter().collect::<Vec<_>>(), deps.scripts)
@@ -601,10 +601,10 @@ fn a_kept_page_still_counts_what_it_read_for_the_page_that_includes_it() {
 fn a_page_that_hit_the_loop_limit_is_not_kept() {
     let conn = crate::db::open_scratch().unwrap();
     let pages = crate::pages::PageCache::default();
-    write_note(&conn, &with_content("a", "A", "a: <transclude note=\"B\"/>")).unwrap();
-    write_note(&conn, &with_content("b", "B", "b: <transclude note=\"A\"/>")).unwrap();
-    let html = render_page_with(Some((&conn, &pages)), "<transclude note=\"A\"/>", crate::content_type::NOTE, None);
-    assert!(html.contains("loops or nests too deeply"));
+    write_note(&conn, &with_content("a", "A", "a: <view note=\"B\"/>")).unwrap();
+    write_note(&conn, &with_content("b", "B", "b: <view note=\"A\"/>")).unwrap();
+    let html = render_page_with(Some((&conn, &pages)), "<view note=\"A\"/>", crate::content_type::NOTE, None);
+    assert!(html.contains("<p>b:</p>") && html.matches("a:").count() == 1, "{html}");
     assert_eq!(pages.len(), 0, "a page with a loop error depends on where it was included from");
 }
 
@@ -618,9 +618,9 @@ fn rendering_without_a_vault_marks_every_link_missing() {
 fn the_edges_follow_a_transclusion_so_a_rename_rewrites_it() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_content("t", "Old", "x")).unwrap();
-    write_note(&conn, &with_content("a", "A", "<transclude note=\"Old\"/> and <link to=\"Old\"/>")).unwrap();
+    write_note(&conn, &with_content("a", "A", "<view note=\"Old\"/> and <link to=\"Old\"/>")).unwrap();
     write_note(&conn, &with_content("t", "New", "x")).unwrap();
-    assert_eq!(content_of(&conn, "a"), "<transclude note=\"New\"/> and <link to=\"New\"/>");
+    assert_eq!(content_of(&conn, "a"), "<view note=\"New\"/> and <link to=\"New\"/>");
 }
 
 fn plain(id: &str, title: &str, content: &str) -> NoteIn {
@@ -681,8 +681,8 @@ fn plain_text_renders_as_typed_and_is_included_as_typed() {
     write_note(&conn, &plain("p", "Log", "**not bold** <link to=\"A\"/>")).unwrap();
     let shown = render_page(Some(&conn), "**not bold** <link to=\"A\"/>", crate::content_type::PLAIN, None);
     assert_eq!(shown, "<pre>**not bold** &lt;link to=&quot;A&quot;/&gt;</pre>");
-    let included = render_page(Some(&conn), "<transclude note=\"Log\"/>", crate::content_type::NOTE, None);
-    assert_eq!(included, "<pre>**not bold** &lt;link to=&quot;A&quot;/&gt;</pre>");
+    let included = render_page(Some(&conn), "<view note=\"Log\"/>", crate::content_type::NOTE, None);
+    assert_eq!(included, "<article><pre>**not bold** &lt;link to=&quot;A&quot;/&gt;</pre></article>");
 }
 
 #[test]
@@ -691,6 +691,25 @@ fn notes_from_before_the_type_was_settled_are_migrated() {
     conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('o', 'O', 'x', 'text/x-creole', 'x', 'x')", []).unwrap();
     crate::db::init(&conn).unwrap();
     assert_eq!(load_note(&conn, "o").unwrap().unwrap().content_type, "text/vnd.coqui");
+}
+
+#[test]
+fn notes_and_fields_with_transclude_are_migrated_to_view() {
+    let conn = crate::db::open_scratch().unwrap();
+    conn.execute(
+        "INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('a', 'A', '<transclude note=\"B\"/> and <transclude note=\"C\"></transclude>', 'text/vnd.coqui', 'x', 'x')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO note_field (note_id, name, ord, value_type, value_text) VALUES ('a', 'ref', 0, 'text', '<transclude note=\"B\"/>')",
+        [],
+    )
+    .unwrap();
+    crate::db::init(&conn).unwrap();
+    let note = load_note(&conn, "a").unwrap().unwrap();
+    assert_eq!(note.content, "<view note=\"B\"/> and <view note=\"C\"></view>");
+    assert_eq!(note.fields.iter().find(|f| f.name == "ref").unwrap().text, "<view note=\"B\"/>");
 }
 
 fn with_fields(id: &str, title: &str, fields: &[(&str, &str)]) -> NoteIn {
@@ -776,13 +795,13 @@ fn a_page_with_no_note_or_no_vault_shows_disabled_controls() {
 #[test]
 fn a_note_cannot_include_itself_and_inputs_in_an_included_note_bind_to_it() {
     let conn = crate::db::open_scratch().unwrap();
-    write_note(&conn, &with_content("m", "Me", "self <transclude note=\"Me\"/>")).unwrap();
-    let h = shown(&conn, "m", "<transclude note=\"Me\"/>");
-    assert_eq!(h.matches("loops or nests too deeply").count(), 1, "{h}");
-    assert!(!h.contains("self"), "no copy of the note inside itself");
+    write_note(&conn, &with_content("m", "Me", "self <view note=\"Me\"/>")).unwrap();
+    let h = shown(&conn, "m", "<view note=\"Me\"/>");
+    assert!(!h.contains("self "), "no copy of the note inside itself: {h}");
+    assert!(shown(&conn, "m", "<view note=\"Me\">its fallback</view>").contains("its fallback"));
     write_note(&conn, &with_fields("w", "Widget", &[("qty", "3")])).unwrap();
     write_note(&conn, &NoteIn { content: "<input bind=\"qty\"/>".into(), ..with_fields("w", "Widget", &[("qty", "3")]) }).unwrap();
-    let h = shown(&conn, "other", "<transclude note=\"Widget\"/>");
+    let h = shown(&conn, "other", "<view note=\"Widget\"/>");
     assert!(h.contains("data-note=\"w\"") && h.contains("value=\"3\""), "{h}");
 }
 
@@ -1206,31 +1225,31 @@ fn notes_to_table_builds_a_table_from_fields_and_labels() {
     assert_eq!(
         table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title \"Title\" :year \"Year\"))"),
         "<table><thead><tr><th>Title</th><th>Year</th></tr></thead><tbody>\
-         <tr><td>Akira</td><td>1988</td></tr><tr><td>Ghost</td><td>1995</td></tr></tbody></table>"
+         <tr><td><data value=\"Akira\">Akira</data></td><td><data value=\"1988\">1988</data></td></tr><tr><td><data value=\"Ghost\">Ghost</data></td><td><data value=\"1995\">1995</data></td></tr></tbody></table>"
     );
     // the lazy form: no labels, so each key is Title-cased; a field no note has is a blank column
     let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title :year :doesnt-exist :content-type))");
     assert!(h.contains("<th>Title</th><th>Year</th><th>Doesnt Exist</th><th>Content Type</th>"), "{h}");
-    assert!(h.contains("<tr><td>Akira</td><td>1988</td><td></td><td>text/vnd.coqui</td></tr>"), "{h}");
+    assert!(h.contains("<tr><td><data value=\"Akira\">Akira</data></td><td><data value=\"1988\">1988</data></td><td></td><td>text/vnd.coqui</td></tr>"), "{h}");
     // labels and bare keys mix
     let h = table_of(&conn, "(notes->table (select-notes :tag \"film\") :fields '(:title :doesnt-exist \"Likely Blank?\" :year))");
-    assert!(h.contains("<th>Title</th><th>Likely Blank?</th><th>Year</th>") && h.contains("<td>Heat</td><td></td><td>1995</td>"), "{h}");
+    assert!(h.contains("<th>Title</th><th>Likely Blank?</th><th>Year</th>") && h.contains("<td><data value=\"Heat\">Heat</data></td><td></td><td><data value=\"1995\">1995</data></td>"), "{h}");
 }
 
 #[test]
 fn a_missing_field_is_blank_and_a_false_one_says_false() {
     let conn = select_library();
     let h = table_of(&conn, "(notes->table (list (note \"Akira\") (note \"Ghost\") (note \"Heat\")) :fields '(:title :watched))");
-    assert!(h.contains("<td>Akira</td><td>true</td>") && h.contains("<td>Ghost</td><td>false</td>") && h.contains("<td>Heat</td><td></td>"), "{h}");
+    assert!(h.contains("<td><data value=\"Akira\">Akira</data></td><td><data value=\"true\">true</data></td>") && h.contains("<td><data value=\"Ghost\">Ghost</data></td><td><data value=\"false\">false</data></td>") && h.contains("<td><data value=\"Heat\">Heat</data></td><td></td>"), "{h}");
     let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title :tags :created))");
-    assert!(h.contains("<td>Akira</td><td>anime, classic</td><td>20"), "{h}");
+    assert!(h.contains("<td><data value=\"Akira\">Akira</data></td><td>anime, classic</td><td><data value=\"20"), "{h}");
 }
 
 #[test]
 fn a_table_can_have_no_header_an_empty_message_and_its_own_cells() {
     let conn = select_library();
     let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title) :header #f)");
-    assert_eq!(h, "<table><tbody><tr><td>Akira</td></tr><tr><td>Ghost</td></tr></tbody></table>");
+    assert_eq!(h, "<table><tbody><tr><td><data value=\"Akira\">Akira</data></td></tr><tr><td><data value=\"Ghost\">Ghost</data></td></tr></tbody></table>");
     assert_eq!(
         table_of(&conn, "(notes->table (select-notes :tag \"none\") :fields '(:title) :empty-message \"No Anime Found.\")"),
         "<p>No Anime Found.</p>"
@@ -1300,9 +1319,9 @@ fn a_markdown_note_is_shown_and_takes_part_in_nothing() {
     save(&conn, "t", "Renamed", "x", &[], &[]);
     assert_eq!(load_note(&conn, "m").unwrap().unwrap().content, md);
     // included in a note, it is shown as typed; its tasks cannot be ticked
-    save(&conn, "h2", "Host2", "<transclude note=\"Mark\"/>", &[], &[]);
-    let h = shown(&conn, "h2", "<transclude note=\"Mark\"/>");
-    assert!(h.starts_with("<pre># Hi") && !h.contains("<h1>"), "{h}");
+    save(&conn, "h2", "Host2", "<view note=\"Mark\"/>", &[], &[]);
+    let h = shown(&conn, "h2", "<view note=\"Mark\"/>");
+    assert!(h.starts_with("<article><pre># Hi") && !h.contains("<h1>"), "{h}");
     assert!(toggle_task(&conn, "m", 0, true).unwrap_err().contains("no task boxes"));
     // its fields are markup as in every note
     let h = shown(&conn, "h2", "<view note=\"Mark\" field=\"f\"/>");
@@ -1371,7 +1390,7 @@ fn a_table_starts_in_the_order_asked_with_missing_values_last() {
     let conn = select_library();
     let titles = |opts: &str| {
         let h = table_of(&conn, &format!("(notes->table (list (note \"Here\") (note \"Ghost\") (note \"Akira\")) :fields '(:title :year) {opts})"));
-        h.split("<tr><td>").skip(1).map(|r| r.split('<').next().unwrap().to_string()).collect::<Vec<_>>().join(",")
+        h.split("<tr><td>").skip(1).map(|r| r.strip_prefix("<data").map_or(r, |d| &d[d.find('>').unwrap() + 1..]).split('<').next().unwrap().to_string()).collect::<Vec<_>>().join(",")
     };
     assert_eq!(titles(""), "Here,Ghost,Akira", "as given");
     assert_eq!(titles(":sort :year"), "Akira,Ghost,Here");
@@ -1665,7 +1684,7 @@ fn a_position_that_is_not_a_task_marker_changes_nothing() {
 fn a_box_in_an_included_note_changes_that_note_and_a_box_in_a_field_or_a_script_cannot_be_ticked() {
     let conn = crate::db::open_scratch().unwrap();
     save(&conn, "t", "Todo", TASKS, &[], &[("list", "* [ ] in a field")]);
-    save(&conn, "h", "Host", "<transclude note=\"Todo\"/>\n\n<view note=\"Todo\" block/>\n\n<view note=\"Todo\" field=\"list\" block/>", &[], &[]);
+    save(&conn, "h", "Host", "<view note=\"Todo\"/>\n\n<view note=\"Todo\" block/>\n\n<view note=\"Todo\" field=\"list\" block/>", &[], &[]);
     let h = task_boxes(&conn, "h");
     // the included and the viewed content belong to Todo
     assert_eq!(h.matches("data-task-note=\"t\"").count(), 6, "{h}");
@@ -1705,15 +1724,15 @@ fn view_defaults_the_field_to_content_and_the_note_to_the_current_one() {
     write_note(&conn, &NoteIn { content: "# Big\n\nbody **b**".into(), ..with_fields("o", "Other", &[("dose", "5 mg"), ("rich", "see <link to=\"Here\">here</link> and **bold**")]) }).unwrap();
     write_note(&conn, &with_fields("h", "Here", &[("dose", "9 mg")])).unwrap();
     // the current note's field
-    assert_eq!(shown(&conn, "h", "Dose: <view field=\"dose\"/>."), "<p>Dose: 9 mg.</p>");
+    assert_eq!(shown(&conn, "h", "Dose: <view field=\"dose\"/>."), "<p>Dose: <data value=\"9 mg\">9 mg</data>.</p>");
     // another note's field
-    assert_eq!(shown(&conn, "h", "Dose: <view note=\"Other\" field=\"dose\"/>."), "<p>Dose: 5 mg.</p>");
-    // another note, no field: its content, flowing in the paragraph, so no block syntax
-    let inline = shown(&conn, "h", "<view note=\"Other\"/>");
+    assert_eq!(shown(&conn, "h", "Dose: <view note=\"Other\" field=\"dose\"/>."), "<p>Dose: <data value=\"5 mg\">5 mg</data>.</p>");
+    // another note, no field: block by default (shows the whole page, as an article)
+    let page = shown(&conn, "h", "<view note=\"Other\"/>");
+    assert!(page.starts_with("<article><h1>Big</h1><p>body <strong>b</strong></p>"), "{page}");
+    // ...or flowing inline in the paragraph with the inline flag
+    let inline = shown(&conn, "h", "<view note=\"Other\" inline/>");
     assert!(inline.starts_with("<p># Big") && inline.contains("<strong>b</strong>"), "{inline}");
-    // ...or as the page with the block flag
-    let page = shown(&conn, "h", "<view note=\"Other\" block/>");
-    assert!(page.starts_with("<h1>Big</h1><p>body <strong>b</strong></p>"), "{page}");
     // a field is markup: its links resolve and its marks apply
     let rich = shown(&conn, "h", "<view note=\"Other\" field=\"rich\"/>");
     assert!(rich.contains("<a data-target=\"Here\" href=\"#\">here</a>") && rich.contains("<strong>bold</strong>"), "{rich}");
@@ -1723,18 +1742,18 @@ fn view_defaults_the_field_to_content_and_the_note_to_the_current_one() {
 fn view_shows_properties_and_says_nothing_for_a_missing_field() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_content("a", "A <b>", "x")).unwrap();
-    assert_eq!(shown(&conn, "a", "t: <view field=\"title\"/>"), "<p>t: A &lt;b&gt;</p>");
-    assert!(shown(&conn, "a", "m: <view field=\"modified\"/>").contains("m: 20"));
+    assert_eq!(shown(&conn, "a", "t: <view field=\"title\"/>"), "<p>t: <data value=\"A &lt;b&gt;\">A &lt;b&gt;</data></p>");
+    assert!(shown(&conn, "a", "m: <view field=\"modified\"/>").contains("m: <data value=\"20"));
     assert_eq!(shown(&conn, "a", "x<view field=\"nope\"/>y"), "<p>xy</p>");
-    let gone = shown(&conn, "a", "<view note=\"Nowhere\" field=\"f\"/>");
-    assert!(gone.contains("class=\"missing\"") && gone.contains("no note titled &quot;Nowhere&quot; yet"), "{gone}");
+    assert_eq!(shown(&conn, "a", "x<view field=\"nope\">-</view>y"), "<p>x-y</p>", "a missing field shows the fallback");
+    assert_eq!(shown(&conn, "a", "<view note=\"Nowhere\" field=\"f\"/>"), "", "a missing note with no fallback shows nothing");
+    assert_eq!(shown(&conn, "a", "<view note=\"Nowhere\" field=\"f\">none</view>"), "<p>none</p>");
 }
 
 #[test]
 fn view_is_blank_without_a_note_or_a_field() {
-    let e = crate::markup::parse_full("<view/>").errors;
-    assert_eq!(e.len(), 1);
-    assert!(e[0].msg.contains("note=") && e[0].msg.contains("field="));
+    // the current note with an empty field: nothing, and no mistake
+    assert!(crate::markup::parse_full("<view/>").errors.is_empty());
     assert_eq!(crate::markup::parse_full("<view note=\"\"/>").errors.len(), 1);
     assert_eq!(crate::markup::parse_full("<view field=\"tags\"/>").errors.len(), 1, "a built-in that is not shown");
     assert_eq!(crate::markup::parse_full("<view field=\"dose\"/>").errors.len(), 0);
@@ -1742,18 +1761,21 @@ fn view_is_blank_without_a_note_or_a_field() {
 }
 
 #[test]
-fn a_field_that_shows_itself_or_loops_stops_with_an_error() {
+fn a_field_that_shows_itself_or_loops_falls_back() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_fields("a", "A", &[("f", "a:<view note=\"B\" field=\"g\"/>")])).unwrap();
-    write_note(&conn, &with_fields("b", "B", &[("g", "b:<view note=\"A\" field=\"f\"/>"), ("me", "<view field=\"me\"/>")])).unwrap();
+    write_note(&conn, &with_fields("b", "B", &[("g", "b:<view note=\"A\" field=\"f\">loop</view>"), ("me", "<view field=\"me\">me again</view>")])).unwrap();
     let h = shown(&conn, "a", "<view field=\"f\"/>");
-    assert!(h.contains("loops or nests too deeply") && h.contains("a:") && h.contains("b:"), "{h}");
+    assert_eq!(
+        h,
+        "<p><data value=\"a:&lt;view note=&quot;B&quot; field=&quot;g&quot;/&gt;\">a:<data value=\"b:&lt;view note=&quot;A&quot; field=&quot;f&quot;&gt;loop&lt;/view&gt;\">b:loop</data></data></p>"
+    );
     let own = shown(&conn, "b", "<view field=\"me\"/>");
-    assert_eq!(own.matches("loops or nests too deeply").count(), 1, "{own}");
+    assert_eq!(own.matches(">me again<").count(), 1, "{own}");
     // showing the note's own content inside its content is a loop too
     write_note(&conn, &with_content("c", "C", "again <view field=\"content\" block/>")).unwrap();
     let c = shown(&conn, "c", "<view field=\"content\" block/>");
-    assert_eq!(c.matches("loops or nests too deeply").count(), 1, "{c}");
+    assert!(!c.contains("again"), "no copy of the note inside itself: {c}");
 }
 
 #[test]
@@ -1768,8 +1790,8 @@ fn inputs_in_a_viewed_field_belong_to_the_note_it_came_from() {
 fn a_plain_text_notes_content_is_shown_as_typed() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &NoteIn { content_type: "text/plain".into(), ..with_content("p", "Log", "**not bold** <b>") }).unwrap();
-    assert_eq!(shown(&conn, "x", "<view note=\"Log\"/>"), "<p>**not bold** &lt;b&gt;</p>");
-    assert_eq!(shown(&conn, "x", "<view note=\"Log\" block/>"), "<pre>**not bold** &lt;b&gt;</pre>");
+    assert_eq!(shown(&conn, "x", "<view note=\"Log\" inline/>"), "<p>**not bold** &lt;b&gt;</p>");
+    assert_eq!(shown(&conn, "x", "<view note=\"Log\"/>"), "<article><pre>**not bold** &lt;b&gt;</pre></article>");
 }
 
 #[test]
@@ -1788,30 +1810,31 @@ fn view_formats_numbers_booleans_text_and_times_by_what_the_value_is() {
     )
     .unwrap();
     let v = |src: &str| shown(&conn, "a", src);
-    assert_eq!(v("<view field=\"pi\"/>"), "<p>3.14159</p>");
-    assert_eq!(v("<view field=\"pi\" format=\"fixed\"/>"), "<p>3.14</p>");
-    assert_eq!(v("<view field=\"pi\" format=\"fixed\" digits=\"4\"/>"), "<p>3.1416</p>");
-    assert_eq!(v("<view field=\"ratio\" format=\"percent\"/>"), "<p>26%</p>");
-    assert_eq!(v("<view field=\"ratio\" format=\"percent\" digits=\"1\"/>"), "<p>25.6%</p>");
-    assert_eq!(v("<view field=\"done\" format=\"yesno\"/> <view field=\"off\" format=\"yesno\"/>"), "<p>yes no</p>");
-    assert_eq!(v("<view field=\"done\" format=\"check\"/><view field=\"off\" format=\"check\"/>"), "<p>☑☐</p>");
-    assert_eq!(v("<view field=\"when\"/>"), "<p>2026-11-09T14:30</p>");
-    assert_eq!(v("<view field=\"when\" format=\"time\"/>"), "<p>14:30</p>");
-    assert_eq!(v("<view field=\"when\" format=\"datetime\"/>"), "<p>2026-11-09 14:30</p>");
+    assert_eq!(v("<view field=\"pi\"/>"), "<p><data value=\"3.14159\">3.14159</data></p>");
+    assert_eq!(v("<view field=\"pi\" format=\"fixed\"/>"), "<p><data value=\"3.14159\">3.14</data></p>");
+    assert_eq!(v("<view field=\"pi\" format=\"fixed\" digits=\"4\"/>"), "<p><data value=\"3.14159\">3.1416</data></p>");
+    assert_eq!(v("<view field=\"ratio\" format=\"percent\"/>"), "<p><data value=\"0.256\">26%</data></p>");
+    assert_eq!(v("<view field=\"ratio\" format=\"percent\" digits=\"1\"/>"), "<p><data value=\"0.256\">25.6%</data></p>");
+    assert_eq!(v("<view field=\"done\" format=\"yesno\"/> <view field=\"off\" format=\"yesno\"/>"), "<p><data value=\"true\">yes</data> <data value=\"false\">no</data></p>");
+    assert_eq!(v("<view field=\"done\" format=\"check\"/><view field=\"off\" format=\"check\"/>"), "<p><data value=\"true\">☑</data><data value=\"false\">☐</data></p>");
+    assert_eq!(v("<view field=\"when\"/>"), "<p><data value=\"2026-11-09T14:30\">2026-11-09T14:30</data></p>");
+    assert_eq!(v("<view field=\"when\" format=\"time\"/>"), "<p><data value=\"2026-11-09T14:30\">14:30</data></p>");
+    assert_eq!(v("<view field=\"when\" format=\"datetime\"/>"), "<p><data value=\"2026-11-09T14:30\">2026-11-09 14:30</data></p>");
     assert!(v("<view field=\"old\" format=\"relative\"/>").contains("years ago"));
-    assert_eq!(v("<view field=\"old\" format=\"date\"/>"), "<p>2000-01-01</p>");
+    assert_eq!(v("<view field=\"old\" format=\"date\"/>"), "<p><data value=\"2000-01-01\">2000-01-01</data></p>");
     // created and modified are times, so they have time formats
     assert!(v("<view field=\"modified\" format=\"relative\"/>").contains("just now"));
-    assert_eq!(v("<view field=\"modified\" format=\"date\"/>").len(), "<p>2026-11-09</p>".len());
+    let d = v("<view field=\"modified\" format=\"date\"/>");
+    assert!(d.starts_with("<p><data value=\"20") && d.ends_with("</data></p>") && d.len() > "<p><data value=\"\"></data></p>".len() + 20, "{d}");
     // text: markup by default, or exactly as typed
-    assert_eq!(v("<view field=\"txt\"/>"), "<p>see <strong>this</strong></p>");
-    assert_eq!(v("<view field=\"txt\" format=\"plain\"/>"), "<p>see **this**</p>");
-    assert_eq!(v("<view field=\"txt\" format=\"code\"/>"), "<p><code>see **this**</code></p>");
+    assert_eq!(v("<view field=\"txt\"/>"), "<p><data value=\"see **this**\">see <strong>this</strong></data></p>");
+    assert_eq!(v("<view field=\"txt\" format=\"plain\"/>"), "<p><data value=\"see **this**\">see **this**</data></p>");
+    assert_eq!(v("<view field=\"txt\" format=\"code\"/>"), "<p><data value=\"see **this**\"><code>see **this**</code></data></p>");
     assert_eq!(v("<view field=\"txt\" format=\"code\" block/>"), "<pre><code>see **this**</code></pre>");
     assert_eq!(v("<view field=\"txt\" format=\"plain\" block/>"), "<div style=\"white-space: pre-wrap\">see **this**</div>");
-    assert_eq!(v("<view field=\"content\" format=\"plain\" block/>"), "<div style=\"white-space: pre-wrap\">line one\n**line** two</div>");
-    // block puts a formatted value in its own paragraph
-    assert_eq!(v("a <view field=\"pi\" format=\"fixed\" block/> b"), "<p>a</p><p>3.14</p><p>b</p>");
+    assert_eq!(v("<view field=\"content\" format=\"plain\" block/>"), "<article><div style=\"white-space: pre-wrap\">line one\n**line** two</div></article>");
+    // block sets a formatted value apart, with no paragraph around it
+    assert_eq!(v("a <view field=\"pi\" format=\"fixed\" block/> b"), "<p>a</p><data value=\"3.14159\">3.14</data><p>b</p>");
 }
 
 #[test]
@@ -1820,15 +1843,15 @@ fn a_format_from_the_wrong_kind_is_an_error_beside_the_default() {
     write_note(&conn, &with_fields("a", "A", &[("n", "5"), ("t", "hello"), ("b", "true"), ("d", "2026-11-09")])).unwrap();
     let v = |src: &str| shown(&conn, "a", src);
     let h = v("<view field=\"n\" format=\"yesno\"/>");
-    assert!(h.starts_with("<p>5<span class=\"error\">") && h.contains("`yesno` does not fit n: this holds a number, so use plain, fixed, percent"), "{h}");
+    assert!(h.starts_with("<p><data value=\"5\">5</data><span class=\"error\">") && h.contains("`yesno` does not fit n: this holds a number, so use plain, fixed, percent"), "{h}");
     assert!(v("<view field=\"t\" format=\"fixed\"/>").contains("holds text, so use markup, plain, code"));
     assert!(v("<view field=\"b\" format=\"percent\"/>").contains("holds true or false"));
     assert!(v("<view field=\"d\" format=\"markup\"/>").contains("holds a date or time"));
     assert!(v("<view field=\"title\" format=\"date\"/>").contains("class=\"error\""));
     // a title is a name, so it is plain by default, and may be asked for as markup
     write_note(&conn, &with_content("m", "Mark **me**", "x")).unwrap();
-    assert_eq!(shown(&conn, "m", "<view field=\"title\"/>"), "<p>Mark **me**</p>");
-    assert_eq!(shown(&conn, "m", "<view field=\"title\" format=\"markup\"/>"), "<p>Mark <strong>me</strong></p>");
+    assert_eq!(shown(&conn, "m", "<view field=\"title\"/>"), "<p><data value=\"Mark **me**\">Mark **me**</data></p>");
+    assert_eq!(shown(&conn, "m", "<view field=\"title\" format=\"markup\"/>"), "<p><data value=\"Mark **me**\">Mark <strong>me</strong></data></p>");
     // an empty field shows nothing whatever the format
     write_note(&conn, &with_fields("e", "E", &[("n", "")])).unwrap();
     assert_eq!(shown(&conn, "e", "x<view field=\"n\" format=\"fixed\"/>y"), "<p>xy</p>");

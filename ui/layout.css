@@ -864,8 +864,21 @@
   }
 
   /* the note as it is read: header, page and footer, one block that scrolls in #note-view */
+  /* the note is at least as tall as #note-view, even when it is empty, so its footer sits at the bottom of the view: the page
+     takes the room that is left, and the footer is pushed down to the foot (or, when the page is longer, follows it) */
   #note-view > note {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto; /* in #note-view when that is a column of its own (a chat, a REPL) */
+    min-height: 100%; /* in #note-view when it is not */
+  }
+
+  #note-view > note > .note-body {
+    flex: 1 0 auto;
+  }
+
+  #note-view > note > footer {
+    flex: none;
   }
 
   /* a REPL's prompt stays in sight at the foot of the page while the log is scrolled up */
@@ -887,7 +900,7 @@
     align-items: stretch;
     margin: 0.75rem 0 0;
     border: 0;
-    padding: 0 0 1rem;
+    padding: 0; /* the space under the box is the page's own padding, not a second one on top of it */
   }
 
   .llm-composer-editor {

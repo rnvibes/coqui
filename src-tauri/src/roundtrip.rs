@@ -28,12 +28,12 @@ const TAGS: &[&str] = &["anime", "Drugs", "日本", "a b", "x%y", "😀"];
 const FIELDS: &[&str] = &["year", "dose", "status", "ほん"];
 const PIECES: &[&str] = &[
     "plain words ", "**bold** ", "_it_ ", "\n\n", "# Heading\n", "- item\n", "1. one\n", "- [ ] task\n", "| a | b |\n|---|---|\n| 1 | 2 |\n", "&darr; ", "x -> y ",
-    "<link to=\"Alpha\"/> ", "[[Béta]] ", "[[the label|Dose table]] ", "<transclude note=\"a b\"/>\n\n", "<link to=\"Gone\"/> ", "<link to=\"日本語\">jp</link> ",
+    "<link to=\"Alpha\"/> ", "[[Béta]] ", "[[the label|Dose table]] ", "<view note=\"a b\"/>\n\n", "<link to=\"Gone\"/> ", "<link to=\"日本語\">jp</link> ",
     "<input bind=\"dose\"/> ", "<view note=\"Berserk\" field=\"year\"/> ", "`code` ", "<code>raw <b></code>\n", "é😀 ", "<script>(+ 1 2)</script>\n",
 ];
 
 fn has_links(content: &str) -> bool {
-    ["[[", "<link", "<transclude", "<input", "<view", "<script", "<image"].iter().any(|p| content.contains(p))
+    ["[[", "<link", "<input", "<view", "<script", "<image"].iter().any(|p| content.contains(p))
 }
 
 type Edges = Vec<(String, String, Option<String>)>;

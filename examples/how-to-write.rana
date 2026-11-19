@@ -222,12 +222,12 @@ While you type a `path`, starting with `/` or `~/`, the editor lists the files a
 ### Including another note
 
 <code>
-<transclude note="Dose table"/>
+<view note="Dose table"/>
 </code>
 
-The other note's page appears in that place. A note that includes itself, directly or through others, shows an error there instead.
+The other note's page appears in that place. A note that includes itself, directly or through others, or names a note that does not exist yet, shows a placeholder card there instead.
 
-To move part of a note into a note of its own, select the text and press **Extract** in the toolbar. A window called EXTRACT-TRANSCLUSION opens with the text, an empty title and a tag naming the note it came from. Give it a title and press **Extract**: the new note is saved, and the selection is replaced by a `transclude` of it. The note you are editing is saved as usual, when you leave the editor.
+To move part of a note into a note of its own, select the text and press **Extract** in the toolbar. A window called EXTRACT-TRANSCLUSION opens with the text, an empty title and a tag naming the note it came from. Give it a title and press **Extract**: the new note is saved, and the selection is replaced by a `view` of it. The note you are editing is saved as usual, when you leave the editor.
 
 ### Inputs
 
@@ -257,7 +257,7 @@ Dose: <view field="dose"/> mg
 <view note="Dose table" field="notes" block/>
 </code>
 
-A field is read as markup, so a link or a bold mark in it shows as one. `field` can be `title`, `content`, `created`, `modified`, `id` or any field name. A `view` flows in the paragraph, so a note's content is shown without its headings and lists. Add `block` to show the whole page. A note that shows itself, directly or through others, shows an error there instead.
+A field is read as markup, so a link or a bold mark in it shows as one. `field` can be `title`, `content`, `created`, `modified`, `id` or any field name. Without `field`, a `view` is a block and shows the note's whole page; with `field`, it flows inline in the paragraph. Add `inline` or `block` to choose the other. A note that shows itself, directly or through others, or names a missing note, shows a placeholder card there instead.
 
 `format` says how a value is shown, and what it may be depends on what the value is:
 
@@ -278,7 +278,7 @@ A format from the wrong kind is an error beside the value, and the usual format 
 
 ### Block and inline
 
-Most tags stand on their own lines (`block`). `link`, `image`, `input` and `view` flow in the paragraph (`inline`). Add `inline` or `block` to a tag to choose the other.
+Most tags stand on their own lines (`block`). `link`, `image`, `input` and `<view field="..."/>` flow in the paragraph (`inline`); `<view note="..."/>` without `field` is a block. Add `inline` or `block` to a tag to choose the other.
 
 ### Scripts
 

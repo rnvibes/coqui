@@ -637,9 +637,9 @@ mod tests {
         assert!(p.errors.is_empty(), "{:?}", p.errors);
         let html = crate::node::to_html(&p.tree);
         // examples inside code tags and backticks are text, never live tags
-        assert!(html.contains("&lt;transclude note=&quot;Dose table&quot;/&gt;"));
+        assert!(html.contains("&lt;view note=&quot;Dose table&quot;/&gt;"));
         assert!(html.contains("<code>&lt;link to=&quot;No such note yet&quot;/&gt;</code>"));
-        assert!(!html.contains("<transclude"));
+        assert!(!html.contains("<view"));
         // the live examples are real links
         assert!(html.contains("<a data-target=\"How to write a note\">this guide</a>"));
         assert!(html.contains("<a href=\"https://example.com\">a website</a>"));

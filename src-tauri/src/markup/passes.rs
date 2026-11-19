@@ -140,12 +140,21 @@ thread_local! {
     static LOOPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub(super) fn loops_count() -> usize {
+    LOOPS.with(|n| n.get())
+}
+
+pub(super) fn record_loop() {
+    LOOPS.with(|n| n.set(n.get() + 1));
+}
+
 /// Resolve the parts of a page that depend on the vault, in one walk that
 /// carries the scope. `scope` is the note being resolved, which is what `note`
-/// means to the inputs in it. A `transclude` is replaced by the page of the note
-/// it names, resolved with that note as the scope. A note that includes itself,
-/// in any loop, or nests too deep, shows an error in that place instead; `stack`
-/// holds the titles being resolved, starting with the note itself.
+/// means to the inputs and views in it. A `<view>` is replaced by the content
+/// or field of the note it names, resolved with that note as the scope. A note
+/// that includes itself, directly or through a chain, or a missing target, shows
+/// a placeholder card in that place instead; `stack` holds the active view keys,
+/// starting with the note itself (`root_stack`).
 ///
 /// The scripts of one note share an engine, so a definition is there for the scripts after it. When the walk is done, the tags those scripts defined with
 /// `def-xml` are expanded, wherever they are used in the note, and any other tag the
@@ -196,9 +205,14 @@ fn split_paragraphs(node: &mut Node) {
     }
 }
 
-/// Merge adjacent lists of the same kind across resolved transclusions and scripts,
+/// The mark on a viewed note's `<article>`, and on the list items it gives to a list beside it.
+pub(super) const VIEW_NOTE: &str = "data-view-note";
+
+/// Merge adjacent lists of the same kind across resolved views and scripts,
 /// when the spliced result consists solely of list elements (`ul`/`ol`/`li`) of that kind.
-/// Unwraps all `note-splice` markers.
+/// Unwraps all `note-splice` markers. A viewed note's `<article>` that holds one list, beside a
+/// list of the same kind, gives that list its items, each marked with the note it came from;
+/// any other article stays, without the mark.
 fn merge_lists(node: &mut Node) {
     fn flatten(node: Node, out: &mut Vec<Node>) {
         match node {
@@ -243,8 +257,49 @@ fn merge_lists(node: &mut Node) {
         }
         let mut out: Vec<Node> = Vec::new();
         let mut prev_from_splice = false;
-        for child in flat_top {
+        let mut rest = flat_top.into_iter().peekable();
+        while let Some(child) = rest.next() {
             match child {
+                Node::Element { tag, mut attrs, children: kids } if tag == "article" && attrs.iter().any(|(k, _)| k == VIEW_NOTE) => {
+                    let note = attrs.iter().find(|(k, _)| k == VIEW_NOTE).map(|(_, v)| v.clone()).unwrap_or_default();
+                    attrs.retain(|(k, _)| k != VIEW_NOTE);
+                    let mut inside = Vec::new();
+                    kids.iter().cloned().for_each(|k| flatten(k, &mut inside));
+                    if let [Node::Element { tag: lt, attrs: la, children: items }] = inside.as_slice() {
+                        if lt == "ul" || lt == "ol" {
+                            let stamped = || -> Vec<Node> {
+                                items
+                                    .iter()
+                                    .cloned()
+                                    .map(|n| match n {
+                                        Node::Element { tag, mut attrs, children } if tag == "li" => {
+                                            attrs.push((VIEW_NOTE.to_string(), note.clone()));
+                                            Node::Element { tag, attrs, children }
+                                        }
+                                        other => other,
+                                    })
+                                    .collect()
+                            };
+                            // into the list before it
+                            if let Some(Node::Element { tag: pt, attrs: pa, children: pc }) = out.last_mut() {
+                                if pt == lt && can_merge_attrs(pt, pa, la) {
+                                    pc.extend(stamped());
+                                    prev_from_splice = true;
+                                    continue;
+                                }
+                            }
+                            // or the list after it into this one
+                            let next_fits = matches!(rest.peek(), Some(Node::Element { tag: nt, attrs: na, .. }) if nt == lt && can_merge_attrs(lt, la, na));
+                            if next_fits {
+                                out.push(Node::Element { tag: lt.clone(), attrs: la.clone(), children: stamped() });
+                                prev_from_splice = true;
+                                continue;
+                            }
+                        }
+                    }
+                    out.push(Node::Element { tag, attrs, children: kids });
+                    prev_from_splice = false;
+                }
                 Node::Element { tag, children: splice_kids, .. } if tag == "note-splice" => {
                     let mut spliced = Vec::new();
                     for k in splice_kids {
@@ -549,7 +604,16 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
         Node::Fragment(children) => children.iter_mut().for_each(|c| walk(c, vault, scope, stack, session)),
         Node::Element { tag, attrs, children } => {
             if tag == "note-view" {
-                *node = super::show::show(attrs, vault, scope, stack);
+                // the body is the fallback: markup of the note in scope, shown when the view cannot show its target
+                let fallback = std::mem::take(children);
+                *node = match super::show::show(attrs, vault, scope, stack) {
+                    Some(shown) => shown,
+                    None => {
+                        let mut fallback = Node::Fragment(fallback);
+                        walk(&mut fallback, vault, scope, stack, session);
+                        fallback
+                    }
+                };
                 return;
             }
             if tag == "note-tool" {
@@ -617,44 +681,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 *node = super::bind::control(attrs, scope, vault);
                 return;
             }
-            if tag != "transclude" {
-                children.iter_mut().for_each(|c| walk(c, vault, scope, stack, session));
-                return;
-            }
-            let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.clone()).unwrap_or_default();
-            let problem = |msg: String| Node::el_attrs("div", vec![("class", "error".into())], vec![Node::text(msg)]);
-            *node = if stack.contains(&title) || stack.len() >= 8 {
-                LOOPS.with(|n| n.set(n.get() + 1));
-                problem(format!("transclusion of \"{title}\" loops or nests too deeply"))
-            } else {
-                match vault.load(&title) {
-                    None => Node::el_attrs(
-                        "div",
-                        vec![("class", "missing".into())],
-                        vec![Node::text(format!("no note titled \"{title}\" yet"))],
-                    ),
-                    Some(loaded) => match vault.kept_page(&loaded.id, &loaded.content) {
-                        Some(page) => Node::el("note-splice", vec![page]),
-                        None => {
-                            // the included note is its own note: its own scope, its own scripts and tags
-                            let mut tree = crate::content_type::tree_with_inline(
-                                &loaded.content,
-                                &loaded.content_type,
-                                &vault.global_scripts().inline_tags,
-                            );
-                            stack.push(title);
-                            let loops_before = LOOPS.with(|n| n.get());
-                            let reads = vault.reads_of(&mut || resolve(&mut tree, vault, Some(&loaded.id), stack));
-                            stack.pop();
-                            // a page with a loop error in it depends on where it was included from: not kept
-                            if LOOPS.with(|n| n.get()) == loops_before {
-                                vault.keep_page(&loaded.id, &loaded.content, &tree, reads);
-                            }
-                            Node::el("note-splice", vec![tree])
-                        }
-                    },
-                }
-            };
+            children.iter_mut().for_each(|c| walk(c, vault, scope, stack, session));
         }
     }
 }

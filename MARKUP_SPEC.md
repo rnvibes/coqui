@@ -100,7 +100,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 
 **Raw bodies.** The bodies of `code`, `script` and `math` are verbatim: no prose, no inner tags. They end at the first closing tag of their own name.
 
-**Void tags.** `image` and `transclude` have no body. Write `<tag .../>`; an immediately following `</tag>` is accepted.
+**Void tags.** `image`, `audio`, `video`, `input`, `view`, `hr`, `br`, and `interstitial-log` have no body. Write `<tag .../>`; an immediately following `</tag>` is accepted.
 
 **Fallback.** An unregistered block tag renders its body as blocks. An unregistered inline tag renders its body inline. The name and attributes are dropped.
 
@@ -116,10 +116,9 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `math` | `block` (flag) | TeX, set by KaTeX when the page is drawn. The body is verbatim, like `code`. Inline in the paragraph, or a display equation with `block`. Until KaTeX has run, or if it cannot, the TeX shows as text |
 | `script` | `inline` (flag) | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value is shown as a block: nodes as they are, with no wrapper, and text in `<pre class="result">`. With `inline` it flows in the paragraph: nodes as they are, text in `<span class="result">`. A script that gives nothing shows nothing. An error shows in place (a `div`, or a `span` when inline) and the page goes on. A result that holds blocks (a list, a table) cannot sit in a paragraph, so the paragraph is split where it is |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
-| `view` | `note`, `field` | A field or property of a note, read-only. See Views below |
+| `view` | `note`, `field`, `format`, `digits` | A note's content or a field/property of a note, read-only. Block by default without `field`, inline with `field`. See Views below |
 | `hr` | `class`, `style`, `title`, ... | A horizontal rule between blocks: `<hr />`. It has no body |
 | `interstitial-log` | none | `sort="ascending"` (the default) or `sort="descending"` orders the entries by their time and by nothing else; any other value, or none, is an error and the log is ascending. `date="YYYY-MM-DD"` is the day it is for (anything else is an error and is ignored), and `disabled` takes away the box row (a bare `disabled` is `disabled="true"`; any value but `true` and `false` is an error and counts as true). With `disabled` said, it decides; without it, a `date` that is not today by the local clock disables the log by itself (checked when the page is drawn, so a page left open past midnight keeps its box until it is drawn again); with neither, the box is shown. A disabled log shows its entries only, and nothing at all when it has none. The note's log: its fields named like a time of day (`HH:MM`, two digits each, hours 00-23) as a table of the time (read without the leading zero) and the field's text read as markup, in the order of the names, and as the first row of the table a text box (`input[data-log-note]`) beside a clock cell (`td.interstitial-now`) that the window fills in with the current time and keeps up to date (the colon blinks; `prefers-reduced-motion` stops it). Read only with a note in scope; elsewhere it is nothing |
-| `transclude` | `note` (exact title) | The other note's page, in place. Loops and nesting past 8 show an error there |
 | `em` | `class`, `style`, `title`, ... | `<em>`, from the body read as inline text. Flows in the paragraph |
 | `strong` | `class`, `style`, `title`, ... | `<strong>`, the same |
 | `small` | `class`, `style`, `title`, ... | `<small>`, the same |
@@ -202,10 +201,10 @@ Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rule
 
 ## Views
 
-`<view note="Title" field="NAME" [block]/>` shows a value read-only. `note` is the exact title of the note and defaults to the one in scope. `field` is a property (`title`, `content`, `created`, `modified`, `id`) or a field name, with properties first as for inputs, and defaults to `content`. At least one of `note` and `field` must be given; `<view/>` is an error.
+`<view note="Title" field="NAME" [inline|block]/>` is the one tag for showing another note's content or a field's value, read-only. `note` is the exact title of the note and defaults to the one in scope. `field` is a property (`title`, `content`, `created`, `modified`, `id`) or a field name, with properties first as for inputs, and defaults to `content`. At least one of `note` and `field` must be given; `<view/>` is an error.
 
-- Text that is markup is read as markup: a field always is, and so is the content of a note of type Note. The result is resolved with the viewed note as the scope, so inputs and inclusions in it belong to that note. Titles and times are shown as text.
-- A view flows in the paragraph by default, so it shows text without block structure (a note's headings and lists are text there). The `block` flag shows the page as blocks.
+- Text that is markup is read as markup: a field always is, and so is the content of a note of type Note. The result is resolved with the viewed note as the scope, so inputs, scripts, tags, styles, and inclusions in it belong to that note. Titles and times are shown as text.
+- **Layout.** Without `field`, a view is a block by default and shows the note's whole page. With `field`, it flows inline in the paragraph by default. The `inline` and `block` flags override either way.
 **Format.** `format="..."` says how the value is shown. The value's kind (as inferred for a field; `created` and `modified` are times, the rest of the properties are text) decides which formats it may have, as for inputs:
 
 | Kind | `format` | Default | Shows |
@@ -217,8 +216,7 @@ Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rule
 
 `digits` is a whole number from 0 to 20. A format that does not exist, or a bad `digits`, is an error at its line. A format from the wrong kind shows an error beside the value, which is shown in its default format. Time formats read the first instant of the value's span and use the local time zone.
 
-- A missing note shows the italic "no note titled X yet". A missing or empty field shows nothing.
-- A view that shows itself, in any loop, or nests past 8, shows an error in its place. Naming a note is a reference like a link: an edge, rewritten on rename.
+- A missing target note or a view that includes its own note (directly or through a chain) renders as a placeholder card in place (title = the case, body = the message). A missing or empty field shows nothing. Nesting past 8 shows an error in its place. Naming a note is a reference like a link: an edge, rewritten on rename.
 
 ## Images in the vault
 

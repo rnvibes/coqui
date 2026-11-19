@@ -325,7 +325,7 @@ pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCach
             let global = vault.global_scripts();
             let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);
             // the note being shown counts as already included, so it cannot include itself
-            let mut stack: Vec<String> = note_id.and_then(|id| vault.value(id, "title")).filter(|t| !t.is_empty()).into_iter().collect();
+            let mut stack = crate::markup::root_stack(note_id);
             resolve(&mut tree, &vault, note_id, &mut stack);
             mark_links(&mut tree, &|t| matches!(super::resolve(conn, t), Ok(Some(_))));
             tree

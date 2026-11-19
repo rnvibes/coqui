@@ -201,7 +201,7 @@ fn a_link_without_a_target_is_an_error_and_keeps_its_label() {
 fn images_and_transclusions_are_void() {
     assert_eq!(html("<image src=\"files/a.png\" alt=\"A\"/>"), "<p><img src=\"files/a.png\" alt=\"A\"></p>");
     assert_eq!(html("a <image src=\"x.png\"></image> b"), "<p>a <img src=\"x.png\" alt=\"\"> b</p>");
-    let p = parse_full("x\n\n<transclude note=\"Other\"/>\n\ny");
+    let p = parse_full("x\n\n<view note=\"Other\"/>\n\ny");
     assert_eq!(p.links.len(), 1);
     assert_eq!(p.links[0].target, "Other");
     assert!(errors("<image/>").len() == 1);
@@ -256,28 +256,30 @@ impl Vault for TestVault {
 #[test]
 fn transclusion_expands_and_stops_loops() {
     let vault = TestVault(vec![
-        ("A", "a says <transclude note=\"B\"/>"),
-        ("B", "b says <transclude note=\"A\"/>"),
+        ("A", "a says <view note=\"B\"/>"),
+        ("B", "b says <view note=\"A\"/>"),
         ("C", "**c**"),
     ]);
-    let mut t = parse("<transclude note=\"C\"/>\n\n<transclude note=\"Nope\"/>");
+    let mut t = parse("<view note=\"C\"/>\n\n<view note=\"Nope\"/>");
     resolve(&mut t, &vault, None, &mut Vec::new());
     let h = to_html(&t);
-    assert!(h.contains("<strong>c</strong>"));
-    assert!(h.contains("no note titled &quot;Nope&quot; yet"));
-    let mut t = parse("<transclude note=\"A\"/>");
+    assert_eq!(h, "<article><p><strong>c</strong></p></article>", "a missing note with no fallback shows nothing");
+    // a missing note shows the view's fallback
+    let mut t = parse("<view note=\"Nope\">not **written** yet</view>");
     resolve(&mut t, &vault, None, &mut Vec::new());
-    let h = to_html(&t);
-    assert!(h.contains("loops or nests too deeply"));
-    assert!(h.contains("a says"));
+    assert_eq!(to_html(&t), "<p>not <strong>written</strong> yet</p>");
+    // A shows B, whose view of A would include A in itself: it shows its fallback, here nothing
+    let mut t = parse("<view note=\"A\"/>");
+    resolve(&mut t, &vault, None, &mut Vec::new());
+    assert_eq!(to_html(&t), "<article><p>a says</p><article><p>b says</p></article></article>");
 }
 
 #[test]
 fn a_chain_of_inclusions_that_does_not_loop_is_fully_expanded() {
-    let vault = TestVault(vec![("A", "a <transclude note=\"B\"/>"), ("B", "b <transclude note=\"C\"/>"), ("C", "c <transclude note=\"D\"/>"), ("D", "d")]);
-    let mut t = parse("<transclude note=\"A\"/>");
+    let vault = TestVault(vec![("A", "a <view note=\"B\"/>"), ("B", "b <view note=\"C\"/>"), ("C", "c <view note=\"D\"/>"), ("D", "d")]);
+    let mut t = parse("<view note=\"A\"/>");
     resolve(&mut t, &vault, None, &mut Vec::new());
-    assert_eq!(to_html(&t), "<p>a</p><p>b</p><p>c</p><p>d</p>");
+    assert_eq!(to_html(&t), "<article><p>a</p><article><p>b</p><article><p>c</p><article><p>d</p></article></article></article></article>");
 }
 
 #[test]
@@ -285,33 +287,34 @@ fn nesting_stops_at_eight_levels() {
     let names: Vec<&'static str> = ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"].to_vec();
     let bodies: Vec<&'static str> = (0..names.len())
         .map(|i| -> &'static str {
-            let text = if i + 1 < names.len() { format!("x <transclude note=\"{}\"/>", names[i + 1]) } else { "end".to_string() };
+            let text = if i + 1 < names.len() { format!("x <view note=\"{}\"/>", names[i + 1]) } else { "end".to_string() };
             Box::leak(text.into_boxed_str())
         })
         .collect();
     let vault = TestVault(names.iter().cloned().zip(bodies).collect());
-    let mut t = parse("<transclude note=\"N0\"/>");
+    let mut t = parse("<view note=\"N0\"/>");
     resolve(&mut t, &vault, None, &mut Vec::new());
     let h = to_html(&t);
-    assert!(h.contains("loops or nests too deeply"));
+    assert!(h.contains("nests too deeply"), "{h}");
     assert!(!h.contains("end"));
 }
 
 #[test]
 fn the_note_that_is_being_resolved_counts_as_already_included() {
-    let vault = TestVault(vec![("Me", "self: <transclude note=\"Me\"/>")]);
-    let mut t = parse("<transclude note=\"Me\"/>");
-    resolve(&mut t, &vault, Some("id-Me"), &mut vec!["Me".to_string()]);
-    let h = to_html(&t);
-    assert_eq!(h.matches("loops or nests too deeply").count(), 1);
-    assert!(!h.contains("self:"), "no copy of the note inside itself");
+    let vault = TestVault(vec![("Me", "self: <view note=\"Me\"/>")]);
+    let mut t = parse("<view note=\"Me\"/>");
+    resolve(&mut t, &vault, Some("id-Me"), &mut root_stack(Some("id-Me")));
+    assert_eq!(to_html(&t), "", "no copy of the note inside itself, and no fallback");
+    let mut t = parse("<view note=\"Me\">only once</view>");
+    resolve(&mut t, &vault, Some("id-Me"), &mut root_stack(Some("id-Me")));
+    assert_eq!(to_html(&t), "<p>only once</p>");
 }
 
 #[test]
 fn an_input_in_an_included_note_is_bound_to_that_note() {
     let vault = TestVault(vec![("Root", ""), ("Inner", "<input bind=\"title\"/>")]);
-    let mut t = parse("<input bind=\"title\"/>\n\n<transclude note=\"Inner\"/>");
-    resolve(&mut t, &vault, Some("id-Root"), &mut vec!["Root".to_string()]);
+    let mut t = parse("<input bind=\"title\"/>\n\n<view note=\"Inner\"/>");
+    resolve(&mut t, &vault, Some("id-Root"), &mut root_stack(Some("id-Root")));
     let h = to_html(&t);
     assert!(h.contains("data-note=\"id-Root\"") && h.contains("value=\"title@Root\""), "{h}");
     assert!(h.contains("data-note=\"id-Inner\"") && h.contains("value=\"title@Inner\""), "{h}");
@@ -377,18 +380,20 @@ fn the_guide_shows_every_built_in_tag_without_running_any() {
     let p = parse_full(guide);
     assert!(p.errors.is_empty(), "{:?}", p.errors);
     let html = to_html(&p.tree);
-    assert!(!html.contains("<transclude") && !html.contains("<script"));
+    assert!(!html.contains("<view") && !html.contains("<script"));
     // a code tag's body is raw up to its first closing tag, so a closing tag that has nothing to close shows up as a line of text
     assert!(!html.contains("<p>&lt;/code&gt;</p>"), "a closing code tag is left over in the guide");
 }
 
 #[test]
 fn a_view_that_needs_an_attribute_says_so_and_never_panics() {
-    for src in ["<link/>", "<image/>", "<transclude/>", "<link to=\"\"/>", "<transclude note=' '/>"] {
+    for src in ["<link/>", "<image/>", "<link to=\"\"/>", "<view note=' '/>"] {
         let p = parse_full(src);
         assert_eq!(p.errors.len(), 1, "{src}: {:?}", p.errors);
         assert!(p.links.is_empty());
     }
+    // a bare view is the current note with an empty field: nothing to show, and no mistake
+    assert!(parse_full("<view/>").errors.is_empty());
 }
 
 #[test]
@@ -397,8 +402,8 @@ fn registered_layout_is_the_default_and_the_inline_flag_overrides_it_either_way(
     assert_eq!(html("a <code inline>x</code> b"), "<p>a <code>x</code> b</p>");
     assert_eq!(html("a <link to=\"X\"/> b"), "<p>a <a data-target=\"X\">X</a> b</p>");
     // a block tag in the middle of a line splits the paragraph around it
-    assert!(html("a <transclude note=\"X\"/> b").starts_with("<p>a</p>"));
-    assert!(html("a <transclude note=\"X\"/> b").ends_with("<p>b</p>"));
+    assert!(html("a <view note=\"X\"/> b").starts_with("<p>a</p>"));
+    assert!(html("a <view note=\"X\"/> b").ends_with("<p>b</p>"));
 }
 
 #[test]
@@ -516,7 +521,7 @@ fn a_block_tag_stands_on_its_own_and_a_tag_without_a_definition_is_stripped() {
 #[test]
 fn a_definition_belongs_to_its_note_and_its_scripts_share_one_engine() {
     let vault = TestVault(vec![("Other", "<red>from other</red>\n\n<script>\n(def-xml red-text :tag \"red\" :inline #t :renders %(em _))\n</script>")]);
-    let mut t = parse(&format!("{RED}\n\n<transclude note=\"Other\"/>\n\n<red>mine</red>"));
+    let mut t = parse(&format!("{RED}\n\n<view note=\"Other\"/>\n\n<red>mine</red>"));
     resolve(&mut t, &vault, None, &mut Vec::new());
     let h = to_html(&t);
     // the included note's red is its own (em), mine is mine (span): neither leaks into the other
@@ -528,7 +533,7 @@ fn a_definition_belongs_to_its_note_and_its_scripts_share_one_engine() {
     assert!(h.contains("<span style=\"color: red\">x</span>"), "{h}");
     // another note's scripts do not: its definitions are its own
     let vault = TestVault(vec![("Other", "<script>(def x 41)</script>")]);
-    let mut t = parse("<transclude note=\"Other\"/>\n\n<script>(+ x 1)</script>");
+    let mut t = parse("<view note=\"Other\"/>\n\n<script>(+ x 1)</script>");
     resolve(&mut t, &vault, None, &mut Vec::new());
     let h = to_html(&t);
     assert!(h.contains("class=\"error\"") && !h.contains("42"), "{h}");
@@ -639,7 +644,7 @@ fn def_css_styles_the_class_a_defined_tag_leaves_and_only_in_its_own_note() {
 #[test]
 fn an_included_note_keeps_its_own_rules_inside_its_own_marker() {
     let vault = TestVault(vec![("Other", "<script>(def-css c :selector \".callout\" :color \"red\")</script>\n\ntext")]);
-    let mut t = parse(&format!("{CALLOUT_CSS}\n\n<transclude note=\"Other\"/>"));
+    let mut t = parse(&format!("{CALLOUT_CSS}\n\n<view note=\"Other\"/>"));
     resolve(&mut t, &vault, Some("A1"), &mut Vec::new());
     let h = to_html(&t);
     assert!(h.starts_with("<div data-css=\"A1\"><style>@scope ([data-css=\"A1\"]) to ([data-css]) {"), "{h}");
@@ -1089,34 +1094,48 @@ fn hr_is_a_horizontal_rule_between_blocks() {
 }
 
 #[test]
-fn transcluding_list_items_into_a_list_merges_into_one_list() {
+fn viewing_list_items_into_a_list_merges_into_one_list() {
     let vault = TestVault(vec![
         ("Mid", "* 2\n* 3\n* 4"),
         ("Ord", "+ 2\n+ 3"),
         ("Mixed", "* 2\n\nAside"),
     ]);
-    let mut tree = parse_full("* 1\n<transclude note=\"Mid\"/>\n* 5\n* 6").tree;
+    let mut tree = parse_full("* 1\n<view note=\"Mid\"/>\n* 5\n* 6").tree;
     resolve(&mut tree, &vault, None, &mut Vec::new());
-    assert_eq!(crate::node::to_html(&tree), "<ul><li>1</li><li>2</li><li>3</li><li>4</li><li>5</li><li>6</li></ul>");
+    // the viewed items say which note they came from
+    assert_eq!(
+        crate::node::to_html(&tree),
+        "<ul><li>1</li><li data-view-note=\"id-Mid\">2</li><li data-view-note=\"id-Mid\">3</li><li data-view-note=\"id-Mid\">4</li><li>5</li><li>6</li></ul>"
+    );
 
-    let mut ord = parse_full("+ 1\n<transclude note=\"Ord\"/>\n+ 4").tree;
+    let mut ord = parse_full("+ 1\n<view note=\"Ord\"/>\n+ 4").tree;
     resolve(&mut ord, &vault, None, &mut Vec::new());
-    assert_eq!(crate::node::to_html(&ord), "<ol><li>1</li><li>2</li><li>3</li><li>4</li></ol>");
+    assert_eq!(crate::node::to_html(&ord), "<ol><li>1</li><li data-view-note=\"id-Ord\">2</li><li data-view-note=\"id-Ord\">3</li><li>4</li></ol>");
 
-    // a transclusion that includes non-list content does not merge
-    let mut mixed = parse_full("* 1\n<transclude note=\"Mixed\"/>\n* 3").tree;
+    // a list after the view, with nothing before it, joins the viewed items
+    let mut after = parse_full("<view note=\"Mid\"/>\n* 5").tree;
+    resolve(&mut after, &vault, None, &mut Vec::new());
+    assert_eq!(crate::node::to_html(&after), "<ul><li data-view-note=\"id-Mid\">2</li><li data-view-note=\"id-Mid\">3</li><li data-view-note=\"id-Mid\">4</li><li>5</li></ul>");
+
+    // with no list beside it, a viewed list stays the note it is
+    let mut alone = parse_full("text\n\n<view note=\"Mid\"/>").tree;
+    resolve(&mut alone, &vault, None, &mut Vec::new());
+    assert_eq!(crate::node::to_html(&alone), "<p>text</p><article><ul><li>2</li><li>3</li><li>4</li></ul></article>");
+
+    // a view that includes non-list content does not merge
+    let mut mixed = parse_full("* 1\n<view note=\"Mixed\"/>\n* 3").tree;
     resolve(&mut mixed, &vault, None, &mut Vec::new());
     assert_eq!(
         crate::node::to_html(&mixed),
-        "<ul><li>1</li></ul><ul><li>2</li></ul><p>Aside</p><ul><li>3</li></ul>"
+        "<ul><li>1</li></ul><article><ul><li>2</li></ul><p>Aside</p></article><ul><li>3</li></ul>"
     );
 
     // mismatched list types do not merge
-    let mut mismatch = parse_full("+ 1\n<transclude note=\"Mid\"/>\n+ 5").tree;
+    let mut mismatch = parse_full("+ 1\n<view note=\"Mid\"/>\n+ 5").tree;
     resolve(&mut mismatch, &vault, None, &mut Vec::new());
     assert_eq!(
         crate::node::to_html(&mismatch),
-        "<ol><li>1</li></ol><ul><li>2</li><li>3</li><li>4</li></ul><ol><li>5</li></ol>"
+        "<ol><li>1</li></ol><article><ul><li>2</li><li>3</li><li>4</li></ul></article><ol><li>5</li></ol>"
     );
 
     // hand-written separate lists stay separate

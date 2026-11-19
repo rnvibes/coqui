@@ -51,7 +51,7 @@ The first build is slow: dependencies compile optimized (see `Cargo.toml`).
   underline, strike, code, and `<tag attr>` tags. The HTML is all written in Rust, through
   one allowlisted HTML writer; only formulas are typeset in the page, by KaTeX. Errors are listed above the page with line numbers
   and never block saving. Built-in tags: `link`, `image`, `code`, `math` (KaTeX), `script`,
-  `transclude`, `input`, `view`.
+  `input`, `view`.
 - **Inputs and views.** `<input bind="dose">` is a control for a field of a note;
   changing it saves that field. `<view field="dose">` shows one, with formats.
 - **Task boxes.** Clicking one in a page changes `[ ]` to `[x]` in the note.

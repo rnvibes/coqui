@@ -7,7 +7,7 @@
 
 import { $, $$, M, button, editing, editor, emit, escEsc, key, seed as seedNote, setDoc, setTitle, wait } from './drive.js';
 
-const PIECES = ['word ', '**bold** ', '_it_ ', '\n\n', '# Head\n', '* [ ] task\n', '[[Alpha]] ', '<link to="Beta"/> ', '&darr; ', 'x -> y ', '`code` ', '<transclude note="Alpha"/>\n\n', '| a | b |\n|---|---|\n', '<script>(+ 1 2)</script>\n', '<image path="/pics/f.png" alt="f"/> ', '<image path="/pics/g.png"/>\n\n', 'é😀 '];
+const PIECES = ['word ', '**bold** ', '_it_ ', '\n\n', '# Head\n', '* [ ] task\n', '[[Alpha]] ', '<link to="Beta"/> ', '&darr; ', 'x -> y ', '`code` ', '<view note="Alpha"/>\n\n', '| a | b |\n|---|---|\n', '<script>(+ 1 2)</script>\n', '<image path="/pics/f.png" alt="f"/> ', '<image path="/pics/g.png"/>\n\n', 'é😀 '];
 const TITLES = ['Alpha', 'Beta', 'Gamma', 'a b', 'Dune', ''];
 const TAGS = ['x', 'y', 'anime'];
 
