@@ -8,4 +8,4 @@
 
 <script>(ul (map (lambda (t) (li (link t :to t))) (note:backlinks "Goku")))</script>
 
-<script>(format :string "%s has %d tags" (note-title (note "Goku")) (length (note-tags (note "Gohan"))))</script>
+<script>(format :string "%s has %d tags" (note-title "Goku") (length (note-tags "Gohan")))</script>

@@ -1,5 +1,5 @@
 //! Scheme (Steel) for `<script>`: a fresh sandboxed engine per script, with the
-//! note in scope as `*self*` and the vault readable through `(note "Title")`.
+//! note in scope as `*self*` and the vault readable through `(note-field "Title" 'field)`.
 
 use std::sync::mpsc::{channel, Sender};
 use std::time::{Duration, Instant};
@@ -158,17 +158,18 @@ const PRELUDE: &str = r##"
 (define *self*
   (let ([d (__self)])
     (if (null? d) (__note "" "" "" "text/vnd.coqui" "" "" '() (hash)) (__build d))))
-(define (note title) (__build (__load title)))
+;; a note is a note, or its title: wherever one is asked for, the title will do
+(define (__note-of title) (__build (__load title)))
+(define (__as-note n) (if (string? n) (__note-of n) n))
 (define (note? x) (__note? x))
-(define (note-id [n *self*]) (__note-id n))
-(define (note-title [n *self*]) (__note-title n))
-(define (note-content [n *self*]) (__note-content n))
-(define (note-content-type [n *self*]) (__note-content-type n))
-(define (note-created [n *self*]) (__note-created n))
-(define (note-modified [n *self*]) (__note-modified n))
-(define (note-tags [n *self*]) (__note-tags n))
-(define (note-fields [n *self*]) (__note-fields n))
-(define (__as-note n) (if (string? n) (note n) n))
+(define (note-id [n *self*]) (__note-id (__as-note n)))
+(define (note-title [n *self*]) (__note-title (__as-note n)))
+(define (note-content [n *self*]) (__note-content (__as-note n)))
+(define (note-content-type [n *self*]) (__note-content-type (__as-note n)))
+(define (note-created [n *self*]) (__note-created (__as-note n)))
+(define (note-modified [n *self*]) (__note-modified (__as-note n)))
+(define (note-tags [n *self*]) (__note-tags (__as-note n)))
+(define (note-fields [n *self*]) (__note-fields (__as-note n)))
 (define (__field-name k)
   (cond [(string? k) k]
         [(symbol? k)
@@ -201,8 +202,7 @@ const PRELUDE: &str = r##"
           [(equal? name "modified") (__note-modified n)]
           [(equal? name "tags") (__note-tags n)]
           [else (hash-try-get (__note-fields n) name)])))
-(define (field k #:note [n *self*]) (coqui:read-field k #:note n))
-(define (coqui:note-exists? n) (if (string? n) (if (note n) #t #f) (__note? n)))
+(define (coqui:note-exists? n) (if (string? n) (if (__note-of n) #t #f) (__note? n)))
 (define (coqui:field-exists? f #:note [n0 *self*])
   (let ([n (__as-note n0)] [name (__field-name f)])
     (cond [(not n) #f]
@@ -251,13 +251,42 @@ const PRELUDE: &str = r##"
 (define (note:age . args)
   (let ([n (car (__note-and-rest args))]) (if n (__age (__note-created n)) #f)))
 ;; whether there is such a note: a title, or a note
-(define (note:exists? n) (if (string? n) (if (note n) #t #f) (__note? n)))
+(define (note:exists? n) (if (string? n) (if (__note-of n) #t #f) (__note? n)))
 ;; (note:tag-exists? n tag): whether the note has the tag
 (define (note:tag-exists? . args)
   (let* ([na (__note-and-rest args)] [tags (__read (car na) "tags")])
     (if (and tags (member (__field-arg "note:tag-exists?" (cdr na)) tags)) #t #f)))
-(define (__note-id-of n)
-  (if (__note? n) (__note-id n) (error! "select-notes: the source must be a list of notes")))
+;; (note-field n 'power-level): the value of a field of a note (a title, or a note), typed: a number, a list of tags, a
+;; date. The field is the content when it is left out, and the content is markup that `render` reads as that note.
+;; #f when there is no such note or field.
+(define (note-field n . k)
+  (let ([nn (__as-note n)] [name (if (null? k) "content" (__field-name (car k)))])
+    (cond [(not nn) #f]
+          [(equal? name "content") (__markup (__note-content nn) (__note-title nn))]
+          [else (__read nn name)])))
+(define (__key-is? x name) (and (__keyword? x) (equal? (__key-name x) name)))
+(define (__title-of n)
+  (cond [(string? n) n]
+        [(__note? n) (__note-title n)]
+        [else (error! "view: :note is a title in quotes, or a note")]))
+;; (view :note "Vegeta" :field 'power-level fallback ...), as <view note="Vegeta" field="power-level">fallback</view>
+(define (view . args)
+  (let loop ([l args] [n "self"] [f ""] [kids '()])
+    (cond [(null? l) (__view (__title-of n) f (reverse kids))]
+          [(or (__key-is? (car l) "note") (__key-is? (car l) "field"))
+           (if (null? (cdr l)) (error! (string-append "view: :" (__key-name (car l)) " needs a value")) #t)
+           (if (__key-is? (car l) "note")
+               (loop (cddr l) (cadr l) f kids)
+               (loop (cddr l) n (__field-name (cadr l)) kids))]
+          [(__keyword? (car l)) (error! (string-append "view: no option :" (__key-name (car l)) "; use :note and :field"))]
+          [else (loop (cdr l) n f (cons (car l) kids))])))
+;; (note "Vegeta" ...) is (view :note "Vegeta" ...): with nothing more, (render (note-field "Vegeta" 'content))
+(define (note title . rest) (apply view (cons (string->symbol "#:note") (cons title rest))))
+;; (field 'power-level ...) is (view :field 'power-level ...)
+(define (field k . rest) (apply view (cons (string->symbol "#:field") (cons k rest))))
+(define (__note-id-of n0)
+  (let ([n (__as-note n0)])
+    (if (__note? n) (__note-id n) (error! "select-notes: the source must be a list of notes, or their titles"))))
 (struct __all-notes ())
 (define *all-notes* (__all-notes))
 (define (__select-from source args)
@@ -302,7 +331,7 @@ const PRELUDE: &str = r##"
          [missing (filter (lambda (n) (not (__has? n key))) rows)]
          [sorted (sort present
                        (lambda (a b)
-                         (__before? (__sortable (field key #:note a)) (__sortable (field key #:note b)))))])
+                         (__before? (__sortable (coqui:read-field key #:note a)) (__sortable (coqui:read-field key #:note b)))))])
     (append (if desc (reverse sorted) sorted) missing)))
 (define (__fields-spec specs)
   (let loop ([l specs] [out '()])
@@ -340,7 +369,7 @@ const PRELUDE: &str = r##"
         [else v]))
 (define (__cell-of n key on-cell i)
   (td (if on-cell
-          (__cell-content (on-cell i key (if (__has? n key) (field key #:note n) #f)))
+          (__cell-content (on-cell i key (if (__has? n key) (coqui:read-field key #:note n) #f)))
           (__default-cell n key))))
 (define (__body rows spec on-cell)
   (let loop ([rs rows] [i 1] [out '()])
@@ -348,7 +377,8 @@ const PRELUDE: &str = r##"
         (reverse out)
         (loop (cdr rs) (+ i 1)
               (cons (tr (map (lambda (f) (__cell-of (car rs) (car f) on-cell i)) spec)) out)))))
-(define (notes->table rows . opts)
+(define (notes->table rows . opts) (apply __notes->table (cons (if (list? rows) (map __as-note rows) rows) opts)))
+(define (__notes->table rows . opts)
   (if (not (list? rows)) (error! "notes->table: the first argument is a list of notes, like (select-notes :tag \"x\")") #t)
   (for-each (lambda (n) (if (not (__note? n)) (error! "notes->table: every row must be a note") #t)) rows)
   (__opt-check opts '(#:fields #:header #:empty-message #:on-cell #:sort) "notes->table")
@@ -2301,7 +2331,7 @@ const SIDEBAR_PRELUDE: &str = r##"
                (reverse out)
                (let* ([x (car rest)]
                       [n (cond [(__note? x) x]
-                               [(string? x) (note x)]
+                               [(string? x) (__note-of x)]
                                [else (error! "sidebar: :notes items must be note titles or notes")])])
                  (loop (cdr rest) (if n (cons n out) out)))))]
         [else (error! "sidebar: :notes must be a list of note titles or notes")]))
@@ -2863,6 +2893,9 @@ fn shown(v: SteelVal) -> Shown {
     if let Some(node) = crate::html::as_node(&v) {
         return Shown::Page(node);
     }
+    if let Ok(m) = <crate::html::Markup as steel::rvals::FromSteelVal>::from_steelval(&v) {
+        return Shown::Text(m.text);
+    }
     Shown::Text(match v {
         SteelVal::StringV(s) => s.to_string(),
         SteelVal::Void => String::new(),
@@ -3039,9 +3072,9 @@ mod tests {
 
     #[test]
     fn keywords_are_written_with_a_bare_colon() {
-        assert_eq!(with_vault("(field :title)").unwrap(), "Aspirin");
-        assert_eq!(with_vault("(field :labels :note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
-        assert_eq!(with_vault("(field #:title)").unwrap(), "Aspirin", "Steel's own spelling still works");
+        assert_eq!(with_vault("(note-field *self* :title)").unwrap(), "Aspirin");
+        assert_eq!(with_vault("(note-field \"Bromide\" :labels)").unwrap(), "(\"x\" \"y\")");
+        assert_eq!(with_vault("(note-field *self* #:title)").unwrap(), "Aspirin", "Steel's own spelling still works");
         assert_eq!(with_vault("\":title\"").unwrap(), ":title", "a string is not rewritten");
     }
 
@@ -3051,7 +3084,7 @@ mod tests {
         assert_eq!(html("(a :href \"https://x.org\" :class \"c\" \"go\")").unwrap(), "<a href=\"https://x.org\" class=\"c\">go</a>");
         assert_eq!(html("(ul (map (lambda (x) (li x)) '(\"a\" 2)))").unwrap(), "<ul><li>a</li><li>2</li></ul>");
         assert_eq!(html("(br)").unwrap(), "<br>");
-        assert_eq!(html("(p (field :title))").unwrap(), "<p>Aspirin</p>");
+        assert_eq!(html("(p (note-field *self* :title))").unwrap(), "<p>Aspirin</p>");
     }
 
     #[test]
@@ -3108,10 +3141,10 @@ mod tests {
         assert_eq!(with_vault("(map %(+ _ 1) '(1 2 3))").unwrap(), "(2 3 4)");
         assert_eq!(with_vault("(map %(map %(* _ 10) _) '((1 2) (3)))").unwrap(), "((10 20) (30))");
         assert_eq!(
-            html("(ul (map %(li (note-title _)) (list (note \"Aspirin\") (note \"Bromide\"))))").unwrap(),
+            html("(ul (map %(li (note-title _)) (list \"Aspirin\" \"Bromide\")))").unwrap(),
             "<ul><li>Aspirin</li><li>Bromide</li></ul>"
         );
-        assert_eq!(with_vault("(map %(field :dose :note _) (list (note \"Aspirin\")))").unwrap(), "(75)");
+        assert_eq!(with_vault("(map %(note-field _ :dose) (list \"Aspirin\"))").unwrap(), "(75)");
     }
 
     #[test]
@@ -3247,10 +3280,10 @@ mod tests {
     #[test]
     fn time_format_takes_a_time_field_and_says_what_is_wrong() {
         assert_eq!(
-            with_vault("(time-format (field :when :note (note \"Bromide\")) \"%Y-%m-%d\" :zone \"UTC\")").unwrap(),
+            with_vault("(time-format (note-field \"Bromide\" :when) \"%Y-%m-%d\" :zone \"UTC\")").unwrap(),
             "2026-03-01"
         );
-        assert_eq!(with_vault("(time-format (field :modified) \"%B\" :zone \"UTC\")").unwrap(), "February");
+        assert_eq!(with_vault("(time-format (note-field *self* :modified) \"%B\" :zone \"UTC\")").unwrap(), "February");
         for (bad, says) in [
             ("(time-format \"hello\" \"%Y\")", "is not a time"),
             ("(time-format 5 \"%Y\")", "the value is a time"),
@@ -3281,7 +3314,7 @@ mod tests {
             assert_eq!(html("(a :href \"https://x.org\" :class \"c\" \"go\")").unwrap(), "<a href=\"https://x.org\" class=\"c\">go</a>");
             assert_eq!(run_plain("(map (lambda (x) x) '(1 2))").unwrap(), "(1 2)");
             assert_eq!(run_plain("(+ 1 2)").unwrap(), "3");
-            assert_eq!(with_vault("(note-title (note \"Bromide\"))").unwrap(), "Bromide");
+            assert_eq!(with_vault("(note-title \"Bromide\")").unwrap(), "Bromide");
             assert_eq!(with_vault("(note-title)").unwrap(), "Aspirin");
         }
     }
@@ -3294,9 +3327,9 @@ mod tests {
     #[test]
     fn self_is_the_note_in_scope() {
         assert_eq!(with_vault("(note-title)").unwrap(), "Aspirin");
-        assert_eq!(with_vault("(field #:title)").unwrap(), "Aspirin");
-        assert_eq!(text(eval("(format :string \"%s is %s\" (field :title) \"ridiculous\")", &vault(), Some("b"))).unwrap(), "Bromide is ridiculous");
-        assert_eq!(text(eval("(format :string \"%s is %s\" (field :title) \"ridiculous\")", &vault(), Some("a"))).unwrap(), "Aspirin is ridiculous");
+        assert_eq!(with_vault("(note-field *self* #:title)").unwrap(), "Aspirin");
+        assert_eq!(text(eval("(format :string \"%s is %s\" (note-field *self* :title) \"ridiculous\")", &vault(), Some("b"))).unwrap(), "Bromide is ridiculous");
+        assert_eq!(text(eval("(format :string \"%s is %s\" (note-field *self* :title) \"ridiculous\")", &vault(), Some("a"))).unwrap(), "Aspirin is ridiculous");
         assert_eq!(with_vault("(note-content)").unwrap(), "body of Aspirin");
         assert_eq!(with_vault("(list (note-id) (note-modified))").unwrap(), "(\"a\" \"2026-02-01T00:00:00Z\")");
         assert_eq!(with_vault("(note? *self*)").unwrap(), "#true");
@@ -3304,24 +3337,24 @@ mod tests {
 
     #[test]
     fn fields_keep_their_types() {
-        assert_eq!(with_vault("(+ (field #:dose) 25)").unwrap(), "100");
-        assert_eq!(with_vault("(field #:brand)").unwrap(), "Bayer");
-        assert_eq!(with_vault("(field #:on)").unwrap(), "#true");
-        assert_eq!(with_vault("(field #:nothing)").unwrap(), "#false");
+        assert_eq!(with_vault("(+ (note-field *self* #:dose) 25)").unwrap(), "100");
+        assert_eq!(with_vault("(note-field *self* #:brand)").unwrap(), "Bayer");
+        assert_eq!(with_vault("(note-field *self* #:on)").unwrap(), "#true");
+        assert_eq!(with_vault("(note-field *self* #:nothing)").unwrap(), "#false");
     }
 
     #[test]
     fn another_note_is_read_by_title_and_may_be_missing() {
-        assert_eq!(with_vault("(note-title (note \"Bromide\"))").unwrap(), "Bromide");
-        assert_eq!(with_vault("(field #:labels #:note (note \"Bromide\"))").unwrap(), "(\"x\" \"y\")");
-        assert_eq!(with_vault("(note \"Nope\")").unwrap(), "#false");
-        assert_eq!(with_vault("(time-span? (field #:when #:note (note \"Bromide\")))").unwrap(), "#true");
+        assert_eq!(with_vault("(note-title \"Bromide\")").unwrap(), "Bromide");
+        assert_eq!(with_vault("(note-field \"Bromide\" #:labels)").unwrap(), "(\"x\" \"y\")");
+        assert_eq!(with_vault("(note-field \"Nope\" :title)").unwrap(), "#false");
+        assert_eq!(with_vault("(time-span? (note-field \"Bromide\" #:when))").unwrap(), "#true");
     }
 
     #[test]
     fn with_no_note_in_scope_self_is_blank() {
         assert_eq!(run_plain("(note-title)").unwrap(), "");
-        assert_eq!(run_plain("(field #:dose)").unwrap(), "#false");
+        assert_eq!(run_plain("(note-field *self* #:dose)").unwrap(), "#false");
     }
 
     #[test]

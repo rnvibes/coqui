@@ -103,7 +103,7 @@ What every note has is read the same way: `:id`, `:title`, `:content` (what the 
 `:created`, `:modified`, `:tags`, `:links` and `:backlinks`. A field holding a number is a number, so
 `(equal? (note:read "Vegeta" :power-level) 9001)` tests a value.
 
-`(note "Title")`, `(select-notes :tag "x")`, `field`, `note-title`, `note-tags` and the rest of the functions of a note's
+`(note-field "Title" :x)`, `(select-notes :tag "x")`, `note-title`, `note-tags` and the rest of the functions of a note's
 scripts are there too, and the `coqui:` readers they replace (`coqui:read`, `coqui:read-field`, `coqui:note-exists?`,
 `coqui:field-exists?`, `coqui:tag-exists?`, `coqui:note-tags`, `coqui:note-links`, `coqui:note-backlinks`,
 `coqui:note-age`) still work. A REPL sees every note.

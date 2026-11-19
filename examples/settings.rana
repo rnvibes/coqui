@@ -4,7 +4,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
 
 <script>
 (def (setting key)
-  (let ((v (field key)))
+  (let ((v (note-field *self* key)))
     (if v (format :string "%s" v) "")))
 
 (def (opt val label cur)
@@ -53,7 +53,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
     (if (null? found) #f (car found))))
 
 (def (note-setting n key)
-  (let ((v (field key :note n)))
+  (let ((v (note-field n key)))
     (if v (format :string "%s" v) "")))
 
 (def (font-select n presets fallback)
@@ -92,7 +92,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
           (td) (td) (td)))))
 
 (def (theme-label n)
-  (let ((lbl (field :label :note n)))
+  (let ((lbl (note-field n :label)))
     (if (and lbl (not (equal? lbl "")))
         (format :string "%s" lbl)
         (note-title n))))
@@ -100,8 +100,8 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
 (def (theme-select)
   (let* ((cur (setting :ui.theme))
          (themes (filter
-                   %(and (equal? (field :content-type :note _) "text/css")
-                         (field :coqui:theme :note _))
+                   %(and (equal? (note-field _ :content-type) "text/css")
+                         (note-field _ :coqui:theme))
                    (select-notes :has :coqui:theme :sort :title)))
          (titles (map note-title themes))
          (known (any %(equal? _ cur) titles)))

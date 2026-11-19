@@ -25,6 +25,14 @@ use crate::node::{attr_ok, url_ok, Node, VOID};
 #[derive(Clone, Debug, Steel)]
 pub struct NodeVal(pub Node);
 
+/// A note's content as text, with the title of the note it came from: what `(note-field n 'content)` gives, so that
+/// `render` reads it as that note. An empty title is the note in scope.
+#[derive(Clone, Debug, Steel)]
+pub struct Markup {
+    pub text: String,
+    pub note: String,
+}
+
 /// Form controls are made by `<input>` and its bindings, not by scripts, and
 /// `select` is for queries.
 /// `data` is what a `<view>` of a field writes; it is not a script function, so `data` stays free as a name in scripts.
@@ -70,9 +78,10 @@ fn content(v: &SteelVal, out: &mut Vec<Node>) -> SteelResult<()> {
             }
         }
         SteelVal::BoolV(_) => return fail("a true/false value is not content; use (if x node) with an else"),
-        other => match NodeVal::from_steelval(other) {
-            Ok(NodeVal(node)) => out.push(node),
-            Err(_) => return fail(format!("{other} cannot be put on a page; use a string, a number or a node")),
+        other => match (NodeVal::from_steelval(other), Markup::from_steelval(other)) {
+            (Ok(NodeVal(node)), _) => out.push(node),
+            (_, Ok(m)) => out.push(Node::text(m.text)),
+            _ => return fail(format!("{other} cannot be put on a page; use a string, a number or a node")),
         },
     }
     Ok(())
@@ -190,6 +199,44 @@ fn link(args: &[SteelVal]) -> SteelResult<NodeVal> {
     count(1 + kids.len())?;
     let attr = if crate::markup::is_external(&to) { "href" } else { "data-target" };
     Ok(NodeVal(Node::Element { tag: "a".into(), attrs: vec![(attr.to_string(), to)], children: kids }))
+}
+
+/// `(view :note "Vegeta" :field 'power-level fallback ...)`, as `<view note="Vegeta" field="power-level">fallback</view>`
+/// writes it: the note is the one in scope when it is "" or "self", and the field is the content of another note when it
+/// is "". The note in scope with no field shows only the fallback. It is shown when the page is resolved.
+fn view(note: String, field: String, fallback: SteelVal) -> SteelResult<SteelVal> {
+    use steel::rvals::IntoSteelVal;
+    let mut kids = Vec::new();
+    content(&fallback, &mut kids)?;
+    let (note, field) = (note.trim(), field.trim());
+    let is_self = note.is_empty() || note == "self";
+    count(1)?;
+    if is_self && field.is_empty() {
+        return NodeVal(Node::Fragment(kids)).into_steelval();
+    }
+    let field = if field.is_empty() { "content" } else { field };
+    let mut attrs = Vec::new();
+    if !is_self {
+        attrs.push(("note".to_string(), note.to_string()));
+    }
+    attrs.push(("field".to_string(), field.to_string()));
+    attrs.push(("block".to_string(), if field == "content" { "1" } else { "" }.to_string()));
+    NodeVal(Node::Element { tag: "note-view".into(), attrs, children: kids }).into_steelval()
+}
+
+/// `(render markup)`: markup made into page, with its scripts run and its views shown. Markup from `note-field` is read
+/// as the note it came from, which is that note's `<view>`; text is read as the note in scope.
+fn render(v: SteelVal) -> SteelResult<SteelVal> {
+    use steel::rvals::IntoSteelVal;
+    count(1)?;
+    if let Ok(m) = Markup::from_steelval(&v) {
+        return view(m.note, "content".into(), SteelVal::ListV(vec![].into()));
+    }
+    match v {
+        SteelVal::StringV(s) => NodeVal(Node::el_attrs("note-markup", vec![("source", s.to_string())], vec![])).into_steelval(),
+        SteelVal::BoolV(false) | SteelVal::Void => NodeVal(Node::Fragment(vec![])).into_steelval(),
+        other => fail(format!("render: {other} is not markup; give it text, or what (note-field ...) gives")),
+    }
 }
 
 type Constructor = fn(&[SteelVal]) -> SteelResult<SteelVal>;
@@ -335,6 +382,11 @@ pub fn register(engine: &mut Engine) {
     }
     engine.register_value("link", SteelVal::FuncV(link_value));
     engine.register_fn("node?", |v: SteelVal| NodeVal::from_steelval(&v).is_ok());
+    engine.register_fn("__view", view);
+    engine.register_fn("render", render);
+    engine.register_fn("__markup", |text: String, note: String| Markup { text, note });
+    engine.register_fn("markup?", |v: SteelVal| Markup::from_steelval(&v).is_ok());
+    engine.register_fn("markup-text", |m: Markup| m.text);
 }
 
 /// A script's value as a page, if it is a node or a list holding nodes. Text and

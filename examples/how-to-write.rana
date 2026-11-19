@@ -288,7 +288,7 @@ Most tags stand on their own lines (`block`). `link`, `image`, `input` and `<vie
 </script>
 </code>
 
-A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(field :dose)` is this note's dose and `(note-title)` its title. `(note "Title")` reads another note.
+A script runs as Scheme. The page shows only its result, as text; the script itself is never shown. A script can read this note as `*self*`, so `(note-field *self* :dose)` is this note's dose and `(note-title)` its title. `(note-field "Title" :dose)` reads another note's, and `(note "Title")` shows that note here, as `<view note="Title"/>` does.
 
 A script builds a page with a function for each tag: `(ul (li "one") (li "two"))`, and `(link "label" :to "Title")` for a link. Text goes in as it is; attributes are a keyword and a value, like `:class "x"`.
 
@@ -298,7 +298,7 @@ For a journal, type `:journal` for today's note (or `:journal 2026-11-13` for a 
 
 You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` in a script, then write `<red>some text</red>` in the note. Leave out `:tag` and the tag is the name itself: `(def-xml red-text ...)` is `<red-text>`. The tag belongs to that note.
 
-`(select-notes *all-notes* :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(field :year :note n)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map %(li (link :to (note-title _))) (select-notes :tag "anime")))` lists them as links. `%(...)` is a short function of one argument, `_`. Press Alt twice in the editor to turn `lambda` into `λ` (and `<=` into `≤`, `sqrt` into `√`) in your scripts, and again to turn them back; the script means the same either way. The notes to look at come first, as `*all-notes*` or a list, and default to all of them. So one `select-notes` can follow another: `(select-notes (select-notes *all-notes* :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
+`(select-notes *all-notes* :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(note-field n :year)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map %(li (link :to (note-title _))) (select-notes :tag "anime")))` lists them as links. `%(...)` is a short function of one argument, `_`. Press Alt twice in the editor to turn `lambda` into `λ` (and `<=` into `≤`, `sqrt` into `√`) in your scripts, and again to turn them back; the script means the same either way. The notes to look at come first, as `*all-notes*` or a list, and default to all of them. So one `select-notes` can follow another: `(select-notes (select-notes *all-notes* :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
 
 `(notes->table (select-notes :tag "anime") :fields '(:title "Title" :created))` makes a table of notes: each key is a property or a field, with an optional label in quotes. Add `:sort :title`, `:header #f` or `:empty-message "None yet."`. To write a time your way, use `:on-cell` with `(time-format v "%A %-d %B %Y")`.
 

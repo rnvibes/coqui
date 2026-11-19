@@ -35,7 +35,7 @@ fn header(note: &NoteOut, now: jiff::Timestamp, last_note: Option<&str>) -> Resu
     let now = jiff::Timestamp::from_second(now.as_second()).map_err(|e| e.to_string())?;
     let mut out = format!("(define now {})\n", quote(&now.to_string()));
     match last_note {
-        Some(t) if !t.trim().is_empty() => out.push_str(&format!("(define *last-note* (note {}))\n", quote(t))),
+        Some(t) if !t.trim().is_empty() => out.push_str(&format!("(define *last-note* (__note-of {}))\n", quote(t))),
         _ => out.push_str("(define *last-note* #f)\n"),
     }
     // the newest chat this REPL started, as `(chat ...)` gave it
@@ -912,7 +912,7 @@ mod tests {
         let chat = note::load_note(&conn, &first.chat_note_id).unwrap().unwrap();
         assert_eq!(field(&chat, "thinking"), "on");
         // and it is allowed where the other settings are not: on a chat that exists, and with :note
-        assert_eq!(full(&conn, "th1", "(chat \"x\" :note (note-title (note \"REPL th1\")) :thinking #f)").is_err(), true, "REPL th1 is not a chat");
+        assert_eq!(full(&conn, "th1", "(chat \"x\" :note (note-title \"REPL th1\") :thinking #f)").is_err(), true, "REPL th1 is not a chat");
         let named = full(&conn, "th1", &format!("(chat \"x\" :note \"{}\" :thinking #f)", first.chat_note_title)).unwrap().chats.remove(0);
         assert_eq!(named.thinking, Some(false));
         // a new chat takes the template's default for the note, and the turn says its own

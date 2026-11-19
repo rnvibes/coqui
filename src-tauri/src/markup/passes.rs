@@ -616,6 +616,20 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 };
                 return;
             }
+            if tag == "note-markup" {
+                // `(render "text")`: the text read as markup of the note in scope, and shown
+                if stack.len() >= 8 {
+                    *node = error_node("rendering nests too deeply".to_string());
+                    return;
+                }
+                let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_str()).unwrap_or_default();
+                let mut tree = crate::content_type::tree_with_inline(source, crate::content_type::NOTE, &vault.global_scripts().inline_tags);
+                stack.push("render".to_string());
+                walk(&mut tree, vault, scope, stack, session);
+                stack.pop();
+                *node = tree;
+                return;
+            }
             if tag == "note-tool" {
                 let name = attrs.iter().find(|(k, _)| k == "name").map(|(_, v)| v.as_str()).unwrap_or_default();
                 let args_raw = attrs.iter().find(|(k, _)| k == "args").map(|(_, v)| v.as_str()).unwrap_or_default();
@@ -655,7 +669,11 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 let inline = attrs.iter().any(|(k, v)| k == "inline" && v == "1");
                 let result_class = |class: &str| vec![("class", class.to_string())];
                 *node = match result {
-                    Ok(crate::script::Shown::Page(page)) => Node::el("note-splice", vec![page]),
+                    Ok(crate::script::Shown::Page(mut page)) => {
+                        // what the script made may hold views and markup to render, which are shown here
+                        walk(&mut page, vault, scope, stack, session);
+                        Node::el("note-splice", vec![page])
+                    }
                     Ok(crate::script::Shown::Text(value)) if value.is_empty() => Node::Fragment(vec![]),
                     Ok(crate::script::Shown::Text(value)) if inline => Node::el_attrs("span", result_class("result"), vec![Node::text(value)]),
                     Ok(crate::script::Shown::Text(value)) => Node::el_attrs("pre", result_class("result"), vec![Node::text(value)]),

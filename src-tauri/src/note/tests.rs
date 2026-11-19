@@ -562,7 +562,7 @@ fn an_included_page_is_kept_until_the_vault_changes() {
     let conn = crate::db::open_scratch().unwrap();
     let pages = crate::pages::PageCache::default();
     write_note(&conn, &with_content("x", "X", "one")).unwrap();
-    write_note(&conn, &with_content("d", "D", "<script>(note-content (note \"X\"))</script>")).unwrap();
+    write_note(&conn, &with_content("d", "D", "<script>(note-content \"X\")</script>")).unwrap();
     let host = "<view note=\"D\"/>\n\n<view note=\"D\"/>\n\n<view note=\"D\"/>";
     let show = || render_page_with(Some((&conn, &pages)), host, crate::content_type::NOTE, None);
     let first = show();
@@ -583,7 +583,7 @@ fn a_kept_page_still_counts_what_it_read_for_the_page_that_includes_it() {
     let conn = crate::db::open_scratch().unwrap();
     let pages = crate::pages::PageCache::default();
     write_note(&conn, &with_content("x", "X", "")).unwrap();
-    write_note(&conn, &with_content("d", "D", "<script>(note-title (note \"X\"))</script>")).unwrap();
+    write_note(&conn, &with_content("d", "D", "<script>(note-title \"X\")</script>")).unwrap();
     let reads = || {
         let vault = ConnVault::with_pages(&conn, &pages);
         let mut tree = crate::content_type::page("<view note=\"D\"/>", crate::content_type::NOTE);
@@ -1083,9 +1083,9 @@ fn a_script_reads_its_own_note_and_others_from_the_vault() {
     write_note(&conn, &with_fields("h", "Here", &[("dose", "9")])).unwrap();
     let script = |body: &str| shown(&conn, "h", &format!("<script>\n{body}\n</script>"));
     assert!(script("(note-title)").contains("<pre class=\"result\">Here</pre>"));
-    assert!(script("(field #:dose)").contains("<pre class=\"result\">9</pre>"));
-    assert!(script("(note-title (note \"Other\"))").contains("<pre class=\"result\">Other</pre>"));
-    assert!(script("(note \"Nope\")").contains("#false"));
+    assert!(script("(note-field *self* #:dose)").contains("<pre class=\"result\">9</pre>"));
+    assert!(script("(note-title \"Other\")").contains("<pre class=\"result\">Other</pre>"));
+    assert!(script("(note-field \"Nope\" :title)").contains("#false"));
 }
 
 #[test]
@@ -1093,7 +1093,7 @@ fn a_script_builds_a_page_whose_links_are_marked_like_written_ones() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_fields("o", "Other", &[])).unwrap();
     write_note(&conn, &with_fields("h", "Here", &[])).unwrap();
-    let page = shown(&conn, "h", "<script>\n(ul (li (link :to \"Other\")) (li (link :to \"Gone\")) (li (field :title)))\n</script>");
+    let page = shown(&conn, "h", "<script>\n(ul (li (link :to \"Other\")) (li (link :to \"Gone\")) (li (note-field *self* :title)))\n</script>");
     assert!(page.starts_with("<ul>") && page.contains("<a data-target=\"Other\" href=\"#\">Other</a>"), "{page}");
     assert!(page.contains("class=\"missing\"") && page.contains("<li>Here</li>"), "{page}");
 }
@@ -1172,7 +1172,7 @@ fn select_follows_links_both_ways() {
 fn selected_notes_are_whole_notes() {
     let conn = select_library();
     assert_eq!(run_script(&conn, "(note-tags (car (select-notes *all-notes* :title \"akira\")))"), "(\"anime\" \"classic\")");
-    assert_eq!(run_script(&conn, "(+ 1 (field :year :note (car (select-notes *all-notes* :title \"akira\"))))"), "1989");
+    assert_eq!(run_script(&conn, "(+ 1 (note-field (car (select-notes *all-notes* :title \"akira\")) :year))"), "1989");
     assert_eq!(run_script(&conn, "(note-content (car (select-notes *all-notes* :title \"heat\")))"), "no links 100% sure");
     // the page from the idea: a list of notes
     let page = shown(&conn, "h", "<script>\n(ul (map (lambda (n) (li (link :to (note-title n)))) (select-notes *all-notes* :tag \"anime\")))\n</script>");
@@ -1193,7 +1193,7 @@ fn one_select_can_follow_another() {
     assert_eq!(titles("(select-notes (select-notes *all-notes* :limit 1) :tag \"anime\")"), "(\"Akira\")");
     assert_eq!(titles("(select-notes (select-notes *all-notes* :limit 1 :sort :title :desc #t) :tag \"anime\")"), "()");
     // any list of notes is a source, and nothing selected from nothing is nothing
-    assert_eq!(titles("(select-notes (list (note \"Heat\") (note \"Ghost\")) :field :year 1995)"), "(\"Heat\" \"Ghost\")");
+    assert_eq!(titles("(select-notes (list \"Heat\" \"Ghost\") :field :year 1995)"), "(\"Heat\" \"Ghost\")");
     assert_eq!(titles("(select-notes '() :tag \"anime\")"), "()");
     // a source that is not notes says so
     assert!(run_script(&conn, "(select-notes '(1 2) :tag \"x\")").contains("list of notes"));
@@ -1205,7 +1205,7 @@ fn a_script_builds_a_table_from_a_query() {
     let page = shown(
         &conn,
         "h",
-        "<script>\n(table (thead (tr (th \"Title\") (th \"Year\")))\n  (tbody (map %(tr (td (link :to (note-title _))) (td (field :year :note _))) (select-notes :tag \"anime\"))))\n</script>",
+        "<script>\n(table (thead (tr (th \"Title\") (th \"Year\")))\n  (tbody (map %(tr (td (link :to (note-title _))) (td (note-field _ :year))) (select-notes :tag \"anime\"))))\n</script>",
     );
     assert_eq!(
         page,
@@ -1239,7 +1239,7 @@ fn notes_to_table_builds_a_table_from_fields_and_labels() {
 #[test]
 fn a_missing_field_is_blank_and_a_false_one_says_false() {
     let conn = select_library();
-    let h = table_of(&conn, "(notes->table (list (note \"Akira\") (note \"Ghost\") (note \"Heat\")) :fields '(:title :watched))");
+    let h = table_of(&conn, "(notes->table (list \"Akira\" \"Ghost\" \"Heat\") :fields '(:title :watched))");
     assert!(h.contains("<td><data value=\"Akira\">Akira</data></td><td><data value=\"true\">true</data></td>") && h.contains("<td><data value=\"Ghost\">Ghost</data></td><td><data value=\"false\">false</data></td>") && h.contains("<td><data value=\"Heat\">Heat</data></td><td></td>"), "{h}");
     let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title :tags :created))");
     assert!(h.contains("<td><data value=\"Akira\">Akira</data></td><td>anime, classic</td><td><data value=\"20"), "{h}");
@@ -1337,7 +1337,7 @@ fn deleting_a_note_removes_it_and_what_hangs_off_it_and_refreshes_its_readers() 
     save(&conn, "a", "Alpha", "see <link to=\"Beta\"/>", &["x"], &[("n", "1")]);
     save(&conn, "b", "Beta", "x", &["x"], &[]);
     // Index lists whoever is tagged x and looks Beta up by title
-    save(&conn, "i", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script><script>(if (note \"Beta\") \"\" \"\")</script>", &[], &[]);
+    save(&conn, "i", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script><script>(if (note:exists? \"Beta\") \"\" \"\")</script>", &[], &[]);
     assert_eq!(script_edges(&conn, "i").len(), 2);
     remove_note(&conn, "b").unwrap();
     assert!(load_note(&conn, "b").unwrap().is_none());
@@ -1368,7 +1368,7 @@ fn an_on_cell_that_hands_back_the_value_works_for_every_kind_of_value() {
     // the plainest on-cell there is: show what you were given
     let h = table_of(
         &conn,
-        "(notes->table (list (note \"Akira\") (note \"Ghost\") (note \"Heat\") (note \"Waits\"))
+        "(notes->table (list \"Akira\" \"Ghost\" \"Heat\" \"Waits\")
            :fields '(:title :year :watched :tags :when :nothing)
            :on-cell (lambda (row col data) data))",
     );
@@ -1381,7 +1381,7 @@ fn an_on_cell_that_hands_back_the_value_works_for_every_kind_of_value() {
     let waits = h.split("<td>Waits</td>").nth(1).unwrap();
     assert!(waits.contains("Z</td>"), "{waits}");
     // a returned node or a list of nodes is still a node
-    let h = table_of(&conn, "(notes->table (list (note \"Akira\")) :fields '(:title) :on-cell (lambda (r c d) (list (strong d) \"!\")))");
+    let h = table_of(&conn, "(notes->table (list \"Akira\") :fields '(:title) :on-cell (lambda (r c d) (list (strong d) \"!\")))");
     assert!(h.contains("<td><strong>Akira</strong>!</td>"), "{h}");
 }
 
@@ -1389,7 +1389,7 @@ fn an_on_cell_that_hands_back_the_value_works_for_every_kind_of_value() {
 fn a_table_starts_in_the_order_asked_with_missing_values_last() {
     let conn = select_library();
     let titles = |opts: &str| {
-        let h = table_of(&conn, &format!("(notes->table (list (note \"Here\") (note \"Ghost\") (note \"Akira\")) :fields '(:title :year) {opts})"));
+        let h = table_of(&conn, &format!("(notes->table (list \"Here\" \"Ghost\" \"Akira\") :fields '(:title :year) {opts})"));
         h.split("<tr><td>").skip(1).map(|r| r.strip_prefix("<data").map_or(r, |d| &d[d.find('>').unwrap() + 1..]).split('<').next().unwrap().to_string()).collect::<Vec<_>>().join(",")
     };
     assert_eq!(titles(""), "Here,Ghost,Akira", "as given");
@@ -1507,7 +1507,7 @@ fn a_page_is_redone_when_a_note_it_queried_enters_or_leaves_the_query() {
 #[test]
 fn a_page_is_redone_when_a_note_it_looked_up_by_title_changes() {
     let conn = crate::db::open_scratch().unwrap();
-    let follow = "<script>(if (note \"Pointer\") (link :to (field :target :note (note \"Pointer\"))) \"\")</script>";
+    let follow = "<script>(if (note:exists? \"Pointer\") (link :to (note-field \"Pointer\" :target)) \"\")</script>";
     save(&conn, "p", "Page", follow, &[], &[]);
     assert!(script_edges(&conn, "p").is_empty(), "no such note yet");
     assert_eq!(dep_rows(&conn, "p"), [("title".to_string(), "Pointer".to_string())], "a miss is a dependency too");
@@ -2402,4 +2402,43 @@ fn the_group_form_names_a_group_with_a_string_and_takes_the_same_queries_and_pre
     assert!(matches!(&tree[3], Group { name, note_ids, .. } if name == "Recent" && note_ids.len() == 1));
     assert_eq!(tree[4], group("Picked", None, &["t1"], vec![group("Inner", None, &["sidebar", "p1"], vec![])]), "{:?}", tree[4]);
     assert_eq!(tree[5], group("Empty", None, &[], vec![]));
+}
+
+#[test]
+fn view_note_field_and_render_in_scheme_are_the_view_tag() {
+    let conn = crate::db::open_scratch().unwrap();
+    save(&conn, "v", "Vegeta", "Prince of **Saiyans**, at @(field 'power-level)", &[], &[("power-level", "9001")]);
+    save(&conn, "g", "Goku", "x", &[], &[("power-level", "8000")]);
+    let page = |src: &str| shown(&conn, "g", src);
+    let same = |script: &str, tag: &str| assert_eq!(page(&format!("@({script})")), page(tag), "{script}  vs  {tag}");
+    // each form is the tag it stands for
+    same("view :note \"Vegeta\"", "<view note=\"Vegeta\"/>");
+    same("view :field \"power-level\"", "<view field=\"power-level\"/>");
+    same("view :field :power-level", "<view field=\"power-level\"/>");
+    same("view :field 'power-level", "<view field=\"power-level\"/>");
+    same("view :note \"Vegeta\" :field \"power-level\"", "<view note=\"Vegeta\" field=\"power-level\"/>");
+    same("view :note \"Gone\" :field \"power-level\" (h1 \"The Saiyan Prince is gone!\")", "<view note=\"Gone\" field=\"power-level\"><h1>The Saiyan Prince is gone!</h1></view>");
+    // the sugar
+    same("note \"Vegeta\"", "<view note=\"Vegeta\"/>");
+    same("note \"Vegeta\" :field 'power-level", "<view note=\"Vegeta\" field=\"power-level\"/>");
+    same("field \"power-level\" :note \"Vegeta\"", "<view note=\"Vegeta\" field=\"power-level\"/>");
+    same("field :power-level", "<view field=\"power-level\"/>");
+    // (note "Vegeta") is (render (note-field "Vegeta" 'content)): Vegeta's content, read as Vegeta, so his own power level
+    assert_eq!(page("@(render (note-field \"Vegeta\" 'content))"), page("@(note \"Vegeta\")"));
+    assert_eq!(page("@(render (note-field \"Vegeta\"))"), page("@(note \"Vegeta\")"));
+    assert!(page("@(note \"Vegeta\")").contains(">9001</data>"), "{}", page("@(note \"Vegeta\")"));
+    // text is read as the note in scope: Goku's power level
+    assert!(page("@(render \"at **@(field 'power-level)**\")").contains("<strong><data value=\"8000\">8000</data></strong>"), "{}", page("@(render \"at **@(field 'power-level)**\")"));
+    // note-field gives the typed value
+    assert_eq!(run_script(&conn, "(+ 1 (note-field \"Vegeta\" 'power-level))"), "9002");
+    assert_eq!(run_script(&conn, "(note-field \"Vegeta\" 'title)"), "Vegeta");
+    assert_eq!(run_script(&conn, "(markup-text (note-field \"Vegeta\"))"), "Prince of **Saiyans**, at @(field 'power-level)");
+    assert_eq!(run_script(&conn, "(note-field \"Nobody\" 'title)"), "#false");
+}
+
+#[test]
+fn a_tool_is_called_by_its_name() {
+    let conn = crate::db::open_scratch().unwrap();
+    let page = shown(&conn, "h", "<script>(def-tool weather :description \"Zip lookup\" :zip \"zip\" (lambda (:zip zip) (string-append \"zip:\" zip)))</script>\n\nResult: @(weather :zip \"04462\")");
+    assert!(page.contains("Result: <span class=\"result\">zip:04462</span>"), "{page}");
 }

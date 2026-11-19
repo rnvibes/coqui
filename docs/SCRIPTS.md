@@ -98,16 +98,15 @@ Scheme reads it as a call.
 
 ## Reading notes
 
-`*self*` is the note the script is in. `(note "Title")` is the note with that exact title, or
-`#f` if there is none.
+`*self*` is the note the script is in. Wherever a note is asked for, its title will do: `(note-title "Vegeta")`.
 
 | Write | Gives |
 |---|---|
 | `(note-title)` | the title of this note. With a note, `(note-title n)` is that note's |
 | `note-content`, `note-content-type`, `note-id`, `note-created`, `note-modified` | the same way |
 | `(note-tags)` | the tags, as a list |
-| `(field :dose)` | a field of this note, or `#f` if it has none |
-| `(field :dose :note n)` | a field of another note |
+| `(note-field n :dose)` | a field of a note, or `#f` if it has none (or there is no such note) |
+| `(note-field n)` | its content, as markup that `render` reads as that note |
 
 Fields keep their kind: a number is a number, true or false is a boolean, several values are
 a list, and a date or time is a **time-span** with a start and an end (`(time-span-start v)`,
@@ -119,6 +118,25 @@ UTC.
 (string-append "This note is called " (note-title) ".")
 </script>
 ```
+
+## Showing notes: `view`, `note`, `field` and `render`
+
+These put a note, or a field of one, on the page, as `<view>` does:
+
+| Write | Is |
+|---|---|
+| `(view :note "Vegeta")` | `<view note="Vegeta"/>` |
+| `(view :field 'power-level)` | `<view field="power-level"/>`, of this note |
+| `(view :note "Vegeta" :field 'power-level)` | `<view note="Vegeta" field="power-level"/>` |
+| `(view :note "Vegeta" (h1 "Gone!"))` | `<view note="Vegeta"><h1>Gone!</h1></view>`: the rest is the fallback |
+| `(note "Vegeta" ...)` | `(view :note "Vegeta" ...)`, and `(render (note-field "Vegeta"))` |
+| `(field 'power-level ...)` | `(view :field 'power-level ...)` |
+| `(render "**text**")` | the markup made into page, its scripts run and its views shown |
+
+A field is named in quotes, as a keyword or as a quoted symbol: `"power-level"`, `:power-level`, `'power-level`.
+
+In the text of a note, `@(...)` runs Scheme where it stands: `Power: @(field 'power-level)`. A tool made with
+`def-tool` is called by its name, `@(weather :zip "04462")`.
 
 ## Finding notes: `select-notes`
 

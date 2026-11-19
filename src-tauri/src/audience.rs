@@ -115,7 +115,7 @@ mod tests {
         let c = world();
         assert_eq!(user(&c, "(coqui:note-exists? \"Goku\")"), "#true");
         assert_eq!(user(&c, "(coqui:note-exists? \"Nobody\")"), "#false");
-        assert_eq!(user(&c, "(coqui:note-exists? (note \"Goku\"))"), "#true");
+        assert_eq!(user(&c, "(coqui:note-exists? \"Goku\")"), "#true");
         assert_eq!(user(&c, "(coqui:field-exists? :book.dose)"), "#true");
         assert_eq!(user(&c, "(coqui:field-exists? \"book.dose\" :note \"Gohan\")"), "#true");
         assert_eq!(user(&c, "(coqui:field-exists? 'book.nope)"), "#false");
@@ -143,7 +143,7 @@ mod tests {
         // the note in scope when it is left out, a title, or a note
         assert_eq!(user(&c, "(note:read :book.dose)"), "5", "a field holding a number is a number");
         assert_eq!(user(&c, "(note:read \"Gohan\" :book.dose)"), "5");
-        assert_eq!(user(&c, "(note:read (note \"Gohan\") :title)"), "Gohan");
+        assert_eq!(user(&c, "(note:read \"Gohan\" :title)"), "Gohan");
         assert_eq!(user(&c, "(note:read :content)"), "<link to=\"Goku\"/> <link to=\"Secret\"/> <link to=\"Nobody\"/>");
         assert_eq!(user(&c, "(note:read :tags)"), "(\"Hidden\" \"Saiyan\" \"loose\")");
         assert_eq!(user(&c, "(note:read :links)"), "(\"Goku\" \"Secret\" \"Nobody\")");
@@ -220,8 +220,8 @@ mod tests {
         assert_eq!(mcp(&c, "(coqui:note-links \"Secret\")"), "()");
         assert_eq!(mcp(&c, "(coqui:note-age \"Secret\")"), "#false");
         // asking for the title of a note it may not see fails exactly as it does for a note that is not there
-        assert_eq!(mcp(&c, "(note-title (note \"Secret\"))"), mcp(&c, "(note-title (note \"Nobody\"))"));
-        assert!(mcp(&c, "(note-title (note \"Secret\"))").starts_with("ERR"));
+        assert_eq!(mcp(&c, "(note-title \"Secret\")"), mcp(&c, "(note-title (note-field \"Nobody\" :title))"));
+        assert!(mcp(&c, "(note-title \"Secret\")").starts_with("ERR"));
     }
 
     #[test]
