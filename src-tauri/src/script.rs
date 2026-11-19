@@ -161,6 +161,9 @@ const PRELUDE: &str = r##"
 ;; a note is a note, or its title: wherever one is asked for, the title will do
 (define (__note-of title) (__build (__load title)))
 (define (__as-note n) (if (string? n) (__note-of n) n))
+;; (note-get "Vegeta"): the note with exactly that title, or #f
+(define (note-get title)
+  (if (string? title) (__note-of title) (error! "note-get: a title in quotes, like (note-get \"Vegeta\")")))
 (define (note? x) (__note? x))
 (define (note-id [n *self*]) (__note-id (__as-note n)))
 (define (note-title [n *self*]) (__note-title (__as-note n)))

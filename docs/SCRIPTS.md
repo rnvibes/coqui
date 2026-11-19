@@ -102,6 +102,7 @@ Scheme reads it as a call.
 
 | Write | Gives |
 |---|---|
+| `(note-get "Vegeta")` | the note with exactly that title, or `#f` if there is none |
 | `(note-title)` | the title of this note. With a note, `(note-title n)` is that note's |
 | `note-content`, `note-content-type`, `note-id`, `note-created`, `note-modified` | the same way |
 | `(note-tags)` | the tags, as a list |

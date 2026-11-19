@@ -2437,6 +2437,15 @@ fn view_note_field_and_render_in_scheme_are_the_view_tag() {
 }
 
 #[test]
+fn note_get_is_the_note_of_exactly_that_title() {
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(&conn, &NoteIn { id: "v".into(), title: "Vegeta".into(), content: "Prince".into(), content_type: crate::content_type::NOTE.into(), tags: vec!["saiyan".into()], fields: vec![] }).unwrap();
+    write_note(&conn, &NoteIn { id: "s".into(), title: "Vegeta (Super)".into(), content: "".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
+    let page = shown(&conn, "h", "@(note-id (note-get \"Vegeta\")) @(note? (note-get \"Vegeta\")) @(note-tags (note-get \"Vegeta\")) @(note-get \"Vege\")");
+    assert!(page.contains(">v<") && page.contains(">#true<") && page.contains("saiyan") && page.contains(">#false<"), "{page}");
+}
+
+#[test]
 fn a_tool_is_called_by_its_name() {
     let conn = crate::db::open_scratch().unwrap();
     let page = shown(&conn, "h", "<script>(def-tool weather :description \"Zip lookup\" :zip \"zip\" (lambda (:zip zip) (string-append \"zip:\" zip)))</script>\n\nResult: @(weather :zip \"04462\")");
