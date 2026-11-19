@@ -464,7 +464,7 @@
   {
     "src": "(**bold**)",
     "found": {
-      "Strong": 0,
+      "Strong": 1,
       "Emphasis": 0,
       "Underline": 0,
       "Strike": 0,

@@ -20,6 +20,8 @@ const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isNameChar = (c) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
 const isPunct = (c) => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
 const ESCAPABLE = new Set('\\*_~`<>#|-.+[&'.split('').map(code));
+/** What a format may open straight after, besides whitespace, as the Rust parser reads it. */
+const OPENS_AFTER = new Set('([{"\'“‘—–'.split('').map(code));
 
 /** Whether every character from the start of the line to here passes `ok`. */
 function onlyBefore(input, ok) {
@@ -155,8 +157,8 @@ const at = (input, n, delim) => delim.every((d, i) => input.peek(n + i) === d);
 function format(input, term, delim) {
   const len = delim.length;
   const before = input.peek(-1);
-  // a `>` that ends a tag opens a body; a `>` that ends an arrow (`->`) does not
-  if (!(before < 0 || isSpace(before) || (before === GT && input.peek(-2) !== 45))) return false;
+  // a `>` that ends a tag opens a body; a `>` that ends an arrow (`->`) does not; an opening bracket or quote may come before
+  if (!(before < 0 || isSpace(before) || OPENS_AFTER.has(before) || (before === GT && input.peek(-2) !== 45))) return false;
   const after = input.peek(len);
   if (after < 0 || isSpace(after) || after === delim[0]) return false;
   for (let n = len; n < 20000; n++) {
