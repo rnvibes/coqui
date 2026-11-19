@@ -481,175 +481,86 @@ pub fn expand_chat_commands(input: &str) -> String {
     out
 }
 
-#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
-pub struct NoteCommandResult {
-    pub ok: bool,
-    pub output: String,
-}
-
-pub fn max_note_command_bytes(context_window: u32) -> usize {
+/// The most text one `@(...)` may put in what is sent to the model.
+pub fn max_expansion_bytes(context_window: u32) -> usize {
     (context_window as usize).saturating_mul(2).clamp(4_096, 65_536)
 }
 
-/// Parse `vegeta :powerLevel` into `("vegeta", Some("powerLevel"))` or `("vegeta", None)`.
-pub fn parse_note_command_spec(spec: &str) -> (&str, Option<&str>) {
-    fn unquote(s: &str) -> &str {
-        s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s)
-    }
-    let trimmed = spec.trim();
-    if let Some(colon) = trimmed.rfind(" :") {
-        let title_part = trimmed[..colon].trim();
-        let field_part = trimmed[colon + 2..].trim();
-        if !title_part.is_empty() && !field_part.is_empty() && !field_part.contains(char::is_whitespace) {
-            return (unquote(title_part), Some(field_part));
-        }
-    }
-    (unquote(trimmed), None)
-}
-
-pub fn resolve_note_command_in(conn: &Connection, spec: &str, context_window: u32) -> NoteCommandResult {
-    let (title, field) = parse_note_command_spec(spec);
-    if title.is_empty() {
-        return NoteCommandResult {
-            ok: false,
-            output: "(note ) does not exist.".to_string(),
-        };
-    }
-    let Ok(id) = find_note_id(conn, title) else {
-        return NoteCommandResult {
-            ok: false,
-            output: format!("(note {title}) does not exist."),
-        };
-    };
-    let Ok(Some(note)) = load_note(conn, &id) else {
-        return NoteCommandResult {
-            ok: false,
-            output: format!("(note {title}) does not exist."),
-        };
-    };
-    let max_bytes = max_note_command_bytes(context_window);
-    if let Some(f) = field {
-        let builtin = match f {
-            "title" => Some(note.title.clone()),
-            "id" => Some(note.id.clone()),
-            "content-type" => Some(note.content_type.clone()),
-            "tags" => Some(note.tags.join(", ")),
-            "content" => {
-                if note.content.len() > max_bytes {
-                    return NoteCommandResult {
-                        ok: false,
-                        output: format!("(note {title}) contents exceed size limits."),
-                    };
-                }
-                Some(note.content.clone())
-            }
-            _ => None,
-        };
-        if let Some(val) = builtin {
-            return NoteCommandResult { ok: true, output: val };
-        }
-        let matches: Vec<&str> = note
-            .fields
-            .iter()
-            .filter(|entry| entry.name == f)
-            .map(|entry| entry.text.as_str())
-            .collect();
-        if matches.is_empty() {
-            return NoteCommandResult {
-                ok: false,
-                output: format!("(note {title}) does not have a field `:{f}` to read from"),
-            };
-        }
-        let joined = matches.join(", ");
-        if joined.len() > max_bytes {
-            return NoteCommandResult {
-                ok: false,
-                output: format!("(note {title}) contents exceed size limits."),
-            };
-        }
-        return NoteCommandResult { ok: true, output: joined };
-    }
-    if note.media {
-        return NoteCommandResult {
-            ok: false,
-            output: format!("(note {title}) is media; use \\image{{{title}}} or specify a field"),
-        };
-    }
-    if note.content.len() > max_bytes {
-        return NoteCommandResult {
-            ok: false,
-            output: format!("(note {title}) contents exceed size limits."),
-        };
-    }
-    NoteCommandResult {
-        ok: true,
-        output: note.content,
-    }
-}
-
-/// Expand `\tool:name{k=v ...}` commands in text using globally declared `def-tool` functions.
-pub fn expand_tool_commands(conn: &Connection, input: &str, context_window: u32) -> String {
+/// Run each `@(...)` in text sent to the model where it stands, and put what it gives in its place, as text: a note it
+/// shows is the note's text as written (`@(note "Vegeta")`), a field its value, a tool's answer the answer. It sees only
+/// the notes the model may (see `LlmVault`). `\@(` stays `@(`, as text; an `@(` never closed is text.
+pub fn expand_calls(conn: &Connection, input: &str, context_window: u32) -> String {
+    let max_bytes = max_expansion_bytes(context_window);
+    let inner = ConnVault::new(conn);
+    let vault = LlmVault { inner: &inner };
     let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    let max_bytes = max_note_command_bytes(context_window);
-    let inner_vault = ConnVault::new(conn);
-    let vault = LlmVault { inner: &inner_vault };
-    while let Some(pos) = rest.find("\\tool:") {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + "\\tool:".len()..];
-        let Some(brace) = after.find('{') else {
-            out.push_str("\\tool:");
-            rest = after;
-            continue;
-        };
-        let name = after[..brace].trim();
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            out.push_str("\\tool:");
-            rest = after;
+    let mut i = 0;
+    while i < input.len() {
+        let rest = &input[i..];
+        if rest.starts_with("\\@(") {
+            out.push_str("@(");
+            i += 3;
             continue;
         }
-        let tail = &after[brace + 1..];
-        let mut depth = 1usize;
-        let mut escaped = false;
-        let mut end = None;
-        for (idx, ch) in tail.char_indices() {
-            if escaped {
-                escaped = false;
+        if rest.starts_with("@(") {
+            if let Some(len) = rana::markup::inline::sexpr_len(&rest[1..]) {
+                let expr = &rest[1..1 + len];
+                let text = match crate::script::eval(expr, &vault, None) {
+                    Ok(crate::script::Shown::Text(t)) => t,
+                    Ok(crate::script::Shown::Page(node)) => {
+                        let mut t = String::new();
+                        model_text(&node, &vault, max_bytes, &mut t);
+                        t
+                    }
+                    Err(err) => format!("({expr} failed: {err})"),
+                };
+                if text.len() > max_bytes {
+                    out.push_str(&format!("({expr} gives more than the size limit)"));
+                } else {
+                    out.push_str(&text);
+                }
+                i += 1 + len;
                 continue;
             }
-            match ch {
-                '\\' => escaped = true,
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(idx);
-                        break;
-                    }
-                }
-                _ => {}
-            }
         }
-        if let Some(close) = end {
-            let args = crate::script::parse_tool_call_args(&tail[..close]);
-            match crate::script::run_tool_call(name, &args, &vault, None) {
-                Ok((payload, _)) => {
-                    if payload.len() > max_bytes {
-                        out.push_str(&format!("(tool {name}) output exceeds size limits."));
-                    } else {
-                        out.push_str(&payload);
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        i += c.len_utf8().max(1);
+    }
+    out
+}
+
+/// A page from `@(...)` as text for the model: a note shown is its text as written, a field its value.
+fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes: usize, out: &mut String) {
+    use crate::node::Node;
+    match node {
+        Node::Text(t) => out.push_str(t),
+        Node::Fragment(kids) => kids.iter().for_each(|k| model_text(k, vault, max_bytes, out)),
+        Node::Element { tag, attrs, children } => {
+            let attr = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+            match tag.as_str() {
+                "note-view" => {
+                    let title = attr("note").unwrap_or("self");
+                    let field = attr("field").filter(|f| !f.is_empty()).unwrap_or("content");
+                    let Some(loaded) = vault.load(title) else {
+                        out.push_str(&format!("(note {title}) does not exist."));
+                        return;
+                    };
+                    if field == "content" && crate::content_type::is_media(&loaded.content_type) {
+                        out.push_str(&format!("(note {title}) is media; name a field of it to read"));
+                        return;
+                    }
+                    let prop = rana::markup::bind::canonical(field).unwrap_or_else(|_| format!("fields.{field}"));
+                    match if prop == "content" { Some(loaded.content) } else { vault.value(&loaded.id, &prop) } {
+                        Some(text) => out.push_str(&text),
+                        None => out.push_str(&format!("(note {title}) does not have a field `:{field}` to read from")),
                     }
                 }
-                Err(err) => out.push_str(&format!("(tool {name} error: {err})")),
+                "note-markup" => out.push_str(attr("source").unwrap_or_default()),
+                _ => children.iter().for_each(|k| model_text(k, vault, max_bytes, out)),
             }
-            rest = &tail[close + 1..];
-        } else {
-            out.push_str("\\tool:");
-            rest = after;
         }
     }
-    out.push_str(rest);
-    out
 }
 
 /// Vault view for LLM tools: notes are readable freely unless `coqui:permissions` restricts them.
@@ -721,62 +632,6 @@ impl Vault for LlmVault<'_> {
     fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
         self.inner.global_scripts()
     }
-}
-
-/// Expand `\note{...}` commands in user text sent to the LLM.
-pub fn expand_note_commands(conn: &Connection, input: &str, context_window: u32) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(pos) = rest.find("\\note{") {
-        out.push_str(&rest[..pos]);
-        let tail = &rest[pos + "\\note{".len()..];
-        let mut depth = 1usize;
-        let mut escaped = false;
-        let mut end = None;
-        for (idx, ch) in tail.char_indices() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            match ch {
-                '\\' => escaped = true,
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(idx);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(close) = end {
-            let arg = tail[..close].trim();
-            out.push_str(&resolve_note_command_in(conn, arg, context_window).output);
-            rest = &tail[close + 1..];
-        } else {
-            out.push_str("\\note{");
-            rest = tail;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-#[tauri::command]
-pub fn resolve_note_command(
-    state: State<AppState>,
-    spec: String,
-    context_window: Option<u32>,
-) -> Result<NoteCommandResult, String> {
-    let guard = state.session.lock().unwrap();
-    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    Ok(resolve_note_command_in(
-        &session.conn,
-        &spec,
-        context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
-    ))
 }
 
 fn ext_for_mime(mime: &str) -> &str {
@@ -1139,7 +994,7 @@ fn register_vault_tools<R: Runtime>(
     records: &Arc<Mutex<Vec<ToolCallRecord>>>,
     no_approval: bool,
 ) -> Result<(), String> {
-    let max_chars = max_note_command_bytes(context_window);
+    let max_chars = max_expansion_bytes(context_window);
     for tool in tools {
         let tool_name = tool.name.clone();
         let fn_name = tool.fn_name.clone();
@@ -1473,8 +1328,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         let note = load_note(&session.conn, note_id)?
             .ok_or_else(|| "chat note not found".to_string())?;
         let context_window = parse_u32_field(&note, FIELD_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, 512);
-        let system_prompt_with_notes = expand_note_commands(&session.conn, field_str(&note, FIELD_SYSTEM_PROMPT), context_window);
-        let system_prompt = expand_tool_commands(&session.conn, &system_prompt_with_notes, context_window);
+        let system_prompt = expand_calls(&session.conn, field_str(&note, FIELD_SYSTEM_PROMPT), context_window);
         let max_tokens = parse_u32_field(&note, FIELD_MAX_TOKENS, DEFAULT_MAX_TOKENS, 1);
         let model_raw = {
             let v = field_str(&note, FIELD_MODEL);
@@ -1493,17 +1347,14 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
             match msg {
                 Message::User { text, images } if images.is_empty() => {
                     let (clean, extracted) = extract_turn_media(&session.conn, &text, has_mmproj)?;
-                    let with_notes = expand_note_commands(&session.conn, &clean, context_window);
-                    let with_tools = expand_tool_commands(&session.conn, &with_notes, context_window);
-                    history.push(Message::User { text: with_tools, images: extracted });
+                    history.push(Message::User { text: expand_calls(&session.conn, &clean, context_window), images: extracted });
                 }
                 other => history.push(other),
             }
         }
         let expanded_prompt = expand_chat_commands(&prompt_trimmed);
         let (prompt_clean, prompt_images) = extract_turn_media(&session.conn, &expanded_prompt, has_mmproj)?;
-        let prompt_with_notes = expand_note_commands(&session.conn, &prompt_clean, context_window);
-        let prompt_for_llm = expand_tool_commands(&session.conn, &prompt_with_notes, context_window);
+        let prompt_for_llm = expand_calls(&session.conn, &prompt_clean, context_window);
         let tools = ConnVault::new(&session.conn).global_scripts().tools.clone();
         let with_user = append_user_post(&note.content, &expanded_prompt);
         write_note(&session.conn, &note_to_in(&note, with_user.clone()))?;
@@ -1791,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn note_commands_resolve_fields_and_size_limits() {
+    fn calls_in_text_for_the_model_give_notes_fields_and_values_as_text() {
         let conn = crate::db::open_scratch().unwrap();
         write_note(
             &conn,
@@ -1805,7 +1656,7 @@ mod tests {
             },
         )
         .unwrap();
-        let big_body = "x".repeat(max_note_command_bytes(DEFAULT_CONTEXT_WINDOW) + 1);
+        let big_body = "x".repeat(max_expansion_bytes(DEFAULT_CONTEXT_WINDOW) + 1);
         write_note(
             &conn,
             &NoteIn {
@@ -1819,36 +1670,22 @@ mod tests {
         )
         .unwrap();
 
+        let x = |text: &str| expand_calls(&conn, text, DEFAULT_CONTEXT_WINDOW);
         assert_eq!(
-            resolve_note_command_in(&conn, "vegeta :title", DEFAULT_CONTEXT_WINDOW),
-            NoteCommandResult { ok: true, output: "vegeta".into() }
-        );
-        assert_eq!(
-            resolve_note_command_in(&conn, "vegeta :powerLevel", DEFAULT_CONTEXT_WINDOW),
-            NoteCommandResult { ok: true, output: "9001".into() }
-        );
-        assert_eq!(
-            resolve_note_command_in(&conn, "vegeta :non-existant-field", DEFAULT_CONTEXT_WINDOW),
-            NoteCommandResult {
-                ok: false,
-                output: "(note vegeta) does not have a field `:non-existant-field` to read from".into(),
-            }
-        );
-        assert_eq!(
-            resolve_note_command_in(&conn, "huge", DEFAULT_CONTEXT_WINDOW),
-            NoteCommandResult {
-                ok: false,
-                output: "(note huge) contents exceed size limits.".into(),
-            }
-        );
-        assert_eq!(
-            expand_note_commands(&conn, r"Look at \note{vegeta :title} (\note{vegeta :powerLevel}): \note{vegeta}", DEFAULT_CONTEXT_WINDOW),
+            x(r#"Look at @(note "vegeta" :field 'title) (@(note-field "vegeta" 'powerLevel)): @(note "vegeta")"#),
             "Look at vegeta (9001): Prince of all Saiyans."
         );
+        assert_eq!(x(r#"@(note "vegeta" :field 'non-existant-field)"#), "(note vegeta) does not have a field `:non-existant-field` to read from");
+        assert_eq!(x(r#"@(note "nobody")"#), "(note nobody) does not exist.");
+        assert_eq!(x(r#"@(note "huge")"#), r#"((note "huge") gives more than the size limit)"#);
+        // any Scheme, worked out; escaped or never closed, text
+        assert_eq!(x("2 + 3 = @(+ 2 3)"), "2 + 3 = 5");
+        assert_eq!(x(r"\@(+ 2 3) and @(+ 2"), "@(+ 2 3) and @(+ 2");
+        assert!(x("@(car '())").starts_with("((car '()) failed:"), "{}", x("@(car '())"));
     }
 
     #[test]
-    fn note_script_def_tool_expands_tool_commands_and_respects_permissions() {
+    fn a_tool_is_called_in_text_for_the_model_and_private_notes_stay_hidden() {
         let conn = crate::db::open_scratch().unwrap();
         write_note(
             &conn,
@@ -1882,7 +1719,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            expand_tool_commands(&conn, r"Weather: \tool:weather{zip=04462}", DEFAULT_CONTEXT_WINDOW),
+            expand_calls(&conn, r#"Weather: @(weather :zip "04462")"#, DEFAULT_CONTEXT_WINDOW),
             "Weather: {\"zip\":\"04462\"}"
         );
 
@@ -1890,6 +1727,7 @@ mod tests {
         let llm_vault = LlmVault { inner: &conn_vault };
         assert!(llm_vault.load("Secret Note").is_none(), "private note must be hidden from LLM tools");
         assert!(llm_vault.load("weather.scm").is_some(), "unrestricted note is readable by LLM tools");
+        assert_eq!(expand_calls(&conn, r#"@(note "Secret Note")"#, DEFAULT_CONTEXT_WINDOW), "(note Secret Note) does not exist.", "nor by a call in the text");
 
         let md = format_tool_calls_markdown(&[ToolCallRecord {
             name: "weather".into(),
@@ -1917,12 +1755,12 @@ mod tests {
         )
         .unwrap();
 
-        let prompt = "Use `<image note=\"diagram.png\"/>` and ```\n<audio note=\"clip.wav\"/>\n``` with \\note{How to write a note}";
+        let prompt = "Use `<image note=\"diagram.png\"/>` and ```\n<audio note=\"clip.wav\"/>\n``` with @(note \"How to write a note\")";
         let (clean, media) = extract_turn_media(&conn, prompt, true).unwrap();
         assert!(media.is_empty(), "code-span tags must not be materialized as media");
         assert_eq!(clean, prompt);
 
-        let expanded = expand_note_commands(&conn, &clean, DEFAULT_CONTEXT_WINDOW);
+        let expanded = expand_calls(&conn, &clean, DEFAULT_CONTEXT_WINDOW);
         assert!(expanded.contains("missing-diagram.png"), "{expanded}");
         assert!(expanded.contains("diagram.png"), "{expanded}");
     }

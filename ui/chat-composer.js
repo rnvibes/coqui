@@ -5,10 +5,10 @@ import { vim } from '@replit/codemirror-vim';
 import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { languageFor } from './lang/language.js';
+import { thumbnailPreviews } from './lang/thumbnails.js';
 
 const CHAT_VIM_STORAGE_KEY = 'coqui.chat.vim';
 const IMAGE_CMD_RE = /\\image\{([^}\n]+)\}/g;
-const NOTE_CMD_RE = /\\note\{([^}\n]+)\}/g;
 
 const refreshImagesEffect = StateEffect.define();
 
@@ -52,20 +52,6 @@ export function findImageCommands(text) {
   let m;
   while ((m = IMAGE_CMD_RE.exec(text)) !== null) {
     out.push({ from: m.index, to: m.index + m[0].length, target: m[1] });
-  }
-  return out;
-}
-
-/**
- * Scan `text` for `\note{spec}` spans and return their `{ from, to, spec }` ranges.
- * Exported for unit testing.
- */
-export function findNoteCommands(text) {
-  const out = [];
-  NOTE_CMD_RE.lastIndex = 0;
-  let m;
-  while ((m = NOTE_CMD_RE.exec(text)) !== null) {
-    out.push({ from: m.index, to: m.index + m[0].length, spec: m[1] });
   }
   return out;
 }
@@ -260,7 +246,7 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
  * - Live Vim mode toggle persisted in localStorage
  * - Cmd+V image paste -> editable note modal before saving to vault
  */
-export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onSubmit, onRefreshSidebar, setMessage }) {
+export function buildChatComposer({ call, getMediaNoteUrl, onSubmit, onRefreshSidebar, setMessage }) {
   const form = el('form', '', { className: 'llm-composer' });
   const editorHost = el('div', '', { className: 'llm-composer-editor' });
   const controls = el('div', '', { className: 'llm-composer-controls' });
@@ -268,9 +254,7 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
   let vimEnabled = loadChatVimPref();
   const vimCompartment = new Compartment();
   const resolvedCache = new Map(); // target -> url | null
-  const noteCache = new Map(); // spec -> { ok, output }
   const pendingLookups = new Set();
-  const pendingNotes = new Set();
 
   // a switch: a label that says what it is, and the checkbox drawn as a pill (see `.llm-vim-switch` in layout.css)
   const vimBtn = el('input', '', {
@@ -319,38 +303,9 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
     return null;
   };
 
-  const resolveNoteSync = (spec) => {
-    const trimmed = spec.trim();
-    if (!trimmed) return null;
-    if (noteCache.has(trimmed)) {
-      return noteCache.get(trimmed);
-    }
-    if (!pendingNotes.has(trimmed)) {
-      pendingNotes.add(trimmed);
-      const contextWindow = getContextWindow?.() ?? null;
-      void call('resolve_note_command', { spec: trimmed, contextWindow })
-        .then((res) => {
-          if (res && typeof res.ok === 'boolean') {
-            noteCache.set(trimmed, res);
-          }
-        })
-        .catch(() => {
-          // ignore transient resolution errors
-        })
-        .finally(() => {
-          pendingNotes.delete(trimmed);
-          if (editorView) {
-            editorView.dispatch({ effects: refreshImagesEffect.of(null) });
-          }
-        });
-    }
-    return null;
-  };
-
   function buildImageDecorations(state) {
     const text = state.doc.toString();
     const cmds = findImageCommands(text);
-    const noteCmds = findNoteCommands(text);
     const builder = [];
     for (const cmd of cmds) {
       const url = resolveSync(cmd.target);
@@ -368,25 +323,6 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
           inclusive: false,
         }).range(cmd.from, cmd.to),
       );
-    }
-    for (const cmd of noteCmds) {
-      const res = resolveNoteSync(cmd.spec);
-      if (!res) continue;
-      if (!res.ok) {
-        builder.push(
-          Decoration.mark({
-            class: 'llm-note-error',
-            attributes: { title: res.output },
-          }).range(cmd.from, cmd.to),
-        );
-      } else {
-        builder.push(
-          Decoration.mark({
-            class: 'llm-note-valid',
-            attributes: { title: res.output.slice(0, 200) },
-          }).range(cmd.from, cmd.to),
-        );
-      }
     }
     return Decoration.set(builder, true);
   }
@@ -520,6 +456,7 @@ export function buildChatComposer({ call, getMediaNoteUrl, getContextWindow, onS
       placeholder('Ask a question or paste a blob of text'),
       EditorView.lineWrapping,
       imagePreviewPlugin,
+      thumbnailPreviews('chat', call),
       EditorView.domEventHandlers({
         paste: onPaste,
         keydown(e) {

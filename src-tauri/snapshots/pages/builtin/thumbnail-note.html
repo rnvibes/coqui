@@ -1,0 +1,8 @@
+<pre>(lambda (title . rest)
+  (let* ([named (member #:field rest)]
+         [field (if named (cadr named) 'content)]
+         [value (note-field title field)])
+    (cond [value value]
+          [(note-field title) (error! (string-append title &quot; has no field &quot; (if (symbol? field) (symbol-&gt;string field) field)))]
+          [else (error! (string-append &quot;there is no note titled &quot; title))])))
+</pre>

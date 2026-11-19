@@ -295,8 +295,8 @@ test('isThemeNote requires text/css and coqui:theme = true', async () => {
   assert.deepEqual(mergeSettingFields(merged, { [THEME_KEY]: '' }), []);
 });
 
-test('findImageCommands and findNoteCommands match closed single-line spans', async () => {
-  const { findImageCommands, findNoteCommands } = await import('../chat-composer.js');
+test('findImageCommands matches closed single-line spans', async () => {
+  const { findImageCommands } = await import('../chat-composer.js');
   assert.deepEqual(findImageCommands('Look at \\image{vegeta.png} and \\image{goku.png}!'), [
     { from: 8, to: 26, target: 'vegeta.png' },
     { from: 31, to: 47, target: 'goku.png' },
@@ -304,12 +304,23 @@ test('findImageCommands and findNoteCommands match closed single-line spans', as
   // Backspacing `}` leaves `\image{vegeta.png` unclosed, so it matches nothing and reveals raw text
   assert.deepEqual(findImageCommands('Look at \\image{vegeta.png'), []);
   assert.deepEqual(findImageCommands('\\image{}'), []);
+});
 
-  assert.deepEqual(findNoteCommands('Compare \\note{vegeta :title} with \\note{vegeta :powerLevel}'), [
-    { from: 8, to: 28, spec: 'vegeta :title' },
-    { from: 34, to: 59, spec: 'vegeta :powerLevel' },
+test('callsIn finds the closed @(...) calls, and not one in code or escaped', async () => {
+  const { callsIn } = await import('../lang/thumbnails.js');
+  const { languageFor } = await import('../lang/language.js');
+  const { EditorState } = await import('@codemirror/state');
+  const { ensureSyntaxTree } = await import('@codemirror/language');
+  const calls = (doc) => {
+    const state = EditorState.create({ doc, extensions: [languageFor('text/vnd.coqui')] });
+    ensureSyntaxTree(state, doc.length, 1000);
+    return callsIn(state);
+  };
+  assert.deepEqual(calls('Compare @(note "Vegeta") with **@(note-field "Goku" \'power)**'), [
+    { from: 8, to: 24, expr: '(note "Vegeta")' },
+    { from: 32, to: 59, expr: '(note-field "Goku" \'power)' },
   ]);
-  assert.deepEqual(findNoteCommands('\\note{vegeta'), []);
+  assert.deepEqual(calls('`@(f)` and \\@(g) and @(open'), []);
 });
 
 test('calendar state tracks ephemeral pagination per note id without mutating source', async () => {

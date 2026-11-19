@@ -1074,13 +1074,23 @@
     opacity: 0;
   }
 
-  .llm-note-error {
-    color: var(--color-danger);
-    font-weight: 700;
+  /* a call `@(...)` with a preview (see lang/thumbnails.js): a tooltip, a mistake, or drawn after it */
+  .thumbnail-hover {
+    text-decoration: underline dotted var(--border-subtle);
   }
 
-  .llm-note-valid {
-    text-decoration: underline dotted var(--border-subtle);
+  .thumbnail-error {
+    text-decoration: underline wavy var(--color-danger);
+  }
+
+  .thumbnail-inline {
+    display: inline-block;
+    margin-left: 0.4em;
+    padding: 0 0.4em;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-size: 0.9em;
+    vertical-align: baseline;
   }
 
   /* an image kept in the vault is a thumbnail on a page; pressed, it opens its note */

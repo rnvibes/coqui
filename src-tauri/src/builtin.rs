@@ -235,6 +235,36 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Raw Telemetry")],
         tags: &[],
     },
+    // What `@(note ...)` previews as while it is typed (see thumbnail.rs): the note's text, or the field it names.
+    Builtin {
+        id: "builtin:thumbnail-note",
+        title: "@:/thumbnail/note",
+        content: r#"(lambda (title . rest)
+  (let* ([named (member #:field rest)]
+         [field (if named (cadr named) 'content)]
+         [value (note-field title field)])
+    (cond [value value]
+          [(note-field title) (error! (string-append title " has no field " (if (symbol? field) (symbol->string field) field)))]
+          [else (error! (string-append "there is no note titled " title))])))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("coqui:name", "note"), ("coqui:show", "hover"), ("coqui:in", "chat editor"), ("label", "Note Thumbnail")],
+        tags: &[],
+    },
+    // What `@(note-field ...)` previews as: the value it reads.
+    Builtin {
+        id: "builtin:thumbnail-note-field",
+        title: "@:/thumbnail/note-field",
+        content: r#"(lambda (title . field)
+  (let ([value (apply note-field title field)])
+    (cond [value value]
+          [(note-field title) (error! (string-append title " has no such field"))]
+          [else (error! (string-append "there is no note titled " title))])))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("coqui:name", "note-field"), ("coqui:show", "hover"), ("coqui:in", "chat editor"), ("label", "Note Field Thumbnail")],
+        tags: &[],
+    },
 ];
 
 /// The `app_data` key (namespace `builtin`) that records the user deleted this built-in note.

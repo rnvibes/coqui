@@ -28,6 +28,7 @@ import { SETTINGS_TITLE, applySettings, isFontSetting, loadFontSettings, loadSet
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
+import { thumbnailPreviews } from './lang/thumbnails.js';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
 import { buildChatComposer } from './chat-composer.js';
 import { createChatStream } from './chat-stream.js';
@@ -924,11 +925,6 @@ export function showNote(root, status, onLock, notice = '') {
         const id = sidebar.mediaNoteId(title);
         return id ? `media://localhost/note/${encodeURIComponent(id)}` : null;
       },
-      getContextWindow: () => {
-        const f = note.fields?.find((x) => x.name === 'context-window');
-        const n = f ? Number.parseInt(f.text, 10) : NaN;
-        return Number.isFinite(n) && n > 0 ? n : null;
-      },
       onSubmit: (text) => enqueue(() => sendLlmMessage(text)),
       onRefreshSidebar: () => refreshSidebar(),
       setMessage,
@@ -1150,6 +1146,7 @@ export function showNote(root, status, onLock, notice = '') {
         ),
         basicSetup,
         pathCompletion((typed) => call('complete_path', { typed })),
+        thumbnailPreviews('editor', call),
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();

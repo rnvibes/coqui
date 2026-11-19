@@ -829,6 +829,10 @@ const PROMPT_PRELUDE: &str = r##"
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
 (define (coqui:make-note content . opts) (__make-note content opts))
+;; (def-thumbnail note :show 'hover :in '(chat editor) (lambda (title . rest) ...)): the note @:/thumbnail/note
+(define-syntax def-thumbnail
+  (syntax-rules ()
+    ((_ name . rest) (__def-thumbnail 'name 'rest))))
 (define (__opt x) (if x (if (string? x) x (number->string x)) ""))
 (define (chat prompt #:note [n #f] #:new-note [nn #f] #:max-tokens [mt #f] #:context-window [cw #f] #:system-prompt [sp #f] #:model [m #f] #:thinking [th 'unset])
   (list 'chat-handle
@@ -972,6 +976,78 @@ fn make_note(content: String, opts: Vec<SteelVal>) -> steel::rvals::Result<Strin
     let title = answer.recv().map_err(|_| fail("make-note: the script was stopped".into()))?.map_err(|e| fail(format!("make-note: {e}")))?;
     let _ = tx.send(Msg::Edit(Request { target: Target::Title(title.clone()), edit: Edit::Create { content, content_type, from, tags, fields } }));
     Ok(title)
+}
+
+/// `(__def-thumbnail 'name '(:show hover :in (chat editor) (lambda ...)))`: makes the note `@:/thumbnail/name`, the
+/// thumbnail of calls of `name` (see thumbnail.rs), with the function as its text. A note of that title that is there
+/// already is the thumbnail to edit, and is left as it is: what is given here never writes over it.
+fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<String> {
+    use crate::thumbnail::{IN_FIELD, KIND, KIND_FIELD, NAME_FIELD, SHOW_FIELD, TITLE_PREFIX};
+    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
+    // a quoted value, as `'(chat editor)` is written inside what is quoted already, is the value
+    let unquote = |v: &SteelVal| match v {
+        SteelVal::ListV(l) if l.len() == 2 && matches!(l.iter().next(), Some(SteelVal::SymbolV(q)) if q.as_str() == "quote") => l.iter().nth(1).cloned().unwrap_or(SteelVal::Void),
+        other => other.clone(),
+    };
+    let word = |v: &SteelVal| match v {
+        SteelVal::StringV(s) => Some(s.to_string()),
+        SteelVal::SymbolV(s) => Some(s.strip_prefix("#:").unwrap_or(s.as_str()).to_string()),
+        _ => None,
+    };
+    let name = word(&name).ok_or_else(|| fail(format!("def-thumbnail: a name first, like note, not {name}")))?;
+    let items: Vec<SteelVal> = match rest {
+        SteelVal::ListV(l) => l.iter().cloned().collect(),
+        other => vec![other],
+    };
+    let (mut show, mut places, mut body) = ("hover".to_string(), "chat".to_string(), None);
+    let mut i = 0;
+    while i < items.len() {
+        let key = match &items[i] {
+            SteelVal::SymbolV(k) if k.starts_with("#:") => k[2..].to_string(),
+            other => {
+                if i + 1 != items.len() {
+                    return Err(fail(format!("def-thumbnail: the function comes last, after :show and :in, not {other}")));
+                }
+                body = Some(other.to_string());
+                break;
+            }
+        };
+        let value = items.get(i + 1).map(unquote).ok_or_else(|| fail(format!("def-thumbnail: :{key} needs a value")))?;
+        i += 2;
+        match key.as_str() {
+            "show" => show = word(&value).ok_or_else(|| fail(format!("def-thumbnail: :show is hover or inline, not {value}")))?,
+            "in" => {
+                let list: Vec<SteelVal> = match &value {
+                    SteelVal::ListV(l) => l.iter().cloned().collect(),
+                    other => vec![other.clone()],
+                };
+                let words: Option<Vec<String>> = list.iter().map(word).collect();
+                places = words.ok_or_else(|| fail(format!("def-thumbnail: :in lists where it previews, like '(chat editor), not {value}")))?.join(" ");
+            }
+            other => return Err(fail(format!("def-thumbnail: :{other} is not one of its keywords: :show and :in"))),
+        }
+    }
+    if show != "hover" && show != "inline" {
+        return Err(fail(format!("def-thumbnail: :show is hover or inline, not {show}")));
+    }
+    let body = body.ok_or_else(|| fail("def-thumbnail: the function comes last, as (lambda (title . rest) ...)".into()))?;
+    let title = format!("{TITLE_PREFIX}{name}");
+    if load_note_by_title(&title).is_some() {
+        return Ok(format!("{title} is there already: edit that note to change the thumbnail"));
+    }
+    let text = |s: &str| SteelVal::StringV(s.into());
+    let key = |k: &str| SteelVal::SymbolV(format!("#:{k}").into());
+    make_note(
+        format!("{body}\n"),
+        vec![
+            key("title"), text(&title),
+            key("type"), text("scheme"),
+            key(KIND_FIELD), text(KIND),
+            key(NAME_FIELD), text(&name),
+            key(SHOW_FIELD), text(&show),
+            key(IN_FIELD), text(&places),
+        ],
+    )
 }
 
 /// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
@@ -1789,6 +1865,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                     e.register_fn("__edit", edit_request);
                     e.register_fn("__chat", chat_request);
                     e.register_fn("__make-note", make_note);
+                    e.register_fn("__def-thumbnail", define_thumbnail);
                     e.register_fn("__chat_get", |id: String| {
                         let (kind, text) = crate::chat_jobs::report(&id);
                         vec![kind.to_string(), text]

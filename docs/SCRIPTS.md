@@ -138,6 +138,39 @@ A field is named in quotes, as a keyword or as a quoted symbol: `"power-level"`,
 In the text of a note, `@(...)` runs Scheme where it stands: `Power: @(field 'power-level)`. A tool made with
 `def-tool` is called by its name, `@(weather :zip "04462")`.
 
+In a chat, `@(...)` in your message or in the `system-prompt` field runs just before it is sent, and the model gets
+what it gives as text: `@(note "Vegeta")` is the note's text as written, `@(note-field "Vegeta" 'power-level)` the
+value, `@(weather :zip "04462")` the tool's answer. It sees only the notes the model may (see `coqui:permissions`).
+`\@(` keeps an `@(` as text.
+
+## Previews: thumbnails
+
+While you type a call in the chat box or the note editor, it can show what it will give. What a call previews as is a
+note, its thumbnail:
+
+| Field | Is |
+|---|---|
+| `coqui:kind` | `thumbnail` |
+| `coqui:name` | the function whose calls it previews, like `note` |
+| `coqui:show` | `hover`, a tooltip (the default), or `inline`, drawn after the call |
+| `coqui:in` | where it previews: `chat`, `editor`, or both (`chat` when it says nothing) |
+
+Its text is a Scheme function. It is given the call's own arguments, and what it gives is the preview; an error shows
+the call underlined, with the message. The function called never runs while you type: only its thumbnail does, so a
+tool that goes out to the network can preview as a label instead. A call whose function has no thumbnail is not
+previewed. Coqui ships `@:/thumbnail/note` and `@:/thumbnail/note-field`; a thumbnail of your own for the same name
+comes before the app's.
+
+In a REPL, `def-thumbnail` makes one:
+
+```scheme
+(def-thumbnail weather :show 'inline :in '(chat editor)
+  (lambda (:zip zip) (string-append "weather for " zip)))
+```
+
+It makes the note `@:/thumbnail/weather`, unless that note is there already: then it is the thumbnail to edit, and
+`def-thumbnail` leaves it as it is.
+
 ## Finding notes: `select-notes`
 
 `(select-notes :tag "anime")` is a list of the notes that match. Each is a note you can read

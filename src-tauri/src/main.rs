@@ -25,6 +25,7 @@ mod journal;
 mod links;
 mod llm;
 mod template;
+mod thumbnail;
 mod markdown;
 mod mcp;
 mod mdview;
@@ -135,7 +136,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             llm::llm_chat,
             llm::resolve_tool_approval,
             llm::render_chat_markdown,
-            llm::resolve_note_command,
+            thumbnail::preview_call,
             mcp::mcp_status,
             mcp::mcp_enable,
             mcp::mcp_disable,

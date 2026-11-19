@@ -154,20 +154,13 @@ const handlers = {
     const n = [...M.notes.values()].find((x) => x.media && x.title === target);
     return n ? `media://localhost/note/${n.id}` : null;
   },
-  resolve_note_command: ({ spec }) => {
-    const trimmed = (spec || '').trim();
-    const idx = trimmed.lastIndexOf(' :');
-    const title = (idx > 0 ? trimmed.slice(0, idx) : trimmed).trim();
-    const field = idx > 0 ? trimmed.slice(idx + 2).trim() : null;
-    const n = byTitle(title);
-    if (!n) return { ok: false, output: `(note ${title}) does not exist.` };
-    if (field) {
-      if (field === 'title') return { ok: true, output: n.title };
-      const f = (n.fields || []).find((x) => x.name === field);
-      if (!f) return { ok: false, output: `(note ${title}) does not have a field \`:${field}\` to read from` };
-      return { ok: true, output: f.text || '' };
-    }
-    return { ok: true, output: n.content || '' };
+  // what a call previews as: the note `@(note "Title")` names, as the built-in thumbnail gives it
+  preview_call: ({ expr }) => {
+    const m = /^\(note "([^"]*)"\)$/.exec((expr || '').trim());
+    if (!m) return null;
+    const n = byTitle(m[1]);
+    if (!n) return { ok: false, show: 'hover', text: `@:/thumbnail/note: there is no note titled ${m[1]}`, html: '' };
+    return { ok: true, show: 'hover', text: n.content || '', html: '' };
   },
   import_file: ({ path }) => {
     const kept = keptOf(path);
