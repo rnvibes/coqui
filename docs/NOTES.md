@@ -336,7 +336,7 @@ event. A `{word}` the app does not know is left as written. A tag or a field tha
 A template can have `coqui:title`, which says how a note made from it is titled when no title is given. Text that
 starts with `(` is Scheme, run like a note's script with `now` (the time) and each input by name, and the text it
 gives is the title: `(string-append "Chat " (format :time "%Y-%m-%d-%H:%M" now))`, or a counter,
-`(string-append "Task " (number->string (+ 1 (length (select-notes :tag "task")))))`. Any other text is the title as
+`(string-append "Task " (number->string (+ 1 (length (note-query :tag "task")))))`. Any other text is the title as
 written, with its `{name}` inputs filled. If the title is taken, `/1`, `/2` and so on are added: `blah blah`,
 `blah blah/1`, `blah blah/2`. A program that fails or gives nothing stops the note from being made, and says why. The
 shipped chat template titles chats this way.

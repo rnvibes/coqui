@@ -337,7 +337,7 @@ A field keeps its type: a number is a number, a boolean a boolean, a time a `tim
 
 ### Queries
 
-`(select-notes *all-notes* :tag "anime" :sort :title)` is the list of notes that match, each a note like `*self*`. The first argument is the collection of notes to look at: `*all-notes*` for every note, or any list of notes, and the query looks only at those, in their order (a `:sort` replaces that order). With no collection it is `*all-notes*`, so `(select-notes :tag "anime")` and `(select-notes *all-notes* :tag "anime")` are the same. So one `select-notes` can follow another: `(select-notes (select-notes *all-notes* :tag "anime") :field :year 1995)`. `*all-notes*` is only a source for `select-notes`; it is not a list, and nothing is loaded until a `select-notes` asks. It is sequential, not merged: `(select-notes (select-notes *all-notes* :limit 5) :tag "x")` filters the five notes the first found. Any list of notes will do as a source, and a query from a list returns up to 1000. One description of the query, `query.rs`, is compiled to one SQL statement; nothing narrows a list in memory by other rules.
+`(note-query *all-notes* :tag "anime" :sort :title)` is the list of notes that match, each a note like `*self*`. The first argument is the collection of notes to look at: `*all-notes*` for every note, or any list of notes, and the query looks only at those, in their order (a `:sort` replaces that order). With no collection it is `*all-notes*`, so `(note-query :tag "anime")` and `(note-query *all-notes* :tag "anime")` are the same. So one `note-query` can follow another: `(note-query (note-query *all-notes* :tag "anime") :field :year 1995)`. `*all-notes*` is only a source for `note-query`; it is not a list, and nothing is loaded until a `note-query` asks. It is sequential, not merged: `(note-query (note-query *all-notes* :limit 5) :tag "x")` filters the five notes the first found. Any list of notes will do as a source, and a query from a list returns up to 1000. One description of the query, `query.rs`, is compiled to one SQL statement; nothing narrows a list in memory by other rules.
 
 | Keyword | Matches |
 |---|---|
@@ -363,7 +363,7 @@ A page is built each time it is shown, so what it shows is always current. What 
 
 While a page is built, what its scripts read is recorded in `note_dep`:
 - `title`: a note looked up by title with `(note "Title")`, found or not. Transcluded and viewed notes are looked up the same way
-- `query`: a query run by `select-notes`, as its conditions alone. Each `select-notes` in a chain is recorded on its own, since a note that stops matching an earlier select must still refresh the page
+- `query`: a query run by `note-query`, as its conditions alone. Each `note-query` in a chain is recorded on its own, since a note that stops matching an earlier select must still refresh the page
 
 Only pages that ran a script have rows. Saving a note (the editor, and a bound input) then:
 1. rebuilds that note's own page, replacing its rows and its script edges
@@ -453,7 +453,7 @@ The editor colours a note of type Rana with Lezer grammars in `ui/lang/`: `marku
 
 ### Scripts and JavaScript
 
-Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `select-notes`, `notes->table`, `time-format`, the constructors, `def-xml`, `def-css`, `format`, `time-format`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
+Nothing in a script can call JavaScript: Steel runs in Rust, and the only host functions it has are the ones listed here (`*self*`, `note`, `field`, `note-query`, `notes->table`, `time-format`, the constructors, `def-xml`, `def-css`, `format`, `time-format`). None reaches the web view. Separately, the node writer refuses a `javascript:` address in an `href` or `src`, so a page a script builds cannot carry one for a reader to click.
 
 ### Global definitions (idea, not built)
 
@@ -493,7 +493,7 @@ numbers are shown without a `.0` and to ten places at most. An answer that is ne
 ### Tables from notes
 
 ```
-(notes->table (select-notes :tag "anime")
+(notes->table (note-query :tag "anime")
               :fields '(:title "Title" :created "Created" :studio))
 ```
 

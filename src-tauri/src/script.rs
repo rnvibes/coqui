@@ -289,7 +289,7 @@ const PRELUDE: &str = r##"
 (define (field k . rest) (apply view (cons (string->symbol "#:field") (cons k rest))))
 (define (__note-id-of n0)
   (let ([n (__as-note n0)])
-    (if (__note? n) (__note-id n) (error! "select-notes: the source must be a list of notes, or their titles"))))
+    (if (__note? n) (__note-id n) (error! "note-query: the source must be a list of notes, or their titles"))))
 (struct __all-notes ())
 (define *all-notes* (__all-notes))
 (define (__select-from source args)
@@ -300,13 +300,19 @@ const PRELUDE: &str = r##"
 (define (__clause? x)
   (and (list? x) (not (null? x))
        (or (__keyword? (car x)) (equal? (car x) 'or) (equal? (car x) 'and) (equal? (car x) 'not))))
-(define (select-notes . all)
+(define (note-query . all)
   (cond [(null? all) (__select-from *all-notes* '())]
         [(__all-notes? (car all)) (__select-from (car all) (cdr all))]
         [(__clause? (car all)) (__select-from *all-notes* all)]
         [(list? (car all)) (__select-from (car all) (cdr all))]
         [(symbol? (car all)) (__select-from *all-notes* all)]
-        [else (error! "select-notes: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
+        [else (error! "note-query: the first argument is the notes to select from (*all-notes* or a list of notes), or a keyword")]))
+;; (note-search "saiyan prince" ...): the notes with every word in the title, text or tags, as TiddlyWiki searches;
+;; the rest are note-query's conditions
+(define (note-search text . opts)
+  (if (string? text)
+      (apply note-query (cons #:search (cons text opts)))
+      (error! "note-search: the words in quotes, like (note-search \"saiyan prince\")")))
 (define (__keyword? x)
   (and (symbol? x)
        (let ([s (symbol->string x)])
@@ -382,7 +388,7 @@ const PRELUDE: &str = r##"
               (cons (tr (map (lambda (f) (__cell-of (car rs) (car f) on-cell i)) spec)) out)))))
 (define (notes->table rows . opts) (apply __notes->table (cons (if (list? rows) (map __as-note rows) rows) opts)))
 (define (__notes->table rows . opts)
-  (if (not (list? rows)) (error! "notes->table: the first argument is a list of notes, like (select-notes :tag \"x\")") #t)
+  (if (not (list? rows)) (error! "notes->table: the first argument is a list of notes, like (note-query :tag \"x\")") #t)
   (for-each (lambda (n) (if (not (__note? n)) (error! "notes->table: every row must be a note") #t)) rows)
   (__opt-check opts '(#:fields #:header #:empty-message #:on-cell #:sort) "notes->table")
   (let ([fields (__opt opts #:fields #f)])
@@ -564,23 +570,23 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
             Some(SteelVal::SymbolV(s)) => Ok(s.strip_prefix("#:").unwrap_or(s.as_str()).to_string()),
-            Some(_) => Err(format!("select-notes: {who} needs a field name, like :dose or \"dose\"")),
-            None => Err(format!("select-notes: {who} needs a field name")),
+            Some(_) => Err(format!("note-query: {who} needs a field name, like :dose or \"dose\"")),
+            None => Err(format!("note-query: {who} needs a field name")),
         }
     };
     let text = |v: Option<&SteelVal>, who: &str| -> Result<String, String> {
         match v {
             Some(SteelVal::StringV(s)) => Ok(s.to_string()),
             Some(SteelVal::SymbolV(s)) if !s.starts_with("#:") => Ok(s.to_string()),
-            Some(other) => Err(format!("select-notes: {who} needs text, not {other}")),
-            None => Err(format!("select-notes: {who} needs a value")),
+            Some(other) => Err(format!("note-query: {who} needs text, not {other}")),
+            None => Err(format!("note-query: {who} needs a value")),
         }
     };
     let number = |v: Option<&SteelVal>, who: &str| -> Result<f64, String> {
         match v {
             Some(SteelVal::IntV(i)) => Ok(*i as f64),
             Some(SteelVal::NumV(n)) => Ok(*n),
-            _ => Err(format!("select-notes: {who} needs a number")),
+            _ => Err(format!("note-query: {who} needs a number")),
         }
     };
 
@@ -610,14 +616,14 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             "linked-to" => Cond::LinkedTo(text(a, ":linked-to")?),
             "linked-from" => Cond::LinkedFrom(text(a, ":linked-from")?),
             "has" => Cond::Has(name(a, ":has")?),
-            "type" => Cond::Type(crate::content_type::by_name(&text(a, ":type")?).map_err(|e| format!("select-notes: {e}"))?),
+            "type" => Cond::Type(crate::content_type::by_name(&text(a, ":type")?).map_err(|e| format!("note-query: {e}"))?),
             // takes no value, so it uses one slot
             "untagged" => return Ok((Step::Cond(Cond::Untagged), 1)),
             "system" => return Ok((Step::Cond(Cond::System(true)), 1)),
             "not-system" => return Ok((Step::Cond(Cond::System(false)), 1)),
             "where" => {
                 let Some(v) = a else {
-                    return Err("select-notes: :where needs a condition".into());
+                    return Err("note-query: :where needs a condition".into());
                 };
                 return Ok((Step::Cond(parse_cond(v, keyword, name, text, number)?), 2));
             }
@@ -627,7 +633,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                 let f = name(a, ":during")?;
                 let raw = text(b, ":during")?;
                 let crate::note::FieldValue::Time { start, end, .. } = crate::note::infer(&raw) else {
-                    return Err(format!("select-notes: :during needs a date or time like \"2027-01-17\", not \"{raw}\""));
+                    return Err(format!("note-query: :during needs a date or time like \"2027-01-17\", not \"{raw}\""));
                 };
                 return Ok((Step::Cond(Cond::TimeIntersects { field: f, start, end }), 3));
             }
@@ -637,7 +643,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                     Some(SteelVal::IntV(n)) => Operand::Number(*n as f64),
                     Some(SteelVal::NumV(n)) => Operand::Number(*n),
                     Some(SteelVal::BoolV(v)) => Operand::Bool(*v),
-                    _ => return Err("select-notes: :field needs a name and a value: text, a number or true/false".into()),
+                    _ => return Err("note-query: :field needs a name and a value: text, a number or true/false".into()),
                 };
                 return Ok((Step::Cond(Cond::Field(name(a, ":field")?, value)), 3));
             }
@@ -651,23 +657,23 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                     Some("title") => Sort::Title,
                     Some("modified") => Sort::Modified,
                     Some("created") => Sort::Created,
-                    _ => return Err("select-notes: :sort must be :title, :modified or :created".into()),
+                    _ => return Err("note-query: :sort must be :title, :modified or :created".into()),
                 };
                 return Ok((Step::Sort(s), 2));
             }
             "desc" if allow_query_opts => {
                 return match a {
                     Some(SteelVal::BoolV(v)) => Ok((Step::Desc(*v), 2)),
-                    _ => Err("select-notes: :desc needs #t or #f".into()),
+                    _ => Err("note-query: :desc needs #t or #f".into()),
                 };
             }
             "limit" if allow_query_opts => {
                 return match a {
                     Some(SteelVal::IntV(n)) if *n >= 0 => Ok((Step::Limit((*n as usize).min(MAX_LIMIT)), 2)),
-                    _ => Err(format!("select-notes: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
+                    _ => Err(format!("note-query: :limit needs a count (at most {MAX_LIMIT}; the default is {DEFAULT_LIMIT})")),
                 };
             }
-            other => return Err(format!("select-notes: no keyword :{other}; use {KEYWORDS}")),
+            other => return Err(format!("note-query: no keyword :{other}; use {KEYWORDS}")),
         };
         Ok((Step::Cond(cond), 2))
     }
@@ -680,10 +686,10 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
         number: &dyn Fn(Option<&SteelVal>, &str) -> Result<f64, String>,
     ) -> Result<Cond, String> {
         let SteelVal::ListV(items) = v else {
-            return Err(format!("select-notes: expected a condition list like '(:tag \"x\") or '(or ...), not {v}"));
+            return Err(format!("note-query: expected a condition list like '(:tag \"x\") or '(or ...), not {v}"));
         };
         if items.is_empty() {
-            return Err("select-notes: condition list cannot be empty".into());
+            return Err("note-query: condition list cannot be empty".into());
         }
         if let Some(SteelVal::SymbolV(sym)) = items.first() {
             match sym.as_str() {
@@ -703,22 +709,22 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                 }
                 "not" => {
                     if items.len() != 2 {
-                        return Err("select-notes: not expects 1 condition".into());
+                        return Err("note-query: not expects 1 condition".into());
                     }
                     return Ok(Cond::Not(Box::new(parse_cond(&items[1], keyword, name, text, number)?)));
                 }
                 "during" => {
                     // (during (scheduled "2027-01-17"))
                     let Some(SteelVal::ListV(pair)) = items.get(1) else {
-                        return Err("select-notes: during expects (field \"date\"), e.g. (during (scheduled \"2027-01-17\"))".into());
+                        return Err("note-query: during expects (field \"date\"), e.g. (during (scheduled \"2027-01-17\"))".into());
                     };
                     if pair.len() != 2 {
-                        return Err("select-notes: during expects (field \"date\")".into());
+                        return Err("note-query: during expects (field \"date\")".into());
                     }
                     let f = name(pair.first(), "during")?;
                     let raw = text(pair.get(1), "during")?;
                     let crate::note::FieldValue::Time { start, end, .. } = crate::note::infer(&raw) else {
-                        return Err(format!("select-notes: during needs a date or time like \"2027-01-17\", not \"{raw}\""));
+                        return Err(format!("note-query: during needs a date or time like \"2027-01-17\", not \"{raw}\""));
                     };
                     return Ok(Cond::TimeIntersects { field: f, start, end });
                 }
@@ -740,7 +746,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
                 continue;
             }
             let Some(key) = keyword(&items[i]) else {
-                return Err(format!("select-notes: expected a keyword or condition list, not {}", items[i]));
+                return Err(format!("note-query: expected a keyword or condition list, not {}", items[i]));
             };
             let (Step::Cond(c), step) = parse_step(&key, items.get(i + 1), items.get(i + 2), keyword, name, text, number, false)? else {
                 unreachable!();
@@ -760,7 +766,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             continue;
         }
         let Some(key) = keyword(&args[i]) else {
-            return Err(format!("select-notes: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
+            return Err(format!("note-query: expected a keyword like :tag, not {}; use {KEYWORDS}", args[i]));
         };
         let (step_val, advance) = parse_step(&key, args.get(i + 1), args.get(i + 2), &keyword, &name, &text, &number, true)?;
         match step_val {
@@ -776,7 +782,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
 
 /// `(__select source args)`: the notes a query finds, each as the list `__build` reads.
 /// `source` is `#f`, or the ids of the notes to select from.
-fn select_notes(source: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<Vec<SteelVal>> {
+fn note_query(source: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<Vec<SteelVal>> {
     use steel::rerrs::{ErrorKind, SteelErr};
     let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
     let mut q = parse_query(&args).map_err(fail)?;
@@ -785,15 +791,15 @@ fn select_notes(source: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<V
         for id in ids.iter() {
             match id {
                 SteelVal::StringV(s) => from.push(s.to_string()),
-                other => return Err(fail(format!("select-notes: the source must be a list of notes, not {other}"))),
+                other => return Err(fail(format!("note-query: the source must be a list of notes, not {other}"))),
             }
         }
         q.from = Some(from);
     }
     let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else { return Ok(vec![]) };
     let (reply, answer) = channel();
-    tx.send(Msg::Select(q, reply)).map_err(|_| fail("select-notes: the vault is not available".into()))?;
-    let notes = answer.recv().map_err(|_| fail("select-notes: the vault did not answer".into()))?.map_err(|e| fail(format!("select-notes: {e}")))?;
+    tx.send(Msg::Select(q, reply)).map_err(|_| fail("note-query: the vault is not available".into()))?;
+    let notes = answer.recv().map_err(|_| fail("note-query: the vault did not answer".into()))?.map_err(|e| fail(format!("note-query: {e}")))?;
     Ok(notes.into_iter().map(|n| to_steel(Some(n)).into_steelval().expect("a list is a value")).collect())
 }
 
@@ -1790,7 +1796,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     register_printing(&mut built);
     built.register_fn("__self", || ask(None));
     built.register_fn("__load", |title: String| ask(Some(title)));
-    built.register_fn("__select", select_notes);
+    built.register_fn("__select", note_query);
     built.register_fn("__def-xml", define_tag);
     built.register_fn("__def-tool", define_tool);
     built.register_fn("__def-css", define_css);
@@ -2393,7 +2399,7 @@ pub enum SidebarNode {
 }
 
 const SIDEBAR_PRELUDE: &str = r##"
-(define @ select-notes)
+(define @ note-query)
 (define (__sidebar-note-ids v)
   (cond [(or (null? v) (not v)) '()]
         [(list? v)
@@ -2427,7 +2433,7 @@ const SIDEBAR_PRELUDE: &str = r##"
 (define (__sidebar-node? x)
   (and (list? x) (not (null? x)) (equal? (car x) "group")))
 ;; (group "Name" :icon "star" <query keywords | a list of notes> <child groups>...): the one form every shorthand
-;; means. The name is a string; the notes come from the same keywords as select-notes, or from a list of notes
+;; means. The name is a string; the notes come from the same keywords as note-query, or from a list of notes
 ;; (a preset such as (recent 10)), or from :notes (titles or notes), and the groups inside it are its children.
 (define (group name . args)
   (if (not (string? name)) (error! "sidebar: a group's name is a string, as in (group \"Pinned\" ...)") #t)
@@ -2436,9 +2442,9 @@ const SIDEBAR_PRELUDE: &str = r##"
       [(null? rest)
        (let* ([query (reverse query)]
               [found (cond [(and notes (null? query)) (__sidebar-notes notes)]
-                           [notes (apply select-notes (cons (__sidebar-notes notes) query))]
+                           [notes (apply note-query (cons (__sidebar-notes notes) query))]
                            [(null? query) '()]
-                           [else (apply select-notes query)])])
+                           [else (apply note-query query)])])
          (__sidebar-group name icon found (reverse kids)))]
       [(equal? (car rest) '#:icon)
        (if (null? (cdr rest)) (error! "sidebar: :icon needs a value") (loop (cddr rest) (cadr rest) notes query kids))]
@@ -2449,8 +2455,8 @@ const SIDEBAR_PRELUDE: &str = r##"
 ;; (all group...): the built-in All group, then these.
 (define (all . groups) (cons (list "all") groups))
 ;; presets: a few notes, ready to be a group's notes
-(define (recent n) (select-notes #:sort #:modified #:desc #t #:limit n))
-(define (untagged) (select-notes #:untagged))
+(define (recent n) (note-query #:sort #:modified #:desc #t #:limit n))
+(define (untagged) (note-query #:untagged))
 "##;
 
 fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
@@ -2615,7 +2621,7 @@ fn parse_query_list(raw: &str) -> Result<SteelVal, String> {
     Ok(SteelVal::ListV(vals.into()))
 }
 
-/// Parse a `select-notes` query expression string (such as `:tag "appointment"` or
+/// Parse a `note-query` query expression string (such as `:tag "appointment"` or
 /// `'(or (:tag "event") (:has :scheduled))`) directly into a `Query`.
 pub fn parse_query_source(src: &str) -> Result<Query, String> {
     let trimmed = src.trim();
@@ -2628,7 +2634,7 @@ pub fn parse_query_source(src: &str) -> Result<Query, String> {
         let f = forms[0];
         if (f.starts_with('(') && f.ends_with(')')) || (f.starts_with('[') && f.ends_with(']')) {
             let items = split_list_items(f)?;
-            if items.first().copied() == Some("select-notes") {
+            if items.first().copied() == Some("note-query") {
                 let start = if items.get(1).copied() == Some("*all-notes*") { 2 } else { 1 };
                 let mut vals = Vec::new();
                 for item in &items[start..] {
@@ -2720,7 +2726,7 @@ fn rewrite_sidebar_node(form: &str) -> Result<String, String> {
         if query_args.is_empty() {
             base
         } else {
-            format!("(select-notes {base} {})", query_args.join(" "))
+            format!("(note-query {base} {})", query_args.join(" "))
         }
     } else if query_args.is_empty() {
         "'()".to_string()
@@ -2732,12 +2738,12 @@ fn rewrite_sidebar_node(form: &str) -> Result<String, String> {
     } else if query_args.len() == 1 && !query_args[0].starts_with(':') {
         let arg = query_args[0];
         if (arg.starts_with("'(") && arg != "'()") || arg.starts_with("(q:") {
-            format!("(select-notes {arg})")
+            format!("(note-query {arg})")
         } else {
             arg.to_string()
         }
     } else {
-        format!("(select-notes {})", query_args.join(" "))
+        format!("(note-query {})", query_args.join(" "))
     };
     let children_src = if children.is_empty() { "'()".to_string() } else { format!("(list {})", children.join(" ")) };
     Ok(format!("(__sidebar-group {} {} {} {})", scheme_string(name), icon, query_src, children_src))
@@ -3378,7 +3384,7 @@ mod tests {
 
     #[test]
     fn only_a_script_that_cannot_define_a_name_is_judged_pure() {
-        for pure in ["(ul (map %(li (note-title _)) (select-notes :tag \"x\")))", "(+ 1 2)", "(string-append \"default\" \"undefined\")", "(let loop ([i 0]) (if (< i 3) (loop (+ i 1)) i))", "(notes->table (select-notes) :fields '(:title))"] {
+        for pure in ["(ul (map %(li (note-title _)) (note-query :tag \"x\")))", "(+ 1 2)", "(string-append \"default\" \"undefined\")", "(let loop ([i 0]) (if (< i 3) (loop (+ i 1)) i))", "(notes->table (note-query) :fields '(:title))"] {
             assert!(is_pure(pure), "{pure}");
         }
         for impure in ["(define x 1)", "(def x 1)", "(def-xml r :tag \"r\" :renders %(em _))", "(set! x 1)", "(struct p (x))", "(define-syntax m (syntax-rules () ((_) 1)))", "(eval '(+ 1 2))", "(define-values (a b) (values 1 2))"] {

@@ -49,7 +49,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
     ("none" "Aliased (none)")))
 
 (def (font-note role)
-  (let ((found (select-notes :tag "font-setting" :field :role role)))
+  (let ((found (note-query :tag "font-setting" :field :role role)))
     (if (null? found) #f (car found))))
 
 (def (note-setting n key)
@@ -102,7 +102,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
          (themes (filter
                    %(and (equal? (note-field _ :content-type) "text/css")
                          (note-field _ :coqui:theme))
-                   (select-notes :has :coqui:theme :sort :title)))
+                   (note-query :has :coqui:theme :sort :title)))
          (titles (map note-title themes))
          (known (any %(equal? _ cur) titles)))
     (html:select :bind "ui.theme"

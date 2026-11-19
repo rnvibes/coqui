@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn queries_a_narrow_audience_runs_find_only_what_it_may_see() {
         let c = world();
-        assert_eq!(user(&c, "(length (select-notes))"), "6");
-        assert_eq!(mcp(&c, "(length (select-notes))"), "4");
+        assert_eq!(user(&c, "(length (note-query))"), "6");
+        assert_eq!(mcp(&c, "(length (note-query))"), "4");
     }
 }

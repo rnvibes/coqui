@@ -103,6 +103,7 @@ Scheme reads it as a call.
 | Write | Gives |
 |---|---|
 | `(note-get "Vegeta")` | the note with exactly that title, or `#f` if there is none |
+| `(note-search "saiyan prince")` | the notes with every word in the title, the text or a tag, as TiddlyWiki searches. After the words come `note-query`'s conditions: `(note-search "prince" :tag "anime" :limit 5)` |
 | `(note-title)` | the title of this note. With a note, `(note-title n)` is that note's |
 | `note-content`, `note-content-type`, `note-id`, `note-created`, `note-modified` | the same way |
 | `(note-tags)` | the tags, as a list |
@@ -172,16 +173,16 @@ In a REPL, `def-thumbnail` makes one:
 It makes the note `@:/thumbnail/weather`, unless that note is there already: then it is the thumbnail to edit, and
 `def-thumbnail` leaves it as it is.
 
-## Finding notes: `select-notes`
+## Finding notes: `note-query`
 
-`(select-notes :tag "anime")` is a list of the notes that match. Each is a note you can read
+`(note-query :tag "anime")` is a list of the notes that match. Each is a note you can read
 as above. The conditions:
 
 | Keyword | Matches |
 |---|---|
 | `:tag "x"` | has the tag. Repeat it to need several |
 | `:title "x"` | the title contains the text, any case |
-| `:search "x"` | the title or text contains it, any case |
+| `:search "x y"` | every word is in the title, the text or a tag, in any order and any case |
 | `:field :name value` | the field holds exactly this text, number or true/false |
 | `:above :name 3`, `:below :name 3` | a number field above or below |
 | `:has :name` | has the field |
@@ -198,13 +199,13 @@ A field name is a keyword or a string. `:field :year 1995` matches the number 19
 text `"1995"`.
 
 Put a list of notes first to look only at those, so queries chain:
-`(select-notes (select-notes :tag "anime") :field :year 1995)`. `*all-notes*` means every
+`(note-query (note-query :tag "anime") :field :year 1995)`. `*all-notes*` means every
 note, and is the default.
 
 ```coqui
 <script>
 (ul (map %(li (link (note-title _) :to (note-title _)))
-         (select-notes :tag "anime" :sort :title)))
+         (note-query :tag "anime" :sort :title)))
 </script>
 ```
 
@@ -228,7 +229,7 @@ the key is Title-cased.
 
 ```coqui
 <script>
-(notes->table (select-notes :tag "anime")
+(notes->table (note-query :tag "anime")
               :fields '(:title "Title" :year :created "Added")
               :sort '(:year :desc)
               :on-cell (lambda (row col v)

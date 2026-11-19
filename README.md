@@ -67,12 +67,12 @@ Its last value is shown: text as text, nodes as a page.
 
 ```
 <script>
-(ul (map %(li (link :to (note-title _))) (select-notes :tag "Saiyan")))
+(ul (map %(li (link :to (note-title _))) (note-query :tag "Saiyan")))
 </script>
 ```
 
 - `*self*`, `(note "Title")`, `(field :name)`, `note-title`, `note-tags`, ... read notes.
-- `(select-notes ...)` queries the vault in SQL, and chains: `(select-notes (select-notes :tag "a") :field :year 1995)`.
+- `(note-query ...)` queries the vault in SQL, and chains: `(note-query (note-query :tag "a") :field :year 1995)`.
 - `(notes->table notes :fields '(:title "Title" :created))` makes a table of notes, and `(format :time "%A %-d %B" v)` writes a time as `strftime` does.
 - One function per allowed HTML tag, and `link`. Output is checked when it is built.
 - `(def-xml red-text :tag "red" :inline #t :renders %(span :style "color: red" _))` defines

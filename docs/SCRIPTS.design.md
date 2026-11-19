@@ -201,7 +201,7 @@ passage. None of this exists (no file storage, no PDF viewer).
 | Entity | Is | Notes |
 |---|---|---|
 | **Document** | the PDF, with a content hash | stored in the vault, or referenced by path (open) |
-| **Citation** | the BibTeX record | could be an ordinary note with fields (`author`, `title`, `year`, …), so links, renames and `select-notes` work. A document points to one citation; a citation may cover several editions |
+| **Citation** | the BibTeX record | could be an ordinary note with fields (`author`, `title`, `year`, …), so links, renames and `note-query` work. A document points to one citation; a citation may cover several editions |
 | **Passage** | an anchor inside a document | page, character range or rectangles, and a hash of its text for re-finding |
 | **Quote** | a span in a note taken from a passage | many quotes to one passage; many passages to one document |
 
@@ -248,7 +248,7 @@ attractors** during lookup. **Open:** the author's description of the attractors
   eventually consistent, and the API should say so.
 - **The format** is the text a chunk is embedded from. Rana's structure helps: the headings path,
   tags, fields, and a quote's lineage can all go in.
-- **In scripts and hover.** `select-notes` is the symbolic path. A semantic path beside it
+- **In scripts and hover.** `note-query` is the symbolic path. A semantic path beside it
   (`:near "text"`, or a similar-to-this-note call) lets scripts and hover use both. A query over
   the whole index depends on the whole index, so invalidation is coarse.
 - **JEV** takes a context (the hovered thing, the current note, a selection) and scores actions or

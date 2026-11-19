@@ -4,7 +4,7 @@
 
 <script>(if (note:field-exists? "Gohan" :pride) "proud" "humble")</script>
 
-<script>(notes->table (select-notes :tag "Saiyan" :sort :title) :fields '(:title :power-level))</script>
+<script>(notes->table (note-query :tag "Saiyan" :sort :title) :fields '(:title :power-level))</script>
 
 <script>(ul (map (lambda (t) (li (link t :to t))) (note:backlinks "Goku")))</script>
 

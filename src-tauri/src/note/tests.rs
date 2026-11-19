@@ -1123,7 +1123,7 @@ fn select_library() -> Connection {
 #[test]
 fn select_filters_sorts_and_limits_in_the_database() {
     let conn = select_library();
-    let titles = |q: &str| run_script(&conn, &format!("(map note-title (select-notes *all-notes* {q}))"));
+    let titles = |q: &str| run_script(&conn, &format!("(map note-title (note-query *all-notes* {q}))"));
     assert_eq!(titles(""), "(Akira Ghost Heat Here)".replace("(", "(\"").replace(" ", "\" \"").replace(")", "\")"));
     assert_eq!(titles(":tag \"anime\""), "(\"Akira\" \"Ghost\")");
     assert_eq!(titles(":tag \"anime\" :tag \"classic\""), "(\"Akira\")");
@@ -1138,7 +1138,7 @@ fn select_filters_sorts_and_limits_in_the_database() {
 #[test]
 fn select_by_type_and_for_notes_with_no_tags() {
     let conn = select_library();
-    let titles = |q: &str| run_script(&conn, &format!("(map note-title (select-notes *all-notes* {q}))"));
+    let titles = |q: &str| run_script(&conn, &format!("(map note-title (note-query *all-notes* {q}))"));
     assert_eq!(titles(":untagged"), "(\"Here\")");
     assert_eq!(titles(":untagged :type \"rana\""), "(\"Here\")");
     assert_eq!(titles(":type \"Chat\""), "()");
@@ -1150,7 +1150,7 @@ fn select_by_type_and_for_notes_with_no_tags() {
 #[test]
 fn select_compares_fields_by_type() {
     let conn = select_library();
-    let titles = |q: &str| run_script(&conn, &format!("(map note-title (select-notes *all-notes* {q}))"));
+    let titles = |q: &str| run_script(&conn, &format!("(map note-title (note-query *all-notes* {q}))"));
     assert_eq!(titles(":field :year 1995"), "(\"Ghost\" \"Heat\")");
     assert_eq!(titles(":field :watched #t"), "(\"Akira\")");
     assert_eq!(titles(":field :studio \"Tokyo Movie\""), "(\"Akira\")");
@@ -1163,7 +1163,7 @@ fn select_compares_fields_by_type() {
 #[test]
 fn select_follows_links_both_ways() {
     let conn = select_library();
-    let titles = |q: &str| run_script(&conn, &format!("(map note-title (select-notes *all-notes* {q}))"));
+    let titles = |q: &str| run_script(&conn, &format!("(map note-title (note-query *all-notes* {q}))"));
     assert_eq!(titles(":linked-to \"Ghost\""), "(\"Akira\")");
     assert_eq!(titles(":linked-from \"Akira\""), "(\"Ghost\" \"Here\")");
 }
@@ -1171,11 +1171,11 @@ fn select_follows_links_both_ways() {
 #[test]
 fn selected_notes_are_whole_notes() {
     let conn = select_library();
-    assert_eq!(run_script(&conn, "(note-tags (car (select-notes *all-notes* :title \"akira\")))"), "(\"anime\" \"classic\")");
-    assert_eq!(run_script(&conn, "(+ 1 (note-field (car (select-notes *all-notes* :title \"akira\")) :year))"), "1989");
-    assert_eq!(run_script(&conn, "(note-content (car (select-notes *all-notes* :title \"heat\")))"), "no links 100% sure");
+    assert_eq!(run_script(&conn, "(note-tags (car (note-query *all-notes* :title \"akira\")))"), "(\"anime\" \"classic\")");
+    assert_eq!(run_script(&conn, "(+ 1 (note-field (car (note-query *all-notes* :title \"akira\")) :year))"), "1989");
+    assert_eq!(run_script(&conn, "(note-content (car (note-query *all-notes* :title \"heat\")))"), "no links 100% sure");
     // the page from the idea: a list of notes
-    let page = shown(&conn, "h", "<script>\n(ul (map (lambda (n) (li (link :to (note-title n)))) (select-notes *all-notes* :tag \"anime\")))\n</script>");
+    let page = shown(&conn, "h", "<script>\n(ul (map (lambda (n) (li (link :to (note-title n)))) (note-query *all-notes* :tag \"anime\")))\n</script>");
     assert!(page.starts_with("<ul><li><a data-target=\"Akira\" href=\"#\">Akira</a></li><li><a data-target=\"Ghost\""), "{page}");
 }
 
@@ -1184,19 +1184,19 @@ fn one_select_can_follow_another() {
     let conn = select_library();
     let titles = |q: &str| run_script(&conn, &format!("(map note-title {q})"));
     // anime, then those from 1995, then by title descending
-    assert_eq!(titles("(select-notes (select-notes *all-notes* :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
-    assert_eq!(titles("(select-notes (select-notes (select-notes *all-notes* :tag \"anime\") :above :year 1980) :has :studio)"), "(\"Akira\")");
+    assert_eq!(titles("(note-query (note-query *all-notes* :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
+    assert_eq!(titles("(note-query (note-query (note-query *all-notes* :tag \"anime\") :above :year 1980) :has :studio)"), "(\"Akira\")");
     // the first select's own order carries through, and a later :sort replaces it
-    assert_eq!(titles("(select-notes (select-notes *all-notes* :sort :title :desc #t) :tag \"anime\")"), "(\"Ghost\" \"Akira\")");
-    assert_eq!(titles("(select-notes (select-notes *all-notes* :sort :title :desc #t) :tag \"anime\" :sort :title)"), "(\"Akira\" \"Ghost\")");
+    assert_eq!(titles("(note-query (note-query *all-notes* :sort :title :desc #t) :tag \"anime\")"), "(\"Ghost\" \"Akira\")");
+    assert_eq!(titles("(note-query (note-query *all-notes* :sort :title :desc #t) :tag \"anime\" :sort :title)"), "(\"Akira\" \"Ghost\")");
     // the limit of the first applies before the second filters: sequential, not merged
-    assert_eq!(titles("(select-notes (select-notes *all-notes* :limit 1) :tag \"anime\")"), "(\"Akira\")");
-    assert_eq!(titles("(select-notes (select-notes *all-notes* :limit 1 :sort :title :desc #t) :tag \"anime\")"), "()");
+    assert_eq!(titles("(note-query (note-query *all-notes* :limit 1) :tag \"anime\")"), "(\"Akira\")");
+    assert_eq!(titles("(note-query (note-query *all-notes* :limit 1 :sort :title :desc #t) :tag \"anime\")"), "()");
     // any list of notes is a source, and nothing selected from nothing is nothing
-    assert_eq!(titles("(select-notes (list \"Heat\" \"Ghost\") :field :year 1995)"), "(\"Heat\" \"Ghost\")");
-    assert_eq!(titles("(select-notes '() :tag \"anime\")"), "()");
+    assert_eq!(titles("(note-query (list \"Heat\" \"Ghost\") :field :year 1995)"), "(\"Heat\" \"Ghost\")");
+    assert_eq!(titles("(note-query '() :tag \"anime\")"), "()");
     // a source that is not notes says so
-    assert!(run_script(&conn, "(select-notes '(1 2) :tag \"x\")").contains("list of notes"));
+    assert!(run_script(&conn, "(note-query '(1 2) :tag \"x\")").contains("list of notes"));
 }
 
 #[test]
@@ -1205,7 +1205,7 @@ fn a_script_builds_a_table_from_a_query() {
     let page = shown(
         &conn,
         "h",
-        "<script>\n(table (thead (tr (th \"Title\") (th \"Year\")))\n  (tbody (map %(tr (td (link :to (note-title _))) (td (note-field _ :year))) (select-notes :tag \"anime\"))))\n</script>",
+        "<script>\n(table (thead (tr (th \"Title\") (th \"Year\")))\n  (tbody (map %(tr (td (link :to (note-title _))) (td (note-field _ :year))) (note-query :tag \"anime\"))))\n</script>",
     );
     assert_eq!(
         page,
@@ -1223,16 +1223,16 @@ fn table_of(conn: &Connection, body: &str) -> String {
 fn notes_to_table_builds_a_table_from_fields_and_labels() {
     let conn = select_library();
     assert_eq!(
-        table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title \"Title\" :year \"Year\"))"),
+        table_of(&conn, "(notes->table (note-query :tag \"anime\") :fields '(:title \"Title\" :year \"Year\"))"),
         "<table><thead><tr><th>Title</th><th>Year</th></tr></thead><tbody>\
          <tr><td><data value=\"Akira\">Akira</data></td><td><data value=\"1988\">1988</data></td></tr><tr><td><data value=\"Ghost\">Ghost</data></td><td><data value=\"1995\">1995</data></td></tr></tbody></table>"
     );
     // the lazy form: no labels, so each key is Title-cased; a field no note has is a blank column
-    let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title :year :doesnt-exist :content-type))");
+    let h = table_of(&conn, "(notes->table (note-query :tag \"anime\") :fields '(:title :year :doesnt-exist :content-type))");
     assert!(h.contains("<th>Title</th><th>Year</th><th>Doesnt Exist</th><th>Content Type</th>"), "{h}");
     assert!(h.contains("<tr><td><data value=\"Akira\">Akira</data></td><td><data value=\"1988\">1988</data></td><td></td><td>text/vnd.coqui</td></tr>"), "{h}");
     // labels and bare keys mix
-    let h = table_of(&conn, "(notes->table (select-notes :tag \"film\") :fields '(:title :doesnt-exist \"Likely Blank?\" :year))");
+    let h = table_of(&conn, "(notes->table (note-query :tag \"film\") :fields '(:title :doesnt-exist \"Likely Blank?\" :year))");
     assert!(h.contains("<th>Title</th><th>Likely Blank?</th><th>Year</th>") && h.contains("<td><data value=\"Heat\">Heat</data></td><td></td><td><data value=\"1995\">1995</data></td>"), "{h}");
 }
 
@@ -1241,28 +1241,28 @@ fn a_missing_field_is_blank_and_a_false_one_says_false() {
     let conn = select_library();
     let h = table_of(&conn, "(notes->table (list \"Akira\" \"Ghost\" \"Heat\") :fields '(:title :watched))");
     assert!(h.contains("<td><data value=\"Akira\">Akira</data></td><td><data value=\"true\">true</data></td>") && h.contains("<td><data value=\"Ghost\">Ghost</data></td><td><data value=\"false\">false</data></td>") && h.contains("<td><data value=\"Heat\">Heat</data></td><td></td>"), "{h}");
-    let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title :tags :created))");
+    let h = table_of(&conn, "(notes->table (note-query :tag \"anime\") :fields '(:title :tags :created))");
     assert!(h.contains("<td><data value=\"Akira\">Akira</data></td><td>anime, classic</td><td><data value=\"20"), "{h}");
 }
 
 #[test]
 fn a_table_can_have_no_header_an_empty_message_and_its_own_cells() {
     let conn = select_library();
-    let h = table_of(&conn, "(notes->table (select-notes :tag \"anime\") :fields '(:title) :header #f)");
+    let h = table_of(&conn, "(notes->table (note-query :tag \"anime\") :fields '(:title) :header #f)");
     assert_eq!(h, "<table><tbody><tr><td><data value=\"Akira\">Akira</data></td></tr><tr><td><data value=\"Ghost\">Ghost</data></td></tr></tbody></table>");
     assert_eq!(
-        table_of(&conn, "(notes->table (select-notes :tag \"none\") :fields '(:title) :empty-message \"No Anime Found.\")"),
+        table_of(&conn, "(notes->table (note-query :tag \"none\") :fields '(:title) :empty-message \"No Anime Found.\")"),
         "<p>No Anime Found.</p>"
     );
     // no message: an empty table, still with its header
     assert_eq!(
-        table_of(&conn, "(notes->table (select-notes :tag \"none\") :fields '(:title \"T\"))"),
+        table_of(&conn, "(notes->table (note-query :tag \"none\") :fields '(:title \"T\"))"),
         "<table><thead><tr><th>T</th></tr></thead><tbody></tbody></table>"
     );
     // :on-cell is told the row (from 1), the column and the raw value, and gives the cell
     let h = table_of(
         &conn,
-        "(notes->table (select-notes :tag \"anime\") :fields '(:title :year :doesnt-exist)
+        "(notes->table (note-query :tag \"anime\") :fields '(:title :year :doesnt-exist)
            :on-cell (lambda (row col v)
              (cond [(equal? col :title) (link :to v)]
                    [(equal? col :year) (strong (+ v row))]
@@ -1277,7 +1277,7 @@ fn on_cell_can_write_times_with_time_format() {
     let conn = select_library();
     let h = table_of(
         &conn,
-        "(notes->table (select-notes :tag \"anime\") :fields '(:title :created :missing)
+        "(notes->table (note-query :tag \"anime\") :fields '(:title :created :missing)
            :on-cell (lambda (row col v)
              (if (or (equal? col :created) (equal? col :missing)) (time-format v \"%Y\") v)))",
     );
@@ -1337,7 +1337,7 @@ fn deleting_a_note_removes_it_and_what_hangs_off_it_and_refreshes_its_readers() 
     save(&conn, "a", "Alpha", "see <link to=\"Beta\"/>", &["x"], &[("n", "1")]);
     save(&conn, "b", "Beta", "x", &["x"], &[]);
     // Index lists whoever is tagged x and looks Beta up by title
-    save(&conn, "i", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script><script>(if (note:exists? \"Beta\") \"\" \"\")</script>", &[], &[]);
+    save(&conn, "i", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (note-query :tag \"x\"))</script><script>(if (note:exists? \"Beta\") \"\" \"\")</script>", &[], &[]);
     assert_eq!(script_edges(&conn, "i").len(), 2);
     remove_note(&conn, "b").unwrap();
     assert!(load_note(&conn, "b").unwrap().is_none());
@@ -1403,13 +1403,13 @@ fn a_table_starts_in_the_order_asked_with_missing_values_last() {
 fn notes_to_table_says_what_is_wrong() {
     let conn = select_library();
     for (bad, says) in [
-        ("(notes->table (select-notes :tag \"x\"))", "needs :fields"),
-        ("(notes->table (select-notes :tag \"x\") :fields '(:title) :colour 1)", "no option :colour"),
-        ("(notes->table (select-notes :tag \"x\") :fields '(\"Title\"))", "lists keywords"),
+        ("(notes->table (note-query :tag \"x\"))", "needs :fields"),
+        ("(notes->table (note-query :tag \"x\") :fields '(:title) :colour 1)", "no option :colour"),
+        ("(notes->table (note-query :tag \"x\") :fields '(\"Title\"))", "lists keywords"),
         ("(notes->table '(1 2) :fields '(:title))", "every row must be a note"),
         ("(notes->table 5 :fields '(:title))", "list of notes"),
-        ("(notes->table (select-notes) :fields)", "needs a value"),
-        ("(notes->table (select-notes) :fields (:title))", "keyword"),
+        ("(notes->table (note-query) :fields)", "needs a value"),
+        ("(notes->table (note-query) :fields (:title))", "keyword"),
     ] {
         let out = table_of(&conn, bad);
         assert!(out.contains("class=\"error\"") && out.contains(says), "{bad}: {out}");
@@ -1420,10 +1420,10 @@ fn notes_to_table_says_what_is_wrong() {
 fn with_no_source_select_looks_at_every_note() {
     let conn = select_library();
     let titles = |q: &str| run_script(&conn, &format!("(map note-title {q})"));
-    assert_eq!(titles("(select-notes :tag \"anime\")"), titles("(select-notes *all-notes* :tag \"anime\")"));
-    assert_eq!(titles("(select-notes :tag \"anime\")"), "(\"Akira\" \"Ghost\")");
-    assert_eq!(titles("(select-notes)"), "(\"Akira\" \"Ghost\" \"Heat\" \"Here\")");
-    assert_eq!(titles("(select-notes (select-notes :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
+    assert_eq!(titles("(note-query :tag \"anime\")"), titles("(note-query *all-notes* :tag \"anime\")"));
+    assert_eq!(titles("(note-query :tag \"anime\")"), "(\"Akira\" \"Ghost\")");
+    assert_eq!(titles("(note-query)"), "(\"Akira\" \"Ghost\" \"Heat\" \"Here\")");
+    assert_eq!(titles("(note-query (note-query :tag \"anime\") :field :year 1995)"), "(\"Ghost\")");
 }
 
 /// Save a note the way the app does: and bring up to date what depends on it.
@@ -1465,7 +1465,7 @@ fn a_link_a_script_makes_is_an_edge_of_its_page() {
     save(&conn, "p", "Page", "<script>\n(link :to \"Target\")\n</script> and <script>(link :to \"Later\")</script>", &[], &[]);
     assert_eq!(script_edges(&conn, "p"), [("Later".to_string(), None), ("Target".to_string(), Some("t".to_string()))]);
     // written links are not mixed in, and a query about links sees both kinds
-    assert_eq!(run_script_in(&conn, "p", "(map note-title (select-notes :linked-to \"Target\"))"), "(\"Page\")");
+    assert_eq!(run_script_in(&conn, "p", "(map note-title (note-query :linked-to \"Target\"))"), "(\"Page\")");
     // a note taking the title a script link waits for settles it
     save(&conn, "l", "Later", "x", &[], &[]);
     assert_eq!(script_edges(&conn, "p")[0], ("Later".to_string(), Some("l".to_string())));
@@ -1491,7 +1491,7 @@ fn a_page_with_no_script_has_no_dependency_rows() {
 #[test]
 fn a_page_is_redone_when_a_note_it_queried_enters_or_leaves_the_query() {
     let conn = crate::db::open_scratch().unwrap();
-    save(&conn, "p", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script>", &[], &[]);
+    save(&conn, "p", "Index", "<script>(map (lambda (n) (link :to (note-title n))) (note-query :tag \"x\"))</script>", &[], &[]);
     assert_eq!(dep_rows(&conn, "p").len(), 1, "it ran one query");
     assert!(script_edges(&conn, "p").is_empty());
     save(&conn, "a", "Alpha", "x", &["x"], &[]);
@@ -1524,7 +1524,7 @@ fn a_change_carries_on_to_pages_that_ask_about_links() {
     let conn = crate::db::open_scratch().unwrap();
     save(&conn, "d", "Dest", "x", &[], &[]);
     // Q lists whatever links to Dest; P will come to link to it by a script
-    save(&conn, "q", "Q", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :linked-to \"Dest\"))</script>", &[], &[]);
+    save(&conn, "q", "Q", "<script>(map (lambda (n) (link :to (note-title n))) (note-query :linked-to \"Dest\"))</script>", &[], &[]);
     assert!(script_edges(&conn, "q").is_empty());
     save(&conn, "p", "P", "<script>(link :to \"Dest\")</script>", &[], &[]);
     assert_eq!(script_edges(&conn, "q"), [("P".to_string(), Some("p".to_string()))], "P's new computed link reached Q");
@@ -1533,7 +1533,7 @@ fn a_change_carries_on_to_pages_that_ask_about_links() {
 #[test]
 fn pages_that_ask_about_each_other_settle() {
     let conn = crate::db::open_scratch().unwrap();
-    let about = |t: &str| format!("<script>(map (lambda (n) (link :to (note-title n))) (select-notes :linked-to \"{t}\"))</script>");
+    let about = |t: &str| format!("<script>(map (lambda (n) (link :to (note-title n))) (note-query :linked-to \"{t}\"))</script>");
     save(&conn, "a", "A", &about("B"), &[], &[]);
     save(&conn, "b", "B", &about("A"), &[], &[]);
     save(&conn, "c", "C", "<script>(link :to \"A\")</script><script>(link :to \"B\")</script>", &[], &[]);
@@ -1559,7 +1559,7 @@ fn timing() {
     println!("a trivial script: {:?} each", t.elapsed() / 20);
     let t = Instant::now();
     for i in 0..50 {
-        save(&conn, &format!("p{i}"), &format!("Page{i}"), "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script>", &[], &[]);
+        save(&conn, &format!("p{i}"), &format!("Page{i}"), "<script>(map (lambda (n) (link :to (note-title n))) (note-query :tag \"x\"))</script>", &[], &[]);
     }
     println!("50 saves of a page with a script: {:?} each", t.elapsed() / 50);
     let t = Instant::now();
@@ -1571,7 +1571,7 @@ fn timing() {
     }
     println!("50 saves of a plain note (no dependents match): {:?} each", t.elapsed() / 50);
     let t = Instant::now();
-    let _ = shown(&conn, "p0", "<script>(map (lambda (n) (link :to (note-title n))) (select-notes :tag \"x\"))</script>");
+    let _ = shown(&conn, "p0", "<script>(map (lambda (n) (link :to (note-title n))) (note-query :tag \"x\"))</script>");
     println!("showing one page with a script: {:?}", t.elapsed());
 }
 
@@ -1616,7 +1616,7 @@ fn the_formatter_lines_up_tables_of_the_note_and_leaves_the_rest_alone() {
 #[test]
 fn a_script_with_symbols_runs_like_one_with_words() {
     let conn = select_library();
-    assert_eq!(run_script(&conn, "(map (λ (n) (note-title n)) (select-notes :tag \"film\"))"), "(\"Heat\")");
+    assert_eq!(run_script(&conn, "(map (λ (n) (note-title n)) (note-query :tag \"film\"))"), "(\"Heat\")");
     assert_eq!(run_script(&conn, "(if (≤ 1 2) \"yes\" \"no\")"), "yes");
     assert_eq!(run_script(&conn, "(√ 16)"), "4");
 }
@@ -1699,12 +1699,12 @@ fn a_box_in_an_included_note_changes_that_note_and_a_box_in_a_field_or_a_script_
 fn select_says_what_is_wrong() {
     let conn = select_library();
     for (bad, says) in [
-        ("(select-notes *all-notes* :tags \"x\")", "no keyword :tags"),
-        ("(select-notes *all-notes* \"x\")", "expected a keyword"),
-        ("(select-notes 5)", "notes to select from"),
-        ("(select-notes *all-notes* :tag)", ":tag needs a value"),
-        ("(select-notes *all-notes* :sort :colour)", ":sort must be"),
-        ("(select-notes *all-notes* :limit -1)", ":limit needs a count"),
+        ("(note-query *all-notes* :tags \"x\")", "no keyword :tags"),
+        ("(note-query *all-notes* \"x\")", "expected a keyword"),
+        ("(note-query 5)", "notes to select from"),
+        ("(note-query *all-notes* :tag)", ":tag needs a value"),
+        ("(note-query *all-notes* :sort :colour)", ":sort must be"),
+        ("(note-query *all-notes* :limit -1)", ":limit needs a count"),
     ] {
         let out = run_script(&conn, bad);
         assert!(out.contains(says), "{bad}: {out}");
@@ -1714,8 +1714,8 @@ fn select_says_what_is_wrong() {
 #[test]
 fn select_never_runs_text_as_sql() {
     let conn = select_library();
-    assert_eq!(run_script(&conn, "(select-notes *all-notes* :tag \"x'); DROP TABLE notes; --\")"), "()");
-    assert_eq!(run_script(&conn, "(length (select-notes *all-notes*))"), "4", "the notes are all still there");
+    assert_eq!(run_script(&conn, "(note-query *all-notes* :tag \"x'); DROP TABLE notes; --\")"), "()");
+    assert_eq!(run_script(&conn, "(length (note-query *all-notes*))"), "4", "the notes are all still there");
 }
 
 #[test]
@@ -2063,7 +2063,7 @@ fn sidebar_tree_defaults_and_evaluates_nested_groups() {
 (define saiyan-tag "saiyans")
 (:all
   (@annotations :tag "annotation" :has :bibtex-title)
-  (:saiyans :icon "fire" (select-notes :tag saiyan-tag))
+  (:saiyans :icon "fire" (note-query :tag saiyan-tag))
   (@nursing :tag "nursing"
     (@cardiology :tag "cardiology")
     (@neurology nil))
@@ -2211,13 +2211,13 @@ fn sidebar_tree_defaults_and_evaluates_nested_groups() {
         ]
     );
 
-    // Boolean expressions in select-notes and @group
+    // Boolean expressions in note-query and @group
     assert_eq!(
-        run_script(&conn, "(map note-title (select-notes '(or (:tag \"saiyans\") (:has :bibtex-title)) :sort :title))"),
+        run_script(&conn, "(map note-title (note-query '(or (:tag \"saiyans\") (:has :bibtex-title)) :sort :title))"),
         "(\"Capital\" \"Vegeta\")"
     );
     assert_eq!(
-        run_script(&conn, "(map note-title (select-notes (q:and '(:tag \"nursing\") (q:not '(:tag \"cardiology\"))) :sort :title))"),
+        run_script(&conn, "(map note-title (note-query (q:and '(:tag \"nursing\") (q:not '(:tag \"cardiology\"))) :sort :title))"),
         "(\"General Care\")"
     );
     write_note(
@@ -2443,6 +2443,25 @@ fn note_get_is_the_note_of_exactly_that_title() {
     write_note(&conn, &NoteIn { id: "s".into(), title: "Vegeta (Super)".into(), content: "".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] }).unwrap();
     let page = shown(&conn, "h", "@(note-id (note-get \"Vegeta\")) @(note? (note-get \"Vegeta\")) @(note-tags (note-get \"Vegeta\")) @(note-get \"Vege\")");
     assert!(page.contains(">v<") && page.contains(">#true<") && page.contains("saiyan") && page.contains(">#false<"), "{page}");
+}
+
+#[test]
+fn note_search_finds_every_word_in_the_title_text_or_tags() {
+    let conn = crate::db::open_scratch().unwrap();
+    let put = |id: &str, title: &str, content: &str, tags: &[&str]| {
+        write_note(&conn, &NoteIn { id: id.into(), title: title.into(), content: content.into(), content_type: crate::content_type::NOTE.into(), tags: tags.iter().map(|t| t.to_string()).collect(), fields: vec![] }).unwrap();
+    };
+    put("v", "Vegeta", "The prince of all Saiyans", &["anime"]);
+    put("g", "Goku", "A Saiyan raised on Earth", &["anime"]);
+    put("b", "Bulma", "Genius inventor, PRINCE of nothing", &[]);
+    let titles = |q: &str| shown(&conn, "h", &format!("@(string-join (map note-title {q}) \" \")"));
+    // every word, any order, any case, in the title, text or tags
+    assert!(titles("(note-search \"saiyan prince\")").contains(">Vegeta<"), "{}", titles("(note-search \"saiyan prince\")"));
+    assert!(titles("(note-search \"PRINCE\")").contains(">Bulma Vegeta<"));
+    assert!(titles("(note-search \"anime earth\")").contains(">Goku<"));
+    // the rest are note-query's conditions, and note-query's :search is the same search
+    assert!(titles("(note-search \"saiyan\" :tag \"anime\" :sort :title :desc #t)").contains(">Vegeta Goku<"));
+    assert!(titles("(note-query :search \"prince saiyans\")").contains(">Vegeta<"));
 }
 
 #[test]

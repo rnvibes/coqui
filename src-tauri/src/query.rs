@@ -31,7 +31,7 @@ pub enum Cond {
     StartsWith(String),
     /// The title ends with this text (any case).
     EndsWith(String),
-    /// The title or content contains this text (any case).
+    /// Every word of this text is in the title, the content or a tag (any case, any order), as TiddlyWiki searches.
     Search(String),
     /// A field holds exactly this value, of this type.
     Field(String, Operand),
@@ -141,8 +141,17 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
             format!("n.title LIKE ?{p} ESCAPE '\\'")
         }
         Cond::Search(t) => {
-            let p = add(Value::Text(contains(t)));
-            format!("(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\')")
+            let words: Vec<String> = t
+                .split_whitespace()
+                .map(|w| {
+                    let p = add(Value::Text(contains(w)));
+                    format!(
+                        "(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\' \
+                         OR EXISTS (SELECT 1 FROM note_tag st WHERE st.note_id = n.id AND st.tag LIKE ?{p} ESCAPE '\\'))"
+                    )
+                })
+                .collect();
+            if words.is_empty() { "1=1".into() } else { format!("({})", words.join(" AND ")) }
         }
         Cond::Field(name, value) => {
             if let Some(col) = match name.as_str() {

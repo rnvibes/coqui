@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(title("(string-append n \"|\")").unwrap().as_deref(), Some("a \"quoted\"\nname|"), "a value with quotes and a newline arrives whole");
         // the vault can be asked: a counter
         write_note(&conn, &NoteIn { id: "a".into(), title: "A".into(), content: "".into(), content_type: crate::content_type::NOTE.into(), tags: vec!["task".into()], fields: vec![] }).unwrap();
-        assert_eq!(title("(string-append \"Task \" (number->string (+ 1 (length (select-notes :tag \"task\")))))").unwrap().as_deref(), Some("Task 2"));
+        assert_eq!(title("(string-append \"Task \" (number->string (+ 1 (length (note-query :tag \"task\")))))").unwrap().as_deref(), Some("Task 2"));
         // what goes wrong is said, and a program that gives nothing is an error
         assert!(title("(nope)").unwrap_err().contains("coqui:title"), "{:?}", title("(nope)"));
         assert!(title("(string-append \"\" \"\")").unwrap_err().contains("gave no text"));
