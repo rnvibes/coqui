@@ -912,6 +912,7 @@ fn corpus_inputs() -> Vec<String> {
         "[[Title]]", "[[Label|Title]]", "a [[T]] b", "[[]]", "[[a|]]", "[[a|b|c]]", "[[a [b]]]", "[[open", "\\[[T]]", "[[T]] and [[U|V]]", "[[**b**|T]]", "`[[T]]`",
         "->", "<-", "<->", "->->", "- > x", "a->b", "a<-b", "--", "---", "----", "...", "....", "a...b",
         "**bold** -> _it_ ... done -- ok", "~s~ `c` [[L|T]]", "~~", "~ ~", "``", "` `", "**", "__", "_", "*", "~",
+        "@(f)", "a @(f x) b", "a@(f)", "ann@site.com and @ann", "@", "@(", "@(open", "\\@(f)", "@(display \")\") x", "@(list #\\) 1)", "`@(f)`", "**@(f)**", "@(f) @(g (h))",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -937,7 +938,7 @@ fn features(src: &str) -> serde_json::Value {
     let n = |needle: &str| out.matches(needle).count();
     serde_json::json!({
         "Strong": n("<strong>"), "Emphasis": n("<em>"), "Underline": n("text-decoration: underline"), "Strike": n("<del>"),
-        "InlineCode": n("<code>"), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"),
+        "InlineCode": n("<code>"), "InlineScript": parse_full(src).scripts.len(), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"),
     })
 }
 
@@ -1419,3 +1420,9 @@ fn links_in_random_text_are_always_well_formed() {
     }
 }
 
+
+#[test]
+fn at_paren_runs_scheme_where_it_stands() {
+    assert_eq!(resolved("one plus two is @(+ 1 2)."), resolved("one plus two is <script inline>(+ 1 2)</script>."));
+    assert_eq!(resolved("one plus two is @(+ 1 2)."), "<p>one plus two is <span class=\"result\">3</span>.</p>");
+}

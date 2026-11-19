@@ -42,6 +42,7 @@ const markupStyle = styleTags({
   CodeBody: t.monospace,
   MathBody: t.special(t.string),
   Escape: t.escape,
+  InlineScript: t.processingInstruction,
   'Dash Ellipsis Arrow Entity': t.operator,
   WikiLink: t.link,
   'TagOpen ScriptOpen CodeOpen MathOpen CloseTag CloseScript CloseCode CloseMath': t.tagName,
@@ -69,6 +70,8 @@ const markupBase = markupParser.configure({ props: [markupStyle] });
 // the inside of a format is parsed again, by the same grammar without its block structure
 const wrap = parseMixed((node) => {
   if (node.name === 'ScriptBody') return { parser: scheme };
+  // `@(...)`: the expression after the `@`
+  if (node.name === 'InlineScript') return { parser: scheme, overlay: [{ from: node.from + 1, to: node.to }] };
   const delimiter = FORMATS[node.name];
   if (delimiter && node.to - node.from > 2 * delimiter) {
     return { parser: inline, overlay: [{ from: node.from + delimiter, to: node.to - delimiter }] };

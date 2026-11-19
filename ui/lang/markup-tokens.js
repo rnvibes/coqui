@@ -7,11 +7,12 @@ import {
   HeadingMark, QuoteMark, ListMark, TaskMark, TableBar,
   TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
   ScriptBody, CodeBody, MathBody,
-  Strong, Emphasis, Underline, Strike, InlineCode, Escape,
+  Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Escape,
 } from './markup-parser.terms.js';
 
 const code = (c) => c.charCodeAt(0);
 const NL = 10, CR = 13, TAB = 9, SPACE = 32;
+const [AT, LPAREN, RPAREN, SEMI] = ['@', '(', ')', ';'].map(code);
 const [HASH, STAR, PLUS, GT, LT, SLASH, PIPE, LBRACKET, RBRACKET, BACKSLASH, BACKTICK, UNDERSCORE, TILDE, QUOTE1, QUOTE2] =
   ['#', '*', '+', '>', '<', '/', '|', '[', ']', '\\', '`', '_', '~', "'", '"'].map(code);
 
@@ -19,7 +20,7 @@ const isSpace = (c) => c === SPACE || c === TAB || c === NL || c === CR;
 const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isNameChar = (c) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
 const isPunct = (c) => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
-const ESCAPABLE = new Set('\\*_~`<>#|-.+[&'.split('').map(code));
+const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@'.split('').map(code));
 /** What a format may open straight after, besides whitespace, as the Rust parser reads it. */
 const OPENS_AFTER = new Set('([{"\'“‘—–'.split('').map(code));
 
@@ -186,12 +187,35 @@ function format(input, term, delim) {
   return false;
 }
 
-/** Escapes, code spans, and the four formats. */
+/**
+ * The length of the Scheme expression that starts at offset `from` (its `(`), to the `)` that closes it: strings,
+ * `;` comments and the characters `#\\(` and `#\\)` hold parentheses that do not count. 0 when it is never closed.
+ */
+function sexprLength(input, from) {
+  let depth = 0;
+  for (let n = from; n < from + 20000; n++) {
+    const c = input.peek(n);
+    if (c < 0) return 0;
+    if (c === QUOTE2) {
+      for (n++; input.peek(n) >= 0 && input.peek(n) !== QUOTE2; n++) if (input.peek(n) === BACKSLASH) n++;
+    } else if (c === SEMI) {
+      while (input.peek(n + 1) >= 0 && input.peek(n + 1) !== NL) n++;
+    } else if (c === HASH && input.peek(n + 1) === BACKSLASH) n += 2;
+    else if (c === LPAREN) depth++;
+    else if (c === RPAREN && --depth === 0) return n + 1 - from;
+  }
+  return 0;
+}
+
+/** Escapes, code spans, `@(...)`, and the four formats. */
 export const spans = new ExternalTokenizer(
   (input, stack) => {
     const c = input.next;
     if (c === BACKSLASH) {
       if (stack.canShift(Escape) && ESCAPABLE.has(input.peek(1))) input.acceptToken(Escape, 2);
+    } else if (c === AT && input.peek(1) === LPAREN) {
+      const len = stack.canShift(InlineScript) ? sexprLength(input, 1) : 0;
+      if (len) input.acceptToken(InlineScript, 1 + len);
     } else if (c === BACKTICK) {
       if (!stack.canShift(InlineCode)) return;
       let n = 1;

@@ -2,8 +2,8 @@
 // forgiving: a tag is not matched with its closer, and a mistake never stops what follows.
 //
 // Two tops: `Note` is a whole note; `Inline` is the inside of a bold, italic, underline or struck span,
-// parsed again so that formats nest. The bodies of `script`, `code` and `math` are verbatim; a script's
-// is handed to the Scheme grammar (see language.js).
+// parsed again so that formats nest. The bodies of `script`, `code` and `math` are verbatim; a script's,
+// and the expression of an `@(...)`, are handed to the Scheme grammar (see language.js).
 
 @top Note { line? (Newline line?)* }
 @top Inline { (inl | Newline)* }
@@ -14,7 +14,7 @@ Heading { HeadingMark inl* }
 Quote { QuoteMark+ inl* }
 ListItem { ListMark TaskMark? inl* }
 
-inl { Strong | Emphasis | Underline | Strike | InlineCode | Escape | Dash | Ellipsis | Arrow | Entity | WikiLink | TableBar
+inl { Strong | Emphasis | Underline | Strike | InlineCode | InlineScript | Escape | Dash | Ellipsis | Arrow | Entity | WikiLink | TableBar
     | Tag | CloseTag | Script | Code | Math | text | other }
 
 @skip { space }
@@ -30,12 +30,12 @@ inl { Strong | Emphasis | Underline | Strike | InlineCode | Escape | Dash | Elli
 @external tokens blockMarks from "./markup-tokens.js" { HeadingMark, QuoteMark, ListMark, TaskMark, TableBar }
 @external tokens tags from "./markup-tokens.js" { TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath }
 @external tokens rawBodies from "./markup-tokens.js" { ScriptBody, CodeBody, MathBody }
-@external tokens spans from "./markup-tokens.js" { Strong, Emphasis, Underline, Strike, InlineCode, Escape }
+@external tokens spans from "./markup-tokens.js" { Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Escape }
 
 @tokens {
   space { $[ \t]+ }
   Newline { "\r"? "\n" }
-  text { ![ \t\r\n<>*_~`\\|#+\-.\[&]+ }
+  text { ![ \t\r\n<>*_~`\\|#+\-.\[&@]+ }
   other { _ }
   Dash { "--" }
   Ellipsis { "..." }

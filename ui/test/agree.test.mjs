@@ -8,7 +8,7 @@ import { NodeProp } from '@lezer/common';
 import { coquiMarkup } from '../lang/language.js';
 
 const corpus = JSON.parse(readFileSync(new URL('./corpus.json', import.meta.url), 'utf8'));
-const NAMES = ['Strong', 'Emphasis', 'Underline', 'Strike', 'InlineCode', 'WikiLink', 'Arrow', 'Dash', 'Ellipsis'];
+const NAMES = ['Strong', 'Emphasis', 'Underline', 'Strike', 'InlineCode', 'InlineScript', 'WikiLink', 'Arrow', 'Dash', 'Ellipsis'];
 
 const ordered = (counts) => Object.fromEntries(NAMES.map((n) => [n, counts[n]]));
 
