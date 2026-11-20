@@ -355,6 +355,8 @@ summary:focus-visible,
 code,
 pre {
   background-color: #f4f4f4;
+  /* explicit ink so inverted parents (e.g. tr:hover, blockquote) don't bleed in */
+  color: var(--text-main);
   border: 1px solid #000000;
   border-radius: var(--radius-micro);
 }

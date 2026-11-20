@@ -347,6 +347,38 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Raw Telemetry")],
         tags: &[],
     },
+    Builtin {
+        id: "builtin:theme-brutalist-concrete",
+        title: "@:/ui/styles/brutalist-concrete",
+        content: include_str!("../../examples/brutalist-concrete.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Concrete Slab")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-brutalist-swiss",
+        title: "@:/ui/styles/brutalist-swiss",
+        content: include_str!("../../examples/brutalist-swiss.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Swiss Grid")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-brutalist-bunker",
+        title: "@:/ui/styles/brutalist-bunker",
+        content: include_str!("../../examples/brutalist-bunker.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Phosphor Bunker")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-brutalist-hazard",
+        title: "@:/ui/styles/brutalist-hazard",
+        content: include_str!("../../examples/brutalist-hazard.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Hazard Terminal")],
+        tags: &[],
+    },
     // What `@(note ...)` previews as while it is typed (see thumbnail.rs): the note's text, or the field it names.
     Builtin {
         id: "builtin:thumbnail-note",
@@ -696,7 +728,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
         let tail = |c: &str| c[c.find("/* 2. Type").unwrap()..].to_string();
-        let themes: Vec<_> = BUILTINS.iter().filter(|b| b.id.starts_with("builtin:theme-") && b.id != "builtin:theme-raw-telemetry").collect();
+        let themes: Vec<_> = BUILTINS.iter().filter(|b| b.id.starts_with("builtin:theme-") && b.id != "builtin:theme-raw-telemetry" && !b.id.starts_with("builtin:theme-brutalist-")).collect();
         assert_eq!(themes.len(), 19);
         let base = tail(load_note(&conn, "builtin:theme-default").unwrap().unwrap().content.as_str());
         for b in themes {

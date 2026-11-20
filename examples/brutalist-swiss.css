@@ -1,0 +1,645 @@
+/* Title: @:/ui/styles/brutalist-swiss
+ * Type:  CSS (text/css)
+ * Field: coqui:theme = true
+ * Field: label = Swiss Grid
+ *
+ * Swiss Grid (Typographic Brutalism): stark paper white, jet black rules, 0px corners, and Swiss vermilion red.
+ * No blur, no gradients, no soft tint: solid blocks of color and hard offset shadows.
+ * Press a control and it moves into its shadow.
+ *
+ * Sections:  1 tokens   2 selection and scrollbars   3 panes   4 links   5 sidebar   6 controls
+ *            7 disabled   8 inputs   9 focus   10 modeline   11 reading   12 widgets   13 motion
+ */
+
+/* 1. Tokens ------------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  /* Surface */
+  --bg-chassis: #f7f7f5;
+  --bg-surface: var(--bg-chassis);
+  --bg-card: #ffffff;
+  --bg-hatch: #ededeb;
+  --bg-code: #f0f0ee;
+  --bg-focus: #fff0f1;
+
+  /* Ink and borders */
+  --text-main: #000000;
+  --text-muted: #3a3a38;
+  --border-strong: #000000;
+  --border-subtle: #000000;
+  --border-faint: #000000;
+  --border-w: 1.5px;
+  --inv-bg: #000000;
+  --inv-fg: #ffffff;
+
+  /* Signal colors */
+  --accent-primary: #e60012;
+  --on-primary: #ffffff;
+  --accent-secondary: #0033cc;
+  --on-secondary: #ffffff;
+  --accent-info: #0033cc;
+  --on-info: #ffffff;
+  --accent-warn: #f5b800;
+  --on-warn: #000000;
+  --bg-disabled: #e2e2df;
+  --ink-disabled: #6e6e6a;
+  --border-disabled: #6e6e6a;
+  --color-danger: #e60012;
+  --color-danger-bright: #e60012;
+  --on-danger: #ffffff;
+  --ink-danger: #c2000f;
+  --banner-bg: #e60012;
+  --banner-fg: #ffffff;
+
+  /* Geometry: zero blur, hard offsets */
+  --shadow-color: #000000;
+  --shadow-hard: 4px 4px 0 var(--shadow-color);
+  --shadow-popup: 6px 6px 0 var(--shadow-color);
+  --radius-outer: 0px;
+  --radius-inner: 0px;
+  --radius-micro: 0px;
+
+  /* Accent */
+  --accent: var(--accent-primary);
+  --on-accent: var(--on-primary);
+  --current-bg: var(--accent-primary);
+  --current-border: var(--border-strong);
+
+  /* Editor syntax colors */
+  --syn-heading: #000000;
+  --syn-keyword: #e60012;
+  --syn-string: #0033cc;
+  --syn-number: #006b3c;
+  --syn-tag: #e60012;
+  --syn-attr: #8a5a00;
+  --syn-prop: #0033cc;
+  --syn-accent: #e60012;
+  --syn-comment: #666662;
+  --syn-punct: #666662;
+
+  accent-color: var(--accent-primary);
+  scrollbar-color: var(--border-strong) var(--bg-card);
+  scrollbar-width: thin;
+}
+
+/* 2. Selection and scrollbars ----------------------------------------------------------- */
+::selection {
+  background-color: var(--accent-primary);
+  color: var(--on-primary);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  border-left: var(--border-w) solid var(--border-strong);
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-card);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+/* 3. Hard-offset panes ------------------------------------------------------------------- */
+body {
+  background-color: var(--bg-chassis);
+  color: var(--text-main);
+  padding: 10px;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* only the app's own panes: a callout is an <aside> too, and must not get a pane's treatment */
+#app > aside,
+#app > main {
+  background-color: var(--bg-card);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-outer);
+  box-shadow: var(--shadow-hard);
+  overflow: hidden;
+}
+
+/* 4. Links -------------------------------------------------------------------------------- */
+a,
+a:link,
+a:visited {
+  color: var(--text-main);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+a:visited {
+  text-decoration-style: dashed;
+}
+
+a:hover {
+  background-color: var(--accent-primary);
+  color: var(--on-primary);
+  text-decoration: none;
+}
+
+a:active {
+  background-color: var(--inv-bg);
+  color: var(--inv-fg);
+}
+
+/* 5. Sidebar tree: full-bleed mechanical rows -------------------------------------------- */
+#app > aside a,
+#app > aside a:link,
+#app > aside a:visited {
+  display: block;
+  text-decoration: none;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-bottom: 1px solid transparent;
+}
+
+#app > aside a:hover {
+  background-color: var(--accent-primary);
+  color: var(--on-primary);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.notes-list-aside li:not(.sidebar-group-item):has(> strong),
+.file-explorer li > span.active {
+  border-radius: 0;
+  color: var(--on-primary);
+}
+
+.notes-list-aside li > strong {
+  font-weight: 800;
+}
+
+.notes-list-aside .sidebar-group summary {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.78em;
+}
+
+/* 6. Controls and tabs: a physical 2px depression ---------------------------------------- */
+button,
+select,
+[role="tab"] {
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-micro);
+  box-shadow: 2px 2px 0 var(--shadow-color);
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 0.78em;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform 0.05s ease, box-shadow 0.05s ease, background-color 0.05s ease;
+}
+
+button:hover:not(:disabled):not([aria-disabled="true"]),
+select:hover:not(:disabled):not([aria-disabled="true"]),
+[role="tab"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--accent-primary);
+  color: var(--on-primary);
+}
+
+button:active:not(:disabled):not([aria-disabled="true"]),
+[role="tab"]:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shadow-color);
+}
+
+[role="tab"][aria-selected="true"],
+button[aria-pressed="true"] {
+  background-color: var(--inv-bg);
+  color: var(--inv-fg);
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+
+/* 7. Disabled: an explicit dashed lockout ------------------------------------------------- */
+button:disabled,
+button[aria-disabled="true"],
+select:disabled,
+input:disabled,
+textarea:disabled,
+[role="tab"][aria-disabled="true"] {
+  background-color: var(--bg-disabled);
+  color: var(--ink-disabled);
+  border: 1px dashed var(--border-disabled);
+  box-shadow: none;
+  opacity: 1;
+  cursor: not-allowed;
+  transform: none;
+}
+
+button:disabled:hover,
+button[aria-disabled="true"]:hover,
+select:disabled:hover,
+[role="tab"][aria-disabled="true"]:hover {
+  background-color: var(--bg-disabled);
+  color: var(--ink-disabled);
+}
+
+/* 8. Inputs and raw textareas -------------------------------------------------------------- */
+input[type="text"],
+input[type="search"],
+input:not([type]),
+textarea {
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-micro);
+  padding: 4px 8px;
+}
+
+::placeholder {
+  color: var(--ink-disabled);
+  opacity: 1;
+}
+
+input:focus:not(:disabled),
+textarea:focus:not(:disabled),
+select:focus:not(:disabled) {
+  outline: none;
+  background-color: var(--bg-focus);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+
+input[type="range"] {
+  accent-color: var(--accent-primary);
+}
+
+/* 9. Focus: a keyboard user always sees where they are ------------------------------------ */
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+[role="tab"]:focus-visible,
+[role="button"]:focus-visible,
+summary:focus-visible,
+.ui-tab-btn:focus-visible {
+  outline: 3px solid var(--border-strong);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--accent-primary);
+}
+
+/* 10. Modeline ----------------------------------------------------------------------------- */
+#modeline {
+  background: var(--bg-card);
+  border-top: var(--border-w) solid var(--border-strong);
+  color: var(--text-main);
+}
+
+.modeline-segment {
+  background: var(--bg-hatch);
+  border-left: var(--border-w) solid var(--border-strong);
+}
+
+.modeline-left-mode {
+  border-left: 0;
+}
+
+.modeline-left-scratch {
+  color: var(--ink-danger);
+}
+
+/* 11. Rendered note ------------------------------------------------------------------------ */
+#note-view {
+  padding: 1.5rem 2rem;
+}
+
+#note-view h1,
+#note-view h2,
+#note-view h3,
+#note-view h4 {
+  margin: 0.15em 0;
+}
+
+#note-view h1,
+#note-view h2,
+#note-view h3 {
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  border-bottom: var(--border-w) solid var(--border-strong);
+  padding-bottom: 0.25rem;
+}
+
+#note-view h1 {
+  font-weight: 800;
+  border-bottom-width: 3px;
+}
+
+#note-view hr {
+  border: 0;
+  border-top: 2px solid var(--border-strong);
+  margin: 1.5em 0;
+}
+
+#note-view table {
+  width: 100%;
+  border-collapse: collapse;
+  border: var(--border-w) solid var(--border-strong);
+  margin: 1.25rem 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#note-view thead th {
+  background-color: var(--inv-bg);
+  color: var(--inv-fg);
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 0.78em;
+  letter-spacing: 0.05em;
+  border: 1px solid var(--border-strong);
+  padding: 8px 10px;
+}
+
+#note-view td {
+  border: 1px solid var(--border-strong);
+  padding: 6px 10px;
+}
+
+#note-view tbody tr:hover td {
+  background-color: var(--accent-primary);
+  color: var(--on-primary);
+}
+
+#note-view tfoot td {
+  background-color: var(--accent-secondary);
+  color: var(--on-secondary);
+  font-weight: 700;
+  border-top: 2px solid var(--border-strong);
+}
+
+code,
+pre {
+  background-color: var(--bg-code);
+  /* explicit ink so inverted parents (e.g. tr:hover, blockquote) don't bleed in */
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-micro);
+}
+
+pre {
+  box-shadow: 3px 3px 0 var(--shadow-color);
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+}
+
+pre code {
+  border: 0;
+  background: none;
+}
+
+blockquote {
+  background-color: var(--accent-primary);
+  border: var(--border-w) solid var(--border-strong);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+  padding: 0.75rem 1rem;
+  color: var(--on-primary);
+  font-weight: 500;
+}
+
+mark {
+  background-color: var(--accent-secondary);
+  color: var(--on-secondary);
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+}
+
+dialog,
+[role="dialog"] {
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-outer);
+  box-shadow: var(--shadow-popup);
+}
+
+/* 12. Widgets ------------------------------------------------------------------------------
+ * A kind is a solid block of color: --k is its fill, --kt the ink that reads on it. */
+.ui-callout,
+.ui-badge {
+  --k: var(--bg-hatch);
+  --kt: var(--text-main);
+}
+
+.ui-callout-info,
+.ui-badge[data-color="info"],
+.ui-badge[data-color="blue"] { --k: var(--accent-info); --kt: var(--on-info); }
+
+.ui-callout-warn,
+.ui-badge[data-color="warn"],
+.ui-badge[data-color="warning"],
+.ui-badge[data-color="yellow"],
+.ui-badge[data-color="orange"] { --k: var(--accent-warn); --kt: var(--on-warn); }
+
+.ui-callout-tip,
+.ui-badge[data-color="tip"],
+.ui-badge[data-color="success"],
+.ui-badge[data-color="green"] { --k: var(--accent-secondary); --kt: var(--on-secondary); }
+
+.ui-callout-danger,
+.ui-badge[data-color="danger"],
+.ui-badge[data-color="error"],
+.ui-badge[data-color="red"] { --k: var(--color-danger); --kt: var(--on-danger); }
+
+/* Callout: a boxed surface with a solid title bar in the kind's color */
+.ui-callout {
+  margin: 1.1em 0;
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-hard);
+  overflow: hidden;
+}
+
+.ui-callout-title {
+  padding: 0.35em 0.75em;
+  background: var(--k);
+  color: var(--kt);
+  border-bottom: var(--border-w) solid var(--border-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.82em;
+  font-weight: 800;
+}
+
+.ui-callout-body {
+  padding: 0.6em 0.9em;
+}
+
+.ui-callout-body > :first-child { margin-top: 0; }
+.ui-callout-body > :last-child { margin-bottom: 0; }
+
+aside.ui-callout:not(:has(> .ui-callout-title)) {
+  display: flex;
+}
+
+aside.ui-callout:not(:has(> .ui-callout-title)) > .ui-callout-icon {
+  display: flex;
+  align-items: center;
+  padding: 0 0.8em;
+  background: var(--k);
+  color: var(--kt);
+  border-right: var(--border-w) solid var(--border-strong);
+}
+
+details.ui-callout > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+details.ui-callout > summary::-webkit-details-marker { display: none; }
+details.ui-callout > summary::after { content: "+"; margin-left: auto; font-weight: 800; }
+details.ui-callout[open] > summary::after { content: "\2212"; }
+
+/* Banner: a high-contrast strip for page-level state */
+.ui-banner {
+  display: flex;
+  gap: 0.6em;
+  padding: 0.5em 1em;
+  background: var(--banner-bg);
+  color: var(--banner-fg);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  box-shadow: var(--shadow-hard);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
+
+.ui-banner-body { opacity: 0.9; text-transform: none; letter-spacing: 0; }
+
+/* Badge and pill */
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0 0.5em;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-micro);
+  background: var(--k);
+  color: var(--kt);
+  font-size: 0.72em;
+  font-weight: 800;
+  line-height: 1.7;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 0.1em;
+  white-space: nowrap;
+}
+
+.ui-badge.ui-pill { border-radius: 999px; padding: 0 0.8em; }
+
+/* Keyboard key: a key cap */
+.ui-kbd {
+  display: inline-block;
+  padding: 0 0.45em;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 3px;
+  border-radius: var(--radius-micro);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.85em;
+  font-weight: 700;
+}
+
+/* Stat: a large figure over a label */
+.ui-stat { gap: 0.1em; margin: 0.25em 1.5em 0.25em 0; }
+.ui-stat-label { font-size: 0.72em; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+.ui-stat-value { font-size: 2em; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+.ui-stat-unit { font-size: 0.8em; font-weight: 700; }
+.ui-stat-delta {
+  align-self: flex-start;
+  padding: 0 0.4em;
+  background: var(--accent-secondary);
+  color: var(--on-secondary);
+  border: 1px solid var(--border-strong);
+  font-size: 0.8em;
+  font-weight: 800;
+}
+
+/* Progress: a boxed bar */
+.ui-progress progress {
+  appearance: none;
+  width: 9rem;
+  height: 14px;
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: 0;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.ui-progress progress::-webkit-progress-bar { background: var(--bg-card); }
+.ui-progress progress::-webkit-progress-value { background: var(--accent-primary); }
+.ui-progress-label { font-size: 0.72em; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; }
+
+/* Spoiler: a block of ink until clicked */
+.ui-spoiler { border-radius: 0; }
+
+/* Tabs: boxed, the selected one inverted */
+.ui-tab-bar { gap: 6px; border-bottom: var(--border-w) solid var(--border-strong); margin-bottom: 0.75em; }
+
+.ui-tab-btn {
+  padding: 0.25em 0.9em;
+  border: var(--border-w) solid var(--border-strong);
+  border-bottom: 0;
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.78em;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.ui-tab-btn:hover { background: var(--accent-primary); color: var(--on-primary); }
+.ui-tab-btn.active { background: var(--inv-bg); color: var(--inv-fg); text-decoration: none; }
+
+/* Card and well */
+.ui-card {
+  margin: 1.1em 0;
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-hard);
+  overflow: hidden;
+}
+
+.ui-card-header { padding: 0.4em 0.9em; background: var(--accent-primary); color: var(--on-primary); border-bottom: var(--border-w) solid var(--border-strong); }
+.ui-card-body { padding: 0.6em 0.9em; }
+.ui-card-footer { padding: 0.4em 0.9em; background: var(--bg-hatch); border-top: var(--border-w) solid var(--border-strong); }
+.ui-card-title { font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
+.ui-card-subtitle { font-size: 0.85em; font-weight: 500; }
+
+.ui-well {
+  margin: 1.1em 0;
+  padding: 0.8em 1em;
+  background: var(--bg-hatch);
+  border: 1px dashed var(--border-strong);
+}
+
+/* Table of contents and backlinks */
+.ui-toc,
+.ui-backlinks { margin: 1.1em 0; padding: 0.5em 0.9em; border: var(--border-w) solid var(--border-strong); }
+.ui-toc-title,
+.ui-backlinks-title { font-weight: 800; font-size: 0.78em; letter-spacing: 0.06em; text-transform: uppercase; }
+.ui-toc-h2 { padding-left: 0.8em; }
+.ui-toc-h3 { padding-left: 1.6em; }
+.ui-toc-empty,
+.ui-backlinks-empty { font-style: italic; }
+
+/* Citations */
+.ui-citation-error { color: var(--ink-danger); }
+
+/* 13. Motion -------------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  button,
+  select,
+  [role="tab"] {
+    transition: none;
+  }
+}
