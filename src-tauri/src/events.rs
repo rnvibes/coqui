@@ -15,6 +15,9 @@ pub const CHANNEL: &str = "coqui:event";
 /// The topic of a request to show something (`(display :toast "...")`).
 pub const DISPLAY: &str = "display";
 
+/// The topic for Chromium CDP connection/tab status updates.
+pub const CHROMIUM: &str = "chromium";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
     pub topic: String,
@@ -30,6 +33,11 @@ impl Event {
             None => json!({ "kind": "toast", "text": text }),
         };
         Event { topic: DISPLAY.into(), payload }
+    }
+
+    /// Notify the UI that the Chromium CDP connection or tab list changed.
+    pub fn chromium(payload: Value) -> Event {
+        Event { topic: CHROMIUM.into(), payload }
     }
 }
 

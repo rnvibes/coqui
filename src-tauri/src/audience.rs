@@ -242,4 +242,39 @@ mod tests {
         assert_eq!(user(&c, "(length (note-query))"), "6");
         assert_eq!(mcp(&c, "(length (note-query))"), "4");
     }
+
+    /// The recipes in the "How to write scheme" note run on a real vault, and give what the note says they give.
+    #[test]
+    fn the_recipes_in_the_scheme_guide_run() {
+        let c = crate::db::open_scratch().unwrap();
+        put(&c, "asp", "Aspirin", "", &["drug"], &[("dose", "75")]);
+        put(&c, "ibu", "Ibuprofen", "", &["drug", "pain"], &[("dose", "20")]);
+        put(&c, "heart", "Heart failure", "", &["Cardiology"], &[]);
+        let ok = |src: &str| {
+            let out = user(&c, src);
+            assert!(!out.starts_with("ERR"), "{src}: {out}");
+            out
+        };
+        assert!(ok("(ul (map %(li (note-title _)) (note-query :tag \"Cardiology\")))").contains("Heart failure"));
+        assert!(ok("(ul (map %(li (link (note-title _) :to (note-title _))) (note-query :tag \"drug\" :sort :title)))").contains("Aspirin"));
+        assert_eq!(ok("(length (note-query :tag \"drug\" :tag \"pain\"))"), "1");
+        assert_eq!(ok("(length (note-query (note-query :tag \"drug\") :above :dose 50))"), "1");
+        assert_eq!(ok("(length (note-query :has :dose :limit 1))"), "1");
+        assert_eq!(ok("(length (note-query :search \"heart failure\"))"), "1");
+        assert!(ok("(def found (note-query :tag \"none\")) (if (= (length found) 0) (p \"Nothing yet.\") (ul (map %(li (note-title _)) found)))").contains("Nothing yet."));
+        put(&c, "feed:1", "A post", "text", &["feed-item"], &[("feed", "F"), ("published", "2026-03-16 14:30:00 UTC")]);
+        assert_eq!(ok("(length (note-query :tag \"feed-item\" :sort :created :desc #t :limit 20))"), "1");
+        let feeds = ok("(notes->table (note-query :tag \"feed-item\" :sort :created :desc #t :limit 20) :fields '(:title \"Title\" :feed \"Feed\" :published \"When\"))");
+        assert!(feeds.starts_with("#<node"), "{feeds}");
+        assert_eq!(ok("(+ (note-field \"Aspirin\" :dose) 1)"), "76");
+        assert_eq!(ok("(sort (map %(note-field _ :dose) (note-query :has :dose)) <)"), "(20 75)");
+        assert_eq!(ok("(foldl + 0 (map %(note-field _ :dose) (note-query :has :dose)))"), "95");
+        assert_eq!(ok("(length (filter %(> (note-field _ :dose) 50) (note-query :has :dose)))"), "1");
+        assert_eq!(ok("(def (dose-of n) (note-field n :dose)) (def (big? n) (> (dose-of n) 50)) (map note-title (filter big? (note-query :has :dose)))"), "(\"Aspirin\")");
+        let table = ok("(notes->table (note-query :tag \"drug\") :fields '(:title \"Drug\" :dose :modified \"Changed\") :sort '(:dose :desc) :empty-message \"No drugs yet.\")");
+        // `inspect` shows a page as a placeholder; what matters is that the call built one
+        assert!(table.starts_with("#<node"), "{table}");
+        assert!(ok("(string-join (map note-title (note-query :tag \"drug\" :sort :title)) \", \")").contains("Aspirin, Ibuprofen"));
+        assert_eq!(ok("(note-tags (note-get \"Ibuprofen\"))"), "(\"drug\" \"pain\")");
+    }
 }

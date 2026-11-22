@@ -105,7 +105,11 @@ function bindCalendarElement(cal, ctx) {
     ) {
       const dayStr = dayCell.getAttribute('data-cal-day');
       if (dayStr) {
-        openCreateEventModal(dayStr, cal, noteId, ctx);
+        openCreateEventModal(dayStr, {
+          ...ctx,
+          // the calendar is drawn again, at the window it is in now, with the new event in it
+          onCreated: () => paginateCalendar(cal, noteId, cal.getAttribute('data-cal-mode') || 'month', cal.getAttribute('data-cal-date') || dayStr, ctx),
+        });
         return true;
       }
     }
@@ -154,8 +158,53 @@ async function paginateCalendar(cal, noteId, mode, date, ctx, keepHydratedFlag =
   }
 }
 
-async function openCreateEventModal(dayStr, cal, noteId, ctx) {
-  const { call, setMessage, dialogEl, refreshSidebar } = ctx;
+const DATE = /^\d{4}-\d\d-\d\d$/;
+const DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/;
+/** The fields that are times whatever they hold; any other is one when it holds a date, or when it was added as one. */
+const TIME_NAMES = new Set(['scheduled', 'due', 'until', 'ends']);
+
+const two = (n) => String(n).padStart(2, '0');
+/** A Date as the reading the controls and the notes use: `2026-03-16T14:00`. */
+const reading = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+
+/**
+ * The control for a field that is a time: a date with the hour and minute, and a box to make it a date alone, which is the
+ * whole day. It keeps `f.text` as the reading `2026-03-16T14:00` or `2026-03-16`, and `f.input` as its input. Every field
+ * that is a time has one, whatever it is called; a field that is not, or that holds text that is not a date, gets null and
+ * stays text. `onChange(before, after)` hears each change of the text; `emptyIsAllDay` says what an empty one is.
+ */
+function whenInput(f, onChange, emptyIsAllDay) {
+  const isTime = f.kind === 'when' || TIME_NAMES.has(f.name) || DATE.test(f.text) || DATE_TIME.test(f.text);
+  if (!isTime || (f.text && !DATE.test(f.text) && !DATE_TIME.test(f.text))) return null;
+  // one with nothing in it is the kind of the day it is made on: a date on a day, a date and time on an hour
+  let allDay = f.text ? DATE.test(f.text) : emptyIsAllDay;
+  const input = el('input', '', { type: allDay ? 'date' : 'datetime-local', value: f.text, autocomplete: 'off' });
+  f.input = input;
+  input.addEventListener('input', () => {
+    const before = f.text;
+    f.text = input.value;
+    onChange?.(before, f.text);
+  });
+  const wrap = el('span', '', { className: 'cal-create-when' });
+  const box = el('input', '', { type: 'checkbox', checked: allDay });
+  box.addEventListener('change', () => {
+    allDay = box.checked;
+    // the day stays; the hour a day gets is the morning, and the hour is dropped from an all-day one
+    f.text = allDay ? f.text.slice(0, 10) : f.text ? `${f.text.slice(0, 10)}T09:00` : '';
+    input.type = allDay ? 'date' : 'datetime-local';
+    input.value = f.text;
+  });
+  const label = el('label', ' all day', { className: 'cal-create-allday' });
+  label.prepend(box);
+  wrap.append(input, label);
+  return wrap;
+}
+
+/**
+ * The form that makes an event on `dayStr`: a date (`2026-03-16`) or a date and the hour it begins (`2026-03-16T14:00`).
+ * `onCreated` is told when the note is saved, to draw the calendar again.
+ */
+export async function openCreateEventModal(dayStr, { call, setMessage, dialogEl, refreshSidebar, onCreated }) {
   if (!dialogEl || dialogEl.open) return;
   // what a new event starts as is the note @:/template/event; without it (or if it cannot be read) the built-in start
   let prefab = null;
@@ -167,7 +216,7 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
   if (dialogEl.open) return;
 
   const form = el('form', '', { method: 'dialog', className: 'cal-create-form' });
-  const heading = el('h3', `New Event — ${dayStr}`);
+  const heading = el('h3', `New Event — ${dayStr.replace('T', ' ')}`);
   const errEl = el('p', '', { role: 'alert', className: 'cal-create-error' });
 
   const titleIn = el('input', '', { type: 'text', placeholder: 'Event title (e.g. DR APPOINTMENT)', autocomplete: 'off', required: true });
@@ -193,6 +242,19 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
         { name: 'every', text: '' },
         { name: 'until', text: '' },
       ];
+  // when it ends is the one thing an event needs that the template does not ask for. Pressed on an hour, it is an hour long to
+  // begin with; on a day, it has no end and is the whole day
+  if (!fields.some((f) => f.name === 'ends')) {
+    const at = fields.findIndex((f) => f.name === 'scheduled');
+    fields.splice(at + 1, 0, { name: 'ends', text: DATE_TIME.test(dayStr) ? reading(new Date(new Date(dayStr).getTime() + 3600000)) : '' });
+  }
+  // moving when it begins moves when it ends with it, so the length it has is kept
+  const followStart = (before, after) => {
+    const ends = fields.find((x) => x.name === 'ends');
+    if (!ends?.input || ![before, after, ends.text].every((t) => DATE_TIME.test(t))) return;
+    ends.text = reading(new Date(new Date(ends.text).getTime() + (new Date(after) - new Date(before))));
+    ends.input.value = ends.text;
+  };
   const fieldsHost = el('div', '', { className: 'cal-create-fields' });
 
   const paintModalFields = () => {
@@ -200,10 +262,13 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
     fields.forEach((f, idx) => {
       const row = el('div', '', { className: 'cal-create-field-row' });
       const nameLbl = el('span', `${f.name}:`, { className: 'cal-create-field-name' });
-      const valIn = el('input', '', { type: 'text', value: f.text, autocomplete: 'off' });
-      valIn.addEventListener('input', () => {
-        f.text = valIn.value;
-      });
+      const valIn = whenInput(f, f.name === 'scheduled' ? followStart : undefined, !DATE_TIME.test(dayStr)) ?? el('input', '', { type: 'text', value: f.text, autocomplete: 'off', plain: true });
+      // a time control keeps its own field; a text one is read as it is typed
+      if (valIn.plain) {
+        valIn.addEventListener('input', () => {
+          f.text = valIn.value;
+        });
+      }
       const rmBtn = el('button', '×', { type: 'button', title: `Remove ${f.name}` });
       rmBtn.addEventListener('click', () => {
         fields.splice(idx, 1);
@@ -216,13 +281,19 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
     const addRow = el('div', '', { className: 'cal-create-field-add' });
     const newName = el('input', '', { type: 'text', placeholder: 'field (e.g. provider)', autocomplete: 'off' });
     const newVal = el('input', '', { type: 'text', placeholder: 'value', autocomplete: 'off' });
+    const newKind = el('select', '', { title: 'What kind of value it is' });
+    newKind.append(el('option', 'text', { value: 'text' }), el('option', 'date & time', { value: 'when' }));
+    newKind.addEventListener('change', () => {
+      newVal.type = newKind.value === 'when' ? 'datetime-local' : 'text';
+      newVal.value = '';
+    });
     const addBtn = el('button', '+ ADD', { type: 'button' });
     const doAdd = () => {
       const n = newName.value.trim();
       if (!n) return;
       const existing = fields.find((x) => x.name === n);
       if (existing) existing.text = newVal.value;
-      else fields.push({ name: n, text: newVal.value });
+      else fields.push({ name: n, text: newVal.value, kind: newKind.value });
       paintModalFields();
     };
     addBtn.addEventListener('click', doAdd);
@@ -232,7 +303,7 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
         doAdd();
       }
     });
-    addRow.append(newName, newVal, addBtn);
+    addRow.append(newName, newKind, newVal, addBtn);
     fieldsHost.append(addRow);
   };
   paintModalFields();
@@ -253,6 +324,12 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
     const nonEmptyFields = fields
       .map((f) => ({ name: f.name.trim(), text: f.text.trim() }))
       .filter((f) => f.name && f.text);
+    const start = nonEmptyFields.find((f) => f.name === 'scheduled')?.text;
+    const end = nonEmptyFields.find((f) => f.name === 'ends')?.text;
+    if (start && end && (end < start || (end === start && start.includes('T')))) {
+      errEl.textContent = 'It ends before it begins.';
+      return;
+    }
     const hasTimeField = nonEmptyFields.some((f) => f.name === 'scheduled' || f.name === 'due');
     if (!hasTimeField) {
       errEl.textContent = 'At least one date/time field (scheduled or due) is required.';
@@ -271,9 +348,7 @@ async function openCreateEventModal(dayStr, cal, noteId, ctx) {
       });
       dialogEl.close();
       if (setMessage) setMessage('');
-      const mode = cal.getAttribute('data-cal-mode') || 'month';
-      const date = cal.getAttribute('data-cal-date') || dayStr;
-      void paginateCalendar(cal, noteId, mode, date, ctx);
+      if (onCreated) void onCreated();
       if (refreshSidebar) void refreshSidebar();
     } catch (ex) {
       errEl.textContent = String(ex);

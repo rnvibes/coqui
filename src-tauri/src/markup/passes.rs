@@ -97,6 +97,18 @@ pub trait Vault {
     fn safe_mode(&self) -> bool {
         false
     }
+    /// Import image bytes fetched from an external source (e.g. Chromium CDP) into the vault as a regular image note,
+    /// returning the note's title (e.g. `some.jpeg`). Read-only vaults refuse with an error.
+    fn import_image(
+        &self,
+        _title_hint: &str,
+        _mime_hint: Option<&str>,
+        _source_url: &str,
+        _page_url: Option<&str>,
+        _bytes: &[u8],
+    ) -> Result<String, String> {
+        Err("this vault cannot import images here".to_string())
+    }
 }
 
 /// One end of a link, as a script is told of it.

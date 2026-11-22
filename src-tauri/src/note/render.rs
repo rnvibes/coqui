@@ -153,6 +153,25 @@ impl crate::markup::Vault for ConnVault<'_> {
             }
         }
     }
+
+    fn import_image(
+        &self,
+        title_hint: &str,
+        mime_hint: Option<&str>,
+        source_url: &str,
+        page_url: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        crate::import::import_web_image_in(
+            self.conn,
+            title_hint,
+            mime_hint,
+            source_url,
+            page_url,
+            bytes,
+            crate::import::MAX_IMAGE_BYTES,
+        )
+    }
 }
 
 impl ConnVault<'_> {
@@ -289,7 +308,16 @@ pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCach
         Some((conn, pages)) => {
             let vault = ConnVault::with_pages(conn, pages).with_safe_mode(safe_mode);
             let global = vault.global_scripts();
-            let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);
+            let mut tree = if content_type == crate::content_type::REPL {
+                // Keep the REPL note clean: route markup diagnostics to `@:/tmp/log/repl` instead of printing them in the page.
+                let parsed = crate::markup::parse_full_with_inline(content, &global.inline_tags);
+                if !parsed.errors.is_empty() {
+                    crate::repl_note::log_repl_errors(conn, note_id, &parsed.errors);
+                }
+                parsed.tree
+            } else {
+                crate::content_type::page_with_inline(content, content_type, &global.inline_tags)
+            };
             // the note being shown counts as already included, so it cannot include itself
             let mut stack = crate::markup::root_stack(note_id);
             resolve(&mut tree, &vault, note_id, &mut stack);

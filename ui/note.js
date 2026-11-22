@@ -5,6 +5,7 @@ import { contentTypes, noteType, isMarkupType } from './content-types.js';
 import { invoke } from '@tauri-apps/api/core';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
+import { renderCharts } from './charts.js';
 import { renderMath } from './math.js';
 import { showFullScreenError } from './full-screen-error.js';
 import { listen } from '@tauri-apps/api/event';
@@ -19,6 +20,7 @@ import { tagsEditor } from './tags.js';
 import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
+import { buildFeedBar, isFeed } from './feed-bar.js';
 import { addLogInputs } from './log-input.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
@@ -125,11 +127,11 @@ export function showNote(root, status, onLock, notice = '') {
     onFile: (entry) => enqueue(() => stage.viewFile(entry)),
     // opening Files shows the file last read, unless one is open already
     onFilesShown: () => {
-      if (stage.current) return;
+      if (stage.current && !stage.current.panel) return;
       enqueue(async () => {
-        if (stage.current) return;
+        if (stage.current && !stage.current.panel) return;
         const last = await call('get_last_viewed_file').catch(() => null);
-        if (last && !stage.current) {
+        if (last && (!stage.current || stage.current.panel)) {
           await stage.viewFile({ path: last.path, name: last.name }, { scrollTop: last.scroll_top, chunks: last.chunks });
         }
       });
@@ -138,6 +140,10 @@ export function showNote(root, status, onLock, notice = '') {
     onFilesLeft: () => {
       if (stage.current) enqueue(async () => stage.close());
     },
+    // the calendar's main view takes the place of the note, as a file does
+    showMain: (html, opts) => stage.showPanel(html, opts),
+    getDialog: () => dialogEl,
+    onNewRepl: () => enqueue(() => openRepl()),
     setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
@@ -171,6 +177,20 @@ export function showNote(root, status, onLock, notice = '') {
   };
   viewEl.addEventListener('click', onLinkClick);
   viewEl.addEventListener('auxclick', onLinkClick); // a middle click must not open a window either
+  // Document-wide safety net: external web/mail links anywhere in Coqui (sidebar, stage panels,
+  // dialogs, etc.) never navigate the Tauri webview — http(s) links open in Chromium instead.
+  const onExternalLink = (e) => {
+    if (e.defaultPrevented) return;
+    const a = e.target && e.target.closest && e.target.closest('a[href]');
+    if (!a || a.hasAttribute('data-target')) return;
+    const href = (a.getAttribute('href') || '').trim();
+    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return;
+    e.preventDefault();
+    if (e.type === 'auxclick') return;
+    call('open_external', { url: href }).catch((err) => setMessage(String(err)));
+  };
+  document.addEventListener('click', onExternalLink);
+  document.addEventListener('auxclick', onExternalLink);
 
   /** A note that holds a setting was saved (from its editor, or by a control on another note's page): apply it now. */
   function appliedSetting(saved) {
@@ -486,6 +506,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** What a drawn page needs once it is in the document. */
   function decorate(target) {
     renderMath(target, katex.render);
+    renderCharts(target);
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addImageThumbs(target, call);
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
@@ -644,11 +665,39 @@ export function showNote(root, status, onLock, notice = '') {
     }
     paintLlmComposer();
     paintReplComposer();
+    paintFeedBar();
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
       if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
     }
+  }
+
+  // A feed note: the bar under it fetches the feed. The backend does the fetching and writes what is new as notes; this page
+  // reads the feed note again, which says when it was fetched and how it went.
+  function paintFeedBar() {
+    footerEl.querySelector('.feed-bar')?.remove();
+    if (mode !== 'view' || stage.current || !isFeed(note)) return;
+    footerEl.prepend(buildFeedBar(note, () => enqueue(() => refreshFeed())));
+  }
+
+  async function refreshFeed() {
+    const id = note.id;
+    setMessage('Fetching…');
+    let report = null;
+    let failure = null;
+    try {
+      report = await call('refresh_feed', { note: id });
+    } catch (e) {
+      failure = String(e);
+    }
+    const fresh = await call('get_note', { id });
+    if (fresh && note.id === id) {
+      applySaved(fresh);
+      paintFeedBar();
+    }
+    setMessage(failure ?? report.message);
+    void refreshSidebar();
   }
 
   // A REPL note: its text is the log, and the box under it runs an input (see repl_note.rs). What was run is kept here,
@@ -1697,6 +1746,7 @@ export function showNote(root, status, onLock, notice = '') {
   // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
   const events = createEvents(listen);
   wireDisplay(events);
+  events.on('chromium', () => sidebar.refreshIf('sidebar.chromium'));
   // The backend's messages this page listens for: what each one does. Every one is taken away again in teardown.
   const LISTENERS = [
     // the menu

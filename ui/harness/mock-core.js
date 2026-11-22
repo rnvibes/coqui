@@ -100,13 +100,21 @@ const handlers = {
   },
   // the sidebar as the app draws it with its shipped components and no lists: the rail, the Notes panel listing every
   // note, and the Files panel's mount point (see src-tauri/src/component)
-  draw_component: ({ location }) => {
+  draw_component: ({ location, focus }) => {
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     if (location === 'sidebar.collapsed') {
       const panel = (at, label, icon) => `<a href="#" role="button" class="rail-panel" data-panel="${at}" title="${label}" aria-label="${label}"><span class="ph ph-${icon}" aria-hidden="true"></span></a>`;
-      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${panel('sidebar.files', 'Files', 'folder')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
+      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${panel('sidebar.files', 'Files', 'folder')}${panel('sidebar.calendar', 'Calendar', 'calendar')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
     }
     if (location === 'sidebar.files') return '<div class="file-explorer-mount" data-mount="files" data-location="sidebar.files"></div>';
+    // the calendar, much reduced: tabs over lists whose rows say what the focus becomes, and a main page that says its focus
+    if (location === 'sidebar.calendar') {
+      const list = (u) => `<div class="calendar-tab-panel" data-cal-tab-panel="sidebar.calendar.${u}"${u === 'month' ? '' : ' hidden'}><ul class="calendar-list">${['2026-03-01', '2026-04-01'].map((d) => `<li class="calendar-row"><a href="#" data-cal-view="${u}" data-cal-focus="${d}">${u} ${d}</a></li>`).join('')}</ul></div>`;
+      return `<div class="calendar-panel" data-focus-seen="${esc(focus ?? '')}"><div class="calendar-tabs">${['month', 'week', 'day'].map((u) => `<a href="#" role="tab" class="calendar-tab" data-cal-tab="sidebar.calendar.${u}">${u}</a>`).join('')}</div>${['month', 'week', 'day'].map(list).join('')}</div>`;
+    }
+    if (location.startsWith('main.calendar.')) {
+      return `<div class="calendar-main" data-cal-unit="${location.slice(14)}" data-focus-seen="${esc(focus ?? '')}"><h2 class="calendar-title">${location}</h2><nav><a href="#" data-cal-view="${location.slice(14)}" data-cal-focus="2026-05-01">next</a></nav><a href="#" class="cal-event" data-id="n1">an event</a><table><tr><td class="cal-day" data-date="2026-05-02">2</td></tr></table><div class="cal-track" data-date="2026-05-03" style="display:block;height:240px"></div></div>`;
+    }
     if (location !== 'sidebar.notes') return `<p class="component-error">no component is at ${esc(location)}</p>`;
     const items = handlers.list_notes().map((n) => {
       const pic = n.icon?.startsWith('icon:')

@@ -1,0 +1,135 @@
+# How to write scheme
+
+Quick recipes for the things you do most in a wiki. Each one is a script you can paste into a note. The full reference is the scripts guide; this is the short version, and it comes after [[How to write a note]].
+
+## Where scheme goes
+
+| You want | Write |
+|---|---|
+| one value in a sentence | `@(* 6 7)` in the text of a note, which is 42 |
+| a block that builds a page | `<script>` and `</script>` around the code, on their own lines |
+| a list in the sidebar | a note whose script is a `note-query` (see the scripts guide) |
+
+A call is `(function argument ...)`: `(+ 1 2)` is 3. Everything after `;` is a comment.
+
+## Find notes
+
+`note-query` takes keywords, one after another. It does not take a quoted list.
+
+```scheme
+(note-query :tag "Cardiology")                      ; has the tag
+(note-query :tag "Cardiology" :tag "drug")          ; has both tags
+(note-query :title "heart")                         ; the title contains it
+(note-query :search "heart failure")                ; every word, anywhere
+(note-query :field :status "open")                  ; a field holds exactly this
+(note-query :above :dose 50)                        ; a number field above 50
+(note-query :has :due)                              ; has the field
+(note-query :type "chat" :sort :modified :desc #t)  ; newest chats first
+(note-query :tag "drug" :limit 5)                   ; at most five
+```
+
+To narrow in steps, put the notes to look at first: `(note-query (note-query :tag "drug") :above :dose 50)`.
+
+## List notes
+
+`map` runs a function on every note, and `%(...)` is a short function whose one argument is `_`.
+
+```scheme
+(ul (map %(li (note-title _)) (note-query :tag "Cardiology")))
+```
+
+Make each one a link:
+
+```scheme
+(ul (map %(li (link (note-title _) :to (note-title _)))
+         (note-query :tag "Cardiology" :sort :title)))
+```
+
+A list that says so when it is empty:
+
+```scheme
+(def found (note-query :tag "Cardiology"))
+(if (= (length found) 0)
+    (p "Nothing yet.")
+    (ul (map %(li (link (note-title _) :to (note-title _))) found)))
+```
+
+## Count
+
+```scheme
+(length (note-query :tag "Cardiology"))
+```
+
+In a sentence: `We have @(length (note-query :tag "Cardiology")) cardiology notes.`
+
+## Read a note
+
+| You want | Write |
+|---|---|
+| a note by its title | `(note-get "Vegeta")`, or `#f` if there is none |
+| a field | `(note-field "Vegeta" :power-level)`, or `#f` if it has none |
+| this note's own title and fields | `(note-title)` and `(note-field *self* :dose)` |
+| the tags | `(note-tags)` or `(note-tags n)` |
+| show a whole note here | `(note "Vegeta")` |
+| show one field here | `(field 'power-level)` |
+
+A number field is a number, so `(+ (note-field "Vegeta" :power-level) 1)` works.
+
+## A table of notes
+
+```scheme
+(notes->table (note-query :tag "drug")
+              :fields '(:title "Drug" :dose :modified "Changed")
+              :sort '(:dose :desc)
+              :empty-message "No drugs yet.")
+```
+
+Each key is a property (`:title`, `:created`, `:modified`, `:tags`) or a field name, with an optional label in quotes. A list of keywords needs the quote in front of it.
+
+## Feeds
+
+Items from a feed are notes tagged `feed-item` (docs/FEEDS.md says how a feed is set up), so they are found like any notes:
+
+```scheme
+(notes->table (note-query :tag "feed-item" :sort :created :desc #t :limit 20)
+              :fields '(:title "Title" :feed "Feed" :published "When"))
+```
+
+## Pick some, change some
+
+```scheme
+(filter %(> (note-field _ :dose) 50) (note-query :has :dose))   ; keep those that pass
+(map %(note-field _ :dose) (note-query :has :dose))             ; one value from each
+(sort (map %(note-field _ :dose) (note-query :has :dose)) <)    ; the doses, smallest first
+```
+
+`foldl` adds things up: `(foldl + 0 (map %(note-field _ :dose) (note-query :has :dose)))` is every dose together.
+
+## Words and dates
+
+```scheme
+(string-append "Dr. " (note-title))
+(string-join (map note-title (note-query :tag "drug")) ", ")
+(format :string "%d items, %.2f total" 3 4.5)
+(format :time "%A %-d %B %Y" (note-field "Visit" :scheduled))
+```
+
+## Your own function
+
+```scheme
+(def (dose-of n) (note-field n :dose))
+(def (big? n) (> (dose-of n) 50))
+(map note-title (filter big? (note-query :has :dose)))
+```
+
+A function you write is used like any other. To use one in several notes, see Sharing code between notes in the scripts guide.
+
+## Things that go wrong
+
+- **`'(:tag "x")` as a query**: a quote turns it into a plain list. Write `:tag "x"` straight after `note-query`.
+- **`%(li ...)` as the items of a list**: it is a function, not the items. Put it in `map`, with the notes after it.
+- **A bare word is a name**: `(note-title n)` reads the variable `n`. Text is in quotes.
+- **A field that is not there is `#f`**: guard it with `(if x ... "")` before you do arithmetic on it.
+- **Brackets**: every `(` needs its `)`. If a script fails, the error says where.
+
+The scripts guide has the rest: images, audio, tools, drafts, your own tags and what a script's reads mean for other notes.

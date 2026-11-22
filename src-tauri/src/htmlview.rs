@@ -118,7 +118,7 @@ fn decode_entities(s: &str) -> String {
     while let Some(amp_rel) = s[i..].find('&') {
         out.push_str(&s[i..i + amp_rel]);
         let rest = &s[i + amp_rel..];
-        if let Some(semi) = rest[..rest.len().min(12)].find(';') {
+        if let Some(semi) = rest.as_bytes()[..rest.len().min(12)].iter().position(|&b| b == b';') {
             let name = &rest[1..semi];
             let decoded = match name {
                 "amp" => Some("&".to_string()),
@@ -264,7 +264,225 @@ fn collect_text(nodes: &[HtmlNode], out: &mut String) {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum HtmlSexpr {
+    Text(String),
+    El {
+        tag: String,
+        attrs: Vec<(String, String)>,
+        children: Vec<HtmlSexpr>,
+    },
+}
+
+/// Parse HTML into a clean S-expression AST (`HtmlSexpr`) for Scheme (`html->sexpr`).
+/// - `keep_links = false`: unwraps `<a>` tags to their inner children.
+/// - `keep_images = false`: drops `<img>` tags.
+/// - `keep_javascript = true`: keeps `<script>` elements and their body text instead of skipping them.
+pub fn to_sexpr_nodes(src: &str, keep_links: bool, keep_images: bool, keep_javascript: bool) -> Vec<HtmlSexpr> {
+    let parsed = parse_html_opts(src, keep_javascript);
+    let mut out = Vec::new();
+    for n in parsed.nodes {
+        convert_sexpr_node(n, keep_links, keep_images, &mut out);
+    }
+    out
+}
+
+fn convert_sexpr_node(node: HtmlNode, keep_links: bool, keep_images: bool, out: &mut Vec<HtmlSexpr>) {
+    match node {
+        HtmlNode::Text(t) => {
+            if !t.trim().is_empty() {
+                out.push(HtmlSexpr::Text(t));
+            }
+        }
+        HtmlNode::El { tag, attrs, children } => {
+            if !keep_images && tag == "img" {
+                return;
+            }
+            if !keep_links && tag == "a" {
+                for c in children {
+                    convert_sexpr_node(c, keep_links, keep_images, out);
+                }
+                return;
+            }
+            let mut kids = Vec::new();
+            for c in children {
+                convert_sexpr_node(c, keep_links, keep_images, &mut kids);
+            }
+            out.push(HtmlSexpr::El { tag, attrs, children: kids });
+        }
+    }
+}
+
+/// Tags in Coqui's Rana/HTML rendering subset. Everything else collapses to a bare `(span ...)` with no attributes.
+const RANA_SUBSET_TAGS: &[&str] = &[
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "blockquote", "pre", "code",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "a", "strong", "em", "del", "hr", "br",
+    "dl", "dt", "dd", "details", "summary", "small", "sub", "sup", "mark", "kbd",
+];
+
+/// Parse HTML into a flattened Rana-subset Scheme AST (no scripts, no images):
+/// - Tags in Coqui's Rana subset are preserved (with `:href` kept on `a`).
+/// - All other tags collapse to bare `(span ...)` with no attributes.
+/// - Nested `(span (span ...))` wrappers are flattened and empty `(span)` nodes are omitted.
+pub fn to_rana_ast(src: &str) -> Vec<HtmlSexpr> {
+    let raw = to_sexpr_nodes(src, true, false, false);
+    let mut out = Vec::new();
+    for n in raw {
+        prune_rana_node(n, &mut out);
+    }
+    out
+}
+
+fn prune_rana_node(node: HtmlSexpr, out: &mut Vec<HtmlSexpr>) {
+    match node {
+        HtmlSexpr::Text(t) => {
+            let clean = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !clean.is_empty() {
+                out.push(HtmlSexpr::Text(clean));
+            }
+        }
+        HtmlSexpr::El { tag, attrs, children } => {
+            let canonical = match tag.as_str() {
+                "b" => "strong",
+                "i" => "em",
+                "s" | "strike" => "del",
+                other => other,
+            };
+            let mut kids = Vec::new();
+            for c in children {
+                prune_rana_node(c, &mut kids);
+            }
+            if RANA_SUBSET_TAGS.contains(&canonical) {
+                let kept_attrs = if canonical == "a" {
+                    attrs
+                        .into_iter()
+                        .filter(|(k, v)| k == "href" && !v.trim().is_empty())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if canonical != "hr" && canonical != "br" && kids.is_empty() {
+                    return;
+                }
+                out.push(HtmlSexpr::El {
+                    tag: canonical.to_string(),
+                    attrs: kept_attrs,
+                    children: kids,
+                });
+            } else {
+                // Unknown tag -> bare (span ...) with no attributes; flatten nested spans and omit if empty.
+                let mut flat = Vec::new();
+                for k in kids {
+                    match k {
+                        HtmlSexpr::El { ref tag, ref attrs, .. } if tag == "span" && attrs.is_empty() => {
+                            if let HtmlSexpr::El { children: inner, .. } = k {
+                                flat.extend(inner);
+                            }
+                        }
+                        other => flat.push(other),
+                    }
+                }
+                if flat.is_empty() {
+                    return;
+                }
+                // If flattening left a single element child, avoid wrapping an element unnecessarily inside span;
+                // keep (span ...) when holding text or multiple children.
+                if flat.len() == 1 && matches!(&flat[0], HtmlSexpr::El { .. }) {
+                    out.push(flat.into_iter().next().unwrap());
+                } else {
+                    out.push(HtmlSexpr::El {
+                        tag: "span".to_string(),
+                        attrs: Vec::new(),
+                        children: flat,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn quote_scheme_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn is_inline_sexpr(node: &HtmlSexpr) -> bool {
+    match node {
+        HtmlSexpr::Text(t) => t.len() <= 72,
+        HtmlSexpr::El { attrs, children, .. } => {
+            attrs.len() <= 1
+                && children.len() <= 2
+                && children.iter().all(|c| matches!(c, HtmlSexpr::Text(t) if t.len() <= 60))
+        }
+    }
+}
+
+fn write_sexpr(node: &HtmlSexpr, indent: usize, out: &mut String) {
+    match node {
+        HtmlSexpr::Text(t) => out.push_str(&quote_scheme_str(t)),
+        HtmlSexpr::El { tag, attrs, children } => {
+            out.push('(');
+            out.push_str(tag);
+            for (k, v) in attrs {
+                out.push_str(" :");
+                out.push_str(k);
+                out.push(' ');
+                out.push_str(&quote_scheme_str(v));
+            }
+            if is_inline_sexpr(node) {
+                for c in children {
+                    out.push(' ');
+                    write_sexpr(c, indent + 2, out);
+                }
+            } else {
+                let pad = " ".repeat(indent + 2);
+                for c in children {
+                    out.push('\n');
+                    out.push_str(&pad);
+                    write_sexpr(c, indent + 2, out);
+                }
+            }
+            out.push(')');
+        }
+    }
+}
+
+/// Pretty-print a list of `HtmlSexpr` nodes as readable Scheme S-expressions.
+pub fn format_sexpr_pretty(nodes: &[HtmlSexpr]) -> String {
+    if nodes.len() == 1 {
+        let mut out = String::new();
+        write_sexpr(&nodes[0], 0, &mut out);
+        return out;
+    }
+    let mut out = String::from("(");
+    for (i, n) in nodes.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+            out.push(' ');
+        }
+        write_sexpr(n, 1, &mut out);
+    }
+    out.push(')');
+    out
+}
+
 fn parse_html(src: &str) -> ParsedHtml {
+    parse_html_opts(src, false)
+}
+
+fn parse_html_opts(src: &str, keep_javascript: bool) -> ParsedHtml {
     let mut stack = vec![Frame {
         tag: String::new(),
         attrs: Vec::new(),
@@ -325,12 +543,20 @@ fn parse_html(src: &str) -> ParsedHtml {
                     if !self_closing {
                         let lower_rest = src[gt + 1..].to_ascii_lowercase();
                         if let Some(close_rel) = lower_rest.find(&close_pat) {
+                            let body = &src[gt + 1..gt + 1 + close_rel];
+                            if keep_javascript && tag == "script" {
+                                let kids = if body.is_empty() { vec![] } else { vec![HtmlNode::Text(body.to_string())] };
+                                stack.last_mut().unwrap().children.push(HtmlNode::El { tag, attrs, children: kids });
+                            }
                             if let Some(close_gt) = src[gt + 1 + close_rel..].find('>') {
                                 i = gt + 1 + close_rel + close_gt + 1;
                                 continue;
                             }
                         }
                         break;
+                    }
+                    if keep_javascript && tag == "script" {
+                        stack.last_mut().unwrap().children.push(HtmlNode::El { tag, attrs, children: vec![] });
                     }
                     i = gt + 1;
                     continue;

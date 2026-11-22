@@ -63,6 +63,10 @@ pub(super) fn expand(
     scope: Option<&str>,
 ) -> Option<Node> {
     match name {
+        "chart" => Some(super::chart::expand_chart_xml(attrs, children)),
+        "axis" | "indicator" | "series" | "slice" | "node" | "edge" | "option" => {
+            Some(super::chart::expand_chart_child_xml(name, attrs, std::mem::take(children)))
+        }
         "callout" => {
             let raw_type = attr(attrs, "type").unwrap_or("note");
             let kind = match raw_type.trim().to_ascii_lowercase().as_str() {

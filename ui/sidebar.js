@@ -5,18 +5,23 @@
 // open) is that place's own, kept by its location.
 
 import { fileExplorer } from './aside.js';
+import { openCreateEventModal } from './calendar.js';
+import { handleChromiumClick, mountChromiumSelect } from './chromium.js';
 
 const STATE_KEY = 'coqui.sidebar';
 const RAIL = 'sidebar.collapsed';
 const FIRST_PANEL = 'sidebar.notes';
+const CALENDAR = 'sidebar.calendar';
 
 /** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
 export function loadSidebarState() {
-  const fresh = { panel: FIRST_PANEL, folded: false, closed: [] };
+  const fresh = { panel: FIRST_PANEL, folded: false, closed: [], tab: '' };
   try {
     const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
     return {
-      panel: typeof kept.panel === 'string' && kept.panel ? kept.panel : fresh.panel,
+      // the calendar takes the main page with it, so a start is never with it open
+      panel: typeof kept.panel === 'string' && kept.panel && kept.panel !== CALENDAR ? kept.panel : fresh.panel,
+      tab: typeof kept.tab === 'string' ? kept.tab : '',
       folded: kept.folded === true,
       closed: Array.isArray(kept.closed) ? kept.closed.filter((l) => typeof l === 'string') : [],
     };
@@ -30,6 +35,19 @@ export function saveSidebarState(state) {
     localStorage.setItem(STATE_KEY, JSON.stringify(state));
   } catch {
     // the sidebar works the same without it; it only starts as it first was
+  }
+}
+
+/**
+ * The values a drawn page asks its styles to read, in `data-vars="top:870;lane:1"`: each is set as the custom property
+ * `--top`, `--lane`. (The page's writer refuses custom properties in a `style`, so they come this way.)
+ */
+export function applyVars(root) {
+  for (const e of root.querySelectorAll('[data-vars]')) {
+    for (const pair of e.dataset.vars.split(';')) {
+      const at = pair.indexOf(':');
+      if (at > 0) e.style.setProperty(`--${pair.slice(0, at)}`, pair.slice(at + 1));
+    }
   }
 }
 
@@ -47,8 +65,11 @@ export function markCurrent(root, id) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, setMessage }) {
+export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, setMessage }) {
   const state = loadSidebarState();
+  // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
+  // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
+  const calendar = { focus: null, view: 'month' };
   let files = null;
   let ticket = 0;
 
@@ -70,20 +91,87 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
         saveSidebarState(state);
       });
     }
+    const tabs = [...panel.querySelectorAll('[data-cal-tab]')];
+    if (tabs.length) showTab(tabs.some((t) => t.dataset.calTab === state.tab) ? state.tab : tabs[0].dataset.calTab);
     const mount = panel.querySelector('[data-mount="files"]');
     if (mount) {
       files ??= fileExplorer(onFile);
       mount.append(files.root);
     }
+    const chromiumSelectMount = panel.querySelector('[data-mount="chromium-select"]');
+    if (chromiumSelectMount) {
+      mountChromiumSelect(chromiumSelectMount, { call, showMain, setMessage });
+    }
     decorate(panel);
     markCurrent(panel, getCurrentId());
   };
+
+  /** The calendar's tab `place` is the one showing. */
+  function showTab(place) {
+    state.tab = place;
+    for (const t of panel.querySelectorAll('[data-cal-tab]')) t.setAttribute('aria-selected', String(t.dataset.calTab === place));
+    for (const p of panel.querySelectorAll('[data-cal-tab-panel]')) p.hidden = p.dataset.calTabPanel !== place;
+  }
+
+  /**
+   * Where a press on an empty place in the main page is: the day of a month's cell, or the day and the hour of a place in a
+   * column of hours (`2026-03-16T14:00`); null if it is not a place to make an event on.
+   */
+  function slotAt(e) {
+    const day = e.target.closest('td.cal-day, .cal-track, .cal-allday');
+    if (!day?.dataset.date) return null;
+    if (!day.classList.contains('cal-track')) return day.dataset.date;
+    const box = day.getBoundingClientRect();
+    const hour = Math.min(23, Math.max(0, Math.floor(((e.clientY - box.top) / box.height) * 24)));
+    return `${day.dataset.date}T${String(hour).padStart(2, '0')}:00`;
+  }
+
+  const onMainClick = (e) => {
+    const at = e.target.closest && e.target.closest('[data-cal-view], a[data-id]');
+    if (at) {
+      e.preventDefault();
+      if (at.dataset.id) onOpen(at.dataset.id);
+      else void look(at.dataset.calView, at.dataset.calFocus);
+      return;
+    }
+    // an empty place is where an event is made
+    const slot = slotAt(e);
+    const dialogEl = getDialog?.();
+    if (slot && dialogEl) {
+      e.preventDefault();
+      void openCreateEventModal(slot, { call, setMessage, dialogEl, onCreated: () => drawMain() });
+    }
+  };
+
+  /** Draw the calendar's main page, around the focus. */
+  async function drawMain() {
+    let html;
+    try {
+      html = await call('draw_component', { location: `main.calendar.${calendar.view}`, focus: calendar.focus });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    if (state.panel !== CALENDAR) return; // the panel was left while it was drawn
+    const page = showMain(html, { kind: 'calendar', title: `${calendar.view} ${calendar.focus ?? 'today'}`, onClick: onMainClick });
+    applyVars(page);
+    // a day of hours opens at the time it is now, if today is in it, and otherwise at the morning rather than at midnight
+    const now = page.querySelector('.cal-now');
+    if (now) now.scrollIntoView({ block: 'center' });
+    else page.querySelector('.cal-hourlabel[data-hour="7"]')?.scrollIntoView({ block: 'start' });
+  }
+
+  /** Look at `focus` as a `view`: the panel is drawn around it, and the main page shows it. */
+  async function look(view, focus) {
+    calendar.view = view;
+    calendar.focus = focus;
+    await Promise.all([refresh(), drawMain()]);
+  }
 
   /** Draw the rail and the open panel again, as the vault is now. */
   async function refresh() {
     const mine = ++ticket;
     const draw = (location) =>
-      call('draw_component', { location }).catch((e) => {
+      call('draw_component', { location, focus: calendar.focus }).catch((e) => {
         setMessage(String(e));
         return '';
       });
@@ -109,6 +197,10 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     saveSidebarState(state);
     paintRail();
     await refresh();
+    if (location === CALENDAR) {
+      await drawMain();
+      return;
+    }
     if (panel.querySelector('[data-mount="files"]')) {
       void files?.refresh();
       onFilesShown?.();
@@ -124,13 +216,24 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   }
 
   aside.addEventListener('click', (e) => {
-    const at = e.target.closest && e.target.closest('[data-panel], [data-fold], a[data-id]');
+    const at = e.target.closest && e.target.closest('[data-panel], [data-fold], a[data-id], [data-cal-view], [data-cal-tab], [data-chromium-action], [data-chromium-tab], [data-chromium-copy], [data-repl-action]');
     if (!at) {
       onLink(e);
       return;
     }
     e.preventDefault();
     if (at.dataset.panel) void openPanel(at.dataset.panel);
+    else if (at.dataset.calView) void look(at.dataset.calView, at.dataset.calFocus);
+    else if (at.dataset.calTab) {
+      showTab(at.dataset.calTab);
+      saveSidebarState(state);
+    }
+    else if (at.dataset.chromiumAction || at.dataset.chromiumTab || at.dataset.chromiumCopy) {
+      void handleChromiumClick(at, { panel, call, refresh, onOpen, showMain, setMessage });
+    }
+    else if (at.dataset.replAction === 'new') {
+      onNewRepl?.();
+    }
     else if (at.hasAttribute('data-fold')) fold();
     else onOpen(at.dataset.id);
   });
@@ -142,6 +245,10 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   paintRail();
   return {
     refresh,
+    /** Refresh only if `location` is currently open and unfolded. */
+    refreshIf: (location) => {
+      if (!state.folded && state.panel === location) void refresh();
+    },
     /** Mark the note being read in the open panel, without drawing it again. */
     markCurrent: () => markCurrent(panel, getCurrentId()),
   };

@@ -121,6 +121,14 @@ Only `path` works; there is no `src`.
 The body is shown exactly as typed; nothing in it is a mark or a tag, and it ends at the first
 `</code>`. `lang="scheme"` names the language, and `inline` puts it in a sentence.
 
+A fence does the same on lines of its own: three or more backticks and the language, the code, and a line of as many backticks. It makes the same block as `<code lang="scheme">`, and a longer fence can hold a shorter one.
+
+````coqui
+```scheme
+(define (square x) (* x x))
+```
+````
+
 ```coqui
 <code lang="scheme">
 (define (square x) (* x x))

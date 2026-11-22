@@ -595,6 +595,16 @@ impl Vault for LlmVault<'_> {
             None => true,
         }
     }
+    fn import_image(
+        &self,
+        title_hint: &str,
+        mime_hint: Option<&str>,
+        source_url: &str,
+        page_url: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        self.inner.import_image(title_hint, mime_hint, source_url, page_url, bytes)
+    }
     fn edges(&self, note_id: &str, back: bool) -> Vec<crate::markup::Edge> {
         if !self.visible(note_id) {
             return Vec::new();

@@ -56,6 +56,9 @@ const ALWAYS: &[&str] = &[KIND_FIELD, COMPONENT_FIELD, LOCATIONS_FIELD, "label"]
 /// How deep components may hold one another, so a note that holds itself stops.
 const MOST_DEPTH: usize = 12;
 
+mod calendar;
+mod chromium;
+mod repl;
 mod sidebar;
 
 /// A piece of the interface, in Rust: what it reads, and how it is drawn. It knows nothing of where it appears: it is
@@ -69,7 +72,7 @@ pub trait CQComponent: Sync {
 }
 
 /// Every component there is. Adding one is a line here.
-static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files];
+static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel];
 
 /// A component note as the app reads it.
 pub struct ComponentNote {
@@ -121,6 +124,9 @@ pub struct Scene<'a> {
     pub refs: Vec<crate::note::NoteRef>,
     /// The notes a list has shown so far, for a place that lists the rest.
     pub placed: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// Today, and the date the calendar is looking at (today until the page says otherwise).
+    pub today: jiff::civil::Date,
+    pub focus: jiff::civil::Date,
     /// The place being drawn, and what the scripts of the notes at and under it gave, by note id. They are run
     /// together, on one engine, the first time one is asked for.
     root: std::cell::RefCell<String>,
@@ -129,7 +135,10 @@ pub struct Scene<'a> {
 
 impl<'a> Scene<'a> {
     pub fn new(conn: &'a Connection, safe_mode: bool) -> Result<Self, String> {
+        let today = jiff::Zoned::now().date();
         Ok(Scene {
+            today,
+            focus: today,
             conn,
             safe_mode,
             notes: component_notes(conn)?,
@@ -138,6 +147,14 @@ impl<'a> Scene<'a> {
             root: Default::default(),
             given: Default::default(),
         })
+    }
+
+    /// The calendar looks at `focus`, a date such as `2026-03-15`; one that is not a date leaves it on today.
+    pub fn focused(mut self, focus: Option<&str>) -> Self {
+        if let Some(d) = focus.and_then(|f| f.trim().parse::<jiff::civil::Date>().ok()) {
+            self.focus = d;
+        }
+        self
     }
 
     /// What the script of `note` gives. The first time, the scripts of every note drawn at or under the place being
@@ -228,6 +245,18 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// The date the calendar is looking at.
+    pub fn focus(&self) -> jiff::civil::Date {
+        self.scene.focus
+    }
+    /// Today.
+    pub fn today(&self) -> jiff::civil::Date {
+        self.scene.today
+    }
+    /// The time zone days are cut in.
+    pub fn tz(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::system()
+    }
     /// A parameter, from its note.
     pub fn param(&self, name: &str) -> Option<&str> {
         self.note.param(name)
@@ -269,12 +298,12 @@ pub fn mistake(msg: &str) -> Node {
 /// The component at a place, as a page. Drawn off the main thread: its scripts may take a while, and the window must
 /// not wait on them.
 #[tauri::command]
-pub async fn draw_component(state: tauri::State<'_, crate::vault::AppState>, location: String) -> Result<String, String> {
+pub async fn draw_component(state: tauri::State<'_, crate::vault::AppState>, location: String, focus: Option<String>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = session.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-        let scene = Scene::new(&session.conn, session.safe_mode)?;
+        let scene = Scene::new(&session.conn, session.safe_mode)?.focused(focus.as_deref());
         Ok(crate::node::to_html(&scene.draw(&location)))
     })
     .await
@@ -320,19 +349,20 @@ mod tests {
         // the rail: an icon for each panel beside it, in its order, and the fold
         let rail = drawn(&conn, false, "sidebar.collapsed");
         assert!(at(&rail, r#"data-panel="sidebar.notes""#) < at(&rail, r#"data-panel="sidebar.files""#), "{rail}");
+        assert!(rail.contains(r#"data-panel="sidebar.repl""#) && rail.contains("ph-terminal"), "{rail}");
         assert!(rail.contains("ph-notebook") && rail.contains("ph-folder") && rail.contains("data-fold"), "{rail}");
 
         // the Notes panel: what no list shows first, then the lists in its order, a list inside a list
         let notes = drawn(&conn, false, "sidebar.notes");
         assert!(at(&notes, ">Loose</a>") < at(&notes, r#"data-location="sidebar.notes.pinned""#), "{notes}");
-        let order = ["pinned", "chats", "repl", "annotations", "references", "journal", "calendars", "media", "templates", "system"];
+        let order = ["pinned", "chats", "annotations", "references", "journal", "calendars", "media", "templates", "system"];
         let places: Vec<usize> = order.iter().map(|o| at(&notes, &format!(r#"data-location="sidebar.notes.{o}""#))).collect();
         assert!(places.windows(2).all(|w| w[0] < w[1]), "{notes}");
-        assert!(at(&notes, r#"data-location="sidebar.notes.system.fonts""#) > places[9], "{notes}");
+        assert!(at(&notes, r#"data-location="sidebar.notes.system.fonts""#) > places[8], "{notes}");
         let pinned = &notes[places[0]..places[1]];
         assert!(pinned.contains(">Vegeta</a>") && !notes[..places[0]].contains(">Vegeta</a>"), "a listed note is not among the rest: {notes}");
-        assert!(notes[places[9]..].contains(">Settings</a>"), "{notes}");
-        assert!(notes[places[1]..places[2]].contains("sidebar-group-empty"), "no chats yet: {notes}");
+        assert!(notes[places[8]..].contains(">Settings</a>"), "{notes}");
+        assert!(notes.contains(r#"class="sidebar-group sidebar-group-empty" data-location="sidebar.notes.chats""#), "no chats yet: {notes}");
 
         // the Files panel is where the file browser goes
         assert!(drawn(&conn, false, "sidebar.files").contains(r#"data-mount="files""#));

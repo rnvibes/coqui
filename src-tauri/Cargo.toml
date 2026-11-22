@@ -28,6 +28,8 @@ unicode-width = "0.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 tauri-plugin-opener = "2.7.3"
 sha2 = "0.10"
+base64 = "0.22"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 uuid = { version = "1", features = ["v4"] }
 kamadak-exif = "0.6.2"
 imagesize = "0.15.0"
@@ -38,6 +40,8 @@ quick-xml = "0.42.0"
 rana = { path = "../../rana" }
 teke = { path = "../../teke", default-features = false, features = ["metal"] }
 teke-chat = { path = "../../teke/crates/teke-chat" }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+url = "2"
 
 # Dependencies (Steel, SQLite) run ten times faster optimized; our own code stays quick to build and debug.
 [profile.dev.package."*"]

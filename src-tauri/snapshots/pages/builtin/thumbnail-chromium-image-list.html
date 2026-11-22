@@ -1,0 +1,7 @@
+<pre>(lambda ()
+  (let* ([imgs (__chromium-cached-images)]
+         [names (map (lambda (i) (cadr (member #:name i))) imgs)])
+    (if (null? names)
+        &quot;List images on the active browser tab&quot;
+        (string-append &quot;Cached images: &quot; (string-join names &quot;, &quot;)))))
+</pre>

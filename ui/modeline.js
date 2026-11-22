@@ -91,7 +91,7 @@ export function createModeline({ host, getState, refresh = () => {} }) {
     refresh();
     const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl } = getState();
     if (stage?.current) {
-      const left = [{ kind: 'mode', text: 'FILE' }, { kind: 'title', text: stage.current.entry.name }];
+      const left = [{ kind: 'mode', text: stage.current.panel ? 'CAL' : 'FILE' }, { kind: 'title', text: stage.current.panel ? stage.current.title : stage.current.entry.name }];
       const right = [{ kind: 'scroll', text: scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight) }];
       host.replaceChildren();
       const leftEl = el('span', '', { className: 'modeline-left' });

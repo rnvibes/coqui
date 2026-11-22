@@ -31,6 +31,7 @@
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2.7.2",
     "codemirror": "^6.0.2",
+    "echarts": "^6.1.0",
     "katex": "^0.19.1"
   }
 }

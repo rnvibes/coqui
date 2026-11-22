@@ -9,6 +9,7 @@ const calls = (...names) => M().calls.map(([c, a]) => (a.title ? `${c}:${a.title
 
 export async function runChecks() {
   const out = [];
+  window.__checks = out; // what has run so far, for when a step throws and the rest never runs
   const check = (name, passed, detail) => out.push([name, Boolean(passed), passed ? '' : JSON.stringify(detail)]);
   await wait(300);
 
@@ -312,10 +313,10 @@ export async function runChecks() {
   // the sidebar: a rail with an icon for each panel, Notes first and open; one panel is shown beside it
   const rail = () => $$('aside .rail [data-panel]').map((a) => `${a.dataset.panel}:${a.getAttribute('aria-pressed')}`);
   const pages = () => [!!$('aside .aside-panel .notes-list-aside'), !!$('aside .aside-panel div.file-explorer')];
-  check('aside: the rail has Notes then Files, Notes open, its panel shown', JSON.stringify(rail()) === '["sidebar.notes:true","sidebar.files:false"]' && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
+  check('aside: the rail has Notes, Files, then Calendar, Notes open, its panel shown', JSON.stringify(rail()) === '["sidebar.notes:true","sidebar.files:false","sidebar.calendar:false"]' && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
   panel('files');
   await wait(80);
-  check('aside: Files shows its own panel in place of Notes', JSON.stringify(rail()) === '["sidebar.notes:false","sidebar.files:true"]' && JSON.stringify(pages()) === '[false,true]', { rail: rail(), pages: pages() });
+  check('aside: Files shows its own panel in place of Notes', JSON.stringify(rail()) === '["sidebar.notes:false","sidebar.files:true","sidebar.calendar:false"]' && JSON.stringify(pages()) === '[false,true]', { rail: rail(), pages: pages() });
   // the top of the list: `.` and `..`; `..` makes the folder above the top, until there is none
   const fileRow = (name) => $$('.file-explorer li > span').find((r) => r.textContent.trim() === name);
   const rows = () => $$('.file-explorer > ul > li > span').map((r) => r.textContent.trim());
@@ -343,6 +344,70 @@ export async function runChecks() {
   esc();
   await wait(50);
   check('files: Esc lets the stage go', $('#stage-view').hidden, null);
+  // the calendar: its icon on the rail puts a calendar in the main page; the tab changes the list and not the page; a row
+  // says what the date in focus becomes, and the panel and the page are drawn around it
+  panel('calendar');
+  await wait(120);
+  const calPage = () => $('#stage-view .calendar-main');
+  check('calendar: its icon opens its panel and puts a calendar in the main page, in place of the note', !!$('aside .calendar-panel') && !!calPage() && !$('#stage-view').hidden && $('#note-view').hidden, { panel: !!$('aside .calendar-panel'), page: !!calPage() });
+  check('calendar: it opens on the month, looking at today', calPage()?.dataset.calUnit === 'month' && calPage()?.dataset.focusSeen === '', calPage()?.outerHTML);
+  const tab = (u) => $(`aside [data-cal-tab="sidebar.calendar.${u}"]`);
+  const shownTabs = () => $$('aside [data-cal-tab-panel]').filter((p) => !p.hidden).map((p) => p.dataset.calTabPanel);
+  tab('week').click();
+  await wait(60);
+  check('calendar: a tab changes the list and leaves the main page as it was', JSON.stringify(shownTabs()) === '["sidebar.calendar.week"]' && calPage()?.dataset.calUnit === 'month', { shown: shownTabs(), unit: calPage()?.dataset.calUnit });
+  $('aside [data-cal-tab-panel="sidebar.calendar.week"] [data-cal-view]').click();
+  await wait(120);
+  check(
+    'calendar: a row sets the focus and the main page shows it as that view; the panel is drawn around it, on the same tab',
+    calPage()?.dataset.calUnit === 'week' && calPage()?.dataset.focusSeen === '2026-03-01' && $('aside .calendar-panel')?.dataset.focusSeen === '2026-03-01' && JSON.stringify(shownTabs()) === '["sidebar.calendar.week"]',
+    { unit: calPage()?.dataset.calUnit, page: calPage()?.dataset.focusSeen, panel: $('aside .calendar-panel')?.dataset.focusSeen, shown: shownTabs() },
+  );
+  $('#stage-view [data-cal-view]').click();
+  await wait(120);
+  check('calendar: a button in the main page moves the focus, and the panel follows', calPage()?.dataset.focusSeen === '2026-05-01' && $('aside .calendar-panel')?.dataset.focusSeen === '2026-05-01', { page: calPage()?.dataset.focusSeen, panel: $('aside .calendar-panel')?.dataset.focusSeen });
+  // an empty place in it is where an event is made: a day of a month, or an hour of a column of hours
+  $('#stage-view td.cal-day').click();
+  await wait(150);
+  check('calendar: pressing a day opens the form for an event on it', $('dialog').open && $('dialog h3')?.textContent === 'New Event — 2026-05-02', $('dialog h3')?.textContent);
+  // its time is a picker: a date, with the box for a whole day ticked; unticked it is a date and an hour and minute
+  const when = () => $('dialog .cal-create-when input:not([type="checkbox"])');
+  const allDayBox = () => $('dialog .cal-create-when input[type="checkbox"]');
+  const pickers = () => $$('dialog .cal-create-when input:not([type="checkbox"])').map((i) => `${i.type}:${i.value}`);
+  check('calendar: every time field of the form is a picker (when it begins, when it ends, until), and a day is all day', JSON.stringify(pickers()) === '["date:2026-05-02","date:","date:"]' && allDayBox().checked, pickers());
+  allDayBox().click();
+  check('calendar: unticking all day makes it a date and time picker, at nine in the morning', when().type === 'datetime-local' && when().value === '2026-05-02T09:00', { type: when().type, value: when().value });
+  allDayBox().click();
+  check('calendar: and ticking it again drops the hour', when().type === 'date' && when().value === '2026-05-02', { type: when().type, value: when().value });
+  $('dialog input[required]').value = 'Dentist';
+  M().calls.length = 0;
+  $('dialog form').requestSubmit();
+  await wait(200);
+  const saved = M().calls.find((c) => c[0] === 'save_note')?.[1]?.note;
+  check('calendar: and making it saves a note scheduled that day, and the page is drawn again', !$('dialog').open && saved?.title === 'Dentist' && saved.fields.some((f) => f.name === 'scheduled' && f.text === '2026-05-02') && M().calls.some((c) => c[0] === 'draw_component'), { saved, calls: M().calls.map((c) => c[0]) });
+  const track = $('#stage-view .cal-track').getBoundingClientRect();
+  $('#stage-view .cal-track').dispatchEvent(new MouseEvent('click', { bubbles: true, clientY: track.top + track.height / 2 }));
+  await wait(150);
+  check('calendar: pressing the middle of a column of hours is the hour, 12', $('dialog').open && $('dialog h3')?.textContent === 'New Event — 2026-05-03 12:00', $('dialog h3')?.textContent);
+  check('calendar: an hour of a column is an hour long to begin with: it begins at 12:00 and ends at 13:00', JSON.stringify(pickers().slice(0, 2)) === '["datetime-local:2026-05-03T12:00","datetime-local:2026-05-03T13:00"]', pickers());
+  // moving when it begins moves when it ends, so it is as long as it was
+  const begins = when();
+  begins.value = '2026-05-03T15:30';
+  begins.dispatchEvent(new Event('input', { bubbles: true }));
+  check('calendar: moving when it begins moves when it ends with it', JSON.stringify(pickers().slice(0, 2)) === '["datetime-local:2026-05-03T15:30","datetime-local:2026-05-03T16:30"]', pickers());
+  // a field added as a date and time is a picker too
+  const addKind = $('dialog .cal-create-field-add select');
+  addKind.value = 'when';
+  addKind.dispatchEvent(new Event('change', { bubbles: true }));
+  $('dialog .cal-create-field-add input[placeholder="field (e.g. provider)"]').value = 'reminder';
+  $('dialog .cal-create-field-add input[type="datetime-local"]').value = '2026-05-03T08:00';
+  $$('dialog button').find((b) => b.textContent === '+ ADD').click();
+  check('calendar: a field added as a date and time is a picker too', pickers().includes('datetime-local:2026-05-03T08:00') && pickers().length === 4, pickers());
+  $$('dialog button').find((b) => b.textContent === 'Cancel')?.click();
+  await wait(60);
+  panel('files');
+  await wait(120);
+  check('calendar: leaving its panel gives the main page back', $('#stage-view').hidden === true || !calPage(), { hidden: $('#stage-view').hidden, page: !!calPage() });
   // a Markdown file opens on the stage; the rest of a long one is read as it is scrolled to, and let go on Esc
   const tall = (n) => `<h1>Part ${n}</h1><p style="height:6000px">text ${n}</p>`;
   // a link in it opens in the browser, and the window itself never follows it (the click is cancelled)

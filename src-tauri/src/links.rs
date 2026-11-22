@@ -16,14 +16,22 @@ pub fn external_url(href: &str) -> Option<&str> {
     ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)).then_some(h)
 }
 
-/// Open a link of the page in the default browser or mail program. Left alone, the web view would
-/// navigate the whole window away from the app. A link that is not a web or mail address does nothing.
+/// Open an external link: `http://` and `https://` URLs open in the Chromium browser instance
+/// (launching one if none exists), `mailto:` opens in the system mail program, and anything else
+/// does nothing. Left alone, the Tauri webview would navigate the whole window away from the app.
 #[tauri::command]
-pub fn open_external<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
+pub async fn open_external<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    match external_url(&url) {
-        Some(u) => app.opener().open_url(u, None::<&str>).map_err(|e| format!("Could not open {u}: {e}")),
-        None => Ok(()),
+    let Some(u) = external_url(&url).map(str::to_string) else {
+        return Ok(());
+    };
+    let lower = u.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        tauri::async_runtime::spawn_blocking(move || crate::chromium::manager().open_url(&u).map(|_| ()))
+            .await
+            .map_err(|e| format!("Failed to open URL in Chromium: {e}"))?
+    } else {
+        app.opener().open_url(&u, None::<&str>).map_err(|e| format!("Could not open {u}: {e}"))
     }
 }
 

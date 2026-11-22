@@ -43,9 +43,11 @@ export function createStage({
     const { stop, session, entry, chunks } = staged;
     const scrollTop = stageEl.scrollTop;
     staged = null;
-    call('set_last_viewed_file', {
-      file: { path: entry.path, name: entry.name, scroll_top: scrollTop, chunks: chunks || 0 },
-    }).catch(() => {});
+    if (entry) {
+      call('set_last_viewed_file', {
+        file: { path: entry.path, name: entry.name, scroll_top: scrollTop, chunks: chunks || 0 },
+      }).catch(() => {});
+    }
     stop.abort();
     if (session !== null) call('view_close', { session }).catch(() => {});
     stageEl.hidden = true;
@@ -299,11 +301,39 @@ export function createStage({
     paintModeline();
   }
 
+  /**
+   * A page of the app's own on the stage, in place of the note: the calendar. It is drawn by the caller, which hears its
+   * clicks (`onClick`); it is not a file, so nothing is kept of it, and it goes as a file does, when `close` is called or
+   * a note is shown. Drawn again, it takes the place of what it showed before.
+   */
+  function showPanel(html, { kind, title, onClick }) {
+    if (staged && !staged.panel) close(); // a file was on it
+    const page = el('div', '', { className: `staged-panel staged-${kind}` });
+    page.innerHTML = html;
+    if (onClick) page.addEventListener('click', onClick);
+    const panelLinkClick = (e) => {
+      if (e.defaultPrevented) return;
+      onLinkClick(e);
+    };
+    page.addEventListener('click', panelLinkClick);
+    page.addEventListener('auxclick', panelLinkClick);
+    stageEl.replaceChildren(page);
+    staged = { stop: new AbortController(), session: null, entry: null, chunks: 0, panel: kind, title };
+    setMessage('');
+    if (document.activeElement) document.activeElement.blur();
+    viewEl.hidden = true;
+    editEl.hidden = true;
+    stageEl.hidden = false;
+    paintModeline();
+    return page;
+  }
+
   return {
     get current() {
       return staged;
     },
     viewFile,
+    showPanel,
     close,
   };
 }

@@ -1263,6 +1263,48 @@ fn builtin_ui_primitives_work_in_scheme() {
 }
 
 #[test]
+fn declarative_charts_work_in_xml_and_scheme() {
+    let xml = resolved(
+        r#"<chart type="spider" title="Fighter Stats" height="360">
+<axis name="Power" max="100"/>
+<axis name="Speed" max="100"/>
+<series name="Goku" area="true">98, 95</series>
+</chart>"#,
+    );
+    assert!(xml.contains("class=\"ui-chart\""), "{xml}");
+    assert!(xml.contains("data-chart-renderer=\"svg\""), "{xml}");
+    assert!(xml.contains("style=\"height: 360px\""), "{xml}");
+    assert!(xml.contains("&quot;type&quot;:&quot;radar&quot;"), "{xml}");
+    assert!(xml.contains("&quot;title&quot;:&quot;Fighter Stats&quot;"), "{xml}");
+    assert!(xml.contains("&quot;name&quot;:&quot;Goku&quot;"), "{xml}");
+
+    let scm = resolved(
+        r#"<script>
+(chart :spider
+  :title "Fighter Stats"
+  :height 360
+  :axes '(("Power" 100) ("Speed" 100))
+  (series "Goku" '(98 95) :area #t))
+</script>"#,
+    );
+    assert!(scm.contains("class=\"ui-chart\""), "{scm}");
+    assert!(scm.contains("data-chart-renderer=\"svg\""), "{scm}");
+    assert!(scm.contains("style=\"height: 360px\""), "{scm}");
+    assert!(scm.contains("&quot;type&quot;:&quot;radar&quot;"), "{scm}");
+    assert!(scm.contains("&quot;title&quot;:&quot;Fighter Stats&quot;"), "{scm}");
+    assert!(scm.contains("&quot;name&quot;:&quot;Goku&quot;"), "{scm}");
+
+    // Plist shorthand (e.g. piped directly from model:relevant? / model:believes)
+    let plist_scm = resolved(
+        r#"<script>
+(chart :spider :title "Relevance" :data '("AI" 0.91 "Policy" 0.42))
+</script>"#,
+    );
+    assert!(plist_scm.contains("&quot;name&quot;:&quot;AI&quot;"), "{plist_scm}");
+    assert!(plist_scm.contains("0.91"), "{plist_scm}");
+}
+
+#[test]
 fn citation_primitive_renders_apa7_inline_reference_annotated_and_scheme() {
     struct BibVault;
     impl Vault for BibVault {

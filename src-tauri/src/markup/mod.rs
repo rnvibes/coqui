@@ -7,6 +7,7 @@ use rana::markup::{block, format};
 pub use rana::markup::{align_table, expand_path, image_path_at, is_external, tag_name_problem, LinkRef, Options, Parsed};
 
 mod bind;
+pub mod chart;
 mod interstitial_log;
 mod passes;
 mod sheet;

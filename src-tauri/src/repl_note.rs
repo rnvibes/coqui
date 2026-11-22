@@ -12,6 +12,77 @@ pub const PRELUDE: &str = "prelude";
 const DEFAULT_PROMPT: &str = "rana> ";
 /// The log never grows past this: the oldest entries are dropped.
 pub const LOG_CAP: usize = 10 * 1024 * 1024;
+/// System note where REPL render/markup errors are logged so the REPL note itself stays clean.
+pub const ERROR_LOG_TITLE: &str = "@:/tmp/log/repl";
+const ERROR_LOG_CAP: usize = 256 * 1024;
+
+/// Append REPL markup diagnostics to `@:/tmp/log/repl` (creating it as a `text/plain` system note if needed),
+/// skipping duplicate consecutive entries for the same note + error text.
+pub fn log_repl_errors(conn: &Connection, note_id: Option<&str>, errors: &[rana::markup::Diag]) {
+    if errors.is_empty() {
+        return;
+    }
+    let body = errors
+        .iter()
+        .map(|e| format!("line {}: {}", e.line, e.msg))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = note_id
+        .and_then(|id| {
+            conn.query_row("SELECT title FROM notes WHERE id = ?1", [id], |r| r.get::<_, String>(0)).ok()
+        })
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "REPL".to_string());
+    let entry = format!("[{source}]\n{body}");
+
+    let existing = note::find_note_id(conn, ERROR_LOG_TITLE)
+        .ok()
+        .and_then(|id| note::load_note(conn, &id).ok().flatten());
+    if let Some(ref cur) = existing {
+        if cur.content.trim_end().ends_with(&entry) {
+            return;
+        }
+    }
+
+    let (id, prev, fields, tags) = match existing {
+        Some(n) => (
+            n.id,
+            n.content,
+            n.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect(),
+            n.tags,
+        ),
+        None => (
+            uuid::Uuid::new_v4().to_string(),
+            String::new(),
+            vec![FieldIn { name: "label".into(), text: "REPL Log".into() }],
+            vec!["log".into()],
+        ),
+    };
+
+    let mut content = if prev.trim().is_empty() {
+        entry
+    } else {
+        format!("{}\n\n{entry}", prev.trim_end())
+    };
+    if content.len() > ERROR_LOG_CAP {
+        let mut start = content.len() - ERROR_LOG_CAP;
+        while start < content.len() && !content.is_char_boundary(start) {
+            start += 1;
+        }
+        content = content[start..].to_string();
+    }
+    let _ = note::write_note(
+        conn,
+        &NoteIn {
+            id,
+            title: ERROR_LOG_TITLE.into(),
+            content,
+            content_type: crate::content_type::PLAIN.into(),
+            tags,
+            fields,
+        },
+    );
+}
 
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', ""))
@@ -305,6 +376,67 @@ fn starts_work(conn: &Connection, id: &str, setup: &str, form: &str) -> bool {
     crate::script::inspect(setup, form, &note::ConnVault::new(conn), Some(id)).is_ok_and(|d| !d.edits.is_empty() || !d.chats.is_empty())
 }
 
+/// Expand `@(...)` inline calls in Rana input submitted to a REPL so the resulting Rana literal
+/// (not the `@(...)` call itself) is appended to the REPL note's `content`.
+fn expand_rana_calls(conn: &Connection, id: &str, setup: &str, input: &str) -> Result<String, String> {
+    if !input.contains("@(") {
+        return Ok(input.to_string());
+    }
+    let vault = note::ConnVault::new(conn);
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        let rest = &input[i..];
+        if rest.starts_with("\\@(") {
+            out.push_str("@(");
+            i += 3;
+            continue;
+        }
+        if rest.starts_with("@(") {
+            if let Some(len) = rana::markup::inline::sexpr_len(&rest[1..]) {
+                let expr = &rest[1..1 + len];
+                match crate::script::eval_with_setup(setup, expr, &vault, Some(id))? {
+                    crate::script::Shown::Text(t) => out.push_str(&t),
+                    crate::script::Shown::Page(node) => out.push_str(&node_to_rana_literal(&node)),
+                }
+                i += 1 + len;
+                continue;
+            }
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        i += c.len_utf8().max(1);
+    }
+    Ok(out)
+}
+
+fn node_to_rana_literal(node: &crate::node::Node) -> String {
+    use crate::node::Node;
+    match node {
+        Node::Text(t) => t.clone(),
+        Node::Fragment(kids) => kids.iter().map(node_to_rana_literal).collect(),
+        Node::Element { tag, attrs, .. } => {
+            let attr = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+            match tag.as_str() {
+                "img" => {
+                    if let Some(title) = attr("data-note-image") {
+                        return format!("<image note=\"{}\"/>", title.replace('"', "&quot;"));
+                    }
+                    crate::node::to_html(node)
+                }
+                "audio" => {
+                    if let Some(title) = attr("data-note-audio") {
+                        return format!("<audio note=\"{}\"/>", title.replace('"', "&quot;"));
+                    }
+                    crate::node::to_html(node)
+                }
+                "note-markup" => attr("source").unwrap_or_default().to_string(),
+                _ => crate::node::to_html(node),
+            }
+        }
+    }
+}
+
 pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Option<&str>, now: jiff::Timestamp) -> Result<Outcome, String> {
     let input = input.trim_end();
     if input.trim().is_empty() {
@@ -376,7 +508,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
             if let Some(d) = parsed.errors.first() {
                 return Err(format!("not Scheme ({e}), and not Rana (line {}: {})", d.line, d.msg));
             }
-            after = input.to_string();
+            after = expand_rana_calls(conn, id, &setup, input)?;
         }
     }
     // the input may have written to this very note: add to it as it is now
@@ -1164,5 +1296,26 @@ mod tests {
     #[test]
     fn top_forms_are_found_through_strings_comments_and_chars() {
         assert_eq!(top_forms("(a (b)) x \"(c)\" ; (d)\n[e f] #\\( (g)"), vec!["(a (b))", "[e f]", "(g)"]);
+    }
+
+    #[test]
+    fn repl_render_errors_log_to_tmp_log_repl_and_keep_the_repl_note_clean() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let bad = "Hello\n\n<image src=\"https://example.com/a.png\"/>";
+        let html = crate::note::render_page(Some(&conn), bad, crate::content_type::REPL, Some("r"));
+        assert!(!html.contains("class=\"error\""), "REPL page should stay clean: {html}");
+        assert!(!html.contains("shows nothing from the web"), "REPL page should stay clean: {html}");
+        assert!(html.contains("Hello"), "{html}");
+
+        let log_id = note::find_note_id(&conn, ERROR_LOG_TITLE).expect("@:/tmp/log/repl should be created");
+        let log = note::load_note(&conn, &log_id).unwrap().unwrap();
+        assert_eq!(log.content_type, crate::content_type::PLAIN);
+        assert!(log.content.contains("line 3: <image> shows nothing from the web"), "{}", log.content);
+
+        // Rendering the same REPL again does not duplicate the consecutive log entry.
+        let _ = crate::note::render_page(Some(&conn), bad, crate::content_type::REPL, Some("r"));
+        let log2 = note::load_note(&conn, &log_id).unwrap().unwrap();
+        assert_eq!(log2.content, log.content);
     }
 }

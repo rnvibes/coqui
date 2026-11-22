@@ -131,6 +131,15 @@ enum Msg {
     Controller(steel::steel_vm::ThreadStateController),
     /// A table cell: a field of a note, as `<view>` shows it.
     Cell(String, String, Sender<Node>),
+    /// Import image bytes fetched from Chromium CDP into the vault as a regular image note.
+    ImportImage {
+        title_hint: String,
+        mime_hint: Option<String>,
+        source_url: String,
+        page_url: Option<String>,
+        bytes: Vec<u8>,
+        reply: Sender<Result<String, String>>,
+    },
 }
 
 /// The names every script starts with. `__note` is the struct; scripts see it
@@ -513,6 +522,279 @@ const PRELUDE: &str = r##"
   (syntax-rules ()
     ((_ (n . a) b ...) (define (n . a) b ...))
     ((_ n v) (define n v))))
+
+;; Chromium CDP browser functions (composable with def-tool for optional LLM use)
+(define (__chromium-maybe-tab! rest)
+  (let ([t (member #:tab rest)])
+    (when t
+      (let ([idx (cadr t)])
+        (if (and (integer? idx) (>= idx 1))
+            (__chromium-select-tab-index idx)
+            (error! "chromium: :tab must be a 1-based integer (1, 2, 3, ...)"))))))
+
+(define (chromium:read-site . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([m (member #:mode rest)]
+         [mode (if m (let ([v (cadr m)]) (if (symbol? v) (symbol->string v) (if (string? v) v "article"))) "article")])
+    (__chromium-read-site mode)))
+
+(define (chromium:ast . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([m (member #:mode rest)]
+         [mode (if m (let ([v (cadr m)]) (if (symbol? v) (symbol->string v) (if (string? v) v "article"))) "article")])
+    (__chromium-ast mode)))
+
+(define (chromium:links . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([s (member #:selector rest)]
+         [f (member #:filter rest)]
+         [sel (if s (cadr s) "")]
+         [flt (if f (cadr f) "")])
+    (__chromium-links sel flt)))
+
+;; XML / HTML S-expression AST: '(div :class "body" :id "p1" (p "hello") ...)
+(define (html->sexpr src . rest)
+  (let* ([l (member #:links rest)]
+         [im (member #:images rest)]
+         [js (member #:javascript rest)]
+         [links (if l (and (cadr l) #t) #t)]
+         [images (if im (and (cadr im) #t) #t)]
+         [javascript (if js (and (cadr js) #t) #f)])
+    (if (list? src)
+        (map (lambda (s) (__html->sexpr s links images javascript)) src)
+        (__html->sexpr src links images javascript))))
+
+(define (xml:element? v)
+  (and (pair? v) (symbol? (car v))))
+
+(define (xml:element-tag el)
+  (if (xml:element? el) (car el) #f))
+
+(define (__xml-kw? v)
+  (and (symbol? v) (starts-with? (symbol->string v) "#:")))
+
+(define (xml:element-attrs el)
+  (if (not (xml:element? el))
+      '()
+      (let loop ([xs (cdr el)] [acc '()])
+        (cond [(and (pair? xs) (pair? (cdr xs)) (__xml-kw? (car xs)))
+               (loop (cddr xs) (cons (cadr xs) (cons (car xs) acc)))]
+              [else (reverse acc)]))))
+
+(define (xml:element-attr el key)
+  (let ([hit (member key (xml:element-attrs el))])
+    (if (and hit (pair? (cdr hit))) (cadr hit) #f)))
+
+(define (xml:element-children el)
+  (if (not (xml:element? el))
+      '()
+      (let loop ([xs (cdr el)])
+        (cond [(and (pair? xs) (pair? (cdr xs)) (__xml-kw? (car xs))) (loop (cddr xs))]
+              [else xs]))))
+
+(define (xml:element-text el)
+  (cond [(string? el) el]
+        [(xml:element? el) (apply string-append (map xml:element-text (xml:element-children el)))]
+        [(list? el) (apply string-append (map xml:element-text el))]
+        [else ""]))
+
+(define (xml:element-classes el)
+  (let ([c (xml:element-attr el #:class)])
+    (if (and (string? c) (not (equal? (trim c) "")))
+        (filter (lambda (s) (not (equal? s ""))) (split-whitespace c))
+        '())))
+
+(define (xml:element-has-class? el cls)
+  (and (member cls (xml:element-classes el)) #t))
+
+(define (__take-n xs n)
+  (cond [(or (null? xs) (<= n 0)) '()]
+        [else (cons (car xs) (__take-n (cdr xs) (- n 1)))]))
+
+(define (__html-inner-text raw)
+  (trim (xml:element-text (html->sexpr raw))))
+
+(define (chromium:select-element selector . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([a (member #:all rest)]
+         [as-opt (member #:as rest)]
+         [as-val (if as-opt (cadr as-opt) 'html)]
+         [all (if a (and (cadr a) #t) #f)]
+         [as-sexpr (or (equal? as-val 'sexpr) (equal? as-val 'ast))]
+         [as-text (equal? as-val 'text)]
+         [raw (__chromium-select-element selector all)])
+    (cond [as-sexpr (if all (map html->sexpr raw) (html->sexpr raw))]
+          [as-text (if all
+                       (filter (lambda (s) (not (equal? s ""))) (map __html-inner-text raw))
+                       (__html-inner-text raw))]
+          [else raw])))
+
+(define (chromium:select-elements selector . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([w (member #:where rest)]
+         [l (member #:limit rest)]
+         [as-opt (member #:as rest)]
+         [as-val (if as-opt (cadr as-opt) 'html)]
+         [pred (if w (cadr w) #f)]
+         [lim (if l
+                  (let ([v (cadr l)])
+                    (if (and (integer? v) (>= v 0)) v (error! "chromium:select-elements: :limit must be a non-negative integer")))
+                  -1)]
+         [as-sexpr (or (equal? as-val 'sexpr) (equal? as-val 'ast))]
+         [as-text (equal? as-val 'text)]
+         ;; Fetch all matches when filtering (:where or :as 'text dropping empties) so :limit applies AFTER filtering.
+         [fetch-lim (if (or pred as-text) -1 lim)]
+         [raw (__chromium-select-elements selector fetch-lim)]
+         [items (cond [as-sexpr (map html->sexpr raw)]
+                      [as-text (filter (lambda (s) (not (equal? s ""))) (map __html-inner-text raw))]
+                      [else raw])]
+         [filtered (if pred (filter pred items) items)])
+    (if (>= lim 0) (__take-n filtered lim) filtered)))
+
+(define (chromium:image-list . rest)
+  (__chromium-maybe-tab! rest)
+  (__chromium-image-list))
+
+(define (chromium:select-image name . rest)
+  (__chromium-maybe-tab! rest)
+  (__chromium-select-image name))
+
+(define (chromium:screenshot . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([s (member #:selector rest)]
+         [f (member #:full rest)]
+         [mw (member #:max-width rest)]
+         [mh (member #:max-height rest)]
+         [sel (if s (cadr s) "")]
+         [full (if f (and (cadr f) #t) #f)]
+         [max-w (if mw (cadr mw) -1)]
+         [max-h (if mh (cadr mh) -1)])
+    (__chromium-screenshot sel full max-w max-h)))
+
+(define (chromium:status)
+  (__chromium-status))
+
+(define (chromium:tabs)
+  (__chromium-tabs))
+
+(define (chromium:tab-list)
+  (__chromium-tab-list))
+
+(define (__chromium-motion-plist params)
+  ;; Accept either a plist directly OR a note (or note title string) whose fields hold motion parameters.
+  (let ([n (cond [(__note? params) params]
+                 [(string? params) (note-get params)]
+                 [else #f])])
+    (if n
+        (let* ([f (lambda (k) (note-field n k))]
+               [out '()]
+               [add (lambda (k v) (when v (set! out (append out (list k v)))))])
+          (add #:interpolation (f #:interpolation))
+          (add #:duration-ms (f #:duration-ms))
+          (add #:steps (f #:steps))
+          (add #:random-noise (f #:random-noise))
+          (add #:noise-px (f #:noise-px))
+          (add #:arc-px (f #:arc-px))
+          (add #:dwell-ms (f #:dwell-ms))
+          out)
+        params)))
+
+(define-syntax chromium:with-mouse-motion
+  (syntax-rules ()
+    ((_ params body ...)
+     (dynamic-wind
+       (lambda () (__chromium-push-motion (__chromium-motion-plist params)))
+       (lambda () body ...)
+       (lambda () (__chromium-pop-motion))))))
+
+(define (chromium:click-link! target . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([sel-opt (member #:selector rest)]
+         [href (cond [(and (list? target) (member #:href target)) (cadr (member #:href target))]
+                     [(and (string? target) (or (starts-with? target "http://") (starts-with? target "https://") (starts-with? target "/"))) target]
+                     [else ""])]
+         [text (cond [(and (list? target) (member #:text target)) (cadr (member #:text target))]
+                     [(and (string? target) (equal? href "") (not (starts-with? target ".")) (not (starts-with? target "#"))) target]
+                     [else ""])]
+         [sel (cond [sel-opt (cadr sel-opt)]
+                    [(and (string? target) (equal? href "") (equal? text "")) target]
+                    [else ""])])
+    (__chromium-click-link href text sel)))
+
+(define (chromium:scroll-window! . rest)
+  (__chromium-maybe-tab! rest)
+  (let* ([x-opt (member #:x rest)]
+         [y-opt (member #:y rest)]
+         [dx (if x-opt (cadr x-opt) 0)]
+         [dy (if y-opt (cadr y-opt) 0)])
+    (__chromium-scroll-window dx dy)))
+
+(define chromium:scroll chromium:scroll-window!)
+
+(define (__model-coerce-text x)
+  (cond [(string? x) x]
+        [(and (list? x) (not (null? x)) (string? (car x)))
+         (let ([c (note-content x)]) (if (string? c) c ""))]
+        [(not x) ""]
+        [else (to-string x)]))
+
+(define-syntax model:with-state
+  (syntax-rules ()
+    [(_ state body ...)
+     (let ([s (__model-coerce-text state)])
+       (dynamic-wind
+         (lambda () (__model-push-state s))
+         (lambda () body ...)
+         (lambda () (__model-pop-state))))]))
+
+(define (model:believes statement . rest)
+  (let* ([state-opt (member #:state rest)]
+         [state (if state-opt (__model-coerce-text (cadr state-opt)) (__model-current-state))]
+         [given-opt (or (member #:given rest) (member #:choices rest))]
+         [given (if given-opt (cadr given-opt) #f)]
+         [ind-opt (member #:independent rest)]
+         [independent (if ind-opt (if (cadr ind-opt) #t #f) #f)]
+         [ord-opt (member #:ordered rest)]
+         [ordered (if ord-opt (if (cadr ord-opt) #t #f) #f)]
+         [score-opt (member #:score rest)]
+         [score (if score-opt (cadr score-opt) #f)]
+         [temp-opt (member #:temperature rest)]
+         [temp (if temp-opt (cadr temp-opt) #f)]
+         [settings (note "Settings")]
+         [m-path (if (and (list? settings) (not (null? settings)))
+                     (or (note-field settings "decision-model") "")
+                     "")]
+         [m-ngl (if (and (list? settings) (not (null? settings)))
+                    (or (note-field settings "decision-gpu-layers") 999)
+                    999)])
+    (__model-believes m-path m-ngl state statement given (list independent ordered score temp))))
+
+(define (model:relevant? content . rest)
+  (let* ([topics-opt (or (member #:topics rest) (member #:given rest))]
+         [topics (if topics-opt (cadr topics-opt) (error! "model:relevant?: :topics is required"))]
+         [score-opt (member #:score rest)]
+         [score (if score-opt (cadr score-opt) 0.55)]
+         [temp-opt (member #:temperature rest)]
+         [temp (if temp-opt (cadr temp-opt) #f)])
+    (model:believes
+      "Is the passage relevant to this topic?"
+      #:state content
+      #:given topics
+      #:independent #t
+      #:score score
+      #:temperature temp)))
+
+(define (series name data . opts)
+  (cons '__chart-series (cons name (cons data opts))))
+
+(define (axis name . opts)
+  (cons '__chart-axis (cons name opts)))
+
+(define (slice name value . opts)
+  (cons '__chart-slice (cons name (cons value opts))))
+
+(define (chart . args)
+  (__chart-build args))
 "##;
 
 fn to_steel(d: Option<NoteData>) -> Vec<SteelVal> {
@@ -1781,6 +2063,862 @@ fn register_printing(engine: &mut Engine) {
     }
 }
 
+fn chromium_err(msg: String) -> steel::rerrs::SteelErr {
+    steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, msg)
+}
+
+fn kw_sym(name: &str) -> SteelVal {
+    SteelVal::SymbolV(format!("#:{name}").into())
+}
+
+fn to_plist(pairs: Vec<(&str, SteelVal)>) -> steel::rvals::Result<SteelVal> {
+    let mut items = Vec::with_capacity(pairs.len() * 2);
+    for (k, v) in pairs {
+        items.push(kw_sym(k));
+        items.push(v);
+    }
+    items.into_steelval()
+}
+
+fn opt_str_val(v: Option<String>) -> SteelVal {
+    match v {
+        Some(s) => s.into_steelval().unwrap_or(SteelVal::BoolV(false)),
+        None => SteelVal::BoolV(false),
+    }
+}
+
+fn page_image_plist(img: &crate::chromium::PageImage) -> steel::rvals::Result<SteelVal> {
+    to_plist(vec![
+        ("name", img.name.clone().into_steelval()?),
+        ("url", img.url.clone().into_steelval()?),
+        ("alt", img.alt.clone().into_steelval()?),
+        ("width", (img.width as isize).into_steelval()?),
+        ("height", (img.height as isize).into_steelval()?),
+    ])
+}
+
+fn html_sexpr_to_steel(node: crate::htmlview::HtmlSexpr) -> steel::rvals::Result<SteelVal> {
+    match node {
+        crate::htmlview::HtmlSexpr::Text(t) => t.into_steelval(),
+        crate::htmlview::HtmlSexpr::El { tag, attrs, children } => {
+            let mut items = Vec::with_capacity(1 + attrs.len() * 2 + children.len());
+            items.push(SteelVal::SymbolV(tag.into()));
+            for (k, v) in attrs {
+                items.push(kw_sym(&k));
+                items.push(v.into_steelval()?);
+            }
+            for c in children {
+                items.push(html_sexpr_to_steel(c)?);
+            }
+            items.into_steelval()
+        }
+    }
+}
+
+fn html_to_sexpr_val(src: String, links: bool, images: bool, javascript: bool) -> steel::rvals::Result<SteelVal> {
+    let nodes = crate::htmlview::to_sexpr_nodes(&src, links, images, javascript);
+    if nodes.len() == 1 {
+        html_sexpr_to_steel(nodes.into_iter().next().unwrap())
+    } else {
+        let mut items = Vec::with_capacity(nodes.len());
+        for n in nodes {
+            items.push(html_sexpr_to_steel(n)?);
+        }
+        items.into_steelval()
+    }
+}
+
+fn chromium_read_site(mode: String) -> steel::rvals::Result<String> {
+    let m = match mode.to_ascii_lowercase().as_str() {
+        "full" => crate::chromium::extract::ReadMode::Full,
+        "article" | "" => crate::chromium::extract::ReadMode::Article,
+        other => return Err(chromium_err(format!("chromium:read-site: :mode is 'article or 'full, not `{other}`"))),
+    };
+    crate::chromium::extract::read_site(&crate::chromium::manager(), m).map_err(chromium_err)
+}
+
+fn chromium_ast(mode: String) -> steel::rvals::Result<SteelVal> {
+    let m = match mode.to_ascii_lowercase().as_str() {
+        "full" => crate::chromium::extract::ReadMode::Full,
+        "article" | "" => crate::chromium::extract::ReadMode::Article,
+        other => return Err(chromium_err(format!("chromium:ast: :mode is 'article or 'full, not `{other}`"))),
+    };
+    let (_title, _url, nodes) = crate::chromium::extract::read_site_ast(&crate::chromium::manager(), m).map_err(chromium_err)?;
+    let mut items = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        items.push(html_sexpr_to_steel(n)?);
+    }
+    items.into_steelval()
+}
+
+fn chromium_links(selector: String, filter: String) -> steel::rvals::Result<SteelVal> {
+    let sel = (!selector.trim().is_empty()).then_some(selector.as_str());
+    let flt = (!filter.trim().is_empty()).then_some(filter.as_str());
+    let list = crate::chromium::extract::links(&crate::chromium::manager(), sel, flt).map_err(chromium_err)?;
+    let mut items = Vec::with_capacity(list.len());
+    for link in list {
+        items.push(to_plist(vec![
+            ("text", link.text.into_steelval()?),
+            ("href", link.href.into_steelval()?),
+        ])?);
+    }
+    items.into_steelval()
+}
+
+fn chromium_select_element(selector: String, all: bool) -> steel::rvals::Result<SteelVal> {
+    let htmls = crate::chromium::extract::select_element(&crate::chromium::manager(), &selector, all).map_err(chromium_err)?;
+    if all {
+        htmls.into_steelval()
+    } else {
+        htmls.into_iter().next().unwrap_or_default().into_steelval()
+    }
+}
+
+fn chromium_select_elements(selector: String, limit: isize) -> steel::rvals::Result<SteelVal> {
+    let lim = (limit >= 0).then_some(limit as usize);
+    let htmls = crate::chromium::extract::select_elements(&crate::chromium::manager(), &selector, lim).map_err(chromium_err)?;
+    htmls.into_steelval()
+}
+
+fn chromium_image_list() -> steel::rvals::Result<SteelVal> {
+    let imgs = crate::chromium::extract::image_list(&crate::chromium::manager()).map_err(chromium_err)?;
+    let mut items = Vec::with_capacity(imgs.len());
+    for img in &imgs {
+        items.push(page_image_plist(img)?);
+    }
+    items.into_steelval()
+}
+
+fn chromium_cached_images_val() -> steel::rvals::Result<SteelVal> {
+    let imgs = crate::chromium::manager().cached_images();
+    let mut items = Vec::with_capacity(imgs.len());
+    for img in &imgs {
+        items.push(page_image_plist(img)?);
+    }
+    items.into_steelval()
+}
+
+struct WorkerImportVault;
+
+impl Vault for WorkerImportVault {
+    fn load(&self, _title: &str) -> Option<crate::markup::Loaded> {
+        None
+    }
+    fn value(&self, _note_id: &str, _prop: &str) -> Option<String> {
+        None
+    }
+    fn import_image(
+        &self,
+        title_hint: &str,
+        mime_hint: Option<&str>,
+        source_url: &str,
+        page_url: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let Some(tx) = CURRENT.with(|c| c.borrow().clone()) else {
+            return Err("no active vault available to import browser image".into());
+        };
+        let (reply, answer) = channel();
+        tx.send(Msg::ImportImage {
+            title_hint: title_hint.to_string(),
+            mime_hint: mime_hint.map(str::to_string),
+            source_url: source_url.to_string(),
+            page_url: page_url.map(str::to_string),
+            bytes: bytes.to_vec(),
+            reply,
+        })
+        .map_err(|_| "vault channel closed while importing browser image".to_string())?;
+        answer
+            .recv()
+            .map_err(|_| "vault did not reply to browser image import".to_string())?
+    }
+}
+
+fn chromium_select_image(name: String) -> steel::rvals::Result<crate::html::NodeVal> {
+    let (title, alt) =
+        crate::chromium::extract::select_image(&crate::chromium::manager(), &WorkerImportVault, &name).map_err(chromium_err)?;
+    Ok(crate::html::NodeVal(Node::el_attrs(
+        "img",
+        vec![("data-note-image".into(), title), ("alt".into(), alt)],
+        vec![],
+    )))
+}
+
+fn chromium_screenshot(selector: String, full: bool, max_w: isize, max_h: isize) -> steel::rvals::Result<crate::html::NodeVal> {
+    let opts = crate::chromium::extract::ScreenshotOpts {
+        selector: (!selector.trim().is_empty()).then_some(selector),
+        full,
+        max_width: (max_w > 0).then_some(max_w as u32),
+        max_height: (max_h > 0).then_some(max_h as u32),
+    };
+    let (title, alt) =
+        crate::chromium::extract::screenshot(&crate::chromium::manager(), &WorkerImportVault, opts).map_err(chromium_err)?;
+    Ok(crate::html::NodeVal(Node::el_attrs(
+        "img",
+        vec![("data-note-image".into(), title), ("alt".into(), alt)],
+        vec![],
+    )))
+}
+
+fn chromium_status_val() -> steel::rvals::Result<SteelVal> {
+    let s = crate::chromium::manager().cached_status();
+    to_plist(vec![
+        ("connected", SteelVal::BoolV(s.connected)),
+        ("state", s.state.into_steelval()?),
+        ("port", (s.port as isize).into_steelval()?),
+        ("pid", match s.pid { Some(p) => (p as isize).into_steelval()?, None => SteelVal::BoolV(false) }),
+        ("browser", opt_str_val(s.browser)),
+        ("title", opt_str_val(s.active_title)),
+        ("url", opt_str_val(s.active_url)),
+    ])
+}
+
+fn chromium_select_tab_index(index: isize) -> steel::rvals::Result<SteelVal> {
+    if index < 1 {
+        return Err(chromium_err("chromium: :tab must be a 1-based integer (1, 2, 3, ...)".into()));
+    }
+    crate::chromium::manager()
+        .select_tab_index(index as usize)
+        .map_err(chromium_err)?;
+    Ok(SteelVal::BoolV(true))
+}
+
+fn steel_to_f64(v: &SteelVal) -> Option<f64> {
+    match v {
+        SteelVal::IntV(n) => Some(*n as f64),
+        SteelVal::NumV(f) => Some(*f),
+        SteelVal::StringV(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn steel_to_bool(v: &SteelVal) -> Option<bool> {
+    match v {
+        SteelVal::BoolV(b) => Some(*b),
+        SteelVal::StringV(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "#t" | "#true" | "yes" | "1" => Some(true),
+            "false" | "#f" | "#false" | "no" | "0" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn parse_motion_config(val: SteelVal) -> steel::rvals::Result<crate::chromium::input::MotionConfig> {
+    let mut cfg = crate::chromium::input::MotionConfig::default();
+    let items: Vec<SteelVal> = match val {
+        SteelVal::ListV(l) => l.into_iter().collect(),
+        SteelVal::BoolV(false) => return Ok(cfg),
+        other => return Err(chromium_err(format!("chromium:with-mouse-motion expects a plist or note, got {other}"))),
+    };
+    let mut i = 0;
+    while i + 1 < items.len() {
+        let key = match &items[i] {
+            SteelVal::SymbolV(s) => s.trim_start_matches("#:").trim_start_matches(':').to_string(),
+            SteelVal::StringV(s) => s.trim_start_matches(':').to_string(),
+            other => return Err(chromium_err(format!("chromium:with-mouse-motion: expected keyword key, got {other}"))),
+        };
+        let v = &items[i + 1];
+        i += 2;
+        match key.as_str() {
+            "interpolation" => {
+                let s = match v {
+                    SteelVal::SymbolV(sym) => sym.to_string(),
+                    SteelVal::StringV(st) => st.to_string(),
+                    other => return Err(chromium_err(format!(":interpolation expects a keyword or string, got {other}"))),
+                };
+                cfg.interpolation = crate::chromium::input::Interpolation::parse(&s).map_err(chromium_err)?;
+            }
+            "duration-ms" => {
+                let n = steel_to_f64(v).ok_or_else(|| chromium_err(format!(":duration-ms expects a number, got {v}")))?;
+                cfg.duration_ms = n.clamp(0.0, 5000.0) as u64;
+            }
+            "steps" => {
+                let n = steel_to_f64(v).ok_or_else(|| chromium_err(format!(":steps expects a number, got {v}")))?;
+                cfg.steps = n.clamp(1.0, 200.0) as u32;
+            }
+            "random-noise" => {
+                cfg.random_noise = steel_to_bool(v).ok_or_else(|| chromium_err(format!(":random-noise expects #t or #f, got {v}")))?;
+            }
+            "noise-px" => {
+                let n = steel_to_f64(v).ok_or_else(|| chromium_err(format!(":noise-px expects a number, got {v}")))?;
+                cfg.noise_px = n.clamp(0.0, 50.0);
+            }
+            "arc-px" => {
+                let n = steel_to_f64(v).ok_or_else(|| chromium_err(format!(":arc-px expects a number, got {v}")))?;
+                cfg.arc_px = n.clamp(-200.0, 200.0);
+            }
+            "dwell-ms" => {
+                let n = steel_to_f64(v).ok_or_else(|| chromium_err(format!(":dwell-ms expects a number, got {v}")))?;
+                cfg.dwell_ms = n.clamp(0.0, 500.0) as u64;
+            }
+            "waypoint-offsets" => {
+                let SteelVal::ListV(pts) = v else {
+                    return Err(chromium_err(format!(":waypoint-offsets expects a list of (dx dy) pairs, got {v}")));
+                };
+                let mut offsets = Vec::new();
+                for pt in pts.iter() {
+                    let SteelVal::ListV(pair) = pt else {
+                        return Err(chromium_err(format!(":waypoint-offsets entry must be (dx dy), got {pt}")));
+                    };
+                    let coords: Vec<&SteelVal> = pair.iter().collect();
+                    if coords.len() != 2 {
+                        return Err(chromium_err(format!(":waypoint-offsets entry must have 2 numbers, got {pt}")));
+                    }
+                    let dx = steel_to_f64(coords[0]).ok_or_else(|| chromium_err(format!("waypoint dx must be a number, got {}", coords[0])))?;
+                    let dy = steel_to_f64(coords[1]).ok_or_else(|| chromium_err(format!("waypoint dy must be a number, got {}", coords[1])))?;
+                    offsets.push((dx, dy));
+                }
+                cfg.waypoint_offsets = offsets;
+            }
+            other => return Err(chromium_err(format!("chromium:with-mouse-motion: unknown option `:{other}`"))),
+        }
+    }
+    Ok(cfg)
+}
+
+fn chromium_push_motion(params: SteelVal) -> steel::rvals::Result<SteelVal> {
+    let cfg = parse_motion_config(params)?;
+    crate::chromium::manager().push_motion(cfg);
+    Ok(SteelVal::Void)
+}
+
+fn chromium_pop_motion() -> steel::rvals::Result<SteelVal> {
+    crate::chromium::manager().pop_motion();
+    Ok(SteelVal::Void)
+}
+
+fn chromium_click_link(href: String, text: String, selector: String) -> steel::rvals::Result<String> {
+    let h = (!href.trim().is_empty()).then_some(href.as_str());
+    let t = (!text.trim().is_empty()).then_some(text.as_str());
+    let s = (!selector.trim().is_empty()).then_some(selector.as_str());
+    crate::chromium::input::click_link(&crate::chromium::manager(), h, t, s).map_err(chromium_err)
+}
+
+fn chromium_scroll_window(dx: SteelVal, dy: SteelVal) -> steel::rvals::Result<SteelVal> {
+    let x = steel_to_f64(&dx).ok_or_else(|| chromium_err(format!("chromium:scroll-window! :x expects a number, got {dx}")))?;
+    let y = steel_to_f64(&dy).ok_or_else(|| chromium_err(format!("chromium:scroll-window! :y expects a number, got {dy}")))?;
+    crate::chromium::input::scroll_window(&crate::chromium::manager(), x, y).map_err(chromium_err)?;
+    Ok(SteelVal::BoolV(true))
+}
+
+fn chromium_tab_list_val() -> steel::rvals::Result<SteelVal> {
+    let mgr = crate::chromium::manager();
+    let _ = mgr.ensure_attached().map_err(chromium_err)?;
+    let st = mgr.refresh_tabs().map_err(chromium_err)?;
+    let titles: Vec<String> = st
+        .targets
+        .into_iter()
+        .map(|t| if t.title.trim().is_empty() { t.url } else { t.title })
+        .collect();
+    titles.into_steelval()
+}
+
+fn chromium_tabs_val() -> steel::rvals::Result<SteelVal> {
+    let s = crate::chromium::manager().cached_status();
+    let mut items = Vec::with_capacity(s.targets.len());
+    for (i, t) in s.targets.into_iter().enumerate() {
+        let active = s.active_target_id.as_deref() == Some(t.id.as_str());
+        items.push(to_plist(vec![
+            ("index", ((i + 1) as isize).into_steelval()?),
+            ("id", t.id.into_steelval()?),
+            ("title", t.title.into_steelval()?),
+            ("url", t.url.into_steelval()?),
+            ("active", SteelVal::BoolV(active)),
+        ])?);
+    }
+    items.into_steelval()
+}
+
+fn parse_score_bound(val: &SteelVal) -> steel::rvals::Result<Option<crate::decision::ScoreBound>> {
+    match val {
+        SteelVal::BoolV(false) => Ok(None),
+        v if steel_to_f64(v).is_some() => {
+            let min = steel_to_f64(v).unwrap();
+            Ok(Some(crate::decision::ScoreBound::Min(min)))
+        }
+        SteelVal::ListV(list) => {
+            let items: Vec<SteelVal> = list.iter().cloned().collect();
+            if items.len() < 2 || items.len() > 3 {
+                return Err(chromium_err(
+                    "model:believes :score range expects (min max) or (min max :inclusive|:exclusive)".into(),
+                ));
+            }
+            let min = steel_to_f64(&items[0])
+                .ok_or_else(|| chromium_err(format!("model:believes :score min expects a number, got {}", items[0])))?;
+            let max = steel_to_f64(&items[1])
+                .ok_or_else(|| chromium_err(format!("model:believes :score max expects a number, got {}", items[1])))?;
+            let inclusive = if let Some(mode) = items.get(2) {
+                let s = match mode {
+                    SteelVal::SymbolV(sym) => sym.as_str().trim_start_matches("#:").trim_start_matches(':').to_ascii_lowercase(),
+                    SteelVal::StringV(st) => st.as_str().trim_start_matches(':').to_ascii_lowercase(),
+                    other => return Err(chromium_err(format!("model:believes :score mode must be :inclusive or :exclusive, got {other}"))),
+                };
+                match s.as_str() {
+                    "inclusive" => true,
+                    "exclusive" => false,
+                    other => return Err(chromium_err(format!("model:believes :score mode must be :inclusive or :exclusive, got `:{other}`"))),
+                }
+            } else {
+                true
+            };
+            Ok(Some(crate::decision::ScoreBound::Range { min, max, inclusive }))
+        }
+        other => Err(chromium_err(format!("model:believes :score expects a number or (min max [:inclusive|:exclusive]), got {other}"))),
+    }
+}
+
+fn parse_given_options(val: &SteelVal) -> steel::rvals::Result<Option<Vec<(String, Option<String>)>>> {
+    match val {
+        SteelVal::BoolV(false) => Ok(None),
+        SteelVal::ListV(list) => {
+            let mut out = Vec::new();
+            for item in list.iter() {
+                match item {
+                    SteelVal::StringV(s) => out.push((s.as_str().to_string(), None)),
+                    SteelVal::SymbolV(s) => out.push((s.as_str().to_string(), None)),
+                    SteelVal::Pair(pair) => {
+                        let k = match pair.car() {
+                            SteelVal::StringV(s) => s.as_str().to_string(),
+                            SteelVal::SymbolV(s) => s.as_str().to_string(),
+                            other => other.to_string(),
+                        };
+                        let v = match pair.cdr() {
+                            SteelVal::BoolV(false) => None,
+                            SteelVal::StringV(s) => Some(s.as_str().to_string()),
+                            SteelVal::ListV(sub) => sub.iter().next().and_then(|x| match x {
+                                SteelVal::BoolV(false) => None,
+                                SteelVal::StringV(s) => Some(s.as_str().to_string()),
+                                other => Some(other.to_string()),
+                            }),
+                            other => Some(other.to_string()),
+                        };
+                        out.push((k, v));
+                    }
+                    SteelVal::ListV(sub) => {
+                        let elems: Vec<SteelVal> = sub.iter().cloned().collect();
+                        if elems.is_empty() {
+                            return Err(chromium_err("model:believes :given contains an empty option".into()));
+                        }
+                        let k = match &elems[0] {
+                            SteelVal::StringV(s) => s.as_str().to_string(),
+                            SteelVal::SymbolV(s) => s.as_str().to_string(),
+                            other => other.to_string(),
+                        };
+                        let v = elems.get(1).and_then(|x| match x {
+                            SteelVal::BoolV(false) => None,
+                            SteelVal::StringV(s) => Some(s.as_str().to_string()),
+                            other => Some(other.to_string()),
+                        });
+                        out.push((k, v));
+                    }
+                    other => out.push((other.to_string(), None)),
+                }
+            }
+            if out.is_empty() {
+                return Err(chromium_err("model:believes :given list must not be empty".into()));
+            }
+            Ok(Some(out))
+        }
+        other => Err(chromium_err(format!("model:believes :given expects a list of options, got {other}"))),
+    }
+}
+
+fn model_believes(
+    model_spec: String,
+    gpu_layers_val: SteelVal,
+    state: String,
+    statement: String,
+    given_val: SteelVal,
+    opts_val: SteelVal,
+) -> steel::rvals::Result<SteelVal> {
+    let gpu_layers = match &gpu_layers_val {
+        SteelVal::StringV(s) => s.trim().parse::<i32>().unwrap_or(crate::decision::DEFAULT_GPU_LAYERS),
+        v => steel_to_f64(v).map(|n| n as i32).unwrap_or(crate::decision::DEFAULT_GPU_LAYERS),
+    };
+    let opts: Vec<SteelVal> = match opts_val {
+        SteelVal::ListV(l) => l.into_iter().collect(),
+        _ => Vec::new(),
+    };
+    let independent = matches!(opts.first(), Some(SteelVal::BoolV(true)));
+    let ordered = matches!(opts.get(1), Some(SteelVal::BoolV(true)));
+    let bound = match opts.get(2) {
+        Some(v) => parse_score_bound(v)?,
+        None => None,
+    };
+    let temperature = match opts.get(3) {
+        Some(SteelVal::BoolV(false)) | None => None,
+        Some(v) => Some(
+            steel_to_f64(v)
+                .ok_or_else(|| chromium_err(format!("model:believes :temperature expects a number, got {v}")))?,
+        ),
+    };
+    let given = parse_given_options(&given_val)?;
+
+    // Mode 1: no :given -> single Noul (true/false)
+    let Some(options) = given else {
+        let q = teke::Question::noul(statement);
+        let res = crate::decision::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
+            .map_err(chromium_err)?;
+        let p_true = res[0].prob_true().unwrap_or(0.0);
+        return match bound {
+            Some(b) => Ok(SteelVal::BoolV(b.matches(p_true))),
+            None => Ok(SteelVal::NumV(p_true)),
+        };
+    };
+
+    // Mode 2: :independent #t -> one Noul per option over the shared cached state
+    if independent {
+        let questions: Vec<teke::Question> = options
+            .iter()
+            .map(|(name, desc)| {
+                let ins = match desc.as_deref() {
+                    Some(d) if !d.is_empty() => format!("{statement} {name}: {d}"),
+                    _ => format!("{statement} {name}"),
+                };
+                teke::Question::noul(ins)
+            })
+            .collect();
+        let results = crate::decision::decide_many(&model_spec, gpu_layers, &state, &questions, temperature)
+            .map_err(chromium_err)?;
+        let pairs: Vec<(String, f64)> = options
+            .into_iter()
+            .zip(results.into_iter())
+            .map(|((name, _), r)| (name, r.prob_true().unwrap_or(0.0)))
+            .collect();
+        return format_belief_plist(pairs, bound);
+    }
+
+    // Mode 3: :ordered #t -> Jev Score (2..=10 levels)
+    if ordered {
+        let levels: Vec<String> = options
+            .into_iter()
+            .map(|(name, desc)| match desc {
+                Some(d) if !d.is_empty() => format!("{name}: {d}"),
+                _ => name,
+            })
+            .collect();
+        let q = teke::Question::score(statement, levels);
+        let res = crate::decision::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
+            .map_err(chromium_err)?;
+        return format_belief_plist(res[0].probabilities.clone(), bound);
+    }
+
+    // Mode 4: default -> Jev Choice (mutually exclusive softmax)
+    let q = teke::Question::choice_with_descriptions(statement, options);
+    let res = crate::decision::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
+        .map_err(chromium_err)?;
+    format_belief_plist(res[0].probabilities.clone(), bound)
+}
+
+fn format_belief_plist(
+    pairs: Vec<(String, f64)>,
+    bound: Option<crate::decision::ScoreBound>,
+) -> steel::rvals::Result<SteelVal> {
+    let mut out = Vec::new();
+    for (k, p) in pairs {
+        if let Some(b) = bound {
+            if !b.matches(p) {
+                continue;
+            }
+        }
+        out.push(k.into_steelval()?);
+        out.push(SteelVal::NumV(p));
+    }
+    if bound.is_some() && out.is_empty() {
+        return Ok(SteelVal::BoolV(false));
+    }
+    out.into_steelval()
+}
+
+fn steel_to_json(val: &SteelVal) -> serde_json::Value {
+    match val {
+        SteelVal::BoolV(b) => serde_json::Value::Bool(*b),
+        SteelVal::IntV(n) => serde_json::json!(*n),
+        SteelVal::NumV(n) => serde_json::json!(*n),
+        SteelVal::StringV(s) => serde_json::Value::String(s.as_str().to_string()),
+        SteelVal::SymbolV(s) => serde_json::Value::String(s.as_str().trim_start_matches("#:").trim_start_matches(':').to_string()),
+        SteelVal::Pair(p) => serde_json::Value::Array(vec![steel_to_json(&p.car()), steel_to_json(&p.cdr())]),
+        SteelVal::ListV(list) => serde_json::Value::Array(list.iter().map(steel_to_json).collect()),
+        SteelVal::VectorV(vec) => serde_json::Value::Array(vec.iter().map(steel_to_json).collect()),
+        _ => serde_json::Value::Null,
+    }
+}
+
+fn kw_name(val: &SteelVal) -> Option<String> {
+    match val {
+        SteelVal::SymbolV(s) => {
+            let raw = s.as_str();
+            if raw.starts_with("#:") || raw.starts_with(':') {
+                Some(raw.trim_start_matches("#:").trim_start_matches(':').to_ascii_lowercase())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn steel_str(val: &SteelVal) -> String {
+    match val {
+        SteelVal::StringV(s) => s.as_str().to_string(),
+        SteelVal::SymbolV(s) => s.as_str().trim_start_matches("#:").trim_start_matches(':').to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_chart_axes(val: &SteelVal) -> Vec<serde_json::Value> {
+    let SteelVal::ListV(list) = val else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in list.iter() {
+        match item {
+            SteelVal::StringV(s) => out.push(serde_json::json!({ "name": s.as_str() })),
+            SteelVal::SymbolV(s) => out.push(serde_json::json!({ "name": s.as_str() })),
+            SteelVal::ListV(sub) => {
+                let elems: Vec<SteelVal> = sub.iter().cloned().collect();
+                if elems.is_empty() { continue; }
+                let mut obj = serde_json::Map::new();
+                obj.insert("name".into(), serde_json::json!(steel_str(&elems[0])));
+                if let Some(m) = elems.get(1).and_then(steel_to_f64) {
+                    obj.insert("max".into(), serde_json::json!(m));
+                }
+                if let Some(m) = elems.get(2).and_then(steel_to_f64) {
+                    obj.insert("min".into(), serde_json::json!(m));
+                }
+                out.push(serde_json::Value::Object(obj));
+            }
+            SteelVal::Pair(p) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("name".into(), serde_json::json!(steel_str(&p.car())));
+                if let Some(m) = steel_to_f64(&p.cdr()) {
+                    obj.insert("max".into(), serde_json::json!(m));
+                }
+                out.push(serde_json::Value::Object(obj));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_chart_data(val: &SteelVal) -> serde_json::Value {
+    let SteelVal::ListV(list) = val else { return steel_to_json(val) };
+    let elems: Vec<SteelVal> = list.iter().cloned().collect();
+    if elems.is_empty() {
+        return serde_json::Value::Array(Vec::new());
+    }
+    // Support plist shorthand: '("AI" 0.91 "Policy" 0.42) (e.g. directly from model:relevant?!)
+    if elems.len() % 2 == 0
+        && elems.iter().step_by(2).all(|v| matches!(v, SteelVal::StringV(_) | SteelVal::SymbolV(_)))
+        && elems.iter().skip(1).step_by(2).all(|v| steel_to_f64(v).is_some())
+    {
+        let mut out = Vec::with_capacity(elems.len() / 2);
+        for chunk in elems.chunks(2) {
+            out.push(serde_json::json!({
+                "name": steel_str(&chunk[0]),
+                "value": steel_to_f64(&chunk[1]).unwrap_or(0.0),
+            }));
+        }
+        return serde_json::Value::Array(out);
+    }
+    // Otherwise list of ("name" val [color]) or ("name" . val) pairs, or plain numbers
+    let mut out = Vec::with_capacity(elems.len());
+    for item in &elems {
+        match item {
+            SteelVal::ListV(sub) => {
+                let s: Vec<SteelVal> = sub.iter().cloned().collect();
+                if s.len() >= 2 && matches!(s[0], SteelVal::StringV(_) | SteelVal::SymbolV(_)) {
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("name".into(), serde_json::json!(steel_str(&s[0])));
+                    obj.insert("value".into(), steel_to_json(&s[1]));
+                    if let Some(c) = s.get(2) {
+                        obj.insert("color".into(), serde_json::json!(steel_str(c)));
+                    }
+                    out.push(serde_json::Value::Object(obj));
+                } else {
+                    out.push(steel_to_json(item));
+                }
+            }
+            SteelVal::Pair(p) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("name".into(), serde_json::json!(steel_str(&p.car())));
+                obj.insert("value".into(), steel_to_json(&p.cdr()));
+                out.push(serde_json::Value::Object(obj));
+            }
+            _ => out.push(steel_to_json(item)),
+        }
+    }
+    serde_json::Value::Array(out)
+}
+
+fn chart_build_val(args: SteelVal) -> steel::rvals::Result<crate::html::NodeVal> {
+    let SteelVal::ListV(list) = args else {
+        return Err(chromium_err("chart: expected arguments".into()));
+    };
+    let items: Vec<SteelVal> = list.into_iter().collect();
+    let mut spec = serde_json::Map::new();
+    let mut chart_type: Option<String> = None;
+    let mut height: Option<String> = None;
+    let mut renderer: Option<String> = None;
+    let mut axes: Vec<serde_json::Value> = Vec::new();
+    let mut series: Vec<serde_json::Value> = Vec::new();
+    let mut slices: Vec<serde_json::Value> = Vec::new();
+
+    let mut i = 0;
+    // Allow leading chart-type keyword/symbol: (chart :spider ...) or (chart 'bar ...)
+    if let Some(first) = items.first() {
+        let maybe_t = match first {
+            SteelVal::SymbolV(s) => {
+                let name = s.as_str().trim_start_matches("#:").trim_start_matches(':').to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "spider" | "radar" | "line" | "area" | "bar" | "scatter" | "pie" | "donut"
+                        | "doughnut" | "funnel" | "gauge" | "heatmap" | "treemap" | "sankey"
+                        | "boxplot" | "candlestick" | "graph" | "sunburst"
+                ) {
+                    Some(name)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(t) = maybe_t {
+            chart_type = Some(t);
+            i = 1;
+        }
+    }
+
+    while i < items.len() {
+        if let Some(k) = kw_name(&items[i]) {
+            let Some(v) = items.get(i + 1) else {
+                return Err(chromium_err(format!("chart: missing value for :{k}")));
+            };
+            match k.as_str() {
+                "type" => chart_type = Some(steel_str(v)),
+                "title" => { spec.insert("title".into(), serde_json::json!(steel_str(v))); }
+                "subtitle" => { spec.insert("subtitle".into(), serde_json::json!(steel_str(v))); }
+                "height" => height = Some(steel_str(v)),
+                "renderer" => renderer = Some(steel_str(v)),
+                "x" => { spec.insert("x".into(), steel_to_json(v)); }
+                "y" => { spec.insert("y".into(), steel_to_json(v)); }
+                "x-label" => { spec.insert("xLabel".into(), serde_json::json!(steel_str(v))); }
+                "y-label" => { spec.insert("yLabel".into(), serde_json::json!(steel_str(v))); }
+                "y-min" => { if let Some(n) = steel_to_f64(v) { spec.insert("yMin".into(), serde_json::json!(n)); } }
+                "y-max" => { if let Some(n) = steel_to_f64(v) { spec.insert("yMax".into(), serde_json::json!(n)); } }
+                "axes" | "indicators" => axes.extend(parse_chart_axes(v)),
+                "data" => { spec.insert("data".into(), parse_chart_data(v)); }
+                "nodes" => { spec.insert("nodes".into(), steel_to_json(v)); }
+                "links" => { spec.insert("links".into(), steel_to_json(v)); }
+                "legend" => { spec.insert("legend".into(), serde_json::json!(!matches!(v, SteelVal::BoolV(false)))); }
+                "stacked" => { spec.insert("stacked".into(), serde_json::json!(!matches!(v, SteelVal::BoolV(false)))); }
+                "horizontal" => { spec.insert("horizontal".into(), serde_json::json!(!matches!(v, SteelVal::BoolV(false)))); }
+                "smooth" => { spec.insert("smooth".into(), serde_json::json!(!matches!(v, SteelVal::BoolV(false)))); }
+                "area" => { spec.insert("area".into(), serde_json::json!(!matches!(v, SteelVal::BoolV(false)))); }
+                "toolbox" => { spec.insert("toolbox".into(), serde_json::json!(!matches!(v, SteelVal::BoolV(false)))); }
+                "raw-option" | "option" => {
+                    let ro = match v {
+                        SteelVal::StringV(s) => serde_json::from_str(s.as_str()).unwrap_or(serde_json::Value::Null),
+                        other => steel_to_json(other),
+                    };
+                    if !ro.is_null() {
+                        spec.insert("rawOption".into(), ro);
+                    }
+                }
+                other => return Err(chromium_err(format!("chart: unknown option `:{other}`"))),
+            }
+            i += 2;
+            continue;
+        }
+
+        // Positional child: (series ...), (axis ...), (slice ...)
+        if let SteelVal::ListV(child) = &items[i] {
+            let elems: Vec<SteelVal> = child.iter().cloned().collect();
+            if let Some(SteelVal::SymbolV(tag)) = elems.first() {
+                match tag.as_str() {
+                    "__chart-series" if elems.len() >= 3 => {
+                        let mut obj = serde_json::Map::new();
+                        obj.insert("name".into(), serde_json::json!(steel_str(&elems[1])));
+                        obj.insert("data".into(), steel_to_json(&elems[2]));
+                        let mut j = 3;
+                        while j + 1 < elems.len() {
+                            if let Some(sk) = kw_name(&elems[j]) {
+                                let sv = &elems[j + 1];
+                                match sk.as_str() {
+                                    "type" => { obj.insert("type".into(), serde_json::json!(crate::markup::chart::normalize_chart_type(&steel_str(sv)))); }
+                                    "color" => { obj.insert("color".into(), serde_json::json!(steel_str(sv))); }
+                                    "stack" => { obj.insert("stack".into(), serde_json::json!(steel_str(sv))); }
+                                    "smooth" => { obj.insert("smooth".into(), serde_json::json!(!matches!(sv, SteelVal::BoolV(false)))); }
+                                    "area" => { obj.insert("area".into(), serde_json::json!(!matches!(sv, SteelVal::BoolV(false)))); }
+                                    _ => {}
+                                }
+                                j += 2;
+                            } else {
+                                j += 1;
+                            }
+                        }
+                        series.push(serde_json::Value::Object(obj));
+                    }
+                    "__chart-axis" if elems.len() >= 2 => {
+                        let mut obj = serde_json::Map::new();
+                        obj.insert("name".into(), serde_json::json!(steel_str(&elems[1])));
+                        if let Some(m) = elems.get(2).and_then(steel_to_f64) {
+                            obj.insert("max".into(), serde_json::json!(m));
+                        } else {
+                            let mut j = 2;
+                            while j + 1 < elems.len() {
+                                if let Some(ak) = kw_name(&elems[j]) {
+                                    if let Some(n) = steel_to_f64(&elems[j + 1]) {
+                                        obj.insert(ak, serde_json::json!(n));
+                                    }
+                                    j += 2;
+                                } else {
+                                    j += 1;
+                                }
+                            }
+                        }
+                        axes.push(serde_json::Value::Object(obj));
+                    }
+                    "__chart-slice" if elems.len() >= 3 => {
+                        let mut obj = serde_json::Map::new();
+                        obj.insert("name".into(), serde_json::json!(steel_str(&elems[1])));
+                        obj.insert("value".into(), steel_to_json(&elems[2]));
+                        let mut j = 3;
+                        while j + 1 < elems.len() {
+                            if let Some(sk) = kw_name(&elems[j]) {
+                                if sk == "color" {
+                                    obj.insert("color".into(), serde_json::json!(steel_str(&elems[j + 1])));
+                                }
+                                j += 2;
+                            } else {
+                                j += 1;
+                            }
+                        }
+                        slices.push(serde_json::Value::Object(obj));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let ctype = crate::markup::chart::normalize_chart_type(chart_type.as_deref().unwrap_or("line"));
+    spec.insert("type".into(), serde_json::json!(ctype));
+    if !axes.is_empty() {
+        spec.insert("axes".into(), serde_json::Value::Array(axes));
+    }
+    if !series.is_empty() {
+        spec.insert("series".into(), serde_json::Value::Array(series));
+    }
+    if !slices.is_empty() {
+        spec.insert("data".into(), serde_json::Value::Array(slices));
+    }
+    let h = crate::markup::chart::normalize_height(height.as_deref());
+    let r = crate::markup::chart::normalize_renderer(renderer.as_deref());
+    Ok(crate::html::NodeVal(crate::markup::chart::build_chart_node(&serde_json::Value::Object(spec), &h, r)))
+}
+
 /// A thread that runs scripts on an engine it builds (about 70 ms, so not while a page waits).
 /// Steel engines cannot cross threads, and engines cloned from one share more than they
 /// should: a script that defines a name the engine already has, such as `a`, `map` or `+`,
@@ -1814,6 +2952,29 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__drop", drop_items);
     built.register_fn("__contains", contains);
     built.register_fn("system-fonts", crate::fonts::system_fonts);
+    built.register_fn("__html->sexpr", html_to_sexpr_val);
+    built.register_fn("__chromium-read-site", chromium_read_site);
+    built.register_fn("__chromium-ast", chromium_ast);
+    built.register_fn("__chromium-links", chromium_links);
+    built.register_fn("__chromium-select-element", chromium_select_element);
+    built.register_fn("__chromium-select-elements", chromium_select_elements);
+    built.register_fn("__chromium-image-list", chromium_image_list);
+    built.register_fn("__chromium-select-image", chromium_select_image);
+    built.register_fn("__chromium-screenshot", chromium_screenshot);
+    built.register_fn("__chromium-select-tab-index", chromium_select_tab_index);
+    built.register_fn("__chromium-push-motion", chromium_push_motion);
+    built.register_fn("__chromium-pop-motion", chromium_pop_motion);
+    built.register_fn("__chromium-click-link", chromium_click_link);
+    built.register_fn("__chromium-scroll-window", chromium_scroll_window);
+    built.register_fn("__chromium-status", chromium_status_val);
+    built.register_fn("__chromium-tabs", chromium_tabs_val);
+    built.register_fn("__chromium-tab-list", chromium_tab_list_val);
+    built.register_fn("__chromium-cached-images", chromium_cached_images_val);
+    built.register_fn("__model-push-state", |s: String| { crate::decision::push_state(s); true });
+    built.register_fn("__model-pop-state", || { crate::decision::pop_state(); true });
+    built.register_fn("__model-current-state", || crate::decision::current_state().unwrap_or_default());
+    built.register_fn("__model-believes", model_believes);
+    built.register_fn("__chart-build", chart_build_val);
     let mut template = Some(built);
     let mut engine: Option<Engine> = None;
     for job in jobs {
@@ -2334,6 +3495,10 @@ impl<'v> Session<'v> {
                 Ok(Msg::Cell(id, key, reply)) => {
                     let _ = reply.send(crate::markup::cell(self.vault, &id, &key));
                 }
+                Ok(Msg::ImportImage { title_hint, mime_hint, source_url, page_url, bytes, reply }) => {
+                    let res = self.vault.import_image(&title_hint, mime_hint.as_deref(), &source_url, page_url.as_deref(), &bytes);
+                    let _ = reply.send(res);
+                }
                 Ok(Msg::Load(title, reply)) => {
                     let id = match title {
                         None => self.scope.clone(),
@@ -2395,7 +3560,28 @@ fn finish(worker: Sender<Job>, pure: bool) {
 
 /// Run one script on its own, for the note in scope.
 pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
-    Session::new(vault, scope, is_pure(source)).eval(source)
+    let mut session = Session::new(vault, scope, is_pure(source));
+    if source.contains("model:") {
+        session.limit = Duration::from_secs(30);
+    } else if source.contains("chromium:") {
+        session.limit = Duration::from_secs(15);
+    }
+    session.eval(source)
+}
+
+/// Evaluate `source` after running `setup` (e.g. a REPL's prelude) on the same session.
+pub fn eval_with_setup(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
+    if setup.trim().is_empty() {
+        return eval(source, vault, scope);
+    }
+    let mut session = Session::new(vault, scope, false);
+    if source.contains("model:") || setup.contains("model:") {
+        session.limit = Duration::from_secs(30);
+    } else if source.contains("chromium:") || setup.contains("chromium:") {
+        session.limit = Duration::from_secs(15);
+    }
+    session.eval(setup)?;
+    session.eval(source)
 }
 
 /// What a component's note gives when its text is run: the notes it found, or what any script shows.
@@ -2672,6 +3858,11 @@ pub struct Inspected {
 /// `setup` is run first as a program of its own (a REPL note's header and prelude), then `source`.
 pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
     let mut session = Session::new(vault, scope, false);
+    if source.contains("model:") || setup.contains("model:") {
+        session.limit = Duration::from_secs(30);
+    } else if source.contains("chromium:") || setup.contains("chromium:") {
+        session.limit = Duration::from_secs(15);
+    }
     let value = session.inspect(setup, source)?;
     Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats), events: std::mem::take(&mut session.events), output: std::mem::take(&mut session.output), output_cut: session.output_cut })
 }
@@ -2679,6 +3870,11 @@ pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.
 pub fn eval_tool(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<crate::writes::Request>), String> {
     let mut session = Session::new(vault, scope, false);
+    if source.contains("model:") {
+        session.limit = Duration::from_secs(30);
+    } else if source.contains("chromium:") {
+        session.limit = Duration::from_secs(15);
+    }
     let output = match session.eval(source)? {
         Shown::Text(t) => t,
         Shown::Page(node) => crate::node::to_html(&node),

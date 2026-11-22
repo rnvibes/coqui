@@ -393,6 +393,372 @@
     box-shadow: inset 2px 0 0 var(--border-strong);
   }
 
+  /* the calendar's panel: the year, tabs over the lists of months, weeks and days, and the row of the date in focus */
+  .calendar-year {
+    margin: 0.5rem 0.75rem 0.25rem;
+    font-weight: bold;
+  }
+
+  .calendar-tabs {
+    display: flex;
+    gap: 0.25rem;
+    padding: 0 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .calendar-tab {
+    padding: 0.25rem 0.6rem;
+    border-radius: 6px 6px 0 0;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .calendar-tab[aria-selected="true"] {
+    background: var(--current-bg);
+    font-weight: bold;
+  }
+
+  .calendar-list {
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    list-style: none;
+  }
+
+  .calendar-row > a {
+    display: block;
+    padding: 0.2rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .calendar-row > a:hover {
+    background: var(--current-bg);
+  }
+
+  .calendar-row.cal-current > a {
+    background: var(--current-bg);
+    border-color: var(--current-border);
+    font-weight: bold;
+  }
+
+  .calendar-row.cal-today > a::after {
+    content: ' •';
+    color: var(--accent);
+  }
+
+  .calendar-row-note {
+    opacity: 0.65;
+    font-weight: normal;
+  }
+
+  /* the calendar in the main page: what is in focus is said in the title and in a line under it, and marked in the grid */
+  .calendar-main {
+    padding-top: 0.75rem;
+  }
+
+  .calendar-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .calendar-title {
+    margin: 0;
+  }
+
+  .calendar-nav {
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .calendar-nav a {
+    padding: 0.15rem 0.6rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .calendar-nav a:hover {
+    background: var(--current-bg);
+  }
+
+  .calendar-focus {
+    margin: 0.25rem 0 0.75rem;
+    opacity: 0.7;
+  }
+
+  .calendar-grid {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .calendar-grid th,
+  .calendar-grid td {
+    border: 1px solid var(--border-subtle);
+    padding: 0.2rem 0.35rem;
+    vertical-align: top;
+    text-align: left;
+  }
+
+  .calendar-grid thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-surface);
+  }
+
+  .cal-day {
+    height: 6.5rem;
+  }
+
+  .cal-out {
+    opacity: 0.5;
+  }
+
+  /* an empty place is where an event is made: pressed, it opens the form */
+  .cal-day,
+  .cal-track,
+  .cal-allday {
+    cursor: cell;
+  }
+
+  .cal-day:hover {
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+
+  .cal-num {
+    font-weight: bold;
+  }
+
+  .cal-num {
+    display: inline-grid;
+    min-width: 1.7em;
+    height: 1.7em;
+    place-items: center;
+    border-radius: 999px;
+  }
+
+  .cal-day.cal-today .cal-num {
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+  }
+
+  .cal-colhead.cal-today {
+    color: var(--accent);
+  }
+
+  .cal-focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  /* a month: a line to an event, its title and, at the right, when it begins; what does not fit is a link to the day */
+  .cal-events {
+    margin: 0.2rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .cal-events li + li {
+    margin-top: 2px;
+  }
+
+  .cal-chip {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+    overflow: hidden;
+    padding: 1px 0.4rem;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--ev, var(--accent)) 16%, var(--bg-surface));
+    box-shadow: inset 3px 0 0 var(--ev, var(--accent));
+    color: inherit;
+    font-size: 0.8em;
+    text-decoration: none;
+  }
+
+  .cal-chip:hover {
+    background: color-mix(in srgb, var(--ev, var(--accent)) 28%, var(--bg-surface));
+  }
+
+  .cal-chip-title {
+    overflow: hidden;
+    padding-left: 0.2rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cal-chip-time {
+    flex: none;
+    opacity: 0.7;
+    font-size: 0.9em;
+  }
+
+  .cal-more {
+    padding-left: 0.4rem;
+    color: inherit;
+    font-size: 0.8em;
+    opacity: 0.7;
+    text-decoration: none;
+  }
+
+  /* a week or a day: the names of the days, a strip for what fills a day, then the hours, the hours' labels down the left */
+  .calendar-hours {
+    --hour: 3rem;
+    display: grid;
+    grid-template-columns: 4.5rem repeat(var(--cols), minmax(0, 1fr));
+    border-top: 1px solid var(--border-subtle);
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .calendar-day {
+    --hour: 3.5rem;
+  }
+
+  .calendar-hours > * {
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .cal-colhead {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 0.3rem 0.4rem;
+    background: var(--bg-surface);
+    font-weight: bold;
+    text-align: center;
+  }
+
+  .cal-corner {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--bg-surface);
+  }
+
+  .cal-allday-label,
+  .cal-hourlabel {
+    opacity: 0.7;
+    font-size: 0.8em;
+    text-align: right;
+  }
+
+  .cal-allday-label {
+    padding: 0.3rem 0.4rem;
+  }
+
+  .cal-allday {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 1.6rem;
+    padding: 2px;
+  }
+
+  .cal-gutter {
+    position: relative;
+    height: calc(24 * var(--hour));
+  }
+
+  .cal-hourlabel {
+    position: absolute;
+    top: calc(var(--h) * var(--hour));
+    right: 0.4rem;
+    left: 0;
+    scroll-margin-top: 4rem;
+    transform: translateY(-0.55em);
+  }
+
+  .cal-hourlabel[data-hour="0"] {
+    visibility: hidden;
+  }
+
+  /* the track of a day: a line for each hour, and the blocks of its events laid on it by minute */
+  .cal-track {
+    position: relative;
+    height: calc(24 * var(--hour));
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent calc(var(--hour) - 1px),
+      var(--border-subtle) calc(var(--hour) - 1px),
+      var(--border-subtle) var(--hour)
+    );
+  }
+
+  .cal-track.cal-focus,
+  .cal-allday.cal-focus {
+    outline: none;
+    background-color: color-mix(in srgb, var(--accent) 7%, transparent);
+  }
+
+  .cal-block {
+    position: absolute;
+    top: calc(var(--top) / 60 * var(--hour) + 1px);
+    left: calc(var(--lane) / var(--lanes) * 100% + 2px);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: calc(100% / var(--lanes) - 4px);
+    height: calc(var(--len) / 60 * var(--hour) - 2px);
+    overflow: hidden;
+    padding: 0.2rem 0.4rem;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--ev, var(--accent)) 18%, var(--bg-surface));
+    box-shadow: inset 3px 0 0 var(--ev, var(--accent));
+    color: inherit;
+    font-size: 0.8rem;
+    line-height: 1.25;
+    text-decoration: none;
+  }
+
+  .cal-block:hover {
+    z-index: 2;
+    background: color-mix(in srgb, var(--ev, var(--accent)) 30%, var(--bg-surface));
+  }
+
+  .cal-block-title {
+    padding-left: 0.2rem;
+    font-weight: 600;
+  }
+
+  .cal-block-time {
+    padding-left: 0.2rem;
+    opacity: 0.75;
+    font-size: 0.9em;
+  }
+
+  /* the time it is now, across today's column */
+  .cal-now {
+    position: absolute;
+    top: calc(var(--top) / 60 * var(--hour));
+    right: 0;
+    left: 0;
+    z-index: 1;
+    height: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+
+  .cal-now::before {
+    content: '';
+    position: absolute;
+    top: -3px;
+    left: -4px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
   .rail .rail-fold {
     margin-top: auto;
   }
@@ -876,11 +1242,21 @@
     overflow-wrap: anywhere;
   }
 
+  .feed-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75em;
+    padding: 0.4em 0.75em;
+    border-top: 1px solid var(--border, currentColor);
+    font-size: 0.9em;
+  }
+  .feed-bar .feed-status { opacity: 0.7; }
+  .feed-bar .feed-error { opacity: 1; color: var(--error, #c33); }
   .repl-composer {
-    position: sticky;
-    bottom: 0;
     background: var(--bg-surface);
     font: inherit;
+    margin: 0.75rem 0 0;
+    padding: 0;
   }
 
   .repl-row {
@@ -952,13 +1328,6 @@
 
   #note-view > note > footer {
     flex: none;
-  }
-
-  /* a REPL's prompt stays in sight at the foot of the page while the log is scrolled up */
-  #note-view.repl-note > note > footer {
-    position: sticky;
-    bottom: 0;
-    background: var(--bg-surface);
   }
 
   #note-view > note > header:empty,
@@ -1686,6 +2055,27 @@
     min-width: 0;
   }
 
+  /* a time field: the picker for the date and the hour and minute, and the box that makes it the whole day */
+  .cal-create-when {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .cal-create-allday {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  .cal-create-allday input {
+    flex: none;
+  }
+
   .cal-create-error {
     color: var(--color-danger-bright);
     margin: 0;
@@ -1732,6 +2122,453 @@
 
   dialog::backdrop {
     background: color-mix(in srgb, var(--bg-surface) 12%, transparent);
+  }
+
+  /* Browser (Chromium CDP) sidebar panel */
+  .chromium-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 0.65rem 0.75rem;
+    font-size: 0.88em;
+  }
+
+  .chromium-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .chromium-meta {
+    flex-basis: 100%;
+    font-size: 0.85em;
+    color: var(--text-muted);
+  }
+
+  .chromium-badge {
+    margin-left: auto;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.78em;
+    font-weight: 600;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .chromium-badge.connected {
+    background: var(--current-bg);
+    border-color: var(--current-border);
+  }
+
+  .chromium-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .chromium-port-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .chromium-port {
+    width: 4.8rem;
+  }
+
+  .chromium-error {
+    margin: 0;
+    color: var(--color-danger);
+    font-size: 0.85em;
+  }
+
+  .chromium-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .chromium-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+
+  .chromium-section-title {
+    font-size: 0.78em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+
+  .chromium-tabs,
+  .chromium-images,
+  .chromium-pids {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .chromium-tabs a,
+  .chromium-images a {
+    display: flex;
+    flex-direction: column;
+    padding: 0.25rem 0.4rem;
+    border-radius: 4px;
+    text-decoration: none;
+    color: inherit;
+  }
+
+  .chromium-tabs li.current > a {
+    background: var(--current-bg);
+    box-shadow: inset 2px 0 0 var(--current-border);
+  }
+
+  .chromium-tab-title,
+  .chromium-img-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chromium-tab-url,
+  .chromium-img-dims,
+  .chromium-empty,
+  .chromium-hint {
+    font-size: 0.82em;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chromium-hint,
+  .chromium-empty {
+    white-space: normal;
+    margin: 0;
+  }
+
+  .chromium-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .chromium-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.5rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-size: 0.85em;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .chromium-btn:hover {
+    background: var(--bg-hatch);
+    border-color: var(--border-strong);
+  }
+
+  .chromium-details {
+    border-top: 1px solid var(--border-faint);
+    padding-top: 0.45rem;
+  }
+
+  .chromium-details > summary {
+    cursor: pointer;
+    font-size: 0.78em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 0.35rem;
+  }
+
+  .chromium-kv {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82em;
+  }
+
+  .chromium-kv dt {
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+
+  .chromium-kv dd {
+    margin: 0 0 0.2rem;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+  }
+
+  .chromium-cookies {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.82em;
+  }
+
+  .chromium-cookies li {
+    display: flex;
+    flex-direction: column;
+    padding: 0.25rem 0.35rem;
+    border: 1px solid var(--border-faint);
+    border-radius: 4px;
+  }
+
+  .chromium-cookie-name {
+    font-weight: 700;
+    font-family: var(--font-mono);
+  }
+
+  .chromium-cookie-val {
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .chromium-cookie-meta {
+    font-size: 0.88em;
+    color: var(--text-muted);
+  }
+
+  .chromium-main-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .chromium-main-title {
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chromium-main-actions {
+    display: flex;
+    gap: 0.35rem;
+    flex: none;
+  }
+
+  .chromium-tab-pill {
+    font-size: 0.75em;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .chromium-select-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .chromium-select-input {
+    width: 100%;
+    padding: 0.22rem 0.4rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+  }
+
+  .chromium-select-row {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .chromium-select-as {
+    flex: 1;
+    min-width: 0;
+    padding: 0.2rem 0.3rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-size: 0.82em;
+  }
+
+  .chromium-select-limit {
+    width: 4.5rem;
+    padding: 0.2rem 0.35rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 0.82em;
+  }
+
+  .chromium-where-label {
+    font-size: 0.78em;
+    color: var(--text-muted);
+  }
+
+  .chromium-where-editor {
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+  }
+
+  .chromium-where-editor:focus-within {
+    border-color: var(--border-strong);
+  }
+
+  .chromium-where-editor .cm-editor {
+    min-height: 2.6rem;
+    max-height: 7rem;
+    font-size: 0.82em;
+    outline: none;
+  }
+
+  .chromium-where-editor .cm-scroller {
+    overflow-y: auto;
+    padding: 0.25rem 0.35rem;
+  }
+
+  .chromium-select-run {
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--accent, var(--border-strong));
+    border-radius: 4px;
+    background: var(--accent, var(--text-main));
+    color: var(--on-accent, var(--bg-surface));
+    font-weight: 600;
+    font-size: 0.85em;
+    cursor: pointer;
+  }
+
+  .chromium-select-run:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .chromium-code-view .cm-editor {
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-surface);
+  }
+
+  .chromium-code-view .cm-scroller {
+    padding: 0.5rem 0.65rem;
+  }
+
+  /* REPL sidebar panel */
+  .repl-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    font-size: 0.85rem;
+  }
+
+  .repl-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .repl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-size: 0.78rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .repl-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .repl-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .repl-section-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .repl-sessions {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .repl-sessions li {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.4rem;
+    border-radius: 4px;
+  }
+
+  .repl-sessions li.current {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    font-weight: 600;
+  }
+
+  .repl-sessions li a {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-decoration: none;
+    color: inherit;
+  }
+
+  .repl-empty {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    padding: 0.25rem 0;
+  }
+
+  /* Apache ECharts container */
+  .ui-chart {
+    width: 100%;
+    min-height: 220px;
+    margin: 1rem 0;
+    border-radius: 6px;
   }
 }
 

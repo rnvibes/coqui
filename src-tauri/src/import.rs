@@ -37,6 +37,12 @@ pub const CAPTURED_PAGE: &str = "coqui:captured-page";
 /// The 1-based chapter number of an EPUB soft-imported via the viewer.
 pub const CAPTURED_CHAPTER: &str = "coqui:captured-chapter";
 
+/// The image URL captured from a browser via CDP.
+pub const CAPTURED_URL: &str = "coqui:captured-url";
+
+/// The page URL an image or clipping was captured from via CDP.
+pub const CAPTURED_PAGE_URL: &str = "coqui:captured-page-url";
+
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
@@ -634,6 +640,96 @@ pub fn import_pasted_image_in(conn: &Connection, mime: &str, bytes: &[u8], max: 
     let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
     let title_hint = format!("pasted-{stamp}.{}", ext_for_mime(&final_mime));
     make_note_with_source(conn, &title_hint, "clipboard", &final_mime, &final_bytes, &hash)
+}
+
+/// Sniff a common image MIME type from magic bytes, falling back to `hint`.
+pub fn sniff_image_mime(bytes: &[u8], hint: Option<&str>) -> Option<String> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png".into());
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg".into());
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif".into());
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp".into());
+    }
+    if bytes.starts_with(b"BM") {
+        return Some("image/bmp".into());
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis") {
+        return Some("image/avif".into());
+    }
+    if let Ok(text) = std::str::from_utf8(&bytes[..bytes.len().min(512)]) {
+        let trimmed = text.trim_start();
+        if trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && trimmed.contains("<svg")) {
+            return Some("image/svg+xml".into());
+        }
+    }
+    hint.map(|h| h.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+        .filter(|h| h.starts_with("image/"))
+}
+
+/// Import image bytes fetched from Chromium (via CDP) as a regular vault image note, deduplicating by SHA-256.
+/// Returns the note title (e.g. `some.jpeg`) so `@(image "some.jpeg")` works anywhere in Coqui afterward.
+pub fn import_web_image_in(
+    conn: &Connection,
+    title_hint: &str,
+    mime_hint: Option<&str>,
+    source_url: &str,
+    page_url: Option<&str>,
+    bytes: &[u8],
+    max: u64,
+) -> Result<String, String> {
+    let mime = sniff_image_mime(bytes, mime_hint)
+        .ok_or_else(|| "fetched browser resource is not a recognized image".to_string())?;
+    let (final_mime, final_bytes) = normalize_pasted_image(&mime, bytes, max)?;
+    let hash = sha256_hex(&final_bytes);
+    if let Some(title) = existing(conn, &hash, &final_bytes)? {
+        return Ok(title);
+    }
+    let ext = ext_for_mime(&final_mime);
+    let hint = if title_hint.trim().is_empty() {
+        format!("browser-image.{ext}")
+    } else {
+        title_hint.trim().to_string()
+    };
+    let title = free_title(conn, &hint)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = jiff::Timestamp::now().to_string();
+    conn.execute(
+        "INSERT INTO notes (id, revision, title, content, content_type, created, modified, data, data_hash) VALUES (?1, 0, '', '', ?2, ?3, ?3, ?4, ?5)",
+        rusqlite::params![id, final_mime, now, final_bytes, hash],
+    )
+    .map_err(|e| e.to_string())?;
+    let extension = std::path::Path::new(&hint)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| ext.to_string());
+    let mut fields = vec![
+        FieldIn { name: CAPTURED_PATH.into(), text: source_url.to_string() },
+        FieldIn { name: CAPTURED_URL.into(), text: source_url.to_string() },
+    ];
+    if let Some(page) = page_url.filter(|p| !p.trim().is_empty()) {
+        fields.push(FieldIn { name: CAPTURED_PAGE_URL.into(), text: page.to_string() });
+    }
+    fields.extend(crate::image_meta::fields(&final_bytes).into_iter().map(|(name, text)| FieldIn { name, text }));
+    let note = NoteIn {
+        id: id.clone(),
+        title: title.clone(),
+        content: String::new(),
+        content_type: final_mime,
+        tags: vec![extension],
+        fields,
+    };
+    if let Err(e) = write_note(conn, &note) {
+        let _ = conn.execute("DELETE FROM notes WHERE id = ?1", [&id]);
+        return Err(e);
+    }
+    Ok(title)
 }
 
 #[tauri::command]

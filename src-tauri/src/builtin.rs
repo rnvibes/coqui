@@ -54,6 +54,14 @@ pub const BUILTINS: &[Builtin] = &[
         tags: &[],
     },
     Builtin {
+        id: "builtin:how-to-write-scheme",
+        title: "How to write scheme",
+        content: include_str!("../../examples/how-to-write-scheme.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[],
+    },
+    Builtin {
         id: "builtin:settings",
         title: "@:/settings",
         content: include_str!("../../examples/settings.rana"),
@@ -150,6 +158,16 @@ pub const BUILTINS: &[Builtin] = &[
         content_type: crate::content_type::TEMPLATE,
         fields: &[("label", "Event Template"), ("coqui:creates", crate::content_type::NOTE), ("scheduled", "{date}"), ("every", ""), ("until", "")],
         tags: &[crate::template::TEMPLATE_TAG],
+    },
+    // A feed to read: its address goes in `url`, and the bar under the note fetches it (see feed.rs). The items it brings
+    // are notes of their own, tagged `feed-item`.
+    Builtin {
+        id: "builtin:template-feed",
+        title: "@:/template/feed",
+        content: "",
+        content_type: crate::content_type::TEMPLATE,
+        fields: &[("label", "Feed Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:rss"), ("url", "")],
+        tags: &[crate::template::TEMPLATE_TAG, "feed"],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
     // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
@@ -418,13 +436,86 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:kind", "thumbnail"), ("name", "image"), ("show", "inline"), ("locations", "chat editor"), ("label", "Image Thumbnail")],
         tags: &[],
     },
+    // Thumbnails for `@(chromium:...)` calls: read cached connection/page state without triggering live CDP traffic on keystroke.
+    Builtin {
+        id: "builtin:thumbnail-chromium-read-site",
+        title: "@:/thumbnail/chromium:read-site",
+        content: r#"(lambda rest
+  (let* ([st (__chromium-status)]
+         [conn (cadr (member #:connected st))]
+         [title (cadr (member #:title st))]
+         [url (cadr (member #:url st))])
+    (if conn
+        (string-append "Read site as Rana: " (if title title "") (if url (string-append " (" url ")") ""))
+        "Chromium CDP not connected (will auto-connect if a debuggable browser is running)")))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("name", "chromium:read-site"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Read Site Thumbnail")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:thumbnail-chromium-links",
+        title: "@:/thumbnail/chromium:links",
+        content: r#"(lambda rest
+  (let* ([st (__chromium-status)]
+         [conn (cadr (member #:connected st))]
+         [title (cadr (member #:title st))])
+    (if conn
+        (string-append "Links on: " (if title title "active tab"))
+        "Chromium CDP not connected")))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("name", "chromium:links"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Links Thumbnail")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:thumbnail-chromium-select-element",
+        title: "@:/thumbnail/chromium:select-element",
+        content: r#"(lambda (selector . rest)
+  (let* ([st (__chromium-status)]
+         [conn (cadr (member #:connected st))]
+         [title (cadr (member #:title st))])
+    (if conn
+        (string-append "outerHTML of `" selector "` on " (if title title "active tab"))
+        (string-append "outerHTML of `" selector "` (Chromium not connected)"))))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("name", "chromium:select-element"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Select Element Thumbnail")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:thumbnail-chromium-image-list",
+        title: "@:/thumbnail/chromium:image-list",
+        content: r#"(lambda ()
+  (let* ([imgs (__chromium-cached-images)]
+         [names (map (lambda (i) (cadr (member #:name i))) imgs)])
+    (if (null? names)
+        "List images on the active browser tab"
+        (string-append "Cached images: " (string-join names ", ")))))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("name", "chromium:image-list"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Image List Thumbnail")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:thumbnail-chromium-select-image",
+        title: "@:/thumbnail/chromium:select-image",
+        content: r#"(lambda (name)
+  (if (note-get name)
+      (image name)
+      (string-append "Import browser image `" name "` into vault")))
+"#,
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "thumbnail"), ("name", "chromium:select-image"), ("show", "inline"), ("locations", "chat editor"), ("label", "Chromium Select Image Thumbnail")],
+        tags: &[],
+    },
     // The sidebar, as components (see component/ and docs/UI.design.md). The rail: an icon for each panel beside it, in its `order`.
     Builtin {
         id: "builtin:component-rail",
         title: "@:/component/sidebar/rail",
         content: "",
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "rail"), ("locations", "sidebar.collapsed"), ("label", "Sidebar Rail"), ("order", "notes files")],
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "rail"), ("locations", "sidebar.collapsed"), ("label", "Sidebar Rail"), ("order", "notes files calendar repl chromium")],
         tags: &[],
     },
     // The Notes panel: the lists under it, in its `order`, with the notes none of them lists first.
@@ -433,7 +524,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/component/sidebar/notes",
         content: "",
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-sections"), ("locations", "sidebar.notes"), ("label", "Notes"), ("icon", "notebook"), ("order", "pinned chats repl annotations references journal calendars media templates system")],
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-sections"), ("locations", "sidebar.notes"), ("label", "Notes"), ("icon", "notebook"), ("order", "pinned chats annotations references journal calendars media templates system"), ("exclude-types", "repl")],
         tags: &[],
     },
     // The Files panel.
@@ -443,6 +534,73 @@ pub const BUILTINS: &[Builtin] = &[
         content: "",
         content_type: crate::content_type::SCHEME,
         fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "files"), ("locations", "sidebar.files"), ("label", "Files"), ("icon", "folder")],
+        tags: &[],
+    },
+    // The Calendar: a panel in the sidebar (tabs over lists of months, weeks and days) and a view in the main page, one for
+    // each. They are all drawn around the date in focus, which the page keeps (see component/calendar.rs).
+    Builtin {
+        id: "builtin:component-calendar",
+        title: "@:/component/sidebar/calendar",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-tabs"), ("locations", "sidebar.calendar"), ("label", "Calendar"), ("icon", "calendar"), ("order", "month week day")],
+        tags: &[],
+    },
+    // The Browser (Chromium CDP) panel.
+    Builtin {
+        id: "builtin:component-chromium",
+        title: "@:/component/sidebar/chromium",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "chromium-panel"), ("locations", "sidebar.chromium"), ("label", "Browser"), ("icon", "globe")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendar-month",
+        title: "@:/component/sidebar/calendar-month",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-list"), ("locations", "sidebar.calendar.month"), ("label", "Month"), ("unit", "month")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendar-week",
+        title: "@:/component/sidebar/calendar-week",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-list"), ("locations", "sidebar.calendar.week"), ("label", "Week"), ("unit", "week")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendar-day",
+        title: "@:/component/sidebar/calendar-day",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-list"), ("locations", "sidebar.calendar.day"), ("label", "Day"), ("unit", "day")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendar-view-month",
+        title: "@:/component/main/calendar-month",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-view"), ("locations", "main.calendar.month"), ("label", "Month View"), ("unit", "month")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendar-view-week",
+        title: "@:/component/main/calendar-week",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-view"), ("locations", "main.calendar.week"), ("label", "Week View"), ("unit", "week")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:component-calendar-view-day",
+        title: "@:/component/main/calendar-day",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "calendar-view"), ("locations", "main.calendar.day"), ("label", "Day View"), ("unit", "day")],
         tags: &[],
     },
     // A list in the Notes panel: what its query finds.
@@ -464,13 +622,13 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.chats"), ("label", "Chats"), ("icon", "chat")],
         tags: &[],
     },
+    // The REPL sidebar panel.
     Builtin {
         id: "builtin:component-repl",
         title: "@:/component/sidebar/repl",
-        content: r#"(note-query :type "repl" :sort :modified :desc #t)
-"#,
+        content: "",
         content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "note-list"), ("locations", "sidebar.notes.repl"), ("label", "REPL"), ("icon", "terminal")],
+        fields: &[("coqui:kind", "component"), ("coqui:system", "internal"), ("component", "repl-panel"), ("locations", "sidebar.repl"), ("label", "REPL"), ("icon", "terminal")],
         tags: &[],
     },
     Builtin {
@@ -708,7 +866,7 @@ mod tests {
         assert_eq!(id, guide().id);
         assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, guide().content);
         // a unique prefix works too
-        assert_eq!(find_note_id(&conn, "How to").unwrap(), guide().id);
+        assert_eq!(find_note_id(&conn, "How to write a").unwrap(), guide().id);
     }
 
     #[test]

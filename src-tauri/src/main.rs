@@ -6,9 +6,11 @@ mod audit;
 mod bake;
 mod builtin;
 mod calendar;
+mod chromium;
 mod citation;
 mod content_type;
 mod db;
+mod decision;
 mod deps;
 mod dialect;
 mod doc_ir;
@@ -16,6 +18,7 @@ mod epub;
 mod events;
 mod writes;
 mod files;
+mod feed;
 mod fonts;
 mod html;
 mod htmlview;
@@ -31,6 +34,7 @@ mod markdown;
 mod mcp;
 mod mdview;
 mod media;
+mod net;
 mod markup;
 use rana::node;
 mod ooxml;
@@ -112,6 +116,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             fonts::system_fonts,
             citation::ensure_citation,
             citation::update_citation_fields,
+            feed::refresh_feed,
             files::list_dir,
             files::complete_path,
             files::view_file,
@@ -140,6 +145,20 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             mcp::mcp_status,
             mcp::mcp_enable,
             mcp::mcp_disable,
+            chromium::chromium_status,
+            chromium::chromium_connect,
+            chromium::chromium_disconnect,
+            chromium::chromium_launch,
+            chromium::chromium_refresh_tabs,
+            chromium::chromium_select_tab,
+            chromium::chromium_list_images,
+            chromium::chromium_inspect_meta,
+            chromium::chromium_view_rana,
+            chromium::chromium_view_ast,
+            chromium::chromium_view_links,
+            chromium::chromium_view_images,
+            chromium::chromium_run_select_elements,
+            chromium::chromium_clip_note,
             import::import_file,
             links::open_external,
             vault::list_vaults,
@@ -189,6 +208,10 @@ fn main() {
         .register_uri_scheme_protocol("media", |ctx, request| media::serve(ctx.app_handle(), request))
         .manage(vault::AppState::default())
         .manage(mcp::McpState::default())
+        .setup(|app| {
+            chromium::init(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(invoke_handler())
         .run(tauri::generate_context!())
         .expect("error while running Coqui");

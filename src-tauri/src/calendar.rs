@@ -278,7 +278,7 @@ pub fn window_title(mode: ViewMode, anchor: Date, first_day: Date, last_day: Dat
     }
 }
 
-fn day_utc_bounds(day: Date, tz: &TimeZone) -> Option<(Timestamp, Timestamp)> {
+pub(crate) fn day_utc_bounds(day: Date, tz: &TimeZone) -> Option<(Timestamp, Timestamp)> {
     let start = day.to_datetime(Time::midnight()).to_zoned(tz.clone()).ok()?.timestamp();
     let tomorrow = day.tomorrow().ok()?;
     let end = tomorrow.to_datetime(Time::midnight()).to_zoned(tz.clone()).ok()?.timestamp();
@@ -450,6 +450,80 @@ pub fn build_in_walk(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Str
     build_calendar_node(vault, scope, &cfg, None, None, stack, &Zoned::now())
 }
 
+/// The time spans of each matched note in the window, over the `time_fields` (a note with `every` and `until` gives each
+/// of its occurrences). Shared by the calendar note and the calendar component.
+pub(crate) fn note_spans<'a>(
+    matched: &'a [NoteData],
+    time_fields: &[String],
+    tz: &TimeZone,
+    win_start_ts: Timestamp,
+    win_end_ts: Timestamp,
+) -> Vec<(&'a NoteData, Vec<(Timestamp, Timestamp)>)> {
+    matched
+        .iter()
+        .map(|n| {
+            let mut spans = Vec::new();
+            let every_rule = n
+                .fields
+                .iter()
+                .find(|(k, _)| k == "every")
+                .and_then(|(_, vals)| vals.first())
+                .and_then(|v| match v {
+                    Val::Text(s) => crate::temporal::parse_every(s).ok(),
+                    _ => None,
+                });
+            let until_zoned = n
+                .fields
+                .iter()
+                .find(|(k, _)| k == "until")
+                .and_then(|(_, vals)| vals.first())
+                .and_then(|v| match v {
+                    Val::Time { start, .. } => start.parse::<Timestamp>().ok().map(|ts| ts.to_zoned(tz.clone())),
+                    Val::Text(s) => {
+                        if let crate::note::FieldValue::Time { start, .. } = crate::note::infer(s) {
+                            start.parse::<Timestamp>().ok().map(|ts| ts.to_zoned(tz.clone()))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                });
+
+            for (fname, vals) in &n.fields {
+                if time_fields.contains(fname) {
+                    for v in vals {
+                        if let Val::Time { start, end } = v {
+                            if let (Ok(s), Ok(e)) = (start.parse::<Timestamp>(), end.parse::<Timestamp>()) {
+                                if s < e {
+                                    if let Some(ref rule) = every_rule {
+                                        let dur_secs = e.duration_since(s).as_secs().max(1);
+                                        let tp = crate::temporal::TimePoint {
+                                            starting: s.to_zoned(tz.clone()),
+                                            every: rule.clone(),
+                                            until: until_zoned.clone(),
+                                            duration: Span::new().seconds(dur_secs),
+                                            all_day: false,
+                                            action: (),
+                                        };
+                                        if let Ok(occs) = tp.occurrences_between(win_start_ts, win_end_ts) {
+                                            for occ in occs {
+                                                spans.push((occ.interval.start, occ.interval.end));
+                                            }
+                                        }
+                                    } else {
+                                        spans.push((s, e));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            (n, spans)
+        })
+        .collect()
+}
+
 /// Build the calendar `Node` with optional view-mode and anchor-date overrides from the interactive paginator.
 pub fn build_calendar_node(
     vault: &dyn Vault,
@@ -526,70 +600,7 @@ pub fn build_calendar_node(
         }
     };
 
-    // Extract time spans per matched note for the configured time_fields (expanding `every` + `until` when present)
-    let note_spans: Vec<(&NoteData, Vec<(Timestamp, Timestamp)>)> = matched
-        .iter()
-        .map(|n| {
-            let mut spans = Vec::new();
-            let every_rule = n
-                .fields
-                .iter()
-                .find(|(k, _)| k == "every")
-                .and_then(|(_, vals)| vals.first())
-                .and_then(|v| match v {
-                    Val::Text(s) => crate::temporal::parse_every(s).ok(),
-                    _ => None,
-                });
-            let until_zoned = n
-                .fields
-                .iter()
-                .find(|(k, _)| k == "until")
-                .and_then(|(_, vals)| vals.first())
-                .and_then(|v| match v {
-                    Val::Time { start, .. } => start.parse::<Timestamp>().ok().map(|ts| ts.to_zoned(tz.clone())),
-                    Val::Text(s) => {
-                        if let crate::note::FieldValue::Time { start, .. } = crate::note::infer(s) {
-                            start.parse::<Timestamp>().ok().map(|ts| ts.to_zoned(tz.clone()))
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                });
-
-            for (fname, vals) in &n.fields {
-                if cfg.time_fields.contains(fname) {
-                    for v in vals {
-                        if let Val::Time { start, end } = v {
-                            if let (Ok(s), Ok(e)) = (start.parse::<Timestamp>(), end.parse::<Timestamp>()) {
-                                if s < e {
-                                    if let Some(ref rule) = every_rule {
-                                        let dur_secs = e.duration_since(s).as_secs().max(1);
-                                        let tp = crate::temporal::TimePoint {
-                                            starting: s.to_zoned(tz.clone()),
-                                            every: rule.clone(),
-                                            until: until_zoned.clone(),
-                                            duration: Span::new().seconds(dur_secs),
-                                            all_day: false,
-                                            action: (),
-                                        };
-                                        if let Ok(occs) = tp.occurrences_between(win_start_ts, win_end_ts) {
-                                            for occ in occs {
-                                                spans.push((occ.interval.start, occ.interval.end));
-                                            }
-                                        }
-                                    } else {
-                                        spans.push((s, e));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            (n, spans)
-        })
-        .collect();
+    let note_spans = note_spans(&matched, &cfg.time_fields, &tz, win_start_ts, win_end_ts);
 
     // Header navigation & view mode bar
     let nav = Node::el_attrs(

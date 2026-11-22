@@ -13,7 +13,7 @@ fn icon(name: Option<&str>, fallback: &str) -> Node {
 }
 
 /// What a place is called: its note's `label`, else the note's title.
-fn label_of(cx: &Cx, location: &str) -> String {
+pub(super) fn label_of(cx: &Cx, location: &str) -> String {
     cx.note_at(location).map(|n| n.param("label").unwrap_or(&n.title).to_string()).unwrap_or_else(|| location.to_string())
 }
 
@@ -81,7 +81,7 @@ impl CQComponent for NoteSections {
         "note-sections"
     }
     fn params(&self) -> &'static [&'static str] {
-        &["icon", "order", "rest"]
+        &["icon", "order", "rest", "exclude-types"]
     }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         // the lists first, so what they show is known
@@ -89,8 +89,32 @@ impl CQComponent for NoteSections {
         let rest = !matches!(cx.param("rest").map(str::to_lowercase).as_deref(), Some("false" | "no" | "off" | "#f"));
         let mut items: Vec<Node> = Vec::new();
         if rest {
+            let mut excluded = std::collections::HashSet::<String>::new();
+            if let Some(raw) = cx.param("exclude-types") {
+                for tok in raw.split_whitespace() {
+                    let lower = tok.to_ascii_lowercase();
+                    let ct = match lower.as_str() {
+                        "repl" => crate::content_type::REPL,
+                        "chat" => "vnd.note-chat",
+                        other => other,
+                    };
+                    if let Ok(mut stmt) = cx.scene.conn.prepare("SELECT id FROM notes WHERE content_type = ?1") {
+                        if let Ok(rows) = stmt.query_map([ct], |r| r.get::<_, String>(0)) {
+                            for id in rows.flatten() {
+                                excluded.insert(id);
+                            }
+                        }
+                    }
+                }
+            }
             let placed = cx.scene.placed.borrow();
-            items.extend(cx.scene.refs.iter().filter(|n| !placed.contains(&n.id)).map(note_item));
+            items.extend(
+                cx.scene
+                    .refs
+                    .iter()
+                    .filter(|n| !placed.contains(&n.id) && !excluded.contains(&n.id))
+                    .map(note_item),
+            );
         }
         items.extend(parts);
         Ok(Node::el_attrs(
