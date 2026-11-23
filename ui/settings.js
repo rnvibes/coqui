@@ -7,7 +7,7 @@ export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'ui.theme';
 export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
 /** The theme used when none is chosen: the note the app seeds (see src-tauri/src/builtin.rs). */
-export const DEFAULT_THEME = '@:/ui/styles/tomorrow-day';
+export const DEFAULT_THEME = '@:/ui/styles/folio';
 export const THEME_FIELD = 'coqui:theme';
 export const THEME_STYLE_ID = 'coqui-theme';
 /** The tag that marks a note as a font setting; its `role` field says which one. */

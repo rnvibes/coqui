@@ -179,7 +179,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/fonts/system",
         content: include_str!("../../examples/font-system.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "font"), ("role", "system"), ("label", "System Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Arial\", sans-serif"), ("font.size", "12")],
+        fields: &[("coqui:system", "font"), ("role", "system"), ("label", "System Font"), ("coqui:system-icon", "icon:text-aa")],
         tags: &[FONT_SETTING_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -189,7 +189,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/fonts/baseline",
         content: include_str!("../../examples/font-baseline.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "font"), ("role", "baseline"), ("label", "Baseline Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "\"Times New Roman\", serif"), ("font.size", "14")],
+        fields: &[("coqui:system", "font"), ("role", "baseline"), ("label", "Baseline Font"), ("coqui:system-icon", "icon:text-aa")],
         tags: &[FONT_SETTING_TAG],
     },
     // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
@@ -199,8 +199,25 @@ pub const BUILTINS: &[Builtin] = &[
         title: "@:/ui/fonts/mono",
         content: include_str!("../../examples/font-mono.rana"),
         content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "font"), ("role", "mono"), ("label", "Fixed Width Font"), ("coqui:system-icon", "icon:text-aa"), ("font.family", "ui-monospace, monospace"), ("font.size", "12")],
+        fields: &[("coqui:system", "font"), ("role", "mono"), ("label", "Fixed Width Font"), ("coqui:system-icon", "icon:text-aa")],
         tags: &[FONT_SETTING_TAG],
+    },
+    // Folio and Folio Night: the default pair, set for reading (a serif body, soft ink, every text color at 4.5:1 or more).
+    Builtin {
+        id: "builtin:theme-folio",
+        title: "@:/ui/styles/folio",
+        content: include_str!("../../examples/folio.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Folio")],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:theme-folio-night",
+        title: "@:/ui/styles/folio-night",
+        content: include_str!("../../examples/folio-night.css"),
+        content_type: crate::content_type::CSS,
+        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Folio Night")],
+        tags: &[],
     },
     // The default theme, light: a `text/css` note marked `coqui:theme`. The page uses it when no other theme is chosen
     // (`DEFAULT_THEME` in ui/settings.js is this title).
@@ -903,12 +920,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_themes_share_everything_but_their_tokens() {
+    fn the_shipped_themes_share_everything_but_their_tokens_and_type() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        let tail = |c: &str| c[c.find("/* 2. Type").unwrap()..].to_string();
+        let tail = |c: &str| c[c.find("/* 3. Chrome").unwrap()..].to_string();
         let themes: Vec<_> = BUILTINS.iter().filter(|b| b.id.starts_with("builtin:theme-") && b.id != "builtin:theme-raw-telemetry" && !b.id.starts_with("builtin:theme-brutalist-")).collect();
-        assert_eq!(themes.len(), 19);
+        assert_eq!(themes.len(), 21);
         let base = tail(load_note(&conn, "builtin:theme-default").unwrap().unwrap().content.as_str());
         for b in themes {
             let n = load_note(&conn, b.id).unwrap().unwrap();
@@ -970,7 +987,7 @@ mod tests {
         assert_eq!(roles, ["baseline", "mono", "system"]);
         assert!(notes.iter().all(|n| n.tags == [FONT_SETTING_TAG]));
         let size = |role: &str| notes.iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).and_then(|n| n.fields.iter().find(|f| f.name == "font.size")).map(|f| f.text.clone());
-        assert_eq!((size("system"), size("baseline"), size("mono")), (Some("12".into()), Some("14".into()), Some("12".into())), "the shipped sizes");
+        assert_eq!((size("system"), size("baseline"), size("mono")), (None, None, None), "the shipped fonts leave size to the theme");
     }
 
     #[test]
@@ -999,7 +1016,7 @@ mod tests {
         assert_eq!(field("baseline", "font.size").as_deref(), Some("17"));
         assert_eq!(field("mono", "font.smoothing").as_deref(), Some("antialiased"));
         assert_eq!(field("system", "font.weight"), None, "an empty old value is not copied");
-        assert_eq!(field("system", "font.size").as_deref(), Some("12"), "what the old vault did not choose keeps the shipped default");
+        assert_eq!(field("system", "font.size"), None, "what the old vault did not choose is left to the theme");
         assert_eq!(field("baseline", "font.smoothing"), None, "smoothing was for the fixed-width font only");
     }
 

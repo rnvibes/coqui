@@ -11,7 +11,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
   (html:option :value val :selected (equal? val cur) label))
 
 (def sans-fonts
-  '(("" "Default (Barlow Semi Condensed)")
+  '(("" "Default (the theme's font)")
     ("\"Barlow Semi Condensed\", sans-serif" "Barlow Semi Condensed")
     ("system-ui, sans-serif" "System UI")
     ("-apple-system, BlinkMacSystemFont, sans-serif" "San Francisco (macOS)")

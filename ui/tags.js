@@ -5,12 +5,12 @@ import { el } from './dom.js';
  * `getTags` returns the array being edited, so the note can swap its array whenever it likes;
  * `onChange` runs after an add or a remove. Call `paint()` when the array has changed from outside.
  */
-export function tagsEditor(getTags, onChange = () => {}) {
+export function tagsEditor(getTags, onChange = () => {}, { label = true } = {}) {
   const root = el('div');
   const input = el('input', '', { type: 'text', placeholder: 'add tag', autocomplete: 'off' });
 
   function paint() {
-    root.replaceChildren('Tags: ');
+    root.replaceChildren(...(label ? ['Tags: '] : []));
     for (const tag of getTags()) {
       const remove = el('button', '×', { type: 'button', title: `Remove ${tag}` });
       remove.addEventListener('click', () => {

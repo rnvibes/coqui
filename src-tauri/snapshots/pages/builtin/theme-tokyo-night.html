@@ -113,7 +113,7 @@ aside {
 }
 
 #note-view &gt; * {
-  max-width: 46rem; /* a reading measure; widgets that want more can say so */
+  max-width: var(--measure, 46rem); /* a reading measure, set by `--measure` in a theme; widgets that want more can say so */
 }
 
 #note-view h1,

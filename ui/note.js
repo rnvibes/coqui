@@ -97,21 +97,31 @@ export function showNote(root, status, onLock, notice = '') {
   cmdForm.append(':', cmdInput);
 
   const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off', placeholder: 'Untitled: saved as Note' });
-  const titleLabel = el('label', 'Title: ');
-  titleLabel.append(titleInput);
+  const titleLabel = el('label', 'Title:', { className: 'meta-label' });
+  titleLabel.htmlFor = 'note-title';
+  titleInput.id = 'note-title';
 
   const typeSelect = el('select', '', { name: 'content_type' });
   for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${label} [${value}]`, { value }));
-  const typeLabel = el('label', 'Type: ');
-  typeLabel.append(typeSelect);
+  const typeLabel = el('label', 'Type:', { className: 'meta-label' });
+  typeSelect.id = 'note-type';
+  typeLabel.htmlFor = 'note-type';
 
-  const tags = tagsEditor(() => note.tags, () => paintModeline());
+  const tags = tagsEditor(() => note.tags, () => paintModeline(), { label: false });
+  const tagsLabel = el('span', 'Tags:', { className: 'meta-label' });
 
   const toolbar = el('div', '', { className: 'note-edit-toolbar' });
   const editorHost = el('div');
   const fieldsEl = el('div', '', { className: 'fields-grid' });
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
-  editEl.append(titleLabel, typeLabel, tags.el, toolbar, editorHost, mediaEl, fieldsEl);
+  // title, type, tags and fields share one grid under the editor: label, control, actions
+  const metaEl = el('div', '', { className: 'note-edit-meta' });
+  tags.el.classList.add('meta-control');
+  titleInput.classList.add('meta-control');
+  typeSelect.classList.add('meta-control');
+  metaEl.append(titleLabel, titleInput, typeLabel, typeSelect, tagsLabel, tags.el, fieldsEl);
+  editorHost.className = 'note-edit-editor';
+  editEl.append(toolbar, editorHost, mediaEl, metaEl);
   const { aside, rail, panel } = buildAside();
   root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
 
@@ -362,9 +372,9 @@ export function showNote(root, status, onLock, notice = '') {
       }
     });
 
-    const nameIn = el('input', '', { type: 'text', placeholder: 'field name', autocomplete: 'off' });
+    const nameIn = el('input', '', { type: 'text', placeholder: 'field name', className: 'field-key', autocomplete: 'off' });
     const valueIn = el('input', '', { type: 'text', placeholder: 'field value', className: 'field-value', autocomplete: 'off' });
-    const add = el('button', '+ ADD', { type: 'button' });
+    const add = el('button', 'New Field', { type: 'button' });
     const doAdd = () => {
       const name = nameIn.value.trim();
       if (!name) return;
@@ -387,9 +397,14 @@ export function showNote(root, status, onLock, notice = '') {
         doAdd();
       }
     });
-    const addRow = el('div', '', { className: 'field-add' });
-    addRow.append('Add a new field: ', nameIn, ' ', valueIn, ' ', add);
-    fieldsEl.append(addRow);
+    add.classList.add('field-add-button'); // its own row under the key and the value
+    const sayAdd = () => {
+      const k = nameIn.value.trim();
+      add.textContent = k ? `New Field (:${k}${valueIn.value ? ` ${valueIn.value}` : ''})` : 'New Field';
+    };
+    nameIn.addEventListener('input', sayAdd);
+    valueIn.addEventListener('input', sayAdd);
+    fieldsEl.append(nameIn, valueIn, add);
   }
 
   // ---- toolbar ------------------------------------------------------------
@@ -412,6 +427,7 @@ export function showNote(root, status, onLock, notice = '') {
     const b = el('button', '', { type: 'button', title });
     b.setAttribute('aria-label', item.title);
     b.append(el('i', '', { className: `ph ${item.icon}` }));
+    b.tabIndex = -1; // the editor is the first stop; the toolbar is for the pointer
     b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
     b.addEventListener('click', () => onClick(item));
     toolbar.append(b, ' ');
@@ -1224,7 +1240,7 @@ export function showNote(root, status, onLock, notice = '') {
     editEl.hidden = false;
     titleInput.value = note.title;
     // an image kept in the vault has no text: its title, tags and fields are all there is to edit
-    typeLabel.hidden = note.media;
+    typeLabel.hidden = typeSelect.hidden = note.media;
     editorHost.hidden = note.media;
     if (!note.media) typeSelect.value = note.content_type;
     toolbar.hidden = note.media || !isMarkupType(note.content_type);
@@ -1530,7 +1546,7 @@ export function showNote(root, status, onLock, notice = '') {
     putOnPage(blankNote(), { saved: false });
     mode = 'view';
     viewEl.hidden = true;
-    enterEdit(true);
+    enterEdit();
     await refreshSidebar();
   }
 
