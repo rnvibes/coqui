@@ -40,6 +40,8 @@ quick-xml = "0.42.0"
 rana = { path = "../../rana" }
 teke = { path = "../../teke", default-features = false, features = ["metal"] }
 teke-chat = { path = "../../teke/crates/teke-chat" }
+teke-time = { path = "../../teke/crates/teke-time" }
+teke-recall = { path = "../../teke/crates/teke-recall" }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 url = "2"
 

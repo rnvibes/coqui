@@ -181,6 +181,53 @@ pub fn extract_bookends(path: &str, head_pages: usize, tail_pages: usize) -> Res
     })
 }
 
+/// The file's own claims about itself: the PDF info dictionary.
+#[derive(Debug, Clone, Default)]
+pub struct PdfInfo {
+    pub title: String,
+    pub author: String,
+    pub subject: String,
+    pub keywords: String,
+}
+
+/// The info dictionary and the text of the pages a bibliographic scan reads: the first `front` pages and the last
+/// `back`, one string per page, with the last entries being the document's real last pages. A document shorter than
+/// `front + back` is returned whole.
+pub fn read_identity_pages(path: &str, front: usize, back: usize) -> Result<(PdfInfo, Vec<String>, usize), String> {
+    let pdfium = bind_pdfium()?;
+    let doc = load(&pdfium, path)?;
+    let meta = doc.metadata();
+    let get = |tag: PdfDocumentMetadataTagType| meta.get(tag).map(|t| t.value().trim().to_string()).unwrap_or_default();
+    let info = PdfInfo {
+        title: get(PdfDocumentMetadataTagType::Title),
+        author: get(PdfDocumentMetadataTagType::Author),
+        subject: get(PdfDocumentMetadataTagType::Subject),
+        keywords: get(PdfDocumentMetadataTagType::Keywords),
+    };
+    let total = doc.pages().len() as usize;
+    let indices: Vec<usize> = (0..total.min(front)).chain(total.saturating_sub(back).max(front.min(total))..total).collect();
+    let mut pages = Vec::with_capacity(indices.len());
+    for idx in indices {
+        let text = doc
+            .pages()
+            .get(idx as u16)
+            .ok()
+            .and_then(|page| extract_page_lines(&page).ok())
+            .map(|lines| {
+                lines
+                    .iter()
+                    .map(|l| l.spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" "))
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
+        pages.push(text);
+    }
+    Ok((info, pages, total))
+}
+
 /// Inspect a PDF file and return `(total_pages, median_font_size)`.
 pub fn inspect(path: &str) -> Result<(usize, f32), String> {
     let pdfium = bind_pdfium()?;

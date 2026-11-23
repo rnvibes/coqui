@@ -202,7 +202,7 @@ fn register_functions(conn: &Connection) -> Result<(), String> {
         let arg = |i: usize| ctx.get::<Option<String>>(i);
         let (a_start, a_end, b_start, b_end) = (arg(0)?, arg(1)?, arg(2)?, arg(3)?);
         Ok(match (a_start, a_end, b_start, b_end) {
-            (Some(a), Some(b), Some(c), Some(d)) => crate::temporal::relation_of_text(&a, &b, &c, &d),
+            (Some(a), Some(b), Some(c), Some(d)) => teke_time::relation_of_text(&a, &b, &c, &d),
             _ => None,
         })
     })

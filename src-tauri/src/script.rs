@@ -2430,12 +2430,12 @@ fn chromium_tabs_val() -> steel::rvals::Result<SteelVal> {
     items.into_steelval()
 }
 
-fn parse_score_bound(val: &SteelVal) -> steel::rvals::Result<Option<crate::decision::ScoreBound>> {
+fn parse_score_bound(val: &SteelVal) -> steel::rvals::Result<Option<teke::decision_manager::ScoreBound>> {
     match val {
         SteelVal::BoolV(false) => Ok(None),
         v if steel_to_f64(v).is_some() => {
             let min = steel_to_f64(v).unwrap();
-            Ok(Some(crate::decision::ScoreBound::Min(min)))
+            Ok(Some(teke::decision_manager::ScoreBound::Min(min)))
         }
         SteelVal::ListV(list) => {
             let items: Vec<SteelVal> = list.iter().cloned().collect();
@@ -2462,7 +2462,7 @@ fn parse_score_bound(val: &SteelVal) -> steel::rvals::Result<Option<crate::decis
             } else {
                 true
             };
-            Ok(Some(crate::decision::ScoreBound::Range { min, max, inclusive }))
+            Ok(Some(teke::decision_manager::ScoreBound::Range { min, max, inclusive }))
         }
         other => Err(chromium_err(format!("model:believes :score expects a number or (min max [:inclusive|:exclusive]), got {other}"))),
     }
@@ -2533,8 +2533,8 @@ fn model_believes(
     opts_val: SteelVal,
 ) -> steel::rvals::Result<SteelVal> {
     let gpu_layers = match &gpu_layers_val {
-        SteelVal::StringV(s) => s.trim().parse::<i32>().unwrap_or(crate::decision::DEFAULT_GPU_LAYERS),
-        v => steel_to_f64(v).map(|n| n as i32).unwrap_or(crate::decision::DEFAULT_GPU_LAYERS),
+        SteelVal::StringV(s) => s.trim().parse::<i32>().unwrap_or(teke::decision_manager::DEFAULT_GPU_LAYERS),
+        v => steel_to_f64(v).map(|n| n as i32).unwrap_or(teke::decision_manager::DEFAULT_GPU_LAYERS),
     };
     let opts: Vec<SteelVal> = match opts_val {
         SteelVal::ListV(l) => l.into_iter().collect(),
@@ -2558,7 +2558,7 @@ fn model_believes(
     // Mode 1: no :given -> single Noul (true/false)
     let Some(options) = given else {
         let q = teke::Question::noul(statement);
-        let res = crate::decision::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
+        let res = teke::decision_manager::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
             .map_err(chromium_err)?;
         let p_true = res[0].prob_true().unwrap_or(0.0);
         return match bound {
@@ -2579,7 +2579,7 @@ fn model_believes(
                 teke::Question::noul(ins)
             })
             .collect();
-        let results = crate::decision::decide_many(&model_spec, gpu_layers, &state, &questions, temperature)
+        let results = teke::decision_manager::decide_many(&model_spec, gpu_layers, &state, &questions, temperature)
             .map_err(chromium_err)?;
         let pairs: Vec<(String, f64)> = options
             .into_iter()
@@ -2599,21 +2599,21 @@ fn model_believes(
             })
             .collect();
         let q = teke::Question::score(statement, levels);
-        let res = crate::decision::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
+        let res = teke::decision_manager::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
             .map_err(chromium_err)?;
         return format_belief_plist(res[0].probabilities.clone(), bound);
     }
 
     // Mode 4: default -> Jev Choice (mutually exclusive softmax)
     let q = teke::Question::choice_with_descriptions(statement, options);
-    let res = crate::decision::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
+    let res = teke::decision_manager::decide_many(&model_spec, gpu_layers, &state, &[q], temperature)
         .map_err(chromium_err)?;
     format_belief_plist(res[0].probabilities.clone(), bound)
 }
 
 fn format_belief_plist(
     pairs: Vec<(String, f64)>,
-    bound: Option<crate::decision::ScoreBound>,
+    bound: Option<teke::decision_manager::ScoreBound>,
 ) -> steel::rvals::Result<SteelVal> {
     let mut out = Vec::new();
     for (k, p) in pairs {
@@ -2970,9 +2970,9 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__chromium-tabs", chromium_tabs_val);
     built.register_fn("__chromium-tab-list", chromium_tab_list_val);
     built.register_fn("__chromium-cached-images", chromium_cached_images_val);
-    built.register_fn("__model-push-state", |s: String| { crate::decision::push_state(s); true });
-    built.register_fn("__model-pop-state", || { crate::decision::pop_state(); true });
-    built.register_fn("__model-current-state", || crate::decision::current_state().unwrap_or_default());
+    built.register_fn("__model-push-state", |s: String| { teke::decision_manager::push_state(s); true });
+    built.register_fn("__model-pop-state", || { teke::decision_manager::pop_state(); true });
+    built.register_fn("__model-current-state", || teke::decision_manager::current_state().unwrap_or_default());
     built.register_fn("__model-believes", model_believes);
     built.register_fn("__chart-build", chart_build_val);
     let mut template = Some(built);
@@ -4032,6 +4032,80 @@ mod tests {
     /// The page a script builds, as HTML.
     fn html(src: &str) -> Result<String, String> {
         text(eval(src, &vault(), Some("a"))).map(|t| t.strip_prefix("PAGE ").unwrap_or(&t).to_string())
+    }
+
+
+    #[test]
+    fn scheme_model_believes_and_relevant_end_to_end() {
+        let path = teke::decision_manager::resolve_model_path("");
+        if !path.is_file() {
+            eprintln!("skipping live Scheme decision test: {} not found", path.display());
+            return;
+        }
+        let conn = crate::db::open_scratch().unwrap();
+        let vault = crate::note::ConnVault::new(&conn);
+
+        // 1. Noul with :score threshold -> #t
+        let cal = crate::script::eval(
+            r#"(model:believes "Is attendance for this meeting likely to be low?"
+                 :state "{\"app\": \"Calendar\", \"event\": \"Team sync\", \"invitees\": 14, \"accepted\": 3}"
+                 :score 0.80)"#,
+            &vault,
+            None,
+        )
+        .unwrap();
+        assert_eq!(cal, crate::script::Shown::Text("#true".into()));
+
+        // 2. Choice with :given pairs -> plist starting with "ask_user" when filtered by :score 0.55
+        let choice = crate::script::eval(
+            r#"(car (model:believes "What should the assistant do next?"
+                 :state "The user said: 'Write a reply to Bob with the Q3 report attached, but let me check it before it goes out.' The draft is written and the report is attached."
+                 :given '(("send" . "press Send now")
+                          ("ask_user" . "ask the user to review the draft")
+                          ("discard" . "delete the draft"))
+                 :score 0.55))"#,
+            &vault,
+            None,
+        )
+        .unwrap();
+        assert_eq!(choice, crate::script::Shown::Text("ask_user".into()));
+
+        // 3. model:relevant? branching sugar: on-topic passes, off-topic returns #f
+        let on_topic = crate::script::eval(
+            r#"(if (model:relevant? "Local grocery store announces 50% off fresh produce and dairy this weekend."
+                     :topics '("news about trump" "crypto currency scandal" "grocery deals")
+                     :score 0.55)
+                   "matched"
+                   "nope")"#,
+            &vault,
+            None,
+        )
+        .unwrap();
+        assert_eq!(on_topic, crate::script::Shown::Text("matched".into()));
+
+        let off_topic = crate::script::eval(
+            r#"(if (model:relevant? "How to prune rose bushes in early spring for healthier blooms."
+                     :topics '("news about trump" "crypto currency scandal" "grocery deals")
+                     :score 0.55)
+                   "matched"
+                   "nope")"#,
+            &vault,
+            None,
+        )
+        .unwrap();
+        assert_eq!(off_topic, crate::script::Shown::Text("nope".into()));
+
+        // 4. model:with-state shares cached state across multiple calls
+        let with_state = crate::script::eval(
+            r#"(model:with-state "{\"app\": \"Mail\", \"draft_to\": \"bob@example.com\", \"attachment\": \"Q3-report.pdf\", \"sent\": false}"
+                 (list (model:believes "Has the email been sent?" :score 0.5)
+                       (model:believes "Is a report attached to the draft?" :score 0.5)))"#,
+            &vault,
+            None,
+        )
+        .unwrap();
+        assert_eq!(with_state, crate::script::Shown::Text("(#false #true)".into()));
+        assert!(teke::decision_manager::current_state().is_none());
     }
 
     struct Notes(Vec<NoteData>);

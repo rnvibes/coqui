@@ -1,5 +1,12 @@
 //! Memoized citation note lookup and extraction (deterministic metadata + local LLM fallback).
 
+mod bookends;
+mod identity;
+pub mod pdf_scan;
+mod style;
+#[cfg(test)]
+mod api_tests;
+
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -425,6 +432,35 @@ pub fn extract_citation_meta(path: &str) -> CitationMeta {
                 meta.year = find_year(&d);
             }
             bookends_text = b.text;
+        }
+        // The rules pass over the first and last pages: DOI, arXiv, ISBN, imprint, copyright year. What the file's own
+        // info dictionary already gave stays; the scan fills what is still empty.
+        if let Ok(draft) = pdf_scan::scan_pdf(path) {
+            let found = &draft.citation;
+            if !found.entry_type.is_empty() {
+                meta.entry_type = found.entry_type.clone();
+            }
+            let text = |name: &str| Some(found.field(name).trim().to_string()).filter(|v| !v.is_empty());
+            if meta.title.is_none() {
+                meta.title = text("title").filter(|t| !is_junk_title(t));
+            }
+            if meta.authors.is_empty() {
+                if let Some(a) = text("author") {
+                    meta.authors = split_authors(&a).into_iter().filter(|x| !is_junk_author(x)).collect();
+                }
+            }
+            if meta.year.is_none() {
+                meta.year = text("year").and_then(|y| find_year(&y));
+            }
+            if meta.publisher.is_none() {
+                meta.publisher = text("publisher");
+            }
+            if meta.venue.is_none() {
+                meta.venue = text("journal").or_else(|| text("booktitle"));
+            }
+            if meta.doi.is_none() {
+                meta.doi = text("doi").and_then(|d| find_doi(&d));
+            }
         }
     } else if crate::epub::is_epub(path) {
         if let Ok(b) = crate::epub::extract_bookends(path, 3, 2) {

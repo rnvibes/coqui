@@ -469,7 +469,7 @@ pub(crate) fn note_spans<'a>(
                 .find(|(k, _)| k == "every")
                 .and_then(|(_, vals)| vals.first())
                 .and_then(|v| match v {
-                    Val::Text(s) => crate::temporal::parse_every(s).ok(),
+                    Val::Text(s) => teke_time::parse_every(s).ok(),
                     _ => None,
                 });
             let until_zoned = n
@@ -497,7 +497,7 @@ pub(crate) fn note_spans<'a>(
                                 if s < e {
                                     if let Some(ref rule) = every_rule {
                                         let dur_secs = e.duration_since(s).as_secs().max(1);
-                                        let tp = crate::temporal::TimePoint {
+                                        let tp = teke_time::TimePoint {
                                             starting: s.to_zoned(tz.clone()),
                                             every: rule.clone(),
                                             until: until_zoned.clone(),

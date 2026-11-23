@@ -10,7 +10,6 @@ mod chromium;
 mod citation;
 mod content_type;
 mod db;
-mod decision;
 mod deps;
 mod dialect;
 mod doc_ir;
@@ -53,7 +52,6 @@ mod roundtrip;
 mod snapshot;
 #[cfg(test)]
 mod wiring;
-mod temporal;
 mod vault;
 
 /// The standard menu plus File ▸ New Note (Cmd+N), which tells the page to start a note.
