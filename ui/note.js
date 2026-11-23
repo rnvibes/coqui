@@ -1607,6 +1607,24 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
+  /** `:restore name`: one note that ships with the app is put back as shipped (see `:restore-initial-notes` for all of them). */
+  async function restoreInitialNote(name) {
+    try {
+      const r = await invoke('restore_initial_note', { name });
+      for (const [id] of r.restored) {
+        const fresh = await call('get_note', { id });
+        if (!fresh) continue;
+        appliedSetting(fresh);
+        await reloadIfTouched([{ id }]);
+      }
+      await refreshSidebar();
+      if (r.skipped.length) return setMessage(`Left alone, since another note has the title: ${r.skipped.join(', ')}.`);
+      setMessage(`Restored ${r.restored.map(([, t]) => t).join(', ')}.`);
+    } catch (e) {
+      setMessage(String(e));
+    }
+  }
+
   /**
    * The editor commands: the one list, read both by the `:` box in view mode and by Vim's `:` in the editor. `name` is
    * the full name, `short` the shortest prefix Vim takes for it (and a name the `:` box knows too). Each command takes
@@ -1618,6 +1636,7 @@ export function showNote(root, status, onLock, notice = '') {
     { name: 'saveas', short: 'sav', run: () => openSaveAs() },
     { name: 'lock', short: 'lock', run: () => lockVault() },
     { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
+    { name: 'restore', short: 'restore', run: (args) => restoreInitialNote(args.join(' ')) },
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
     { name: 'journal', short: 'journal', run: (args) => openJournal(args[0] || '') },
     { name: 'calendar', short: 'cal', run: (args) => openCalendar(args.join(' ')) },

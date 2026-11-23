@@ -855,24 +855,64 @@ pub struct Restored {
     pub skipped: Vec<String>,
 }
 
+/// Put one built-in back as shipped: a deleted one comes back, an edited one is replaced, and the mark that stops a
+/// deleted note being re-seeded is cleared. A built-in whose title another note holds is skipped, and named.
+fn restore_one_builtin(conn: &Connection, b: &Builtin, out: &mut Restored) -> Result<(), String> {
+    let other: Option<String> = conn
+        .query_row("SELECT id FROM notes WHERE title = ?1 AND id != ?2", rusqlite::params![b.title, b.id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if other.is_some() {
+        out.skipped.push(b.title.into());
+        return Ok(());
+    }
+    crate::app_data::delete(conn, crate::app_data::BUILTIN, &deleted_key(b.id))?;
+    write_note(conn, &as_note(b))?;
+    out.restored.push((b.id.into(), b.title.into()));
+    Ok(())
+}
+
 /// Put every built-in note back as the app ships it: a deleted one comes back, an edited one is replaced. The mark that
 /// stops a deleted note being re-seeded is cleared. A built-in whose title another note holds is skipped, and named.
 pub fn restore(conn: &Connection) -> Result<Restored, String> {
     let mut out = Restored::default();
     for b in BUILTINS {
-        let other: Option<String> = conn
-            .query_row("SELECT id FROM notes WHERE title = ?1 AND id != ?2", rusqlite::params![b.title, b.id], |r| r.get(0))
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if other.is_some() {
-            out.skipped.push(b.title.into());
-            continue;
-        }
-        crate::app_data::delete(conn, crate::app_data::BUILTIN, &deleted_key(b.id))?;
-        write_note(conn, &as_note(b))?;
-        out.restored.push((b.id.into(), b.title.into()));
+        restore_one_builtin(conn, b, &mut out)?;
     }
     Ok(out)
+}
+
+/// What a person calls a built-in: its title, the last part of its title (`settings` for `@:/settings`, `folio-night`),
+/// its label (`Folio Night`) and its id, in any case.
+fn names_of(b: &Builtin) -> Vec<String> {
+    let mut names = vec![b.title.to_lowercase(), b.id.to_lowercase(), b.id.trim_start_matches("builtin:").to_lowercase()];
+    if let Some(last) = b.title.rsplit('/').next() {
+        names.push(last.to_lowercase());
+    }
+    if let Some((_, label)) = b.fields.iter().find(|(n, _)| *n == "label") {
+        names.push(label.to_lowercase());
+    }
+    names
+}
+
+/// Put back the one built-in that `name` names (see `names_of`; a part of a name will do when it picks out only one).
+/// More than one match is an error that lists them; so is none.
+pub fn restore_named(conn: &Connection, name: &str) -> Result<Restored, String> {
+    let q = name.trim().to_lowercase();
+    if q.is_empty() {
+        return Err("restore which note? Give its title, its short name (settings, folio-night) or its label".into());
+    }
+    let exact: Vec<&Builtin> = BUILTINS.iter().filter(|b| names_of(b).contains(&q)).collect();
+    let found = if exact.is_empty() { BUILTINS.iter().filter(|b| names_of(b).iter().any(|n| n.contains(&q))).collect() } else { exact };
+    match found.as_slice() {
+        [] => Err(format!("no initial note is called \"{name}\"")),
+        [b] => {
+            let mut out = Restored::default();
+            restore_one_builtin(conn, b, &mut out)?;
+            Ok(out)
+        }
+        many => Err(format!("\"{name}\" could be any of: {}", many.iter().map(|b| b.title).collect::<Vec<_>>().join(", "))),
+    }
 }
 
 #[tauri::command]
@@ -887,10 +927,44 @@ pub async fn restore_initial_notes(state: State<'_, crate::vault::AppState>) -> 
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn restore_initial_note(state: State<'_, crate::vault::AppState>, name: String) -> Result<Restored, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().unwrap();
+        let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
+        restore_named(&s.conn, &name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::note::{find_note_id, load_note};
+
+    #[test]
+    fn restore_named_puts_back_one_note_by_title_short_name_or_label() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let settings = load_note(&conn, "builtin:settings").unwrap().unwrap();
+        let edit = |content: &str| {
+            write_note(&conn, &NoteIn { id: settings.id.clone(), title: settings.title.clone(), content: content.into(), tags: settings.tags.clone(), fields: vec![], content_type: settings.content_type.clone() }).unwrap();
+        };
+        for name in ["@:/settings", "settings", "Settings", "builtin:settings"] {
+            edit("edited");
+            let r = restore_named(&conn, name).unwrap();
+            assert_eq!(r.restored.len(), 1, "{name}");
+            assert_ne!(load_note(&conn, "builtin:settings").unwrap().unwrap().content, "edited", "{name}");
+        }
+        // a label, and a short name, pick one theme; a part shared by several is refused with the list
+        assert_eq!(restore_named(&conn, "Folio Night").unwrap().restored[0].0, "builtin:theme-folio-night");
+        assert_eq!(restore_named(&conn, "folio-night").unwrap().restored.len(), 1);
+        assert!(restore_named(&conn, "brutalist").unwrap_err().contains("could be any of"));
+        assert!(restore_named(&conn, "no such note").unwrap_err().contains("no initial note"));
+        assert!(restore_named(&conn, "  ").is_err());
+    }
 
     fn guide() -> &'static Builtin {
         &BUILTINS[0]
