@@ -322,6 +322,18 @@ export function showNote(root, status, onLock, notice = '') {
   const paintModeline = createModeline({
     host: modeline,
     getState: () => ({ note, mode, vimMode, scratch, view, stage, stageEl, viewEl }),
+    onToggleMode: () => {
+      if (stage.current) return;
+      if (mode === 'edit') enqueue(() => leaveEdit());
+      else enqueue(() => editNote());
+    },
+    onSave: () => enqueue(async () => (scratch ? openSaveAs() : save())),
+    onScrollToggle: () => {
+      const scroller = stage.current ? stageEl : mode === 'view' ? viewEl : null;
+      if (!scroller) return;
+      const atTop = scroller.scrollTop <= 4;
+      scroller.scrollTo({ top: atTop ? scroller.scrollHeight : 0, behavior: 'smooth' });
+    },
   });
 
   // ---- title, type, tags --------------------------------------------------

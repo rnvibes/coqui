@@ -286,26 +286,28 @@
     grid-column: 1 / -1;
     grid-row: 5;
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: 0;
     min-width: 0;
-    min-height: 2rem;
+    height: 1.75rem;
     border-top: 1px solid var(--border-subtle);
     box-shadow: var(--lift-shadow, none);
-    background: color-mix(in srgb, var(--bg-surface) 94%, var(--text-main));
+    background: color-mix(in srgb, var(--bg-surface) 95%, var(--text-main));
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     overflow: hidden;
+    user-select: none;
   }
 
   .modeline-left {
     display: flex;
-    align-items: stretch;
+    align-items: center;
+    gap: 0.35rem;
+    padding-right: 0.5rem;
     overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
   }
@@ -317,6 +319,7 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: pre;
+    pointer-events: none;
   }
 
   .modeline-right {
@@ -332,70 +335,92 @@
     display: inline-flex;
     align-items: center;
     min-width: 0;
-    padding: 0.55rem 0.7rem;
-    background: color-mix(in srgb, var(--bg-surface) 88%, var(--text-main));
+    padding: 0 0.55rem;
+    color: var(--text-muted);
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .modeline-segment[data-action] {
+    cursor: pointer;
+  }
+
+  .modeline-segment[data-action]:hover {
+    background: color-mix(in srgb, var(--text-main) 8%, transparent);
     color: var(--text-main);
   }
 
-  .modeline-segment + .modeline-segment {
-    margin-left: 0.35rem;
-  }
-
   .modeline-left-mode {
-    z-index: 2;
+    align-self: stretch;
+    padding: 0 0.7rem;
+    margin-right: 0.2rem;
     background: var(--accent);
     color: var(--on-accent);
-    font-weight: 750;
-    letter-spacing: 0.045em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+  }
+
+  .modeline-left-mode[data-action]:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--text-main));
+    color: var(--on-accent);
+  }
+
+  #modeline[data-mode='insert'] .modeline-left-mode {
+    background: var(--status-ok, #2f855a);
+    color: #ffffff;
+  }
+
+  #modeline[data-mode='visual'] .modeline-left-mode,
+  #modeline[data-mode='replace'] .modeline-left-mode {
+    background: var(--status-warn-ink, #b45309);
+    color: #ffffff;
+  }
+
+  #modeline[data-mode='stage'] .modeline-left-mode {
+    background: color-mix(in srgb, var(--text-muted) 80%, var(--bg-surface));
+    color: var(--bg-surface);
   }
 
   .modeline-left-title {
-    max-width: min(34vw, 28rem);
+    max-width: min(36vw, 28rem);
     overflow: hidden;
     text-overflow: ellipsis;
-    font-weight: 650;
+    padding: 0 0.25rem;
+    color: var(--text-main);
+    font-weight: 600;
   }
 
   .modeline-left-tag {
+    padding: 0.15rem 0.45rem;
+    border: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-surface) 88%, var(--text-main));
     color: var(--text-muted);
+    font-size: 0.7rem;
   }
 
   .modeline-left-scratch {
+    padding: 0.15rem 0.45rem;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--status-warn-ink, #b45309) 14%, transparent);
     color: var(--status-warn-ink, #b45309);
-    font-weight: 700;
+    font-weight: 650;
   }
 
   .modeline-right .modeline-segment {
-    margin-left: 0.35rem;
+    border-left: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+    padding: 0 0.65rem;
     color: var(--text-muted);
   }
 
   .modeline-right-position,
   .modeline-right-scroll {
-    color: var(--text-main) !important;
-    font-weight: 650;
+    color: var(--text-main);
+    font-weight: 600;
   }
 
-  .modeline-left-mode::after {
-    position: absolute;
-    top: 0;
-    right: -0.38rem;
-    z-index: 3;
-    width: 0;
-    height: 0;
-    border-top: 1rem solid transparent;
-    border-bottom: 1rem solid transparent;
-    border-left: 0.42rem solid var(--accent);
-    content: '';
-  }
-
-  .modeline-sep {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: pre;
+  .modeline-right-scroll {
+    min-width: 3.1rem;
+    justify-content: center;
   }
 
   /* an empty message line is not a part worth drawing */

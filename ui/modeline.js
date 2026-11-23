@@ -1,4 +1,4 @@
-// The status line: status data, DOM rendering, and visual segments live here.
+// The status line: status data, zero-churn DOM updates, and interactive segments.
 import { el } from './dom.js';
 
 export const MODE_LABELS = {
@@ -73,32 +73,72 @@ export function modelineText({ mode = 'view', title = '', tags = [], scratch = f
 }
 
 /** Build a modeline painter bound to its host and the page's live state. */
-export function createModeline({ host, getState, refresh = () => {} }) {
-  const renderSegments = (parent, segments, side) => {
+export function createModeline({ host, getState, refresh = () => {}, onToggleMode, onSave, onScrollToggle }) {
+  const leftEl = el('span', '', { className: 'modeline-left' });
+  const midSep = el('span', '  ‖  ', { className: 'modeline-sep' });
+  const rightEl = el('span', '', { className: 'modeline-right' });
+  host.replaceChildren(leftEl, midSep, rightEl);
+
+  host.addEventListener('click', (e) => {
+    const seg = e.target?.closest?.('[data-action]');
+    if (!seg) return;
+    const action = seg.dataset.action;
+    if (action === 'toggle-mode') onToggleMode?.();
+    else if (action === 'save') onSave?.();
+    else if (action === 'scroll') onScrollToggle?.();
+  });
+
+  // Track last rendered signature per side so scroll/cursor ticks patch text in place without DOM churn.
+  const cache = { left: [], right: [] };
+
+  const syncSegments = (parent, segments, side) => {
+    const prev = cache[side];
+    const sameShape =
+      prev.length === segments.length &&
+      prev.every((p, i) => p.kind === segments[i].kind && p.action === segments[i].action && p.title === segments[i].title);
+
+    if (sameShape) {
+      for (let i = 0; i < segments.length; i += 1) {
+        if (prev[i].text !== segments[i].text) {
+          prev[i].node.textContent = segments[i].text;
+          prev[i].text = segments[i].text;
+        }
+      }
+      return;
+    }
+
     const children = [];
+    const nextCache = [];
     segments.forEach((segment, index) => {
       if (index) children.push(el('span', side === 'left' ? ' ▸ ' : ' ◂ ', { className: 'modeline-sep' }));
-      children.push(el('span', segment.text, {
+      const attrs = {
         className: `modeline-segment modeline-${side}-${segment.kind}`,
         ...(index === 0 ? { 'data-first': '' } : {}),
         ...(index === segments.length - 1 ? { 'data-last': '' } : {}),
-      }));
+        ...(segment.action ? { 'data-action': segment.action, role: 'button', tabindex: '0' } : {}),
+        ...(segment.title ? { title: segment.title } : {}),
+      };
+      const node = el('span', segment.text, attrs);
+      children.push(node);
+      nextCache.push({ kind: segment.kind, text: segment.text, action: segment.action, title: segment.title, node });
     });
     parent.replaceChildren(...children);
+    cache[side] = nextCache;
   };
 
   return function paintModeline() {
     refresh();
     const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl } = getState();
     if (stage?.current) {
-      const left = [{ kind: 'mode', text: stage.current.panel ? 'CAL' : 'FILE' }, { kind: 'title', text: stage.current.panel ? stage.current.title : stage.current.entry.name }];
-      const right = [{ kind: 'scroll', text: scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight) }];
-      host.replaceChildren();
-      const leftEl = el('span', '', { className: 'modeline-left' });
-      const rightEl = el('span', '', { className: 'modeline-right' });
-      renderSegments(leftEl, left, 'left');
-      renderSegments(rightEl, right, 'right');
-      host.append(leftEl, el('span', '  ‖  ', { className: 'modeline-sep' }), rightEl);
+      host.dataset.mode = 'stage';
+      const left = [
+        { kind: 'mode', text: stage.current.panel ? 'CAL' : 'FILE' },
+        { kind: 'title', text: stage.current.panel ? stage.current.title : stage.current.entry.name },
+      ];
+      const scroll = scrollLabel(stageEl.scrollTop, stageEl.scrollHeight, stageEl.clientHeight);
+      const right = [{ kind: 'scroll', text: scroll, action: scroll !== 'All' ? 'scroll' : undefined, title: scroll !== 'All' ? 'Jump to top / bottom' : undefined }];
+      syncSegments(leftEl, left, 'left');
+      syncSegments(rightEl, right, 'right');
       return;
     }
 
@@ -113,27 +153,38 @@ export function createModeline({ host, getState, refresh = () => {} }) {
       info = { mode: 'view', words: countWords(note.content), scroll: scrollLabel(viewEl.scrollTop, viewEl.scrollHeight, viewEl.clientHeight) };
     }
 
+    const modeKey = info.mode.startsWith('visual') ? 'visual' : info.mode;
+    host.dataset.mode = modeKey;
+
     const title = note.title.trim() || 'Untitled Note';
     const left = [
-      { kind: 'mode', text: MODE_LABELS[info.mode] || MODE_LABELS.normal },
-      { kind: 'title', text: title },
+      {
+        kind: 'mode',
+        text: MODE_LABELS[info.mode] || MODE_LABELS.normal,
+        action: 'toggle-mode',
+        title: mode === 'edit' ? 'Return to view mode (Esc Esc)' : 'Switch to edit mode (i)',
+      },
+      { kind: 'title', text: title, title },
       ...note.tags.map((tag) => ({ kind: 'tag', text: tag })),
-      ...(scratch ? [{ kind: 'scratch', text: 'scratch' }] : []),
     ];
+    if (scratch) left.push({ kind: 'scratch', text: 'scratch', action: 'save', title: 'Unsaved scratch vault — click to save' });
+
     const right = [];
     if (note.content_type === 'vnd.note-chat') {
-      const tokens = chatTokenStats(docText);
-      right.push({ kind: 'tokens', text: `note(${formatTokens(tokens.note)} tok) think(${formatTokens(tokens.think)} tok)` });
+      const t = chatTokenStats(docText);
+      right.push({ kind: 'tokens', text: `note(${formatTokens(t.note)} tok) think(${formatTokens(t.think)} tok)` });
     }
     right.push({ kind: 'words', text: `${info.words} ${info.words === 1 ? 'word' : 'words'}` });
     if (info.mode !== 'view') right.push({ kind: 'position', text: `Ln ${info.line}, Col ${info.col}` });
-    right.push({ kind: 'scroll', text: info.mode === 'view' ? info.scroll : scrollPercent(info.line, info.lines) });
+    const scrollText = info.mode === 'view' ? info.scroll : scrollPercent(info.line, info.lines);
+    right.push({
+      kind: 'scroll',
+      text: scrollText,
+      action: scrollText !== 'All' ? 'scroll' : undefined,
+      title: scrollText !== 'All' ? 'Jump to top / bottom' : undefined,
+    });
 
-    host.replaceChildren();
-    const leftEl = el('span', '', { className: 'modeline-left' });
-    const rightEl = el('span', '', { className: 'modeline-right' });
-    renderSegments(leftEl, left, 'left');
-    renderSegments(rightEl, right, 'right');
-    host.append(leftEl, el('span', '  ‖  ', { className: 'modeline-sep' }), rightEl);
+    syncSegments(leftEl, left, 'left');
+    syncSegments(rightEl, right, 'right');
   };
 }
