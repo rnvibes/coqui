@@ -220,7 +220,8 @@ impl CitationRenderer for Apa7Renderer {
                     out.push_str(&initials(&parsed.given));
                 }
             }
-            out.push_str(". ");
+            // the date follows the last initials' own period: `Floury, J. (2003).`
+            out.push(' ');
         }
 
         let year = year_or_undated(cite);

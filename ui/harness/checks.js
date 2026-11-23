@@ -476,6 +476,51 @@ export async function runChecks() {
   $('#stage-view .annotate-form input[name=title]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await wait(50);
   check('annotate: Esc closes the form and leaves the stage on the file', !$('#stage-view .annotate-form') && !$('#stage-view').hidden, null);
+  // a file with a reference: the form shows its entry in BibTeX's terms, laid out by type, and Save sends it back
+  window.__mock.citations = {
+    '/Read.md': { title: 'spike2024', created: false, entry_type: 'book', fields: { title: 'Spike', author: 'Doe, Jane', year: '2024' }, types: ['article', 'book'], orders: { article: ['author', 'title', 'journal', 'year'], book: ['author', 'title', 'publisher', 'year'] } },
+  };
+  getSelection().setBaseAndExtent($('#stage-view .viewed p').firstChild, 0, $('#stage-view .viewed p').firstChild, 3);
+  await wait(300);
+  $('#stage-view .annotate-icon').click();
+  await wait(100);
+  const citeForm = $('#stage-view .annotate-citation');
+  const citeRows = () => [...citeForm.querySelectorAll('input')].map((i) => i.name);
+  check(
+    'citation: the form shows the reference, its type selected and the fields that type asks for, in order',
+    citeForm && citeForm.querySelector('summary').textContent === 'Citation: spike2024' && citeForm.querySelector('select[name=entrytype]').value === 'book' && JSON.stringify(citeRows()) === '["author","title","publisher","year"]' && citeForm.querySelector('input[name=author]').value === 'Doe, Jane',
+    citeForm?.outerHTML,
+  );
+  const typeIn = (name, value) => {
+    const input = citeForm.querySelector(`input[name=${name}]`);
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  typeIn('publisher', 'Acme');
+  const entryType = citeForm.querySelector('select[name=entrytype]');
+  entryType.value = 'article';
+  entryType.dispatchEvent(new Event('change', { bubbles: true }));
+  check(
+    "citation: a change of type lays out that type's fields and keeps what was typed",
+    JSON.stringify(citeRows()) === '["author","title","journal","year","publisher"]' && citeForm.querySelector('input[name=publisher]').value === 'Acme',
+    citeRows(),
+  );
+  typeIn('journal', 'JAIR');
+  M().calls.length = 0;
+  $('#stage-view .annotate-form input[name=title]').value ||= 'Spike notes';
+  [...$$('#stage-view .annotate-form button')].find((b) => b.textContent === 'Save').click();
+  await wait(100);
+  const sent = M().calls.find((c) => c[0] === 'update_citation_fields')?.[1];
+  check(
+    'citation: Save sends the reference its type and fields by their BibTeX names',
+    sent && sent.title === 'spike2024' && sent.entryType === 'article' && sent.fields.journal === 'JAIR' && sent.fields.publisher === 'Acme' && sent.fields.author === 'Doe, Jane' && !$('#stage-view .annotate-form'),
+    sent,
+  );
+  for (const n of [...M().notes.values()].filter((n) => n.title === 'Spike notes')) M().notes.delete(n.id);
+  window.__mock.citations = {};
+  getSelection().removeAllRanges();
+  document.activeElement?.blur();
+  await wait(50);
   esc();
   await wait(50);
   M().notes.delete(quoted.id);

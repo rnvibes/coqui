@@ -209,3 +209,78 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
     let why = run("(why *last-chat*)").unwrap();
     assert!(why["note"]["content"].as_str().unwrap().contains("model file not found"), "{why}");
 }
+
+/// A reference, as the app goes through one: a vault file holding references from before the BibTeX naming is unlocked
+/// and they are brought up to it; a real PDF is opened, scanned in the background, quoted (its reference is made),
+/// edited in the annotate form, and cited in a note in two styles.
+#[test]
+fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real_commands() {
+    let (_app, window) = app();
+    let ok = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+
+    // an encrypted vault file with a reference in the old field names
+    let dir = std::env::temp_dir().join(format!("coqui-wiring-cite-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let vault = dir.join("old.coqui");
+    {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        let fields = [("coqui:captured-path", "/books/occupy.pdf"), ("bibtex-type", "article"), ("bibtex-title", "On Occupy"), ("bibtex-authors", "Bhagat, E.; Floury, J."), ("bibtex-year", "2003"), ("bibtex-venue", "Social Text"), ("bibtex-doi", "https://doi.org/10.1000/x1")];
+        crate::note::write_note(
+            &conn,
+            &crate::note::NoteIn {
+                id: "r1".into(),
+                title: "bhagat2003".into(),
+                content: "| Field | Value |\n|---|---|\n| title | <view field=\"bibtex-title\"/> |".into(),
+                content_type: crate::content_type::NOTE.into(),
+                tags: vec!["bibtex".into()],
+                fields: fields.iter().map(|(n, t)| crate::note::FieldIn { name: (*n).into(), text: (*t).into() }).collect(),
+            },
+        )
+        .unwrap();
+        crate::db::export_encrypted(&conn, &vault, "pass phrase").unwrap();
+    }
+
+    assert_eq!(call(&window, "unlock_vault", json!({ "path": vault.to_str().unwrap(), "passphrase": "wrong" })).unwrap_err(), json!("could not unlock"));
+    ok("unlock_vault", json!({ "path": vault.to_str().unwrap(), "passphrase": "pass phrase" }));
+    let r1 = ok("get_note", json!({ "id": "r1" }));
+    let field = |note: &Value, name: &str| note["fields"].as_array().unwrap().iter().find(|f| f["name"] == name).map(|f| f["text"].as_str().unwrap().to_string());
+    assert_eq!(field(&r1, "author").as_deref(), Some("Bhagat, E. and Floury, J."), "{r1}");
+    assert_eq!((field(&r1, "journal").as_deref(), field(&r1, "doi").as_deref(), field(&r1, "entrytype").as_deref()), (Some("Social Text"), Some("10.1000/x1"), Some("article")));
+    assert_eq!(field(&r1, "bibtex-authors"), None);
+    assert!(r1["content"].as_str().unwrap().contains("<view field=\"journal\"/>"), "{r1}");
+
+    // cited in a note, in APA 7 and MLA 9
+    let text = "<citation note=\"bhagat2003\" inline page=\"98\"/>\n\n<citation note=\"bhagat2003\"/>\n\n<citation note=\"bhagat2003\" format=\"mla9\"/>";
+    ok("save_note", json!({ "note": { "id": "essay", "title": "Essay", "content": text, "tags": [], "fields": [] } }));
+    let html = ok("render", json!({ "content": text, "contentType": "text/vnd.coqui", "noteId": "essay" })).as_str().unwrap().to_string();
+    for want in ["(Bhagat &amp; Floury, 2003, p. 98)", "Bhagat, E., &amp; Floury, J. (2003).", "<em>Social Text</em>", "https://doi.org/10.1000/x1", "Bhagat, E., and J. Floury."] {
+        assert!(html.contains(want), "`{want}` in {html}");
+    }
+
+    // a real PDF, named by `COQUI_WIRING_PDF` (the scan may load the local model, so it is not run by default): opened
+    // (scanned, nothing written), quoted (its reference made), edited, and found again
+    if let Some(pdf) = std::env::var("COQUI_WIRING_PDF").ok().filter(|p| std::path::Path::new(p).is_file()) {
+        let refs = |w: &WebviewWindow<MockRuntime>| call(w, "list_notes", json!({})).unwrap().as_array().unwrap().len();
+        let before = refs(&window);
+        ok("prepare_citation", json!({ "path": pdf }));
+        assert_eq!(refs(&window), before, "opening a file writes nothing");
+        let made = ok("ensure_citation", json!({ "path": pdf }));
+        assert_eq!(made["created"], true, "{made}");
+        let title = made["title"].as_str().unwrap().to_string();
+        assert!(made["orders"]["article"].as_array().unwrap().iter().any(|f| f == "journal") && made["types"].as_array().unwrap().len() > 5, "{made}");
+        eprintln!("reference made for {pdf}: {made}");
+        let mut fields: serde_json::Map<String, Value> = made["fields"].as_object().unwrap().clone();
+        fields.insert("author".into(), json!("Doe, Jane"));
+        fields.insert("publisher".into(), json!("Example Press"));
+        let saved = ok("update_citation_fields", json!({ "title": title, "entryType": "book", "fields": fields }));
+        assert_eq!((saved["entry_type"].as_str(), saved["fields"]["publisher"].as_str()), (Some("book"), Some("Example Press")), "{saved}");
+        let again = ok("ensure_citation", json!({ "path": pdf }));
+        assert_eq!((again["created"].as_bool(), again["title"].as_str()), (Some(false), Some(title.as_str())), "a second quote finds the same one");
+        let cite = format!("<citation note=\"{title}\" narrative/>");
+        let html = ok("render", json!({ "content": cite, "contentType": "text/vnd.coqui", "noteId": "essay" })).as_str().unwrap().to_string();
+        assert!(html.contains("Doe"), "{html}");
+    }
+    ok("lock", json!({}));
+    std::fs::remove_dir_all(&dir).ok();
+}
