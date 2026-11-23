@@ -91,7 +91,7 @@ sidebar.right.webview
 - **`locations` replaced `target` everywhere**, thumbnails included. A vault made before this keeps its old
   thumbnail notes with `target`, and they have to be fixed by hand.
 - **One location, one component.** Components never stack at a location. A part of a place is a location of its own,
-  one level deeper: `sidebar.notes.pinned`, `sidebar.notes.chats`, `sidebar.notes.<whatever>`.
+  one level deeper: `sidebar.notes.pinned`, `sidebar.notes.journal`, `sidebar.notes.<whatever>`.
 - **The parent orders its parts.** The parent note's `order` field names them, read by the parent's `CQComponent`:
 
   ```
@@ -150,8 +150,8 @@ placeholders.
 | Component | Rust: input → output, presentation | Notes drive | Scheme drives | Location |
 |---|---|---|---|---|
 | `rail` | the panels (label, icon, location) → open a panel, fold; a column of icons, the fold control at the bottom | `order` (the panels) | nothing yet | `sidebar.collapsed` |
-| `note-sections` | its parts, and every note → what its parts do; its lists stacked, with the notes no list shows first | `label`, `icon` (shown on the rail), `order`, `rest` (list the leftover notes; on unless `false`) | nothing of its own | `sidebar.notes` |
-| `note-list` | notes, or a page → open a note, fold the list; a heading that folds, its notes with their icons, the note being read in bold; deeper lists after its notes | `label`, `icon`, `order` | what is listed: `(note-query :tag "pinned")` | `sidebar.notes.pinned`, `sidebar.notes.chats`, … many |
+| `note-sections` | its parts, and every note → what its parts do; its lists stacked, with the notes no list shows first | `label`, `icon` (shown on the rail), `order`, `rest` (list the leftover notes; on unless `false`), `exclude-types`, `exclude-tags` (notes with these content types or tags are not leftovers; a panel of their own lists them) | nothing of its own | `sidebar.notes` |
+| `note-list` | notes, or a page → open a note, fold the list; a heading that folds, its notes with their icons, the note being read in bold; deeper lists after its notes | `label`, `icon`, `order` | what is listed: `(note-query :tag "pinned")` | `sidebar.notes.pinned`, `sidebar.notes.journal`, … many |
 | `files` | folders, through `list_dir` → open a file; where the file browser is put | `label`, `icon` | nothing yet | `sidebar.files` |
 
 The file browser itself is still JavaScript, placed where `files` says. Porting it was outside the proof.
@@ -230,3 +230,7 @@ with `locations: chat editor`. `def-thumbnail` (`script.rs`) makes one with `:lo
 **For whoever takes this over.** The user decides; do not choose for them, and build nothing until they do. Present
 one point at a time with concrete examples. Record the decision here in the same turn it is made. Commits carry no
 attribution lines.
+
+Two more panels sit on the rail beside Notes, each listing one kind of note: `chats-panel` (`sidebar.chats`: a New chat
+action and the chats, newest first) and `library-panel` (`sidebar.library`: the references, each with the annotations
+made on it folded under it, and the annotations that name no reference).

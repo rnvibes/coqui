@@ -143,6 +143,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             mcp::mcp_status,
             mcp::mcp_enable,
             mcp::mcp_disable,
+            mcp::mcp_set_write,
             chromium::chromium_status,
             chromium::chromium_connect,
             chromium::chromium_disconnect,

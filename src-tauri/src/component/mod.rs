@@ -58,6 +58,7 @@ const MOST_DEPTH: usize = 12;
 
 mod calendar;
 mod chromium;
+mod panels;
 mod repl;
 mod sidebar;
 
@@ -72,7 +73,7 @@ pub trait CQComponent: Sync {
 }
 
 /// Every component there is. Adding one is a line here.
-static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel];
+static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel, &panels::ChatsPanel, &panels::LibraryPanel];
 
 /// A component note as the app reads it.
 pub struct ComponentNote {
@@ -105,7 +106,7 @@ fn component_notes(conn: &Connection) -> Result<Vec<ComponentNote>, String> {
     let rows: Vec<(String, String, String)> =
         stmt.query_map(params![KIND_FIELD, KIND], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?.flatten().collect();
     let mut fields = conn
-        .prepare("SELECT name, value_text FROM note_field WHERE note_id = ?1 AND value_type = 'text' ORDER BY ord")
+        .prepare("SELECT name, COALESCE(value_text, CASE WHEN value_bool = 1 THEN 'true' ELSE 'false' END) FROM note_field WHERE note_id = ?1 AND value_type IN ('text', 'boolean') ORDER BY ord")
         .map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(rows.len());
     for (id, title, content) in rows {
@@ -350,19 +351,30 @@ mod tests {
         let rail = drawn(&conn, false, "sidebar.collapsed");
         assert!(at(&rail, r#"data-panel="sidebar.notes""#) < at(&rail, r#"data-panel="sidebar.files""#), "{rail}");
         assert!(rail.contains(r#"data-panel="sidebar.repl""#) && rail.contains("ph-terminal"), "{rail}");
+        assert!(at(&rail, r#"data-panel="sidebar.notes""#) < at(&rail, r#"data-panel="sidebar.chats""#) && at(&rail, r#"data-panel="sidebar.chats""#) < at(&rail, r#"data-panel="sidebar.library""#) && at(&rail, r#"data-panel="sidebar.library""#) < at(&rail, r#"data-panel="sidebar.files""#), "{rail}");
         assert!(rail.contains("ph-notebook") && rail.contains("ph-folder") && rail.contains("data-fold"), "{rail}");
 
         // the Notes panel: what no list shows first, then the lists in its order, a list inside a list
         let notes = drawn(&conn, false, "sidebar.notes");
         assert!(at(&notes, ">Loose</a>") < at(&notes, r#"data-location="sidebar.notes.pinned""#), "{notes}");
-        let order = ["pinned", "chats", "annotations", "references", "journal", "calendars", "media", "templates", "system"];
+        // No system notes (thumbnails, templates, themes, components) leak into loose notes
+        let order = ["pinned", "journal", "calendars", "media", "system"];
         let places: Vec<usize> = order.iter().map(|o| at(&notes, &format!(r#"data-location="sidebar.notes.{o}""#))).collect();
         assert!(places.windows(2).all(|w| w[0] < w[1]), "{notes}");
-        assert!(at(&notes, r#"data-location="sidebar.notes.system.fonts""#) > places[8], "{notes}");
+        let loose = &notes[..places[0]];
+        assert!(!loose.contains("Thumbnail</a>"), "thumbnails must not leak into loose notes: {loose}");
+        assert!(!loose.contains("Template</a>"), "templates must not leak into loose notes: {loose}");
+        // Templates must not pollute the content groups
+        assert!(!notes[places[0]..places[3]].contains("Template</a>"), "templates must not appear in content groups: {notes}");
+        // System starts collapsed by default and holds its subgroups
+        assert!(notes.contains(r#"data-location="sidebar.notes.system" data-default-open="false"><summary>"#), "System must start collapsed: {notes}");
+        for sub in ["templates", "themes", "fonts", "components", "thumbnails"] {
+            assert!(at(&notes, &format!(r#"data-location="sidebar.notes.system.{sub}""#)) > places[4], "{notes}");
+        }
         let pinned = &notes[places[0]..places[1]];
         assert!(pinned.contains(">Vegeta</a>") && !notes[..places[0]].contains(">Vegeta</a>"), "a listed note is not among the rest: {notes}");
-        assert!(notes[places[8]..].contains(">Settings</a>"), "{notes}");
-        assert!(notes.contains(r#"class="sidebar-group sidebar-group-empty" data-location="sidebar.notes.chats""#), "no chats yet: {notes}");
+        assert!(notes[places[4]..].contains(">Settings</a>"), "{notes}");
+        assert!(!notes.contains("sidebar.notes.chats") && !notes.contains("sidebar.notes.references"), "chats and references have panels of their own: {notes}");
 
         // the Files panel is where the file browser goes
         assert!(drawn(&conn, false, "sidebar.files").contains(r#"data-mount="files""#));

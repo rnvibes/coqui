@@ -81,7 +81,7 @@ impl CQComponent for NoteSections {
         "note-sections"
     }
     fn params(&self) -> &'static [&'static str] {
-        &["icon", "order", "rest", "exclude-types"]
+        &["icon", "order", "rest", "exclude-types", "exclude-tags"]
     }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         // the lists first, so what they show is known
@@ -90,6 +90,14 @@ impl CQComponent for NoteSections {
         let mut items: Vec<Node> = Vec::new();
         if rest {
             let mut excluded = std::collections::HashSet::<String>::new();
+            // System notes (carrying `coqui:system`) never spill into the user's loose notes list.
+            if let Ok(mut stmt) = cx.scene.conn.prepare("SELECT DISTINCT note_id FROM note_field WHERE name = 'coqui:system'") {
+                if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                    for id in rows.flatten() {
+                        excluded.insert(id);
+                    }
+                }
+            }
             if let Some(raw) = cx.param("exclude-types") {
                 for tok in raw.split_whitespace() {
                     let lower = tok.to_ascii_lowercase();
@@ -100,6 +108,18 @@ impl CQComponent for NoteSections {
                     };
                     if let Ok(mut stmt) = cx.scene.conn.prepare("SELECT id FROM notes WHERE content_type = ?1") {
                         if let Ok(rows) = stmt.query_map([ct], |r| r.get::<_, String>(0)) {
+                            for id in rows.flatten() {
+                                excluded.insert(id);
+                            }
+                        }
+                    }
+                }
+            }
+            // Notes kept by a panel of their own (annotations and references in the Library) are not loose notes.
+            if let Some(raw) = cx.param("exclude-tags") {
+                for tag in raw.split_whitespace() {
+                    if let Ok(mut stmt) = cx.scene.conn.prepare("SELECT note_id FROM note_tag WHERE tag = ?1") {
+                        if let Ok(rows) = stmt.query_map([tag], |r| r.get::<_, String>(0)) {
                             for id in rows.flatten() {
                                 excluded.insert(id);
                             }
@@ -134,7 +154,7 @@ impl CQComponent for NoteList {
         "note-list"
     }
     fn params(&self) -> &'static [&'static str] {
-        &["icon", "order"]
+        &["icon", "order", "open"]
     }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let mut items: Vec<Node> = Vec::new();
@@ -163,11 +183,19 @@ impl CQComponent for NoteList {
         let class = if items.is_empty() { "sidebar-group sidebar-group-empty" } else { "sidebar-group" };
         let label = cx.note.param("label").unwrap_or(&cx.note.title).to_string();
         let summary = Node::el("summary", vec![icon(cx.param("icon"), "folder"), Node::text(format!(" {label}"))]);
-        let details = Node::el_attrs(
-            "details",
-            vec![("class", class.into()), ("data-location", cx.location.to_string()), ("open", String::new())],
-            vec![summary, Node::el("ul", items)],
+        let default_open = !matches!(
+            cx.param("open").map(str::to_lowercase).as_deref(),
+            Some("false" | "no" | "off" | "#f")
         );
+        let mut details_attrs = vec![
+            ("class", class.into()),
+            ("data-location", cx.location.to_string()),
+            ("data-default-open", if default_open { "true" } else { "false" }.into()),
+        ];
+        if default_open {
+            details_attrs.push(("open", String::new()));
+        }
+        let details = Node::el_attrs("details", details_attrs, vec![summary, Node::el("ul", items)]);
         Ok(Node::el_attrs("li", vec![("class", "sidebar-group-item".into())], vec![details]))
     }
 }

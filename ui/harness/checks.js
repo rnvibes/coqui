@@ -91,19 +91,19 @@ export async function runChecks() {
   await wait(200);
   check(
     'journal: :journal shows today as an unsaved note with the title and a log with its box',
-    title() === '@:/journal/2026/11/18' && !byTitleIn('@:/journal/2026/11/18') && $('#note-view table.interstitial-log tr.interstitial-entry input[data-log-note]') && $$('#note-view table.interstitial-log tr').length === 1,
+    title() === '2026/11/18' && !byTitleIn('2026/11/18') && $('#note-view table.interstitial-log tr.interstitial-entry input[data-log-note]') && $$('#note-view table.interstitial-log tr').length === 1,
     { title: title(), view: $('#note-view').innerHTML },
   );
   await command('open Elsewhere');
   await wait(200);
-  check('journal: leaving a day nobody wrote in leaves no note behind', !byTitleIn('@:/journal/2026/11/18'), [...M().notes.values()].map((n) => n.title));
+  check('journal: leaving a day nobody wrote in leaves no note behind', !byTitleIn('2026/11/18'), [...M().notes.values()].map((n) => n.title));
   await command('journal');
   await wait(200);
   const logBox = $('#note-view input[data-log-note]');
   logBox.value = 'stand-up ran long';
   key(logBox, 'Enter');
   await wait(300);
-  const day = byTitleIn('@:/journal/2026/11/18');
+  const day = byTitleIn('2026/11/18');
   check(
     'journal: Enter logs the entry under the minute, the note is saved with its tag, and the log shows it with the box ready',
     day && JSON.stringify(day.tags) === '["Journal"]' && day.fields[0].name === '09:31' && day.fields[0].text === 'stand-up ran long' && $('#note-view td.interstitial-time:not(.interstitial-now)')?.textContent === '9:31' && $('#note-view tr:not(.interstitial-entry) td.interstitial-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
@@ -120,7 +120,7 @@ export async function runChecks() {
   again.value = 'and another';
   key(again, 'Enter');
   await wait(300);
-  check('journal: a second entry in the same minute is added to that minute', byTitleIn('@:/journal/2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('@:/journal/2026/11/18').fields);
+  check('journal: a second entry in the same minute is added to that minute', byTitleIn('2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('2026/11/18').fields);
   M().clock = '10:05';
   const withList = $('#note-view input[data-log-note]');
   withList.value = '* [ ] call back';
@@ -130,16 +130,16 @@ export async function runChecks() {
   check('journal: a checklist entry has a box that belongs to its field', tick && tick.dataset.taskField === '10:05', $('#note-view').innerHTML);
   tick.click();
   await wait(300);
-  check('journal: ticking the box rewrites the text of that entry', byTitleIn('@:/journal/2026/11/18').fields.find((f) => f.name === '10:05').text === '* [x] call back' && $('#note-view td.interstitial-text input[type=checkbox]')?.checked, byTitleIn('@:/journal/2026/11/18').fields);
+  check('journal: ticking the box rewrites the text of that entry', byTitleIn('2026/11/18').fields.find((f) => f.name === '10:05').text === '* [x] call back' && $('#note-view td.interstitial-text input[type=checkbox]')?.checked, byTitleIn('2026/11/18').fields);
   await command('journal 2026-11-20');
   await wait(200);
-  check('journal: a date opens that day', title() === '@:/journal/2026/11/20', title());
+  check('journal: a date opens that day', title() === '2026/11/20', title());
   await command('journal 20th');
   await wait(100);
-  check('journal: a bad date says how to write one', message().includes('YYYY-MM-DD') && title() === '@:/journal/2026/11/20', message());
+  check('journal: a bad date says how to write one', message().includes('YYYY-MM-DD') && title() === '2026/11/20', message());
   await command('journal');
   await wait(200);
-  check('journal: and today again is the note that was made', title() === '@:/journal/2026/11/18' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 2, title());
+  check('journal: and today again is the note that was made', title() === '2026/11/18' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 2, title());
   // sort="descending" puts the latest entry first, and the box stays at the top
   M().notes.set('S', { id: 'S', title: 'Sorted', content: '<interstitial-log sort="descending"/>', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }, { name: '12:00', text: 'later' }] });
   await command('open Sorted');
@@ -173,7 +173,7 @@ export async function runChecks() {
     Object.entries(expected).every(([tag, box]) => rules[tag].entries === 1 && rules[tag].box === box),
     rules,
   );
-  for (const n of [...M().notes.values()].filter((n) => n.title.startsWith('@:/journal/') || ['Z', 'S'].includes(n.id) || /^T\d$/.test(n.id))) M().notes.delete(n.id);
+  for (const n of [...M().notes.values()].filter((n) => /^\d{4}\/\d{2}\/\d{2}$/.test(n.title) || ['Z', 'S'].includes(n.id) || /^T\d$/.test(n.id))) M().notes.delete(n.id);
 
   // an image note's caption is the alt text (else its title) and its description the aria-label
   M().notes.set('MID', { id: 'MID', title: 'cap.png', media: true, content_type: 'image/png', content: '', tags: [], fields: [{ name: 'caption', text: 'A caption' }, { name: 'description', text: 'A longer description' }] });

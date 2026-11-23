@@ -1,4 +1,4 @@
-//! The journal: a note for each day, `@:/journal/YYYY/MM/DD`, tagged `Journal`, with an `<interstitial-log/>` in it. What
+//! The journal: a note for each day, `YYYY/MM/DD`, tagged `Journal`, with an `<interstitial-log/>` in it. What
 //! happened at a time of the day is a field of the note named for the time (`09:31`), and its text is markup, so a
 //! checklist in it keeps its state in the text. Logging an entry adds to the field of the current minute (the clock is
 //! read here, never by the page), and ticking a box in an entry changes that field's text.
@@ -19,7 +19,7 @@ pub const TAG: &str = "Journal";
 
 /// The title of the note for a day.
 pub fn title_of(date: Date) -> String {
-    format!("@:/journal/{:04}/{:02}/{:02}", date.year(), date.month(), date.day())
+    format!("{:04}/{:02}/{:02}", date.year(), date.month(), date.day())
 }
 
 /// What a new day's note holds: its date, and the log.
@@ -198,13 +198,13 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         let opened = open_in(&conn, None, date(2026, 11, 18)).unwrap();
         assert!(!opened.saved);
-        assert_eq!(opened.note.title, "@:/journal/2026/11/18");
+        assert_eq!(opened.note.title, "2026/11/18");
         assert_eq!(opened.note.tags, ["Journal"]);
         assert_eq!(opened.note.content, "# November 18 2026\n\n<interstitial-log date=\"2026-11-18\"/>\n");
         let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0, "looking at a day makes nothing");
         // a day given by date
-        assert_eq!(open_in(&conn, Some("2026-01-05"), date(2026, 11, 18)).unwrap().note.title, "@:/journal/2026/01/05");
+        assert_eq!(open_in(&conn, Some("2026-01-05"), date(2026, 11, 18)).unwrap().note.title, "2026/01/05");
         for bad in ["2026-13-01", "2026-1-5", "yesterday", "2026/11/18", "20261118"] {
             assert!(open_in(&conn, Some(bad), date(2026, 11, 18)).unwrap_err().contains("YYYY-MM-DD"), "{bad}");
         }

@@ -144,6 +144,7 @@ export function showNote(root, status, onLock, notice = '') {
     showMain: (html, opts) => stage.showPanel(html, opts),
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
+    onNewChat: () => enqueue(() => openChat()),
     setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
@@ -1536,12 +1537,18 @@ export function showNote(root, status, onLock, notice = '') {
   // `:mcp` shows whether the read-only MCP server is on, with the address and token a client needs;
   // `:mcp on` and `:mcp off` switch it. Only notes whose `coqui:permissions` lists `mcp` (and `index`, to be searched) are shared.
   async function mcpCommand(arg) {
-    if (arg && arg !== 'on' && arg !== 'off') {
-      setMessage('Usage: :mcp [on|off]');
+    if (arg && !['on', 'off', 'rw', 'ro'].includes(arg)) {
+      setMessage('Usage: :mcp [on|off|rw|ro]');
       return;
     }
-    const s = await invoke(arg === 'on' ? 'mcp_enable' : arg === 'off' ? 'mcp_disable' : 'mcp_status');
-    setMessage(s.enabled ? `MCP on: ${s.url} token ${s.token}` : 'MCP off (:mcp on starts it)');
+    let s;
+    if (arg === 'on') s = await invoke('mcp_enable');
+    else if (arg === 'off') s = await invoke('mcp_disable');
+    else if (arg === 'rw') s = await invoke('mcp_set_write', { allow: true });
+    else if (arg === 'ro') s = await invoke('mcp_set_write', { allow: false });
+    else s = await invoke('mcp_status');
+    const modeLabel = s.writable ? 'read-write' : 'read-only';
+    setMessage(s.enabled ? `MCP on (${modeLabel}): ${s.url} token ${s.token}` : 'MCP off (:mcp on for read-only, :mcp rw for read-write)');
   }
 
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -1747,6 +1754,10 @@ export function showNote(root, status, onLock, notice = '') {
   const events = createEvents(listen);
   wireDisplay(events);
   events.on('chromium', () => sidebar.refreshIf('sidebar.chromium'));
+  events.on('vault', (payload) => {
+    void refreshSidebar();
+    if (payload && payload.noteId) void reloadIfTouched([{ id: payload.noteId }]);
+  });
   // The backend's messages this page listens for: what each one does. Every one is taken away again in teardown.
   const LISTENERS = [
     // the menu

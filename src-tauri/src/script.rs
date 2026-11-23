@@ -843,7 +843,7 @@ fn ask(title: Option<String>) -> Vec<SteelVal> {
 
 /// Read a `select` call's keywords and boolean clauses into a query.
 fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
-    const KEYWORDS: &str = ":tag :title :starts-with :ends-with :search :type :untagged :system :not-system :field :above :below :has :linked-to :linked-from :where :sort :desc :limit";
+    const KEYWORDS: &str = ":tag :title :starts-with :ends-with :search :type :untagged :system :not-system :all :field :above :below :has :linked-to :linked-from :where :sort :desc :limit";
     let keyword = |v: &SteelVal| match v {
         SteelVal::SymbolV(s) => s.strip_prefix("#:").map(str::to_string),
         _ => None,
@@ -877,6 +877,7 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
         Sort(Sort),
         Desc(bool),
         Limit(usize),
+        IncludeAll,
     }
 
     fn parse_step(
@@ -899,10 +900,22 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             "linked-from" => Cond::LinkedFrom(text(a, ":linked-from")?),
             "has" => Cond::Has(name(a, ":has")?),
             "type" => Cond::Type(crate::content_type::by_name(&text(a, ":type")?).map_err(|e| format!("note-query: {e}"))?),
-            // takes no value, so it uses one slot
+            // takes no value, so it uses one slot (except :system "role" shorthand)
             "untagged" => return Ok((Step::Cond(Cond::Untagged), 1)),
-            "system" => return Ok((Step::Cond(Cond::System(true)), 1)),
+            "system" => {
+                if let Some(SteelVal::StringV(role)) = a {
+                    return Ok((
+                        Step::Cond(Cond::And(vec![
+                            Cond::System(true),
+                            Cond::Field("coqui:system".into(), Operand::Text(role.to_string())),
+                        ])),
+                        2,
+                    ));
+                }
+                return Ok((Step::Cond(Cond::System(true)), 1));
+            }
             "not-system" => return Ok((Step::Cond(Cond::System(false)), 1)),
+            "all" if allow_query_opts => return Ok((Step::IncludeAll, 1)),
             "where" => {
                 let Some(v) = a else {
                     return Err("note-query: :where needs a condition".into());
@@ -1039,7 +1052,18 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
         Ok(if conds.len() == 1 { conds.pop().unwrap() } else { Cond::And(conds) })
     }
 
+    fn mentions_system(c: &Cond) -> bool {
+        match c {
+            Cond::System(_) => true,
+            Cond::Field(f, _) | Cond::Has(f) if f == "coqui:system" => true,
+            Cond::And(v) | Cond::Or(v) => v.iter().any(mentions_system),
+            Cond::Not(inner) => mentions_system(inner),
+            _ => false,
+        }
+    }
+
     let mut q = Query::default();
+    let mut include_all = false;
     let mut i = 0;
     while i < args.len() {
         if matches!(args[i], SteelVal::ListV(_)) {
@@ -1056,8 +1080,12 @@ fn parse_query(args: &[SteelVal]) -> Result<Query, String> {
             Step::Sort(s) => q.sort = Some(s),
             Step::Desc(d) => q.desc = d,
             Step::Limit(l) => q.limit = Some(l),
+            Step::IncludeAll => include_all = true,
         }
         i += advance;
+    }
+    if !include_all && !q.conds.iter().any(mentions_system) {
+        q.conds.push(Cond::System(false));
     }
     Ok(q)
 }
@@ -4006,34 +4034,6 @@ fn run(engine: &mut Engine, source: &str) -> Result<SteelVal, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::markup::NoVault;
-
-    fn text(r: Result<Shown, String>) -> Result<String, String> {
-        r.map(|s| match s {
-            Shown::Text(t) => t,
-            Shown::Page(n) => format!("PAGE {}", crate::node::to_html(&n)),
-        })
-    }
-
-    #[test]
-    fn inspect_gives_the_value_steel_sees() {
-        let seen = |src: &str| inspect("", src, &NoVault, None).map(|i| i.value);
-        assert_eq!(seen("(+ 1 2 3)"), Ok("6".to_string()));
-        assert_eq!(seen("\"hi\""), Ok("hi".to_string()), "a string is its text");
-        assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));
-        assert!(seen("(").is_err());
-    }
-
-    fn run_plain(src: &str) -> Result<String, String> {
-        text(eval(src, &NoVault, None))
-    }
-
-    /// The page a script builds, as HTML.
-    fn html(src: &str) -> Result<String, String> {
-        text(eval(src, &vault(), Some("a"))).map(|t| t.strip_prefix("PAGE ").unwrap_or(&t).to_string())
-    }
-
 
     #[test]
     fn scheme_model_believes_and_relevant_end_to_end() {
@@ -4106,6 +4106,34 @@ mod tests {
         .unwrap();
         assert_eq!(with_state, crate::script::Shown::Text("(#false #true)".into()));
         assert!(teke::decision_manager::current_state().is_none());
+    }
+
+    use super::*;
+    use crate::markup::NoVault;
+
+    fn text(r: Result<Shown, String>) -> Result<String, String> {
+        r.map(|s| match s {
+            Shown::Text(t) => t,
+            Shown::Page(n) => format!("PAGE {}", crate::node::to_html(&n)),
+        })
+    }
+
+    #[test]
+    fn inspect_gives_the_value_steel_sees() {
+        let seen = |src: &str| inspect("", src, &NoVault, None).map(|i| i.value);
+        assert_eq!(seen("(+ 1 2 3)"), Ok("6".to_string()));
+        assert_eq!(seen("\"hi\""), Ok("hi".to_string()), "a string is its text");
+        assert_eq!(seen("'(1 2)"), Ok("(1 2)".to_string()));
+        assert!(seen("(").is_err());
+    }
+
+    fn run_plain(src: &str) -> Result<String, String> {
+        text(eval(src, &NoVault, None))
+    }
+
+    /// The page a script builds, as HTML.
+    fn html(src: &str) -> Result<String, String> {
+        text(eval(src, &vault(), Some("a"))).map(|t| t.strip_prefix("PAGE ").unwrap_or(&t).to_string())
     }
 
     struct Notes(Vec<NoteData>);

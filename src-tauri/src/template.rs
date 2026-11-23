@@ -14,7 +14,7 @@ pub const TEMPLATE_TAG: &str = "template";
 /// Fields that describe the template itself, not the note it makes (including its `label`, which names the template in
 /// lists). Every other field, `coqui:` ones included
 /// (a chat keeps its model in one), is copied.
-const META: [&str; 4] = [CREATES, TITLE, "label", crate::builtin::SYSTEM_ICON_FIELD];
+const META: [&str; 5] = [CREATES, TITLE, "label", crate::builtin::SYSTEM_ICON_FIELD, "coqui:system"];
 /// How a note made from the template is titled when no title is given. Text starting with `(` is Scheme (see
 /// `title_of`); anything else is the title as written, with its `{name}` inputs filled. It describes the template, so it is
 /// not carried onto the clone.

@@ -201,7 +201,7 @@ const handlers = {
   journal: ({ date }) => {
     const day = (date || M.today || '2026-11-18').split('-');
     if (day.length !== 3 || day.some((d) => !/^\d+$/.test(d))) throw `\`${date}\` is not a date: write it as YYYY-MM-DD`;
-    const title = `@:/journal/${day[0]}/${day[1]}/${day[2]}`;
+    const title = `${day[0]}/${day[1]}/${day[2]}`;
     const had = byTitle(title);
     if (had) return { note: { ...had }, saved: true };
     return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };

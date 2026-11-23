@@ -15,7 +15,7 @@ const CALENDAR = 'sidebar.calendar';
 
 /** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
 export function loadSidebarState() {
-  const fresh = { panel: FIRST_PANEL, folded: false, closed: [], tab: '' };
+  const fresh = { panel: FIRST_PANEL, folded: false, closed: [], opened: [], tab: '' };
   try {
     const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
     return {
@@ -24,6 +24,7 @@ export function loadSidebarState() {
       tab: typeof kept.tab === 'string' ? kept.tab : '',
       folded: kept.folded === true,
       closed: Array.isArray(kept.closed) ? kept.closed.filter((l) => typeof l === 'string') : [],
+      opened: Array.isArray(kept.opened) ? kept.opened.filter((l) => typeof l === 'string') : [],
     };
   } catch {
     return fresh;
@@ -65,7 +66,7 @@ export function markCurrent(root, id) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, setMessage }) {
+export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, onNewChat, setMessage }) {
   const state = loadSidebarState();
   // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
   // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
@@ -83,11 +84,15 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   const paintPanel = (html) => {
     panel.innerHTML = html;
     for (const d of panel.querySelectorAll('details[data-location]')) {
-      if (state.closed.includes(d.dataset.location)) d.open = false;
+      const defaultOpen = d.dataset.defaultOpen !== 'false';
+      if (defaultOpen && state.closed.includes(d.dataset.location)) d.open = false;
+      else if (!defaultOpen && state.opened.includes(d.dataset.location)) d.open = true;
       d.addEventListener('toggle', () => {
         const at = d.dataset.location;
         state.closed = state.closed.filter((l) => l !== at);
-        if (!d.open) state.closed.push(at);
+        state.opened = state.opened.filter((l) => l !== at);
+        if (defaultOpen && !d.open) state.closed.push(at);
+        else if (!defaultOpen && d.open) state.opened.push(at);
         saveSidebarState(state);
       });
     }
@@ -216,7 +221,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   }
 
   aside.addEventListener('click', (e) => {
-    const at = e.target.closest && e.target.closest('[data-panel], [data-fold], a[data-id], [data-cal-view], [data-cal-tab], [data-chromium-action], [data-chromium-tab], [data-chromium-copy], [data-repl-action]');
+    const at = e.target.closest && e.target.closest('[data-panel], [data-fold], a[data-id], [data-cal-view], [data-cal-tab], [data-chromium-action], [data-chromium-tab], [data-chromium-copy], [data-repl-action], [data-chat-action]');
     if (!at) {
       onLink(e);
       return;
@@ -233,6 +238,9 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     }
     else if (at.dataset.replAction === 'new') {
       onNewRepl?.();
+    }
+    else if (at.dataset.chatAction === 'new') {
+      onNewChat?.();
     }
     else if (at.hasAttribute('data-fold')) fold();
     else onOpen(at.dataset.id);

@@ -18,6 +18,9 @@ pub const DISPLAY: &str = "display";
 /// The topic for Chromium CDP connection/tab status updates.
 pub const CHROMIUM: &str = "chromium";
 
+/// The topic for out-of-band vault note mutations (e.g. MCP writes).
+pub const VAULT: &str = "vault";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
     pub topic: String,
@@ -38,6 +41,11 @@ impl Event {
     /// Notify the UI that the Chromium CDP connection or tab list changed.
     pub fn chromium(payload: Value) -> Event {
         Event { topic: CHROMIUM.into(), payload }
+    }
+
+    /// Notify the UI that a note was created or updated out of band (e.g. via MCP).
+    pub fn vault_changed(note_id: &str) -> Event {
+        Event { topic: VAULT.into(), payload: json!({ "noteId": note_id }) }
     }
 }
 
