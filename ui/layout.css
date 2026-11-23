@@ -139,6 +139,80 @@
     overflow-wrap: anywhere;
   }
 
+  /* the aurora: slow ribbons of a theme's three hues (--aurora-1..3, set by dark themes) along the sidebar edge and the
+     status bar, and around the prompt box while the model works. Settings set its strength (0 to 1), speed and width (multipliers);
+     a theme without the hues shows nothing */
+  :root {
+    --aurora-c1: color-mix(in srgb, var(--aurora-1, transparent) calc(var(--aurora-strength, 0.4) * 100%), transparent);
+    --aurora-c2: color-mix(in srgb, var(--aurora-2, transparent) calc(var(--aurora-strength, 0.4) * 100%), transparent);
+    --aurora-c3: color-mix(in srgb, var(--aurora-3, transparent) calc(var(--aurora-strength, 0.4) * 100%), transparent);
+  }
+
+  @keyframes aurora-drift {
+    from { background-position-y: 0; }
+    to { background-position-y: 480px; }
+  }
+
+  @keyframes aurora-glow {
+    0%, 100% { box-shadow: 0 0 calc(12px * var(--aurora-width, 1)) -3px var(--aurora-c1); }
+    33% { box-shadow: 0 0 calc(12px * var(--aurora-width, 1)) -3px var(--aurora-c2); }
+    66% { box-shadow: 0 0 calc(12px * var(--aurora-width, 1)) -3px var(--aurora-c3); }
+  }
+
+  @keyframes aurora-glow-working {
+    0%, 100% { box-shadow: 0 0 calc(16px * var(--aurora-width, 1)) -2px var(--aurora-c1); }
+    33% { box-shadow: 0 0 calc(20px * var(--aurora-width, 1)) -2px var(--aurora-c2); }
+    66% { box-shadow: 0 0 calc(16px * var(--aurora-width, 1)) -2px var(--aurora-c3); }
+  }
+
+  #app:has(> #modeline) > aside::before,
+  #app:has(> #modeline) > aside::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: calc(16px * var(--aurora-width, 1));
+    pointer-events: none;
+    z-index: 3;
+    background-repeat: repeat-y;
+    -webkit-mask-image: linear-gradient(to left, #000, transparent);
+    mask-image: linear-gradient(to left, #000, transparent);
+  }
+
+  #app:has(> #modeline) > aside::before {
+    background-image: linear-gradient(180deg, var(--aurora-c1), var(--aurora-c2), var(--aurora-c3), var(--aurora-c1));
+    background-size: 100% 480px;
+    animation: aurora-drift calc(40s / var(--aurora-speed, 1)) linear infinite;
+  }
+
+  /* a second ribbon, going the other way at another pace, so the two never line up twice */
+  #app:has(> #modeline) > aside::after {
+    background-image: linear-gradient(180deg, var(--aurora-c3), var(--aurora-c1), var(--aurora-c2), var(--aurora-c3));
+    background-size: 100% 320px;
+    animation: aurora-drift calc(27s / var(--aurora-speed, 1)) linear infinite reverse;
+    opacity: 0.6;
+  }
+
+  #modeline {
+    animation: aurora-glow calc(30s / var(--aurora-speed, 1)) ease-in-out infinite;
+  }
+
+  :root[data-working] .llm-composer-editor,
+  :root[data-working] .repl-composer {
+    animation: aurora-glow-working calc(8s / var(--aurora-speed, 1)) ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #app:has(> #modeline) > aside::before,
+    #app:has(> #modeline) > aside::after,
+    #modeline,
+    :root[data-working] .llm-composer-editor,
+    :root[data-working] .repl-composer {
+      animation: none;
+    }
+  }
+
   /* folded, the sidebar is its rail */
   #app:has(> #modeline):has(> aside.folded) {
     grid-template-columns: var(--rail-width, 2.75rem) minmax(0, 1fr);

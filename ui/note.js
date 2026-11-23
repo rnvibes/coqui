@@ -747,8 +747,13 @@ export function showNote(root, status, onLock, notice = '') {
   let replChatTimer = null;
   const CHAT_WORDS = { queued: 'waiting for the model', thinking: 'thinking…', responding: 'answering…' };
   /** The chat is over (or there is none): stop counting seconds. */
+  /** The page says the model is at work (the aurora around the prompt box shows it) while a chat message or a REPL chat goes on. */
+  function syncWorking() {
+    document.documentElement.toggleAttribute('data-working', llmSending || Boolean(replChat));
+  }
   function endChat() {
     replChat = null;
+    syncWorking();
     clearInterval(replChatTimer);
     replChatTimer = null;
   }
@@ -835,6 +840,7 @@ export function showNote(root, status, onLock, notice = '') {
       // a chat that goes on keeps its notice up until it answers
       endChat();
       replChat = { handle: result.chat.handle, title: result.chat.title, reused: Boolean(result.chat.reused), rolledOver: Boolean(result.chat.rolled_over), replNoteId: note.id, status: 'queued', pieces: 0, startedAt: Date.now() };
+      syncWorking();
       showChatNotice();
     } else if (result.notice) {
       activeReplComposer?.notice(result.notice);
@@ -1058,6 +1064,7 @@ export function showNote(root, status, onLock, notice = '') {
     });
     let active = true;
     llmSending = true;
+    syncWorking();
     const offs = []; // the listeners this turn adds, taken away when it ends however it ends
     let updated;
     try {
@@ -1078,6 +1085,7 @@ export function showNote(root, status, onLock, notice = '') {
     } finally {
       active = false;
       llmSending = false;
+      syncWorking();
       stream.stop();
       for (const off of offs) off();
     }

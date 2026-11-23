@@ -112,6 +112,36 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
           (opt cur cur cur)
           '()))))
 
+(def default-theme "@:/ui/styles/folio")
+
+;; a theme has an aurora when its stylesheet gives it the hues (--aurora-1); then, and only then, the dials show
+(def (theme-supports-aurora? title)
+  (let ((n (note-get (if (equal? title "") default-theme title))))
+    (and n (string-contains? (format :string "%s" (note-content n)) "--aurora-1"))))
+
+(def (aurora-rows)
+  (if (theme-supports-aurora? (setting :ui.theme))
+      (list
+            (tr
+              (td "Aurora Strength")
+              (td (let ((a (setting :ui.aurora)))
+                    (list (html:input :type "range" :bind "ui.aurora" :min "0" :max "100" :step "5" :value (if (equal? a "") "40" a))
+                          " " (span (if (equal? a "") "default" (string-append a "%"))))))
+              (td) (td) (td))
+            (tr
+              (td "Aurora Speed")
+              (td (let ((a (setting :ui.aurora-speed)))
+                    (list (html:input :type "range" :bind "ui.aurora-speed" :min "25" :max "300" :step "5" :value (if (equal? a "") "100" a))
+                          " " (span (if (equal? a "") "default" (string-append a "%"))))))
+              (td) (td) (td))
+            (tr
+              (td "Aurora Width")
+              (td (let ((a (setting :ui.aurora-width)))
+                    (list (html:input :type "range" :bind "ui.aurora-width" :min "25" :max "400" :step "5" :value (if (equal? a "") "100" a))
+                          " " (span (if (equal? a "") "default" (string-append a "%"))))))
+              (td) (td) (td)))
+      '()))
+
 (table
   (thead
     (tr (th "Setting") (th "Value") (th "Size (px)") (th "Line Height") (th "Weight")))
@@ -134,6 +164,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
             (list (html:input :type "range" :bind "ui.sidebar-icon-size" :min "12" :max "48" :step "1" :value (if (equal? isz "") "16" isz))
                   " " (span (if (equal? isz "") "default" (string-append isz "px"))))))
       (td) (td) (td))
+    (aurora-rows)
     (tr
       (td "Theme")
       (td (theme-select))

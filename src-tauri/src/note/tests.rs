@@ -2178,6 +2178,28 @@ fn builtin_settings_renders_bound_controls_and_lists_themes() {
     assert!(html.contains(r#"data-note="builtin:settings""#), "{html}");
     assert!(html.contains(r#"<option value="warm-paper.css">Warm Paper</option>"#), "{html}");
     assert!(html.contains(r#"<option value="Slate">Slate</option>"#), "{html}");
+    // the aurora dials show only for a theme whose stylesheet gives it the hues: the default theme has none
+    assert!(!html.contains("Aurora Strength"), "{html}");
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "t-glow".into(),
+            title: "Glow".into(),
+            content: ":root { --aurora-1: #d9553a; }".into(),
+            tags: vec![],
+            fields: vec![FieldIn { name: THEME_FIELD.into(), text: "true".into() }],
+            content_type: crate::content_type::CSS.into(),
+        },
+    )
+    .unwrap();
+    let mut fields: Vec<FieldIn> = settings.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+    fields.retain(|f| f.name != "ui.theme");
+    fields.push(FieldIn { name: "ui.theme".into(), text: "Glow".into() });
+    write_note(&conn, &NoteIn { id: settings.id.clone(), title: settings.title.clone(), content: settings.content.clone(), tags: settings.tags.clone(), fields, content_type: settings.content_type.clone() }).unwrap();
+    let html = shown(&conn, &settings.id, &settings.content);
+    for dial in ["Aurora Strength", "Aurora Speed", "Aurora Width"] {
+        assert!(html.contains(dial), "{dial}: {html}");
+    }
 }
 
 #[test]

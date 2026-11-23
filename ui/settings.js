@@ -6,6 +6,10 @@ import { invoke } from '@tauri-apps/api/core';
 export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'ui.theme';
 export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
+/** The aurora's strength (0 to 100), speed and width (percentages of the normal pace and size); empty means the stylesheet's own. */
+export const AURORA_KEY = 'ui.aurora';
+export const AURORA_SPEED_KEY = 'ui.aurora-speed';
+export const AURORA_WIDTH_KEY = 'ui.aurora-width';
 /** The theme used when none is chosen: the note the app seeds (see src-tauri/src/builtin.rs). */
 export const DEFAULT_THEME = '@:/ui/styles/folio';
 export const THEME_FIELD = 'coqui:theme';
@@ -84,6 +88,11 @@ export function applySettings(fields = []) {
   const iconSize = formatSize(byKey.get(SIDEBAR_ICON_KEY));
   if (iconSize) rootStyle.setProperty('--sidebar-icon-size', iconSize);
   else rootStyle.removeProperty('--sidebar-icon-size');
+  for (const [key, prop] of [[AURORA_KEY, '--aurora-strength'], [AURORA_SPEED_KEY, '--aurora-speed'], [AURORA_WIDTH_KEY, '--aurora-width']]) {
+    const n = Number.parseFloat(byKey.get(key));
+    if (Number.isFinite(n) && n >= 0) rootStyle.setProperty(prop, String(n / 100));
+    else rootStyle.removeProperty(prop);
+  }
   void applyThemeByTitle(byKey.get(THEME_KEY) || '');
 }
 
