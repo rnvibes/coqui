@@ -27,6 +27,8 @@
   --border-subtle: #e0dcc7;
   --border-faint: #efebd4;
   --shadow-popup: 0 4px 16px rgb(92 106 114 / 0.14);
+  --edge-shadow: inset -7px 0 8px -8px rgb(92 106 114 / 0.16); /* a soft shade where the sidebar meets the page */
+  --lift-shadow: 0 0 10px -3px rgb(92 106 114 / 0.22); /* a faint lift under the status bar and the prompt box */
 
   --accent: #8da101;
   --on-accent: #fdf6e3; /* text on the accent (the mode pill) */
