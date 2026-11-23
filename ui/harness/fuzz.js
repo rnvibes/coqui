@@ -70,7 +70,7 @@ export async function runFuzz(seed, steps) {
     ['type', 6, async () => inEdit() && editor().dispatch({ changes: { from: editor().state.selection.main.head, insert: r.pick(PIECES) } })],
     ['retitle', 4, async () => inEdit() && setTitle(r.pick(TITLES))],
     ['add tag', 3, async () => {
-      const input = $('input[placeholder="add tag"]');
+      const input = $('input[placeholder="Press enter to confirm tag…"]');
       if (!inEdit() || !input) return;
       input.value = r.pick(TAGS);
       key(input, 'Enter');

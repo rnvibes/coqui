@@ -7,7 +7,7 @@ import { el } from './dom.js';
  */
 export function tagsEditor(getTags, onChange = () => {}, { label = true } = {}) {
   const root = el('div');
-  const input = el('input', '', { type: 'text', placeholder: 'add tag', autocomplete: 'off' });
+  const input = el('input', '', { type: 'text', placeholder: 'Press enter to confirm tag…', autocomplete: 'off' });
 
   function paint() {
     root.replaceChildren(...(label ? ['Tags: '] : []));

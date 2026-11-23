@@ -58,6 +58,13 @@ export function formatTokens(n) {
   return `${Math.round(n / 1000)}K`;
 }
 
+export const TOAST_MAX = 100;
+/** A toast's text, cut to TOAST_MAX characters with an ellipsis. */
+export function toastText(text) {
+  const t = String(text);
+  return t.length > TOAST_MAX ? `${t.slice(0, TOAST_MAX - 1)}…` : t;
+}
+
 /** The two halves of the line as text. `mode` is 'view' or a Vim mode. */
 export function modelineText({ mode = 'view', title = '', tags = [], scratch = false, words = 0, line = 1, col = 1, lines = 1, scroll = 'All', chatTokens = null }) {
   const left = [MODE_LABELS[mode] || MODE_LABELS.normal, title.trim() || 'Untitled Note', ...tags];
@@ -77,7 +84,36 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
   const leftEl = el('span', '', { className: 'modeline-left' });
   const midSep = el('span', '  ‖  ', { className: 'modeline-sep' });
   const rightEl = el('span', '', { className: 'modeline-right' });
-  host.replaceChildren(leftEl, midSep, rightEl);
+  // The toast: a short notice after the note's name, before the counts. Blank (and gone from the layout) unless it has something to say.
+  const toastEl = el('span', '', { className: 'modeline-toast', role: 'status', hidden: true });
+  toastEl.setAttribute('aria-live', 'polite');
+  host.replaceChildren(leftEl, midSep, toastEl, rightEl);
+  let toastToken = null;
+  let toastTimer = 0;
+  const clearToast = (token) => {
+    if (token !== undefined && token !== toastToken) return; // a later message is showing; not ours to clear
+    clearTimeout(toastTimer);
+    toastToken = null;
+    toastEl.textContent = '';
+    toastEl.hidden = true;
+  };
+  /** Show `text` (capped at TOAST_MAX characters). Sticky ones stay until `clearToast(token)`; the others fade after `ms`. */
+  const toast = (text, { sticky = false, ms = 4000, html = null } = {}) => {
+    const t = String(text ?? '');
+    if (!t) {
+      clearToast();
+      return null;
+    }
+    clearTimeout(toastTimer);
+    const token = {};
+    toastToken = token;
+    if (html !== null) toastEl.innerHTML = html; // from the backend's allowlisted writer, never from user markup directly
+    else toastEl.textContent = toastText(t);
+    toastEl.title = t.length > TOAST_MAX || html !== null ? t : '';
+    toastEl.hidden = false;
+    if (!sticky) toastTimer = setTimeout(() => clearToast(token), ms);
+    return token;
+  };
 
   host.addEventListener('click', (e) => {
     const seg = e.target?.closest?.('[data-action]');
@@ -126,7 +162,7 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     cache[side] = nextCache;
   };
 
-  return function paintModeline() {
+  const paintModeline = function paintModeline() {
     refresh();
     const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl } = getState();
     if (stage?.current) {
@@ -187,4 +223,7 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     syncSegments(leftEl, left, 'left');
     syncSegments(rightEl, right, 'right');
   };
+  paintModeline.toast = toast;
+  paintModeline.clearToast = clearToast;
+  return paintModeline;
 }

@@ -105,11 +105,11 @@ export async function runRecording() {
 
   key(document.body, 'i');
   await wait(80);
-  const tagInput = $('input[placeholder="add tag"]');
+  const tagInput = $('input[placeholder="Press enter to confirm tag…"]');
   tagInput.value = 'x';
   key(tagInput, 'Enter');
-  $('input[placeholder="field name"]').value = 'dose';
-  $('input[placeholder="field value"]').value = '5';
+  $('input[placeholder="Key"]').value = 'dose';
+  $('input[placeholder="Value"]').value = '5';
   await click(button('+ ADD'));
   step('in the editor: added a tag and a field');
   await escEsc();

@@ -192,7 +192,7 @@
   "tags": "Tags: ",
   "fields": "",
   "editorDoc": "",
-  "focus": "input[title][Untitled: saved as Note]",
+  "focus": "input[title][Note(n)]",
   "calls": [
    "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
    "draw_component",
@@ -321,7 +321,7 @@
   "tags": "Tags: x× ",
   "fields": "",
   "editorDoc": "other body",
-  "focus": "input[field name]",
+  "focus": "input[Key]",
   "calls": []
  },
  {
@@ -439,7 +439,7 @@
   "tags": "Tags: ",
   "fields": "",
   "editorDoc": "second",
-  "focus": "input[title][Untitled: saved as Note]",
+  "focus": "input[title][Note(n)]",
   "calls": [
    "get_note:{\"id\":\"<id>\"}",
    "render",

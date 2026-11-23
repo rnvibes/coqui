@@ -96,7 +96,7 @@ export function showNote(root, status, onLock, notice = '') {
   const cmdInput = el('input', '', { type: 'text', autocomplete: 'off' });
   cmdForm.append(':', cmdInput);
 
-  const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off', placeholder: 'Untitled: saved as Note' });
+  const titleInput = el('input', '', { type: 'text', name: 'title', autocomplete: 'off', placeholder: 'Note(n)' });
   const titleLabel = el('label', 'Title:', { className: 'meta-label' });
   titleLabel.htmlFor = 'note-title';
   titleInput.id = 'note-title';
@@ -360,15 +360,28 @@ export function showNote(root, status, onLock, notice = '') {
   const ZONED_TODO =
     'not implemented: decision required: a date-time control cannot show this time in your own zone; it edits the reading in the time’s zone and keeps the zone.';
 
+  // The (:key value) of the field being edited, in the modeline's toast while its inputs have focus.
+  let fieldToast = null;
+  function sayField(key, value) {
+    fieldToast = key ? paintModeline.toast(`(:${key}${value ? ` ${value}` : ''})`, { sticky: true }) : (paintModeline.clearToast(fieldToast), null);
+  }
+  function unsayField() {
+    paintModeline.clearToast(fieldToast);
+    fieldToast = null;
+  }
   function paintFields() {
     fieldsEl.replaceChildren();
     note.fields.forEach((f, index) => {
       const input = el('input', '', { type: 'text', value: f.text, className: 'field-value', autocomplete: 'off' });
       input.addEventListener('input', () => {
         f.text = input.value;
+        sayField(f.name, f.text);
       });
+      input.addEventListener('focus', () => sayField(f.name, f.text));
+      input.addEventListener('blur', unsayField);
       const label = el('span', `${f.name}:`, { className: 'field-name' });
-      const remove = el('button', 'Remove field', { type: 'button' });
+      const remove = el('button', '', { type: 'button', title: 'Remove field', ariaLabel: 'Remove field' });
+      remove.append(icon('trash-simple'));
       remove.addEventListener('click', () => {
         note.fields.splice(index, 1);
         paintFields();
@@ -384,9 +397,10 @@ export function showNote(root, status, onLock, notice = '') {
       }
     });
 
-    const nameIn = el('input', '', { type: 'text', placeholder: 'field name', className: 'field-key', autocomplete: 'off' });
-    const valueIn = el('input', '', { type: 'text', placeholder: 'field value', className: 'field-value', autocomplete: 'off' });
-    const add = el('button', 'New Field', { type: 'button' });
+    const nameIn = el('input', '', { type: 'text', placeholder: 'Key', className: 'field-key', autocomplete: 'off' });
+    const valueIn = el('input', '', { type: 'text', placeholder: 'Value', className: 'field-value', autocomplete: 'off' });
+    const add = el('button', '', { type: 'button', title: 'New field', ariaLabel: 'New field' });
+    add.append(icon('plus'));
     const doAdd = () => {
       const name = nameIn.value.trim();
       if (!name) return;
@@ -394,7 +408,7 @@ export function showNote(root, status, onLock, notice = '') {
       if (existing) existing.text = valueIn.value;
       else note.fields.push({ name, text: valueIn.value });
       paintFields();
-      fieldsEl.querySelector('input[placeholder="field name"]').focus();
+      fieldsEl.querySelector('input[placeholder="Key"]').focus();
     };
     add.addEventListener('click', doAdd);
     nameIn.addEventListener('keydown', (e) => {
@@ -409,14 +423,19 @@ export function showNote(root, status, onLock, notice = '') {
         doAdd();
       }
     });
-    add.classList.add('field-add-button'); // its own row under the key and the value
+    const addActions = el('span', '', { className: 'field-actions' }); // the same cell as a field's trash button
+    addActions.append(add);
     const sayAdd = () => {
       const k = nameIn.value.trim();
-      add.textContent = k ? `New Field (:${k}${valueIn.value ? ` ${valueIn.value}` : ''})` : 'New Field';
+      sayField(k, valueIn.value);
     };
     nameIn.addEventListener('input', sayAdd);
     valueIn.addEventListener('input', sayAdd);
-    fieldsEl.append(nameIn, valueIn, add);
+    for (const input of [nameIn, valueIn]) {
+      input.addEventListener('focus', sayAdd);
+      input.addEventListener('blur', unsayField);
+    }
+    fieldsEl.append(nameIn, valueIn, addActions);
   }
 
   // ---- toolbar ------------------------------------------------------------
@@ -455,7 +474,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!view || dialogEl.open) return;
     const { from, to } = view.state.selection.main;
     const text = view.state.sliceDoc(from, to);
-    if (!text.trim()) return setMessage('Select some text to extract.');
+    if (!text.trim()) return void paintModeline.toast('Select some text to extract.');
     syncFromEditor();
     let source;
     try {
@@ -476,9 +495,10 @@ export function showNote(root, status, onLock, notice = '') {
       },
     });
   }
-  const extractButton = el('button', 'Extract', { type: 'button', title: 'Move the selected text into a new note, and transclude it here' });
+  const extractButton = el('button', '', { type: 'button', ariaLabel: 'Extract', title: 'Move the selected text into a new note, and transclude it here' });
   extractButton.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
   extractButton.addEventListener('click', () => enqueue(extract));
+  extractButton.append(icon('hand-withdraw'));
   toolbar.append(extractButton);
 
   // ---- saving -------------------------------------------------------------
@@ -1807,7 +1827,7 @@ export function showNote(root, status, onLock, notice = '') {
   };
   // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
   const events = createEvents(listen);
-  wireDisplay(events);
+  wireDisplay(events, { modelineToast: (text, opts) => paintModeline.toast(text, opts) });
   events.on('chromium', () => sidebar.refreshIf('sidebar.chromium'));
   events.on('vault', (payload) => {
     void refreshSidebar();

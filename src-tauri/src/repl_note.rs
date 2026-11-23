@@ -671,6 +671,25 @@ mod tests {
     }
 
     #[test]
+    fn modeline_toast_sends_its_text_read_as_inline_markup_and_how_long() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let (events, log) = events_of(&conn, "(modeline-toast \"a **b** _c_\" :duration 1.5)").unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["kind"], "modeline-toast");
+        assert_eq!(events[0].payload["seconds"], 1.5);
+        let html = events[0].payload["html"].as_str().unwrap();
+        assert!(html.contains("<strong>b</strong>") && html.contains("<em>c</em>"), "{html}");
+        assert_eq!(log, "");
+        let (events, _) = events_of(&conn, &format!("(modeline-toast \"{}\")", "x".repeat(150))).unwrap();
+        assert_eq!(events[0].payload["text"].as_str().unwrap().len(), 100, "cut to 100");
+        assert!(events[0].payload.get("seconds").is_none());
+        for bad in ["(modeline-toast)", "(modeline-toast 5)", "(modeline-toast \"x\" :duration -1)", "(modeline-toast \"x\" :for 1)"] {
+            assert!(events_of(&conn, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn display_toast_with_x_and_y_names_the_place() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);

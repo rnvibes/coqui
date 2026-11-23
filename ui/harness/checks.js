@@ -303,7 +303,7 @@ export async function runChecks() {
   editor().dispatch({ selection: { anchor: 1 } });
   button('Extract').click();
   await wait(50);
-  check('extract: nothing selected says so, and opens nothing', !$('dialog').open && message() === 'Select some text to extract.', message());
+  check('extract: nothing selected says so, and opens nothing', !$('dialog').open && $('.modeline-toast')?.textContent === 'Select some text to extract.', $('.modeline-toast')?.textContent);
   setDoc('');
   await escEsc();
   await wait(100);

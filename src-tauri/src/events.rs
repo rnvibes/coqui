@@ -38,6 +38,17 @@ impl Event {
         Event { topic: DISPLAY.into(), payload }
     }
 
+    /// A message for the modeline's toast: `text` as written, `html` that text read as inline markup (bold, italic and the rest,
+    /// through the same allowlisted writer as a page), and how many seconds it stays (`None` is the page's usual; `Some(0.0)` is until
+    /// the next one).
+    pub fn modeline_toast(text: &str, html: &str, seconds: Option<f64>) -> Event {
+        let mut payload = json!({ "kind": "modeline-toast", "text": text, "html": html });
+        if let Some(seconds) = seconds {
+            payload["seconds"] = json!(seconds);
+        }
+        Event { topic: DISPLAY.into(), payload }
+    }
+
     /// Notify the UI that the Chromium CDP connection or tab list changed.
     pub fn chromium(payload: Value) -> Event {
         Event { topic: CHROMIUM.into(), payload }
@@ -57,6 +68,14 @@ pub fn emit<R: Runtime>(app: &AppHandle<R>, event: &Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_modeline_toast_carries_its_text_and_html_and_a_duration_only_if_given() {
+        let e = Event::modeline_toast("a **b**", "a <strong>b</strong>", None);
+        assert_eq!(e.payload, json!({ "kind": "modeline-toast", "text": "a **b**", "html": "a <strong>b</strong>" }));
+        let e = Event::modeline_toast("hi", "hi", Some(2.5));
+        assert_eq!(e.payload["seconds"], json!(2.5));
+    }
 
     #[test]
     fn a_toast_is_a_display_event_with_its_text_and_a_place_only_if_it_was_given_one() {

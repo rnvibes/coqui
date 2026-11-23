@@ -15,7 +15,7 @@ export const panel = (name) => {
   const icon = $(`[data-panel="sidebar.${name}"]`);
   if (icon && icon.getAttribute('aria-pressed') !== 'true') icon.click();
 };
-export const button = (label) => $$('button').find((b) => b.textContent === label);
+export const button = (label) => $$('button').find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
 export const click = async (element, ms = 100) => {
   element.click();
   await wait(ms);

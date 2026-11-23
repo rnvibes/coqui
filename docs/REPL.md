@@ -84,6 +84,12 @@ shows it. Only a REPL's input does: a page's script, and a prelude, are drawn wi
 first argument is not a keyword prints as before. A keyword other than `:toast`, a toast with no text, and a half-given
 place are errors that say so.
 
+`(modeline-toast "Saved **twice**" :duration 2.5)` puts a short message in the modeline, after the note's name and before the
+word count. The text is read as inline markup (`**bold**`, `_italic_`, `__underline__`, `~strike~`, `` `code` ``) and is cut to
+100 characters. `:duration` is seconds (a fraction is fine); without it the message stays about 4 seconds, and `:duration 0`
+keeps it until the next message. Like `display :toast`, only a REPL's input shows one. No text, a negative or non-number
+`:duration`, and any other keyword are errors that say so.
+
 ## Reading
 
 The `note:` functions read a note. Each takes the note first, as a note or a title in quotes, and reads the note in

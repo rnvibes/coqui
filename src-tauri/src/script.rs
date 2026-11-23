@@ -2057,6 +2057,43 @@ fn display_event(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
     Ok(SteelVal::Void)
 }
 
+/// The most characters a modeline toast keeps of what it is given.
+const MODELINE_TOAST_MAX: usize = 100;
+
+/// `(modeline-toast "text")` and `(modeline-toast "text" :duration 2.5)`: a short message in the modeline's toast. The text is
+/// read as inline markup (`**bold**`, `_italic_`, `__underline__`, `~strike~`, `` `code` ``) and cut to 100 characters. `:duration`
+/// is seconds, a fraction is fine, and 0 keeps it until the next message. Like `(display :toast ...)` it is kept for a REPL to
+/// send and dropped by a page's script.
+fn modeline_toast_event(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
+    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, format!("modeline-toast: {m}"));
+    let Some(SteelVal::StringV(text)) = args.first() else {
+        return Err(fail("needs its text in quotes: (modeline-toast \"Saved\")".into()));
+    };
+    let mut seconds = None;
+    let mut rest = args[1..].iter();
+    while let Some(key) = rest.next() {
+        let name = match key {
+            SteelVal::SymbolV(k) => k.strip_prefix("#:").unwrap_or(k.as_str()),
+            other => return Err(fail(format!("expected :duration, not {other}"))),
+        };
+        let Some(value) = rest.next() else { return Err(fail(format!(":{name} needs a value"))) };
+        if name != "duration" {
+            return Err(fail(format!("there is :duration, not :{name}")));
+        }
+        seconds = Some(match value {
+            SteelVal::IntV(n) if *n >= 0 => *n as f64,
+            SteelVal::NumV(n) if n.is_finite() && *n >= 0.0 => *n,
+            other => return Err(fail(format!(":duration is a number of seconds, 0 or more, not {other}"))),
+        });
+    }
+    let text: String = text.chars().take(MODELINE_TOAST_MAX).collect();
+    let html = crate::node::to_html(&crate::node::Node::Fragment(crate::markup::inline_fragment(&text)));
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Event(crate::events::Event::modeline_toast(&text, &html, seconds)));
+    }
+    Ok(SteelVal::Void)
+}
+
 fn out_display(args: &[SteelVal]) -> steel::rvals::Result<SteelVal> {
     if matches!(args.first(), Some(SteelVal::SymbolV(k)) if k.starts_with("#:")) {
         return display_event(args);
@@ -2086,6 +2123,7 @@ fn register_printing(engine: &mut Engine) {
         ("write", out_write),
         ("println", out_writeln),
         ("newline", out_newline),
+        ("modeline-toast", modeline_toast_event),
     ] {
         engine.register_value(name, SteelVal::FuncV(f));
     }

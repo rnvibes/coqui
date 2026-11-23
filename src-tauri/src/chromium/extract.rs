@@ -37,7 +37,15 @@ fn read_site_raw_html(mgr: &CdpManager, mode: ReadMode, strip_images: bool) -> R
     };
     let drop_json = serde_json::to_string(drop).map_err(|e| e.to_string())?;
     let js = format!(
-        r#"(() => {{
+        r#"(async () => {{
+            if (document.readyState !== 'complete') {{
+                await new Promise((resolve) => {{
+                    const timer = setTimeout(resolve, 4000);
+                    const done = () => {{ clearTimeout(timer); resolve(); }};
+                    if (document.readyState === 'complete') return done();
+                    window.addEventListener('load', done, {{ once: true }});
+                }});
+            }}
             const articleMode = {article};
             const base = document.baseURI;
             const root = (articleMode && (document.querySelector('article') || document.querySelector('main') || document.querySelector('[role="main"]'))) || document.body || document.documentElement;

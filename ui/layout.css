@@ -322,6 +322,22 @@
     pointer-events: none;
   }
 
+  .modeline-toast {
+    flex: 0 1 auto;
+    align-self: center;
+    min-width: 0;
+    max-width: 100ch;
+    padding: 0 0.55rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-main);
+  }
+
+  .modeline-toast[hidden] {
+    display: none;
+  }
+
   .modeline-right {
     display: flex;
     align-items: stretch;
