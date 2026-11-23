@@ -1,0 +1,124 @@
+//! Reference notes in a vault: made once per file, saved back as edited, and brought up from the old field names.
+
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::import::CAPTURED_PATH;
+use crate::note::{find_note_id, load_note, write_note, FieldIn, NoteIn};
+
+fn found(pairs: &[(&str, &str)], entry_type: &str) -> Citation {
+    let mut cite = Citation { entry_type: entry_type.into(), ..Citation::default() };
+    for (k, v) in pairs {
+        cite.set(k, v);
+    }
+    cite
+}
+
+fn fields_of(conn: &rusqlite::Connection, title: &str) -> Vec<(String, String)> {
+    let note = load_note(conn, &find_note_id(conn, title).unwrap()).unwrap().unwrap();
+    note.fields.into_iter().map(|f| (f.name, f.text)).collect()
+}
+
+#[test]
+fn a_file_gets_one_reference_and_an_annotation_is_not_one() {
+    let conn = crate::db::open_scratch().unwrap();
+    let path = "/books/mountain.epub";
+    // an annotation names the file too, but is no reference
+    write_note(
+        &conn,
+        &NoteIn {
+            id: "ann-1".into(),
+            title: "My Quote".into(),
+            content: "> quote".into(),
+            content_type: crate::content_type::NOTE.into(),
+            tags: vec!["mountain.epub".into()],
+            fields: vec![FieldIn { name: CAPTURED_PATH.into(), text: path.into() }],
+        },
+    )
+    .unwrap();
+    assert_eq!(find_citation_for_path(&conn, path).unwrap(), None);
+
+    let title = create_reference(&conn, path, &found(&[("title", "The Mountain Is You"), ("author", "Wiest, Brianna"), ("year", "2020"), ("isbn", "9781949759228")], "book")).unwrap();
+    assert_eq!(title, "wiest2020");
+    assert_eq!(find_citation_for_path(&conn, path).unwrap().as_deref(), Some("wiest2020"));
+    let cite = load_reference(&conn, "wiest2020").unwrap();
+    assert_eq!((cite.kind(), cite.field("title"), cite.field("isbn")), ("book", "The Mountain Is You", "9781949759228"));
+    let fields = fields_of(&conn, "wiest2020");
+    assert!(fields.contains(&("isbn".into(), "9781949759228".into())), "what the scan finds is kept: {fields:?}");
+    assert!(fields.contains(&("bibtex-title".into(), "The Mountain Is You".into())));
+}
+
+#[test]
+fn nothing_stands_in_for_what_is_missing() {
+    let conn = crate::db::open_scratch().unwrap();
+    let title = create_reference(&conn, "/tmp/empty.pdf", &Citation::default()).unwrap();
+    assert_eq!(title, "empty");
+    let names: Vec<String> = fields_of(&conn, &title).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, [CAPTURED_PATH, "entrytype"], "no Anonymous, n.d. or Untitled is stored");
+}
+
+#[test]
+fn edited_fields_replace_the_entry_and_keep_the_rest_of_the_note() {
+    let conn = crate::db::open_scratch().unwrap();
+    let title = create_reference(&conn, "/p.pdf", &found(&[("title", "Deep Retrieval"), ("author", "Smith, Alice"), ("year", "2021")], "misc")).unwrap();
+    let edited: BTreeMap<String, String> = [("title", "Deep Retrieval Systems"), ("author", "Smith, Alice"), ("journal", "JAIR"), ("year", "")]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let saved = save_reference(&conn, &title, "article", &edited).unwrap();
+    assert_eq!((saved.kind(), saved.field("journal")), ("article", "JAIR"));
+    let fields = fields_of(&conn, &title);
+    assert!(fields.contains(&(CAPTURED_PATH.into(), "/p.pdf".into())), "the file it is of stays");
+    assert!(fields.contains(&("journal".into(), "JAIR".into())));
+    assert!(!fields.iter().any(|(n, _)| n == "year"), "a field emptied is taken away: {fields:?}");
+    let note = load_note(&conn, &find_note_id(&conn, &title).unwrap()).unwrap().unwrap();
+    assert!(note.content.contains("<view field=\"journal\"/>"), "the app's table is made again: {}", note.content);
+}
+
+#[test]
+fn old_references_are_brought_up_to_bibtex_names_once() {
+    let conn = crate::db::open_scratch().unwrap();
+    crate::builtin::seed(&conn).unwrap();
+    let old = |id: &str, title: &str, fields: &[(&str, &str)], content: &str| {
+        write_note(
+            &conn,
+            &NoteIn {
+                id: id.into(),
+                title: title.into(),
+                content: content.into(),
+                content_type: crate::content_type::NOTE.into(),
+                tags: vec!["bibtex".into()],
+                fields: fields.iter().map(|(n, t)| FieldIn { name: (*n).into(), text: (*t).into() }).collect(),
+            },
+        )
+        .unwrap();
+    };
+    old(
+        "r1",
+        "bhagat2003",
+        &[("coqui:captured-path", "/a.pdf"), ("bibtex-type", "article"), ("bibtex-title", "On Occupy"), ("bibtex-authors", "Bhagat, E.; Floury, J."), ("bibtex-year", "2003"), ("bibtex-venue", "Social Text"), ("bibtex-doi", "https://doi.org/10.1000/x1")],
+        "| Field | Value |\n|---|---|\n| title | <view field=\"bibtex-title\"/> |",
+    );
+    old("r2", "untitled", &[("bibtex-type", "misc"), ("bibtex-title", "Untitled"), ("bibtex-authors", "Anonymous"), ("bibtex-year", "n.d.")], "My own words about it.");
+    // the shipped template had the old fields too
+    let t = load_note(&conn, "builtin:template-reference").unwrap().unwrap();
+    let mut tf: Vec<FieldIn> = t.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+    tf.push(FieldIn { name: "bibtex-authors".into(), text: "{authors}".into() });
+    write_note(&conn, &NoteIn { id: t.id.clone(), title: t.title.clone(), content: t.content.clone(), content_type: t.content_type.clone(), tags: t.tags.clone(), fields: tf }).unwrap();
+
+    assert_eq!(migrate(&conn).unwrap(), 3);
+    let r1 = fields_of(&conn, "bhagat2003");
+    for want in [("entrytype", "article"), ("author", "Bhagat, E. and Floury, J."), ("year", "2003"), ("journal", "Social Text"), ("doi", "10.1000/x1"), ("bibtex-title", "On Occupy"), ("coqui:captured-path", "/a.pdf")] {
+        assert!(r1.contains(&(want.0.into(), want.1.into())), "{want:?} in {r1:?}");
+    }
+    assert!(!r1.iter().any(|(n, _)| n == "bibtex-authors" || n == "bibtex-venue"), "{r1:?}");
+    let body = load_note(&conn, "r1").unwrap().unwrap().content;
+    assert!(body.contains("<view field=\"journal\"/>"), "the app's table is made again: {body}");
+    let r2 = fields_of(&conn, "untitled");
+    assert_eq!(r2, [("entrytype".to_string(), "misc".to_string())], "the placeholders were never data");
+    assert_eq!(load_note(&conn, "r2").unwrap().unwrap().content, "My own words about it.", "a body you wrote is kept");
+    let tmpl = fields_of(&conn, "@:/template/reference");
+    assert!(!tmpl.iter().any(|(n, _)| n == "bibtex-authors") && tmpl.contains(&("entrytype".into(), "{entrytype}".into())), "{tmpl:?}");
+    // and once is enough
+    assert_eq!(migrate(&conn).unwrap(), 0);
+}

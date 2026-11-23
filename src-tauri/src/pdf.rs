@@ -22,13 +22,6 @@ pub struct PdfImport {
     pub content: String,
 }
 
-pub struct PdfBookends {
-    pub title: Option<String>,
-    pub author: Option<String>,
-    pub creation_date: Option<String>,
-    pub text: String,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct PdfSpan {
     pub text: String,
@@ -120,65 +113,6 @@ fn bind_pdfium() -> Result<Pdfium, String> {
         "PDF viewing requires {} (not found in app bundle, /opt/homebrew/lib, /usr/local/lib, or system library paths)",
         lib_name.to_string_lossy()
     ))
-}
-
-/// Extract PDF metadata and plain text from the first `head_pages` and last `tail_pages`.
-pub fn extract_bookends(path: &str, head_pages: usize, tail_pages: usize) -> Result<PdfBookends, String> {
-    let pdfium = bind_pdfium()?;
-    let doc = load(&pdfium, path)?;
-    let meta = doc.metadata();
-    let get_meta = |tag: PdfDocumentMetadataTagType| {
-        meta.get(tag)
-            .map(|t| t.value().trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-    let title = get_meta(PdfDocumentMetadataTagType::Title);
-    let author = get_meta(PdfDocumentMetadataTagType::Author);
-    let creation_date = get_meta(PdfDocumentMetadataTagType::CreationDate);
-
-    let total = doc.pages().len() as usize;
-    let mut indices: Vec<usize> = (0..total.min(head_pages)).collect();
-    let tail_start = total.saturating_sub(tail_pages);
-    for idx in tail_start..total {
-        if !indices.contains(&idx) {
-            indices.push(idx);
-        }
-    }
-
-    let mut text = String::new();
-    for idx in indices {
-        if text.chars().count() >= 6000 {
-            break;
-        }
-        let Ok(page) = doc.pages().get(idx as u16) else {
-            continue;
-        };
-        let Ok(lines) = extract_page_lines(&page) else {
-            continue;
-        };
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str(&format!("[Page {}]\n", idx + 1));
-        for line in lines {
-            let line_str: String = line.spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
-            let trimmed = line_str.trim();
-            if !trimmed.is_empty() {
-                text.push_str(trimmed);
-                text.push('\n');
-            }
-        }
-    }
-    if text.chars().count() > 6000 {
-        text = text.chars().take(6000).collect();
-    }
-
-    Ok(PdfBookends {
-        title,
-        author,
-        creation_date,
-        text,
-    })
 }
 
 /// The file's own claims about itself: the PDF info dictionary.

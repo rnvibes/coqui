@@ -3,11 +3,7 @@
 // These mirror suri's `src/tests/unit/test_citation_renderer.cpp` and the
 // citation-meta cases from `test_bookends.cpp`, exercised through the crate's public API.
 
-use std::collections::BTreeMap;
-
-use super::identity::{
-    citation_from_meta, citation_to_meta, format_bibtex, format_inline_apa, merge_citation_meta, Citation,
-};
+use super::reference::Citation;
 use super::style::{
     create_renderer, Apa7Renderer, BibTeXRenderer, ChicagoStyleRenderer, CitationRenderer, CitationStyle, Locator,
     Mla9Renderer,
@@ -195,7 +191,7 @@ fn bibtex_entry_and_inline_cite() {
     );
     assert!(entry.contains("  title = {Probability Theory: The Logic of Science},\n"));
     assert!(entry.ends_with("}\n"), "{entry}");
-    assert_eq!(entry, format_bibtex(&book()));
+    assert_eq!(entry, book().to_bibtex());
 
     let loc = Locator {
         page_start: 98,
@@ -208,88 +204,14 @@ fn bibtex_entry_and_inline_cite() {
 }
 
 #[test]
-fn meta_round_trip_keeps_provenance_out_of_fields() {
-    let mut cite = Citation {
-        key: "reed2003calibration".to_string(),
-        entry_type: "book".to_string(),
-        source: "manual".to_string(),
-        key_is_manual: true,
-        ..Citation::default()
-    };
-    cite.fields
-        .insert("title".to_string(), "The Calibration Handbook".to_string());
-
-    let meta = citation_to_meta(&cite);
-    assert_eq!(meta.get("citesource").map(String::as_str), Some("manual"));
-    assert_eq!(
-        meta.get("citekey").map(String::as_str),
-        Some("reed2003calibration")
-    );
-
-    let back = citation_from_meta(&meta, "fallback");
-    assert_eq!(back.source, "manual");
-    assert!(back.key_is_manual);
-    assert_eq!(back.entry_type, "book");
-    assert_eq!(back.field("title"), "The Calibration Handbook");
-    assert!(!back.fields.contains_key("citesource"));
-    assert!(!format_bibtex(&back).contains("citesource"));
-}
-
-#[test]
-fn manual_meta_wins_and_machine_meta_refreshes() {
-    let stored: BTreeMap<String, String> = [
-        ("title", "The Calibration Handbook"),
-        ("year", "1999"),
-        ("citesource", "manual"),
-        ("note", "signed copy"),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_string(), value.to_string()))
-    .collect();
-    let incoming: BTreeMap<String, String> = [
-        ("year", "2003"),
-        ("publisher", "The Institute Press"),
-        ("citesource", "bookends"),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_string(), value.to_string()))
-    .collect();
-
-    let merged = merge_citation_meta(&stored, incoming.clone());
-    assert_eq!(merged.get("year").map(String::as_str), Some("1999"));
-    assert_eq!(
-        merged.get("title").map(String::as_str),
-        Some("The Calibration Handbook")
-    );
-    assert_eq!(merged.get("note").map(String::as_str), Some("signed copy"));
-    assert_eq!(
-        merged.get("publisher").map(String::as_str),
-        Some("The Institute Press")
-    );
-    assert_eq!(merged.get("citesource").map(String::as_str), Some("manual"));
-
-    let mut machine = stored;
-    machine.insert("citesource".to_string(), "bookends".to_string());
-    let refreshed = merge_citation_meta(&machine, incoming);
-    assert_eq!(refreshed.get("year").map(String::as_str), Some("2003"));
-    assert_eq!(
-        refreshed.get("citesource").map(String::as_str),
-        Some("bookends")
-    );
-}
-
-#[test]
 fn inline_apa_handles_unicode_names_and_particles() {
-    let mut cite = Citation {
-        source: "bookends".to_string(),
-        ..Citation::default()
-    };
+    let mut cite = Citation::default();
     cite.fields.insert(
         "author".to_string(),
         "Tomaž BrataniË and Oskar Hane".to_string(),
     );
     cite.fields.insert("year".to_string(), "2025".to_string());
-    assert_eq!(format_inline_apa(&cite), "(BrataniË & Hane, 2025)");
+    assert_eq!(Apa7Renderer.cite_inline(&cite, &Locator::default()), "(BrataniË & Hane, 2025)");
 
     let mut particle = Citation::default();
     particle
@@ -298,5 +220,5 @@ fn inline_apa_handles_unicode_names_and_particles() {
     particle
         .fields
         .insert("year".to_string(), "2003".to_string());
-    assert_eq!(format_inline_apa(&particle), "(van der Waals, 2003)");
+    assert_eq!(Apa7Renderer.cite_inline(&particle, &Locator::default()), "(van der Waals, 2003)");
 }

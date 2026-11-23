@@ -1322,12 +1322,12 @@ fn citation_primitive_renders_apa7_inline_reference_annotated_and_scheme() {
             let val = match prop {
                 "id" => "id-bhagat",
                 "title" => "bhagat2003",
-                "fields.bibtex-type" => "book",
+                "fields.entrytype" => "book",
                 "fields.bibtex-title" => "The story about occupy wall street",
-                "fields.bibtex-authors" => "Bhagat, E. and Floury, J.",
-                "fields.bibtex-year" => "2003",
-                "fields.bibtex-publisher" => "Etter & Jaynes",
-                "fields.bibtex-doi" => "10.1000/owsv1",
+                "fields.author" => "Bhagat, E. and Floury, J.",
+                "fields.year" => "2003",
+                "fields.publisher" => "Etter & Jaynes",
+                "fields.doi" => "10.1000/owsv1",
                 _ => return None,
             };
             Some(val.to_string())
@@ -1346,12 +1346,12 @@ fn citation_primitive_renders_apa7_inline_reference_annotated_and_scheme() {
                 modified: String::new(),
                 tags: vec!["bibtex".into()],
                 fields: vec![
-                    f("bibtex-type", "book"),
+                    f("entrytype", "book"),
                     f("bibtex-title", "The story about occupy wall street"),
-                    f("bibtex-authors", "Bhagat, E. and Floury, J."),
-                    f("bibtex-year", "2003"),
-                    f("bibtex-publisher", "Etter & Jaynes"),
-                    f("bibtex-doi", "10.1000/owsv1"),
+                    f("author", "Bhagat, E. and Floury, J."),
+                    f("year", "2003"),
+                    f("publisher", "Etter & Jaynes"),
+                    f("doi", "10.1000/owsv1"),
                 ],
             })
         }
@@ -1364,10 +1364,21 @@ fn citation_primitive_renders_apa7_inline_reference_annotated_and_scheme() {
     let html = to_html(&parsed.tree);
     assert!(html.contains("(Bhagat &amp; Floury, 2003)"), "{html}");
     assert!(html.contains("Bhagat, E., &amp; Floury, J."), "{html}");
-    assert!(html.contains("<em>The story about occupy wall street</em>"), "{html}");
+    // the title is italic, as APA sets a book's, and leads to the reference note
+    assert!(html.contains(r#"<em><a class="ui-citation-title" data-target="bhagat2003">The story about occupy wall street</a>.</em>"#), "{html}");
     assert!(html.contains("Etter &amp; Jaynes."), "{html}");
-    assert!(html.contains("https://doi.org/10.1000/owsv1"), "{html}");
+    assert!(html.contains(r#"<a class="ui-citation-doi" href="https://doi.org/10.1000/owsv1""#), "{html}");
     assert!(html.contains("class=\"ui-citation-annotation\""), "{html}");
+    // the same reference in another style, in the sentence, and at a page
+    let other = |src: &str| {
+        let mut p = parse_full(src);
+        resolve(&mut p.tree, &BibVault, None, &mut Vec::new());
+        to_html(&p.tree)
+    };
+    assert!(other(r#"<citation note="bhagat2003" format="mla9"/>"#).contains("Bhagat, E., and J. Floury. "), "MLA names the second author given name first");
+    assert!(other(r#"<citation note="bhagat2003" narrative page="12"/>"#).contains("Bhagat and Floury (2003, p. 12)"));
+    assert!(other(r#"<citation note="bhagat2003" inline page="12-14"/>"#).contains("(Bhagat &amp; Floury, 2003, pp. 12–14)"));
+    assert!(other(r#"<citation note="bhagat2003" format="bibtex"/>"#).contains("@book{bhagat2003,"));
     assert!(html.contains("Relevant summary."), "{html}");
 
     let scheme_src = "<script>\n(def-xml apa7 :inline #t :renders (lambda (_ . attrs)\n  (citation :note (if (pair? attrs) (cadr attrs) \"\") :format \"apa7\" :inline #t)))\n</script>\n\nInline <apa7 note=\"bhagat2003\"/>.";

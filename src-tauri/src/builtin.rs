@@ -123,7 +123,8 @@ pub const BUILTINS: &[Builtin] = &[
         tags: &[crate::template::TEMPLATE_TAG, "annotation", "{reference}"],
     },
     // A reference: the bibliographic entry of a file, filled in from the file's metadata. Notes tagged `bibtex` are
-    // references; annotations name them by title.
+    // references; annotations name them by title. The entry's BibTeX fields (`author`, `year`, `bibtex-title`, ...) are
+    // added to whatever this says, so it holds only how a reference starts: its body, its tags, fields of your own.
     Builtin {
         id: "builtin:template-reference",
         title: "@:/template/reference",
@@ -134,13 +135,7 @@ pub const BUILTINS: &[Builtin] = &[
             ("label", "Reference Template"),
             ("coqui:creates", crate::content_type::NOTE),
             ("coqui:captured-path", "{path}"),
-            ("bibtex-type", "{type}"),
-            ("bibtex-title", "{title}"),
-            ("bibtex-authors", "{authors}"),
-            ("bibtex-year", "{year}"),
-            ("bibtex-publisher", "{publisher}"),
-            ("bibtex-venue", "{venue}"),
-            ("bibtex-doi", "{doi}"),
+            ("entrytype", "{entrytype}"),
         ],
         tags: &[crate::template::TEMPLATE_TAG, "bibtex"],
     },
@@ -1251,18 +1246,26 @@ mod tests {
         write_note(&conn, &edit("nothing here")).unwrap();
         assert_eq!(crate::journal::open_in(&conn, Some("2026-11-20"), date).unwrap().note.content, crate::journal::prefab_content("2026-11-20".parse().unwrap()));
 
-        // a reference: bibtex tag, the fields, the table
-        let meta = crate::citation::CitationMeta { entry_type: "book".into(), title: Some("The Mountain Is You".into()), authors: vec!["Brianna Wiest".into()], year: Some("2020".into()), publisher: None, venue: None, doi: None };
-        let title = crate::citation::create_citation_note(&conn, "/a/b.pdf", &meta).unwrap();
+        // a reference: bibtex tag, the entry's own fields by their BibTeX names, the table
+        let mut found = crate::citation::Citation { entry_type: "book".into(), ..Default::default() };
+        found.set("title", "The Mountain Is You");
+        found.set("author", "Wiest, Brianna");
+        found.set("year", "2020");
+        let title = crate::citation::create_reference(&conn, "/a/b.pdf", &found).unwrap();
+        assert_eq!(title, "wiest2020");
         let r = load_note(&conn, &crate::note::find_note_id(&conn, &title).unwrap()).unwrap().unwrap();
         assert_eq!(r.tags, ["bibtex"]);
-        let names: Vec<&str> = r.fields.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["bibtex-authors", "bibtex-title", "bibtex-type", "bibtex-year", "coqui:captured-path"], "empty optional fields are not stored");
-        assert!(r.content.contains("| year | <view field=\"bibtex-year\"/> |"));
+        let mut names: Vec<&str> = r.fields.iter().map(|f| f.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["author", "bibtex-title", "coqui:captured-path", "entrytype", "year"], "no field stands for what is missing");
+        assert!(r.content.contains("| year | <view field=\"year\"/> |"), "{}", r.content);
         // your reference template can add a tag
         let rt = load_note(&conn, "builtin:template-reference").unwrap().unwrap();
         write_note(&conn, &NoteIn { id: rt.id.clone(), title: rt.title.clone(), content: rt.content.clone(), content_type: rt.content_type.clone(), tags: vec!["template".into(), "bibtex".into(), "to-read".into()], fields: rt.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() }).unwrap();
-        let t2 = crate::citation::create_citation_note(&conn, "/c/d.pdf", &crate::citation::CitationMeta { title: Some("Other".into()), ..meta.clone() }).unwrap();
+        let mut other = found.clone();
+        other.set("title", "Other");
+        let t2 = crate::citation::create_reference(&conn, "/c/d.pdf", &other).unwrap();
+        assert_eq!(t2, "wiest2020a");
         assert_eq!(load_note(&conn, &crate::note::find_note_id(&conn, &t2).unwrap()).unwrap().unwrap().tags, ["bibtex", "to-read"]);
     }
 

@@ -83,13 +83,11 @@ impl CQComponent for ChatsPanel {
     }
 }
 
-/// One reference as the Library lists it.
+/// One reference as the Library lists it: the note, and its entry's author, year and title.
 struct Reference {
     id: String,
     title: String,
-    authors: String,
-    year: String,
-    name: String,
+    cite: crate::citation::Citation,
 }
 
 /// The Library panel: every reference, with the annotations made on it under it, and the annotations that name none.
@@ -104,14 +102,16 @@ impl LibraryPanel {
              WHERE EXISTS (SELECT 1 FROM note_tag g WHERE g.note_id = n.id AND g.tag = 'bibtex')
                AND NOT EXISTS (SELECT 1 FROM note_tag g WHERE g.note_id = n.id AND g.tag = ?1)
              ORDER BY 3 COLLATE NOCASE, 4, n.title COLLATE NOCASE",
-            a = field("bibtex-authors"),
-            y = field("bibtex-year"),
+            a = field("author"),
+            y = field("year"),
             t = field("bibtex-title"),
         );
         let mut stmt = cx.scene.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map(params![crate::template::TEMPLATE_TAG], |r| {
-                Ok(Reference { id: r.get(0)?, title: r.get(1)?, authors: r.get(2)?, year: r.get(3)?, name: r.get(4)? })
+                let (id, title, author, year, name): (String, String, String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+                let cite = crate::citation::Citation::from_note_fields(&title, [("author", author.as_str()), ("year", year.as_str()), ("bibtex-title", name.as_str())]);
+                Ok(Reference { id, title, cite })
             })
             .map_err(|e| e.to_string())?
             .flatten()
@@ -157,14 +157,9 @@ impl CQComponent for LibraryPanel {
         let references = Self::references(cx)?;
         let mut items: Vec<Node> = Vec::new();
         for r in &references {
-            let mut shown = String::new();
-            if !r.authors.trim().is_empty() {
-                shown.push_str(&crate::citation::format_apa7_inline_authors(&r.authors));
-            }
-            if !r.year.trim().is_empty() {
-                shown.push_str(&format!(" ({})", r.year.trim()));
-            }
-            let title = if r.name.trim().is_empty() { r.title.as_str() } else { r.name.as_str() };
+            // `Fu (2008) — A Study`: who and when, as a citation names them, then the work
+            let shown = crate::citation::short_label(&r.cite);
+            let title = if r.cite.has("title") { r.cite.field("title") } else { r.title.as_str() };
             let label = if shown.trim().is_empty() { title.to_string() } else { format!("{} — {title}", shown.trim()) };
             let notes = Self::annotations(cx, Some(&r.title))?;
             let entry = if notes.is_empty() {
@@ -232,7 +227,7 @@ mod tests {
     fn library_lists_references_with_their_annotations() {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
-        put(&conn, "r1", "jaynes2003", &["bibtex"], &[("bibtex-authors", "Jaynes, E. T."), ("bibtex-year", "2003"), ("bibtex-title", "Probability Theory")], crate::content_type::NOTE);
+        put(&conn, "r1", "jaynes2003", &["bibtex"], &[("author", "Jaynes, E. T."), ("year", "2003"), ("bibtex-title", "Probability Theory")], crate::content_type::NOTE);
         put(&conn, "a1", "A quote", &["annotation", "jaynes2003"], &[], crate::content_type::NOTE);
         put(&conn, "a2", "A stray quote", &["annotation"], &[], crate::content_type::NOTE);
         let scene = crate::component::Scene::new(&conn, false).unwrap();

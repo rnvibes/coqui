@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! A document's bibliographic identity from its two ends, model-free.
 //!
 //! Ported in spirit from suri's `store/bookends.{h,cc}`: front and back matter are the two
@@ -6,10 +5,12 @@
 //! the copyright year, the imprint and the edition are a positional read, not a semantic one.
 //! Extended for papers, which have no copyright page: a DOI or an arXiv stamp is their identity.
 //!
-//! Layering matches [`merge_citation`]: what the file declares wins over what a page was
+//! Layering matches [`Citation::fill_from`]: what the file declares wins over what a page was
 //! parsed into, and a back-matter guess never overwrites a front-matter find.
 
-use super::identity::{merge_citation, Citation};
+use super::ids::{arxiv_from, doi_from, isbn_from, issn_from, plausible_year};
+use super::names::{family_name, split_authors};
+use super::reference::Citation;
 
 /// What a document says about itself before anyone reads it (a PDF's info dictionary, say).
 #[derive(Debug, Clone, Default)]
@@ -18,7 +19,6 @@ pub struct Identity {
     pub author: String,
     pub subject: String,
     pub keywords: String,
-    pub path: String,
 }
 
 /// How far into each end the scan reads.
@@ -65,7 +65,8 @@ pub fn scan(identity: &Identity, pages: &[String], window: Window) -> Citation {
     // Front wins: a field the opening pages stated is never replaced by a back-matter guess.
     let from_front = scan_text(front.iter().flat_map(|p| p.lines()));
     let from_back = scan_text(back.iter().flat_map(|p| p.lines()));
-    let mut scanned = merge_citation(&from_front, &from_back);
+    let mut scanned = from_front;
+    scanned.fill_from(&from_back);
 
     // The file's own claims outrank anything parsed from a page.
     let mut declared = Citation::default();
@@ -73,13 +74,12 @@ pub fn scan(identity: &Identity, pages: &[String], window: Window) -> Citation {
     let authors: Vec<&str> = identity.author.split(';').map(str::trim).filter(|a| !a.is_empty()).collect();
     put(&mut declared, "author", &authors.join(" and "));
     put(&mut declared, "keywords", identity.keywords.trim());
-    declared.source = "metadata".into();
-    scanned = merge_citation(&declared, &scanned);
+    declared.fill_from(&scanned);
+    let mut scanned = declared;
 
     if scanned.entry_type.is_empty() {
         scanned.entry_type = guess_entry_type(&scanned, front).into();
     }
-    scanned.source = "bookends".into();
     scanned
 }
 
@@ -104,7 +104,7 @@ fn clean_declared(title: &str) -> String {
 }
 
 fn scan_text<'a>(lines: impl Iterator<Item = &'a str>) -> Citation {
-    let mut cite = Citation { source: "bookends".into(), ..Citation::default() };
+    let mut cite = Citation::default();
     for line in lines {
         let line = line.trim();
         if line.is_empty() {
@@ -158,115 +158,6 @@ fn guess_entry_type(cite: &Citation, front: &[String]) -> &'static str {
     } else {
         "misc"
     }
-}
-
-fn is_doi_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "-._;()/:<>".contains(c)
-}
-
-/// A DOI (`10.1000/xyz`) on the line, without trailing punctuation.
-pub fn doi_from(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find("10.") {
-        let start = from + at;
-        from = start + 3;
-        let rest = &line[start + 3..];
-        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
-        if !(4..=9).contains(&digits) || !rest[digits..].starts_with('/') {
-            continue;
-        }
-        let tail: String = rest[digits + 1..].chars().take_while(|c| is_doi_char(*c)).collect();
-        let tail = tail.trim_end_matches(|c: char| ".,;:)>".contains(c));
-        if tail.is_empty() {
-            continue;
-        }
-        return format!("10.{}/{}", &rest[..digits], tail);
-    }
-    String::new()
-}
-
-/// An arXiv identifier: `arXiv:1706.03762v7`, `arXiv:hep-th/9901001`. Whitespace after the colon
-/// and the rotated margin stamp's habit of spacing out characters are tolerated; the category
-/// bracket and date that follow it are not part of the id.
-pub fn arxiv_from(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    let Some(at) = lower.find("arxiv") else { return String::new() };
-    let rest = line[at + 5..].trim_start_matches(|c: char| c == ':' || c.is_whitespace());
-    let compact: String = rest.chars().take(40).filter(|c| !c.is_whitespace()).collect();
-    // New style: YYMM.NNNN or YYMM.NNNNN with an optional version.
-    let digits = compact.chars().take_while(|c| c.is_ascii_digit()).count();
-    if digits == 4 && compact[4..].starts_with('.') {
-        let n = compact[5..].chars().take_while(|c| c.is_ascii_digit()).count();
-        if n == 4 || n == 5 {
-            let mut id = compact[..5 + n].to_string();
-            let tail = &compact[5 + n..];
-            if let Some(v) = tail.strip_prefix('v') {
-                let vn: String = v.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if !vn.is_empty() {
-                    id.push('v');
-                    id.push_str(&vn);
-                }
-            }
-            return id;
-        }
-    }
-    // Old style: category/YYMMNNN.
-    if let Some(slash) = compact.find('/') {
-        let (cat, num) = (&compact[..slash], &compact[slash + 1..]);
-        let n: String = num.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if n.len() == 7 && !cat.is_empty() && cat.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c == '.') {
-            return format!("{cat}/{n}");
-        }
-    }
-    String::new()
-}
-
-/// An ISBN-10 or -13 stated after the word `isbn`, as digits (and a trailing `X` check).
-pub fn isbn_from(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    let Some(at) = lower.find("isbn") else { return String::new() };
-    let mut rest = line[at + 4..].trim_start();
-    // "ISBN-13:" and "ISBN-10" name the form, they are not digits of the number.
-    for qualifier in ["-13", "-10"] {
-        if let Some(r) = rest.strip_prefix(qualifier) {
-            rest = r;
-            break;
-        }
-    }
-    let mut digits = String::new();
-    for c in rest.chars() {
-        if c.is_ascii_digit() {
-            digits.push(c);
-        } else if (c == 'X' || c == 'x') && digits.len() == 9 {
-            digits.push('X');
-        } else if digits.is_empty() || c == '-' || c == ' ' {
-            // Skip text such as "(pbk.)" before the number, and separators within it.
-            continue;
-        } else {
-            break;
-        }
-        if digits.len() == 13 {
-            break;
-        }
-    }
-    if digits.len() == 13 || digits.len() == 10 { digits } else { String::new() }
-}
-
-/// An ISSN `1234-5678`, after the word `issn`.
-pub fn issn_from(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    let Some(at) = lower.find("issn") else { return String::new() };
-    let rest: Vec<char> = line[at + 4..].chars().skip_while(|c| !c.is_ascii_digit()).take(9).collect();
-    let text: String = rest.iter().collect();
-    let ok = text.len() == 9
-        && text.as_bytes()[4] == b'-'
-        && text.chars().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit() || (i == 8 && (c == 'X' || c == 'x')));
-    if ok { text } else { String::new() }
-}
-
-fn plausible_year(s: &str) -> bool {
-    s.len() == 4 && s.parse::<u32>().is_ok_and(|y| (1400..=2100).contains(&y))
 }
 
 /// The first year a copyright line states (`© 2003 ...`, `Copyright 2017 ...`).
@@ -364,34 +255,6 @@ fn strip_tail(value: &str) -> String {
     v.trim().trim_end_matches(|c: char| ".,;".contains(c)).to_string()
 }
 
-/// `"Ashish Vaswani"` → `"Vaswani, Ashish"`; a name already in `Last, First` form is kept.
-pub fn bibtex_name(name: &str) -> String {
-    let name = name.trim().trim_matches(|c: char| "*†‡§".contains(c)).trim();
-    if name.contains(',') {
-        return name.to_string();
-    }
-    const SUFFIXES: [&str; 5] = ["jr", "jr.", "sr", "sr.", "iii"];
-    const PARTICLES: [&str; 8] = ["van", "von", "de", "der", "den", "da", "di", "la"];
-    let mut words: Vec<&str> = name.split_whitespace().collect();
-    if words.len() < 2 {
-        return name.to_string();
-    }
-    let suffix = words.last().filter(|w| SUFFIXES.contains(&w.to_lowercase().as_str())).copied();
-    if suffix.is_some() {
-        words.pop();
-    }
-    let mut start = words.len() - 1;
-    while start > 1 && PARTICLES.contains(&words[start - 1].to_lowercase().as_str()) {
-        start -= 1;
-    }
-    let family = words[start..].join(" ");
-    let given = words[..start].join(" ");
-    match suffix {
-        Some(s) => format!("{family}, {s}, {given}"),
-        None => format!("{family}, {given}"),
-    }
-}
-
 /// Fold text for comparing what a model returned with what a page said: lowercase, ligatures
 /// expanded, soft hyphens and line-break hyphenation removed, everything but letters and digits
 /// dropped.
@@ -423,10 +286,10 @@ pub fn grounded(field: &str, value: &str, text: &str) -> bool {
         return false;
     }
     if field == "author" || field == "editor" {
-        let names = super::identity::split_authors(value);
+        let names = split_authors(value);
         return !names.is_empty()
             && names.iter().all(|n| {
-                let family = fold(&super::identity::family_name(n));
+                let family = fold(&family_name(n));
                 !family.is_empty() && haystack.contains(&family)
             });
     }
@@ -472,15 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn names_flip_to_bibtex_form() {
-        assert_eq!(bibtex_name("Ashish Vaswani*"), "Vaswani, Ashish");
-        assert_eq!(bibtex_name("Aidan N. Gomez†"), "Gomez, Aidan N.");
-        assert_eq!(bibtex_name("Ludwig van Beethoven"), "van Beethoven, Ludwig");
-        assert_eq!(bibtex_name("Jaynes, E. T."), "Jaynes, E. T.");
-        assert_eq!(bibtex_name("Martin Luther King Jr."), "King, Jr., Martin Luther");
-    }
-
-    #[test]
     fn a_papers_first_page_gives_its_arxiv_identity() {
         let page = "Provided proper attribution is provided, Google hereby grants permission\n\
             Attention Is All You Need\n\
@@ -490,7 +344,6 @@ mod tests {
         assert_eq!(cite.field("eprint"), "1706.03762v7");
         assert_eq!(cite.field("archiveprefix"), "arXiv");
         assert_eq!(cite.entry_type, "misc");
-        assert_eq!(cite.source, "bookends");
     }
 
     #[test]

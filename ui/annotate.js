@@ -89,13 +89,19 @@ export function watchSelection(page, host, { onPick, signal }) {
   });
 }
 
+/** What a BibTeX field is called in the form: `booktitle` is "Book title", `isbn` "ISBN". */
+const CITATION_LABELS = { author: 'Authors', editor: 'Editors', booktitle: 'Book title', howpublished: 'How published', isbn: 'ISBN', issn: 'ISSN', doi: 'DOI', url: 'URL', eprint: 'arXiv id', archiveprefix: 'Archive' };
+export function citationFieldLabel(name) {
+  return CITATION_LABELS[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
+}
+
 /**
  * The form, in `host` at `at`. `commit(note)` saves the new note and rejects with the reason it could not; `done(title)`
  * runs once it has. `closed()` runs when the form goes, saved or not.
  */
 export function openAnnotate(
   host,
-  { text, path, name, at, existing = null, fresh = null, citationTag = null, citationFields = null, onSaveCitation = null, commit, done, closed },
+  { text, path, name, at, existing = null, fresh = null, citationTag = null, citation = null, onSaveCitation = null, commit, done, closed },
 ) {
   const withCitationTag = (tags) => {
     const out = [...tags];
@@ -138,40 +144,37 @@ export function openAnnotate(
   const form = el('div', '', { className: 'annotate-form', role: 'form' });
   const save = el('button', 'Save', { type: 'button' });
 
-  const citationInputs = new Map();
+  // the file's reference, in BibTeX's terms: its type, then the fields that type asks for (as the backend lists them,
+  // see `field_order`), then any others it has; a change of type lays the form out again and keeps what was typed
   let citationSection = null;
-  if (citationTag && citationFields) {
+  let readCitation = null;
+  if (citationTag && citation) {
     citationSection = el('details', '', { className: 'annotate-citation', open: true });
     citationSection.append(el('summary', `Citation: ${citationTag}`));
     const grid = el('div', '', { className: 'annotate-citation-grid' });
-    const specs = [
-      ['bibtex-title', 'Title', 'text'],
-      ['bibtex-authors', 'Authors', 'text'],
-      ['bibtex-year', 'Year', 'text'],
-      ['bibtex-type', 'Type', 'select'],
-      ['bibtex-publisher', 'Publisher', 'text'],
-      ['bibtex-venue', 'Venue', 'text'],
-      ['bibtex-doi', 'DOI', 'text'],
-    ];
-    for (const [key, label, kind] of specs) {
-      const val = citationFields[key] ?? '';
-      let control;
-      if (kind === 'select') {
-        control = el('select', '', { name: key });
-        for (const opt of ['book', 'article', 'inproceedings', 'misc']) {
-          const o = el('option', opt, { value: opt });
-          if (opt === (val || 'misc')) o.selected = true;
-          control.append(o);
-        }
-      } else {
-        control = el('input', '', { type: 'text', name: key, value: val, autocomplete: 'off' });
+    const values = { ...(citation.fields || {}) };
+    const typeSelect = el('select', '', { name: 'entrytype' });
+    for (const t of citation.types || []) typeSelect.append(el('option', t, { value: t, selected: t === citation.entry_type }));
+    const paint = () => {
+      const order = citation.orders?.[typeSelect.value] ?? [];
+      const names = [...order, ...Object.keys(values).filter((n) => values[n] && !order.includes(n))];
+      const typeRow = el('label', 'Type: ', { className: 'annotate-citation-row' });
+      typeRow.append(typeSelect);
+      grid.replaceChildren(typeRow);
+      for (const name of names) {
+        const input = el('input', '', { type: 'text', name, value: values[name] ?? '', autocomplete: 'off' });
+        input.addEventListener('input', () => {
+          values[name] = input.value;
+        });
+        const row = el('label', `${citationFieldLabel(name)}: `, { className: 'annotate-citation-row' });
+        row.append(input);
+        grid.append(row);
       }
-      citationInputs.set(key, control);
-      const row = el('label', `${label}: `, { className: 'annotate-citation-row' });
-      row.append(control);
-      grid.append(row);
-    }
+    };
+    typeSelect.addEventListener('change', paint);
+    paint();
     citationSection.append(grid);
+    readCitation = () => ({ entryType: typeSelect.value, fields: { ...values } });
   }
 
   form.append(el('h3', 'Annotate'), titleLabel, where, editorHost);
@@ -226,11 +229,7 @@ export function openAnnotate(
     }
     note.content = editor.state.doc.toString();
     try {
-      if (onSaveCitation && citationInputs.size > 0) {
-        const nextFields = {};
-        for (const [k, input] of citationInputs) nextFields[k] = input.value;
-        await onSaveCitation(nextFields);
-      }
+      if (onSaveCitation && readCitation) await onSaveCitation(readCitation());
       await commit(note);
     } catch (ex) {
       return void (err.textContent = String(ex));

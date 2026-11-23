@@ -286,12 +286,18 @@ const handlers = {
     const at = (n) => `${here === '/' ? '' : here}/${n}`;
     return { path: here, parent: here === '/' ? null : here.slice(0, here.lastIndexOf('/')) || '/', entries: [{ name: 'src', path: at('src'), is_dir: true }, { name: 'a.txt', path: at('a.txt'), is_dir: false }, { name: 'Pic.PNG', path: at('Pic.PNG'), is_dir: false }, { name: 'Read.md', path: at('Read.md'), is_dir: false }] };
   },
+  prepare_citation: () => null,
   ensure_citation: ({ path }) => M.citations?.[path] ?? null,
-  update_citation_fields: ({ title, fields }) => {
+  update_citation_fields: ({ title, entryType, fields }) => {
+    let out = null;
     for (const c of Object.values(M.citations || {})) {
-      if (c?.title === title) c.fields = { ...fields };
+      if (c?.title === title) {
+        c.entry_type = entryType;
+        c.fields = { ...fields };
+        out = c;
+      }
     }
-    return fields;
+    return out;
   },
   render_chat_markdown: ({ content }) => render(content),
   open_chat: () => {

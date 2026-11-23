@@ -461,25 +461,19 @@ pub(super) fn expand(
             }
             Some(Node::el_attrs("nav", nav_attrs, Vec::new()))
         }
-        "citation" => Some(build_citation(attrs, children, explicit_inline, |title| {
-            citation_fields_from_vault(vault, title)
-        })),
+        "citation" => Some(build_citation(attrs, children, explicit_inline, |title| citation_from_vault(vault, title))),
         _ => None,
     }
 }
 
-fn citation_fields_from_vault(vault: &dyn Vault, title: &str) -> Option<crate::citation::CitationFields> {
+fn citation_from_vault(vault: &dyn Vault, title: &str) -> Option<crate::citation::Citation> {
     let loaded = vault.load(title)?;
-    let field = |name: &str| vault.value(&loaded.id, &format!("fields.{name}")).unwrap_or_default();
-    Some(crate::citation::CitationFields {
-        entry_type: field("bibtex-type"),
-        title: field("bibtex-title"),
-        authors: field("bibtex-authors"),
-        year: field("bibtex-year"),
-        publisher: field("bibtex-publisher"),
-        venue: field("bibtex-venue"),
-        doi: field("bibtex-doi"),
-    })
+    let key = vault.value(&loaded.id, "title").unwrap_or_else(|| title.to_string());
+    let values: Vec<(String, String)> = crate::citation::known_note_field_names()
+        .into_iter()
+        .filter_map(|name| vault.value(&loaded.id, &format!("fields.{name}")).map(|v| (name, v)))
+        .collect();
+    Some(crate::citation::Citation::from_note_fields(&key, values.iter().map(|(n, v)| (n.as_str(), v.as_str()))))
 }
 
 fn has_visible_content(nodes: &[Node]) -> bool {
@@ -490,41 +484,32 @@ fn has_visible_content(nodes: &[Node]) -> bool {
     })
 }
 
+/// `<citation note="key" format="apa7"/>`: the reference note `key`, cited in its style (`apa7`, the default, `mla9`,
+/// `chicago`, `chicago-notes` or `bibtex`). `inline` gives the in-text citation, `(Jaynes, 2003)`, and `narrative` the
+/// form that runs in a sentence, `Jaynes (2003)`; `page="98"` (or `98-99`, or `chap. 3`) says where. Anything inside the
+/// tag is shown under the entry, as what you made of it.
 fn build_citation(
     attrs: &[(String, String)],
     children: &mut Vec<Node>,
     explicit_inline: bool,
-    lookup: impl FnOnce(&str) -> Option<crate::citation::CitationFields>,
+    lookup: impl FnOnce(&str) -> Option<crate::citation::Citation>,
 ) -> Node {
+    use crate::citation::{create_renderer, CitationStyle, Locator};
     let note_title = attr(attrs, "note").unwrap_or_default().trim();
     if note_title.is_empty() {
-        return Node::el_attrs(
-            "span",
-            vec![("class", "ui-citation-error".into())],
-            vec![Node::text("citation requires note=\"...\"")],
-        );
+        return Node::el_attrs("span", vec![("class", "ui-citation-error".into())], vec![Node::text("citation requires note=\"...\"")]);
     }
+    let style = CitationStyle::from_name(attr(attrs, "format").unwrap_or("apa7"), CitationStyle::Apa7);
+    let renderer = create_renderer(style);
+    let locator = attr(attrs, "page").or_else(|| attr(attrs, "pages")).map(Locator::parse).unwrap_or_default();
+    let narrative = flag(attrs, "narrative");
+    let cite = lookup(note_title);
 
-    let is_inline = explicit_inline || flag(attrs, "inline");
-    let format = attr(attrs, "format").unwrap_or("apa7").trim().to_ascii_lowercase();
-    let fields_opt = lookup(note_title);
-
-    if is_inline {
-        let label = match fields_opt {
-            Some(fields) => {
-                let authors_raw = if fields.authors.trim().is_empty() {
-                    "Anonymous"
-                } else {
-                    fields.authors.trim()
-                };
-                let year = if fields.year.trim().is_empty() {
-                    "n.d."
-                } else {
-                    fields.year.trim()
-                };
-                let inline_authors = crate::citation::format_apa7_inline_authors(authors_raw);
-                format!("({inline_authors}, {year})")
-            }
+    if explicit_inline || flag(attrs, "inline") || narrative {
+        let label = match &cite {
+            Some(c) if narrative => renderer.cite_narrative(c, &locator),
+            Some(c) if style == CitationStyle::ChicagoNotes => renderer.cite_footnote(c, &locator),
+            Some(c) => renderer.cite_inline(c, &locator),
             None => format!("({note_title})"),
         };
         return Node::el_attrs(
@@ -532,157 +517,88 @@ fn build_citation(
             vec![
                 ("class", "ui-citation ui-citation-inline".into()),
                 ("data-target", note_title.to_string()),
-                ("data-citation-format", format),
+                ("data-citation-format", renderer.style().as_str().into()),
             ],
             vec![Node::text(label)],
         );
     }
 
-    let entry_children = match fields_opt {
-        Some(fields) => {
-            let authors_raw = if fields.authors.trim().is_empty() {
-                "Anonymous"
-            } else {
-                fields.authors.trim()
-            };
-            let year = if fields.year.trim().is_empty() {
-                "n.d."
-            } else {
-                fields.year.trim()
-            };
-            let title = if fields.title.trim().is_empty() {
-                "Untitled"
-            } else {
-                fields.title.trim()
-            };
-            let ref_authors = crate::citation::format_apa7_authors(authors_raw);
-
-            let mut parts = vec![
-                Node::el_attrs(
-                    "span",
-                    vec![("class", "ui-citation-authors".into())],
-                    vec![Node::text(ref_authors)],
-                ),
-                Node::text(" ("),
-                Node::el_attrs(
-                    "span",
-                    vec![("class", "ui-citation-year".into())],
-                    vec![Node::text(year.to_string())],
-                ),
-                Node::text("). "),
-            ];
-
-            let entry_type = fields.entry_type.trim().to_ascii_lowercase();
-            let publisher = fields.publisher.trim();
-            let venue = fields.venue.trim();
-
-            match entry_type.as_str() {
-                "article" => {
-                    parts.push(Node::el_attrs(
-                        "a",
-                        vec![
-                            ("class", "ui-citation-title".into()),
-                            ("data-target", note_title.to_string()),
-                        ],
-                        vec![Node::text(title.to_string())],
-                    ));
-                    parts.push(Node::text("."));
-                    if !venue.is_empty() {
-                        parts.push(Node::text(" "));
-                        parts.push(Node::el("em", vec![Node::text(venue.to_string())]));
-                        parts.push(Node::text("."));
-                    } else if !publisher.is_empty() {
-                        parts.push(Node::text(format!(" {publisher}.")));
-                    }
-                }
-                "inproceedings" => {
-                    parts.push(Node::el_attrs(
-                        "a",
-                        vec![
-                            ("class", "ui-citation-title".into()),
-                            ("data-target", note_title.to_string()),
-                        ],
-                        vec![Node::text(title.to_string())],
-                    ));
-                    parts.push(Node::text("."));
-                    if !venue.is_empty() {
-                        parts.push(Node::text(" In "));
-                        parts.push(Node::el("em", vec![Node::text(venue.to_string())]));
-                        parts.push(Node::text("."));
-                    }
-                    if !publisher.is_empty() {
-                        parts.push(Node::text(format!(" {publisher}.")));
-                    }
-                }
-                _ => {
-                    parts.push(Node::el_attrs(
-                        "a",
-                        vec![
-                            ("class", "ui-citation-title".into()),
-                            ("data-target", note_title.to_string()),
-                        ],
-                        vec![Node::el("em", vec![Node::text(title.to_string())])],
-                    ));
-                    parts.push(Node::text("."));
-                    if !publisher.is_empty() {
-                        parts.push(Node::text(format!(" {publisher}.")));
-                    } else if !venue.is_empty() {
-                        parts.push(Node::text(" "));
-                        parts.push(Node::el("em", vec![Node::text(venue.to_string())]));
-                        parts.push(Node::text("."));
-                    }
-                }
-            }
-
-            if !fields.doi.trim().is_empty() {
-                if let Some(doi_url) = crate::citation::normalize_doi_url(&fields.doi) {
-                    parts.push(Node::text(" "));
-                    parts.push(Node::el_attrs(
-                        "a",
-                        vec![
-                            ("class", "ui-citation-doi".into()),
-                            ("href", doi_url.clone()),
-                            ("target", "_blank".into()),
-                            ("rel", "noopener noreferrer".into()),
-                        ],
-                        vec![Node::text(doi_url)],
-                    ));
-                }
-            }
-            parts
-        }
+    let entry_children = match &cite {
+        Some(c) if style == CitationStyle::BibTeX => vec![Node::el("pre", vec![Node::text(renderer.cite(c))])],
+        Some(c) => entry_nodes(&renderer.cite(c), c.field("title").trim(), note_title),
         None => vec![
-            Node::el_attrs(
-                "a",
-                vec![("data-target", note_title.to_string())],
-                vec![Node::text(note_title.to_string())],
-            ),
+            Node::el_attrs("a", vec![("data-target", note_title.to_string())], vec![Node::text(note_title.to_string())]),
             Node::text(" (citation note not found)"),
         ],
     };
-
-    let mut out = vec![Node::el_attrs(
-        "cite",
-        vec![("class", "ui-citation-entry".into())],
-        entry_children,
-    )];
+    let mut out = vec![Node::el_attrs("cite", vec![("class", "ui-citation-entry".into())], entry_children)];
     let body = std::mem::take(children);
     if has_visible_content(&body) {
-        out.push(Node::el_attrs(
-            "div",
-            vec![("class", "ui-citation-annotation".into())],
-            body,
-        ));
+        out.push(Node::el_attrs("div", vec![("class", "ui-citation-annotation".into())], body));
     }
-
     Node::el_attrs(
         "div",
-        vec![
-            ("class", "ui-citation ui-citation-ref".into()),
-            ("data-citation-format", format),
-        ],
+        vec![("class", "ui-citation ui-citation-ref".into()), ("data-citation-format", style.as_str().into())],
         out,
     )
+}
+
+/// A style's entry as nodes: `*...*` is italic, the work's title links to its reference note, and a link (a DOI's, a
+/// URL) is a link.
+fn entry_nodes(text: &str, title: &str, target: &str) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut linked = title.is_empty();
+    for (i, segment) in text.split('*').enumerate() {
+        if segment.is_empty() {
+            continue;
+        }
+        let mut kids = Vec::new();
+        match segment.find(title).filter(|_| !linked) {
+            Some(at) => {
+                push_with_links(&mut kids, &segment[..at]);
+                kids.push(Node::el_attrs(
+                    "a",
+                    vec![("class", "ui-citation-title".into()), ("data-target", target.to_string())],
+                    vec![Node::text(title.to_string())],
+                ));
+                linked = true;
+                push_with_links(&mut kids, &segment[at + title.len()..]);
+            }
+            None => push_with_links(&mut kids, segment),
+        }
+        if i % 2 == 1 {
+            out.push(Node::el("em", kids));
+        } else {
+            out.extend(kids);
+        }
+    }
+    out
+}
+
+/// `text`, with each `http(s)://` address in it a link that opens outside the app.
+fn push_with_links(out: &mut Vec<Node>, text: &str) {
+    let Some(at) = text.find("https://").or_else(|| text.find("http://")) else {
+        if !text.is_empty() {
+            out.push(Node::text(text.to_string()));
+        }
+        return;
+    };
+    if at > 0 {
+        out.push(Node::text(text[..at].to_string()));
+    }
+    let end = text[at..].find(char::is_whitespace).map_or(text.len(), |e| at + e);
+    let url = text[at..end].to_string();
+    out.push(Node::el_attrs(
+        "a",
+        vec![
+            ("class", "ui-citation-doi".into()),
+            ("href", url.clone()),
+            ("target", "_blank".into()),
+            ("rel", "noopener noreferrer".into()),
+        ],
+        vec![Node::text(url)],
+    ));
+    push_with_links(out, &text[end..]);
 }
 
 fn build_backlinks(attrs: &[(String, String)], titles: impl IntoIterator<Item = String>) -> Node {
@@ -742,7 +658,7 @@ pub(crate) fn build_from_scheme(
     attrs: &[(String, String)],
     mut children: Vec<Node>,
     backlinks_titles: Vec<String>,
-    citation_fields: Option<crate::citation::CitationFields>,
+    citation_fields: Option<crate::citation::Citation>,
 ) -> Option<Node> {
     if name == "backlinks" {
         return Some(build_backlinks(attrs, backlinks_titles));

@@ -70,6 +70,7 @@ goes missing.
 | `interstitial-log` | none | the log of the note's `hh:mm` fields, as a table with a box to log the next entry: `<interstitial-log/>`, `<interstitial-log sort="descending"/>` for the latest first, `<interstitial-log disabled/>` for the entries without the box, `<interstitial-log date="2026-11-13"/>` to switch itself off on any other day, and `disabled="false"` to keep the box regardless (see the journal in NOTES.md) |
 | `view` | `note`, `field`, `format`, `digits` | another note's page or a field's value, read-only |
 | `input` | `bind`, `type`, … | a control for a field of a note |
+| `citation` | `note`, `format`, `inline`, `narrative`, `page` | a reference, cited in APA 7, MLA 9, Chicago or BibTeX |
 | `view` | `note`, `field`, `format` | a value, read-only |
 | `em` `strong` `small` `mark` `sub` `sup` `del` `ins` | `class`, `style`, `title` | text styling |
 | `h1` to `h6` `p` `span` `br` `pre` `div` `section` `article` `aside` `header` `footer` `main` `blockquote` `figure` `figcaption` `details` `summary` `ul` `ol` `li` | `class`, `style`, `title` | HTML's formatting tags: `<h1>hi</h1>` is the same as `(h1 "hi")` in a script |
@@ -203,6 +204,30 @@ markup is read as markup. A view flows in the sentence; add `block` for the whol
 | a date or time | `iso` (default), `date`, `time`, `datetime`, `relative` | as stored; local date, time or both; "3 days ago" |
 
 `<view field="dose" format="fixed" digits="1"/>`
+
+### citation
+
+`<citation note="jaynes2003"/>` cites the reference note `jaynes2003` (see the reference template in
+[NOTES.md](NOTES.md)): its entry in a reference list, with the title leading back to the note.
+
+```coqui
+As <citation note="jaynes2003" narrative/> argues, probability is logic.
+The rule holds <citation note="jaynes2003" inline page="98"/>.
+
+<citation note="jaynes2003"/>
+<citation note="jaynes2003" format="mla9"/>
+```
+
+| Attribute | Says |
+|---|---|
+| `format` | the style: `apa7` (the default), `mla9`, `chicago` (author-date), `chicago-notes` or `bibtex` |
+| `inline` | the in-text citation: `(Jaynes, 2003)` |
+| `narrative` | the form that runs in a sentence: `Jaynes (2003)` |
+| `page` | where in the work: `98`, `98-99`, or anything else as written (`chap. 3`) |
+
+The same reference reads in any style, so changing `format` is all it takes to change styles. Text
+inside the tag is shown under the entry, as what you made of it. A reference missing a field is cited
+without it: APA names an entry with no author by its title, and with no year as `n.d.`.
 
 ### Formatting tags
 

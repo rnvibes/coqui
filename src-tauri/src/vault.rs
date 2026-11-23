@@ -146,6 +146,8 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String, sa
     let p = PathBuf::from(&path);
     let conn = db::open_vault(&p, &passphrase)?;
     crate::builtin::seed(&conn)?;
+    // references from before they kept BibTeX's own field names are brought up to them, once
+    crate::citation::migrate(&conn)?;
     let mut session = state.session.lock().unwrap();
     *session = Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) });
     Ok(status_of(&session))

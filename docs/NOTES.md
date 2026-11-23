@@ -319,7 +319,7 @@ A new vault has these, under `@:/template/`:
 |---|---|---|
 | `chat` | a chat | the model and the settings a new chat begins with, including `thinking` (`on` or `off`); the icon `chat-dots` |
 | `annotation` | a quote kept from a file you are viewing | tags `annotation` and the reference's title (or the file's name); the file's path in `coqui:captured-path`; the icon `book-open-text` |
-| `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the `bibtex-*` fields and a table of them |
+| `reference` | the entry for a file: author, year, publisher and so on | the tag `bibtex`, the entry's fields by their BibTeX names, and a table of them |
 | `journal` | a day of the journal (`:journal`) | the day's heading and its `<interstitial-log/>`; the icon `notebook` |
 | `event` | an event, from a click on a day of a calendar | a `scheduled` field with that day, and empty `every` and `until` |
 | `repl` | a REPL: a log of what you typed, run as Scheme (`:repl` makes one) | the fields `prompt` (`rana> `) and `prelude`; the icon `terminal` |
@@ -329,9 +329,27 @@ A template shows the dashed-file icon in the sidebar, and its own label (such as
 A reference is the bibliographic entry; an annotation is a note of your own that names a reference by its title as a
 tag, so a reference's annotations are the notes tagged with it.
 
+A reference keeps its entry in BibTeX's own terms, each field a field of the note named as BibTeX names it: `author`
+(people joined by ` and `, each `Family, Given`), `year`, `publisher`, `journal`, `booktitle`, `edition`, `isbn`,
+`doi` and so on. A field the work does not have is not there; nothing stands in for it. Two kinds of name take a
+`bibtex-` prefix: one a note already uses for itself (the work's title is `bibtex-title`, since `title` is the
+note's), and one BibTeX does not know (`bibtex-pubstate`), so a field of your own still counts as part of the entry.
+The entry type (`book`, `article`, `inproceedings`, ...) is the field `entrytype`, and the note's title is the cite
+key: the first author's family name and the year, `jaynes2003`, with a letter added when it is taken (`jaynes2003a`).
+
+The entry is filled in from the file itself when you open a PDF or an EPUB: what the file says of itself, then its
+first and last pages read by rule (a DOI, an arXiv id, an ISBN, the copyright year, the imprint, the edition), then
+the local model for whatever is still missing, keeping only a title or authors the pages print, and last the file's
+name for a title. Each only fills what is empty. The reference note is made the first time you quote from the file,
+and the quote form shows its fields, the ones its type asks for first, to correct.
+
+Notes from before this kept their entry as `bibtex-type`, `bibtex-authors`, `bibtex-year`, `bibtex-venue` and so on;
+they are brought up to these names when the vault is opened, once, and the "Anonymous", "n.d." and "Untitled" they
+stored for nothing are dropped.
+
 The app fills in what it knows where the template has `{name}`: `{quote}`, `{path}`, `{file}` and `{reference}`
-for an annotation; `{type}`, `{title}`, `{authors}`, `{year}`, `{publisher}`, `{venue}`, `{doi}`, `{path}` and
-`{table}` for a reference; `{date}`, `{yyyy}`, `{mm}`, `{dd}` and `{heading}` for a journal day; `{date}` for an
+for an annotation; `{entrytype}`, `{key}`, `{path}`, `{table}` and each of the entry's fields by its BibTeX name
+(`{title}`, `{author}`, `{year}`, ...) for a reference, whose entry fields are always the ones found; `{date}`, `{yyyy}`, `{mm}`, `{dd}` and `{heading}` for a journal day; `{date}` for an
 event. A `{word}` the app does not know is left as written. A tag or a field that is empty once filled is dropped.
 A template can have `coqui:title`, which says how a note made from it is titled when no title is given. Text that
 starts with `(` is Scheme, run like a note's script with `now` (the time) and each input by name, and the text it
@@ -346,8 +364,7 @@ A template is shown as the example it is, not as the note it makes. Each `{name}
 complaint as its hover text, instead of an error. Other mistakes are listed as errors as usual. The badges come from
 reading the template each time it is shown; nothing about them is stored.
 
-If a template is deleted or damaged (a journal without its `<interstitial-log/>`, a reference without its `bibtex-*`
-fields) the app makes the note as it always did. `:restore-initial-notes` brings the shipped ones back.
+If a template is deleted or damaged (a journal without its `<interstitial-log/>`, a reference without its `bibtex` tag) the app makes the note as it always did. `:restore-initial-notes` brings the shipped ones back.
 
 ## What to read next
 

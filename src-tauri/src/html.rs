@@ -319,34 +319,20 @@ const CONSTRUCTORS: &[(&str, Constructor)] = constructors![
     "details", "summary", "figure", "figcaption",
 ];
 
-fn citation_fields_from_script(attrs: &[(String, String)]) -> Option<crate::citation::CitationFields> {
+fn citation_fields_from_script(attrs: &[(String, String)]) -> Option<crate::citation::Citation> {
     let title = attrs.iter().find(|(k, _)| k == "note").map(|(_, v)| v.trim())?;
     if title.is_empty() {
         return None;
     }
     let note = crate::script::load_note_by_title(title)?;
-    let get = |name: &str| {
-        note.fields
-            .iter()
-            .find(|(k, _)| k == name)
-            .and_then(|(_, vals)| vals.first())
-            .map(|v| match v {
-                crate::script::Val::Text(s) => s.clone(),
-                crate::script::Val::Number(n) => n.to_string(),
-                crate::script::Val::Bool(b) => b.to_string(),
-                crate::script::Val::Time { start, .. } => start.clone(),
-            })
-            .unwrap_or_default()
+    let text = |v: &crate::script::Val| match v {
+        crate::script::Val::Text(s) => s.clone(),
+        crate::script::Val::Number(n) => n.to_string(),
+        crate::script::Val::Bool(b) => b.to_string(),
+        crate::script::Val::Time { start, .. } => start.clone(),
     };
-    Some(crate::citation::CitationFields {
-        entry_type: get("bibtex-type"),
-        title: get("bibtex-title"),
-        authors: get("bibtex-authors"),
-        year: get("bibtex-year"),
-        publisher: get("bibtex-publisher"),
-        venue: get("bibtex-venue"),
-        doi: get("bibtex-doi"),
-    })
+    let fields: Vec<(String, String)> = note.fields.iter().filter_map(|(k, vals)| vals.first().map(|v| (k.clone(), text(v)))).collect();
+    Some(crate::citation::Citation::from_note_fields(&note.title, fields.iter().map(|(k, v)| (k.as_str(), v.as_str()))))
 }
 
 fn ui_element(name: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {

@@ -25,6 +25,10 @@ export function createStage({
   let staged = null; // { stop: AbortController, session, entry, chunks }
   const lastAnnotatedByPath = new Map();
   const citationByPath = new Map();
+  // the scans started when a PDF or EPUB is opened (see `prepare_citation`), so a quote waits for no more than what is
+  // left of one
+  const preparing = new Map();
+  const isCitable = (path) => /\.(pdf|epub)$/i.test(path);
 
   let scrollTimer = 0;
   stageEl.addEventListener(
@@ -91,9 +95,10 @@ export function createStage({
         let citation = citationByPath.get(entry.path) ?? null;
         if (!citation) {
           try {
+            await preparing.get(entry.path);
             const cite = await call('ensure_citation', { path: entry.path });
             if (cite?.title) {
-              citation = { title: cite.title, fields: cite.fields ?? null };
+              citation = cite;
               citationByPath.set(entry.path, citation);
               if (cite.created) void refreshSidebar();
             }
@@ -130,11 +135,11 @@ export function createStage({
           at,
           existing,
           citationTag,
-          citationFields: citation?.fields ?? null,
+          citation,
           onSaveCitation: citationTag
-            ? async (fields) => {
-                const saved = await call('update_citation_fields', { title: citationTag, fields });
-                if (citation) citation.fields = saved;
+            ? async ({ entryType, fields }) => {
+                const saved = await call('update_citation_fields', { title: citationTag, entryType, fields });
+                citationByPath.set(entry.path, saved);
               }
             : null,
           commit: (n) => call('save_note', { note: n }),
@@ -233,6 +238,9 @@ export function createStage({
       return setMessage(String(e));
     }
     if (viewed === null) return; // not a kind of file the viewer opens
+    if (isCitable(entry.path) && !citationByPath.has(entry.path) && !preparing.has(entry.path)) {
+      preparing.set(entry.path, call('prepare_citation', { path: entry.path }).catch(() => {}));
+    }
     close(); // another file was on it
     const page = el('div', '', { className: 'viewed' });
     // a link in a viewed file opens in the browser like any other: the window never follows one itself

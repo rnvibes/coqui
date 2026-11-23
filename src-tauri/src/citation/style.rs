@@ -1,11 +1,37 @@
-#![allow(dead_code)]
 //! Citation styles and in-text / bibliography formatting.
 //!
 //! Ported from suri's `src/suri/rag/citation_renderer.{h,cc}`. The C++ API
 //! exposed a `CitationRenderer` strategy with `create(style)`; the Rust port
 //! keeps the same shape. Styles are data, renderers are stateless.
 
-use super::identity::{family_name, format_bibtex, short_authors, split_authors, year_or_undated, Citation};
+use super::names::{family_name, initials, split_authors};
+use super::reference::Citation;
+
+/// The cited year, or `n.d.` when it has none.
+pub(crate) fn year_or_undated(cite: &Citation) -> &str {
+    if cite.has("year") { cite.field("year") } else { "n.d." }
+}
+
+/// Who an in-text citation names: family names joined by `join` up to `pair_limit` authors (only the first two are
+/// named), then `et al.`; the title, then the cite key, when there is no author.
+pub(crate) fn short_authors(cite: &Citation, join: &str, pair_limit: usize) -> String {
+    let authors = split_authors(cite.field("author"));
+    match authors.len() {
+        0 if cite.has("title") => cite.field("title").to_string(),
+        0 => cite.key.clone(),
+        1 => family_name(&authors[0]),
+        n if n <= pair_limit => format!("{} {join} {}", family_name(&authors[0]), family_name(&authors[1])),
+        _ => format!("{} et al.", family_name(&authors[0])),
+    }
+}
+
+/// The short label a list of references shows: `Fu (2008)`, `Bhagat & Floury (2003)`; empty when there is no author.
+pub fn short_label(cite: &Citation) -> String {
+    if !cite.has("author") {
+        return String::new();
+    }
+    format!("{} ({})", short_authors(cite, "&", 2), year_or_undated(cite))
+}
 
 /// Supported citation styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,12 +83,20 @@ pub struct Locator {
 }
 
 impl Locator {
-    pub fn empty(&self) -> bool {
-        self.page_start <= 0 && self.section.is_empty() && self.custom.is_empty()
-    }
-
-    pub fn is_page_range(&self) -> bool {
-        self.page_start > 0 && self.page_end > self.page_start
+    /// A locator as written in a page's markup: `98`, `98-99` (or with an en dash), or anything else said as it is
+    /// (`chap. 3`, `fig. 2`).
+    pub fn parse(raw: &str) -> Self {
+        let raw = raw.trim();
+        let num = |s: &str| s.trim().parse::<i32>().ok().filter(|n| *n > 0);
+        if let Some(n) = num(raw) {
+            return Self { page_start: n, ..Self::default() };
+        }
+        if let Some((a, b)) = raw.split_once(['-', '–']) {
+            if let (Some(a), Some(b)) = (num(a), num(b)) {
+                return Self { page_start: a, page_end: b, ..Self::default() };
+            }
+        }
+        Self { custom: raw.to_string(), ..Self::default() }
     }
 
     /// Render the locator for `style`.
@@ -195,8 +229,8 @@ impl CitationRenderer for Apa7Renderer {
         let title = cite.field("title");
         if !title.is_empty() {
             let standalone = matches!(
-                cite.entry_type.as_str(),
-                "book" | "techreport" | "phdthesis" | "misc"
+                cite.kind(),
+                "book" | "booklet" | "manual" | "techreport" | "phdthesis" | "mastersthesis" | "misc"
             );
             if standalone {
                 out.push('*');
@@ -227,6 +261,20 @@ impl CitationRenderer for Apa7Renderer {
                 out.push_str(cite.field("pages"));
             }
             out.push_str(". ");
+        } else if cite.has("booktitle") {
+            out.push_str("In *");
+            out.push_str(cite.field("booktitle"));
+            out.push('*');
+            if cite.has("pages") {
+                out.push_str(" (pp. ");
+                out.push_str(cite.field("pages"));
+                out.push(')');
+            }
+            out.push_str(". ");
+            if cite.has("publisher") {
+                out.push_str(&ensure_period(cite.field("publisher")));
+                out.push(' ');
+            }
         } else if cite.has("publisher") {
             out.push_str(&ensure_period(cite.field("publisher")));
             out.push(' ');
@@ -283,9 +331,9 @@ impl CitationRenderer for Mla9Renderer {
 
         push_title(&mut out, cite);
 
-        if cite.has("journal") {
+        if cite.has("journal") || cite.has("booktitle") {
             out.push('*');
-            out.push_str(cite.field("journal"));
+            out.push_str(if cite.has("journal") { cite.field("journal") } else { cite.field("booktitle") });
             out.push('*');
             if cite.has("volume") {
                 out.push_str(", vol. ");
@@ -337,9 +385,6 @@ impl ChicagoStyleRenderer {
         Self { notes_mode }
     }
 
-    pub fn notes_mode(&self) -> bool {
-        self.notes_mode
-    }
 }
 
 impl CitationRenderer for ChicagoStyleRenderer {
@@ -390,9 +435,9 @@ impl CitationRenderer for ChicagoStyleRenderer {
 
         push_title(&mut out, cite);
 
-        if cite.has("journal") {
+        if cite.has("journal") || cite.has("booktitle") {
             out.push('*');
-            out.push_str(cite.field("journal"));
+            out.push_str(if cite.has("journal") { cite.field("journal") } else { cite.field("booktitle") });
             out.push_str("* ");
             if cite.has("volume") {
                 out.push_str(cite.field("volume"));
@@ -460,7 +505,7 @@ impl CitationRenderer for ChicagoStyleRenderer {
 
         let title = cite.field("title");
         if !title.is_empty() {
-            let is_container = cite.entry_type == "book" || cite.entry_type == "misc";
+            let is_container = matches!(cite.kind(), "book" | "misc");
             if is_container {
                 out.push('*');
                 out.push_str(title);
@@ -516,7 +561,7 @@ impl CitationRenderer for BibTeXRenderer {
     }
 
     fn cite(&self, cite: &Citation) -> String {
-        format_bibtex(cite)
+        cite.to_bibtex()
     }
 }
 
@@ -559,7 +604,7 @@ fn push_title(out: &mut String, cite: &Citation) {
     if title.is_empty() {
         return;
     }
-    if cite.entry_type == "book" || cite.entry_type == "misc" {
+    if matches!(cite.kind(), "book" | "misc") {
         out.push('*');
         out.push_str(&ensure_period(title));
         out.push_str("* ");
@@ -571,16 +616,7 @@ fn push_title(out: &mut String, cite: &Citation) {
 }
 
 fn parse_name(raw: &str) -> AuthorName {
-    let raw = raw.trim();
-    if let Some((family, given)) = raw.split_once(',') {
-        return AuthorName {
-            family: family.trim().to_string(),
-            given: given.trim().to_string(),
-        };
-    }
-
-    let family = family_name(raw);
-    let given = raw.strip_suffix(&family).unwrap_or("").trim().to_string();
+    let (family, given) = super::names::parse_name(raw);
     AuthorName { family, given }
 }
 
@@ -593,30 +629,6 @@ fn ensure_period(value: &str) -> String {
         value.to_string()
     } else {
         format!("{value}.")
-    }
-}
-
-fn initials(given: &str) -> String {
-    let mut out = String::new();
-    let mut new_word = true;
-    for c in given.chars() {
-        if c.is_ascii_alphabetic() {
-            if new_word {
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push(c.to_ascii_uppercase());
-                out.push('.');
-                new_word = false;
-            }
-        } else {
-            new_word = true;
-        }
-    }
-    if out.is_empty() {
-        given.to_string()
-    } else {
-        out
     }
 }
 

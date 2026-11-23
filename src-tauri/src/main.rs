@@ -113,6 +113,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             content_type::content_types,
             fonts::system_fonts,
             citation::ensure_citation,
+            citation::prepare_citation,
             citation::update_citation_fields,
             feed::refresh_feed,
             files::list_dir,
