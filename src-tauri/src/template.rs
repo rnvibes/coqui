@@ -31,6 +31,10 @@ pub fn placeholders(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut rest = text;
     while let Some(open) = rest.find('{') {
+        if let Some(Ok(t)) = rana::markup::transclude::transclusion(&rest[open..]) {
+            rest = &rest[open + t.len..];
+            continue;
+        }
         let after = &rest[open + 1..];
         match after.find('}') {
             Some(close) if close > 0 && after[..close].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') => {
@@ -53,6 +57,12 @@ pub fn fill(text: &str, vars: &Vars) -> String {
     let mut rest = text;
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
+        // `{{Note::field}}` is a transclusion, and what it names is no variable
+        if let Some(Ok(t)) = rana::markup::transclude::transclusion(&rest[open..]) {
+            out.push_str(&rest[open..open + t.len]);
+            rest = &rest[open + t.len..];
+            continue;
+        }
         let after = &rest[open + 1..];
         match after.find('}') {
             Some(close) if after[..close].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !after[..close].is_empty() => {
@@ -260,7 +270,7 @@ mod tests {
         let vars: Vars = [("quote", "q"), ("reference", "Ref2020"), ("path", "/a/b.pdf"), ("yyyy", "2026"), ("mm", "11"), ("nothing", "")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let n = prefab_in(&conn, "@:/template/x", "", &vars).unwrap();
         assert_eq!(n.title, "@:/x/2026/11", "an empty title is the pattern, filled");
-        assert_eq!(n.content, "> q\n{not a var} {unknown} {q}");
+        assert_eq!(n.content, "> q\n{not a var} {unknown} {{quote}}");
         assert_eq!(n.tags, ["annotation", "Ref2020"], "the template tag goes, and a tag that fills to nothing goes");
         assert_eq!(n.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [("coqui:captured-path", "/a/b.pdf")]);
         assert_eq!(prefab_in(&conn, "@:/template/x", "Mine", &vars).unwrap().title, "Mine");

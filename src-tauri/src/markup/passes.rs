@@ -44,11 +44,11 @@ pub trait Vault {
     fn script_ran(&self, _links: &[String]) {}
     /// The page kept for an included note, built from exactly this text since nothing in the vault
     /// changed. What building it read is counted as read by the page being built.
-    fn kept_page(&self, _note_id: &str, _content: &str) -> Option<Node> {
+    fn kept_page(&self, _key: &str, _content: &str) -> Option<Node> {
         None
     }
     /// Keep the page built for an included note, with what building it read.
-    fn keep_page(&self, _note_id: &str, _content: &str, _page: &Node, _reads: crate::deps::Deps) {}
+    fn keep_page(&self, _key: &str, _content: &str, _page: &Node, _reads: crate::deps::Deps) {}
     /// Run `build`, and say what the vault was asked for meanwhile (which still counts for the whole page).
     fn reads_of(&self, build: &mut dyn FnMut()) -> crate::deps::Deps {
         build();
@@ -621,6 +621,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
                 let fallback = std::mem::take(children);
                 *node = match super::show::show(attrs, vault, scope, stack) {
                     Some(shown) => shown,
+                    None if attrs.iter().any(|(k, _)| k == "missing") && !super::show::names_nothing(attrs, vault) => Node::Fragment(vec![]),
                     None => {
                         let mut fallback = Node::Fragment(fallback);
                         walk(&mut fallback, vault, scope, stack, session);

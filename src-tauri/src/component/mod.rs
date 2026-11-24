@@ -73,7 +73,7 @@ pub trait CQComponent: Sync {
 }
 
 /// Every component there is. Adding one is a line here.
-static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel, &panels::ChatsPanel, &panels::LibraryPanel];
+static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel, &panels::ChatsPanel, &panels::ChatSettings, &panels::LibraryPanel];
 
 /// A component note as the app reads it.
 pub struct ComponentNote {

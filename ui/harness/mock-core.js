@@ -104,7 +104,13 @@ const handlers = {
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     if (location === 'sidebar.collapsed') {
       const panel = (at, label, icon) => `<a href="#" role="button" class="rail-panel" data-panel="${at}" title="${label}" aria-label="${label}"><span class="ph ph-${icon}" aria-hidden="true"></span></a>`;
-      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${panel('sidebar.files', 'Files', 'folder')}${panel('sidebar.calendar', 'Calendar', 'calendar')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
+      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${M.withChats ? panel('sidebar.chats', 'Chats', 'chat-dots') : ''}${panel('sidebar.files', 'Files', 'folder')}${panel('sidebar.calendar', 'Calendar', 'calendar')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
+    }
+    // the Chats panel, as the backend draws it, with what the template holds
+    if (location === 'sidebar.chats') {
+      const set = (name) => esc(M.notes.get('tc')?.fields.find((f) => f.name === name)?.text ?? '');
+      const number = (name, label) => `<label class="chat-setting"><span class="chat-setting-name">${label}</span><input type="number" min="1" step="1" data-bind="fields.${name}" data-note="tc" placeholder="16384" value="${set(name)}"></label>`;
+      return `<div class="side-panel chats-panel" data-location="sidebar.chats"><div class="side-head"><strong>Chats</strong><a href="#" role="button" class="side-btn" data-chat-action="new"><span class="ph ph-plus"></span> New chat</a></div><ul class="side-list"></ul><div class="chat-settings" data-location="sidebar.chats.settings"><div class="side-title">New chats</div><label class="chat-setting"><span class="chat-setting-name">Thinking</span><input type="checkbox" data-bind="fields.thinking" data-note="tc"${set('thinking') === 'on' ? ' checked' : ''}></label>${set('thinking') === 'on' ? '<label class="chat-setting"><span class="chat-setting-name">Reasoning effort</span><select data-bind="fields.reasoning-effort" data-note="tc"><option value="">Default</option><option value="low">Low</option></select></label>' : ''}${number('max-tokens', 'Max tokens')}${number('context-window', 'Context window')}<div class="chat-settings-foot"><a href="#" role="button" class="side-btn" data-chat-action="setup"><span class="ph ph-download-simple"></span> Set Up…</a><a href="#" role="button" class="side-btn" data-chat-action="model" data-note="tc"><span class="ph ph-cube"></span> ${set('model') ? 'Change' : 'Set'} Model</a></div></div></div>`;
     }
     if (location === 'sidebar.files') return '<div class="file-explorer-mount" data-mount="files" data-location="sidebar.files"></div>';
     // the calendar, much reduced: tabs over lists whose rows say what the focus becomes, and a main page that says its focus
@@ -304,16 +310,13 @@ const handlers = {
     const id = `chat-${M.notes.size + 1}`;
     const n = {
       id,
-      title: 'Chat 2026-11-14-01:55',
+      title: byTitle('Chat 2026-11-14-01:55') ? `Chat 2026-11-14-01:55/${M.notes.size}` : 'Chat 2026-11-14-01:55', // the backend never gives a title twice
       content: '',
       content_type: 'vnd.note-chat',
       tags: ['llm'],
       fields: [
         { name: 'system-prompt', text: "Vague passages of text require a summary of what is salient about the text, extract details, present them and add your background knowledge if you are certain its relevant. Separate facts from your own inference by clearly stating when you are using your own thinking instead of the material presented. Otherwise follow along with the user's requests and try to accomplish what they wish as best you can.", value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
-        { name: 'context-window', text: '16384', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
-        { name: 'max-tokens', text: '8192', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
-        { name: 'coqui:llm-model', text: 'Qwen3.8-27B-MPOA-heretic.Q6_K.gguf', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
-        { name: 'mmproj-model', text: 'Qwen3.8-27B-MPOA-heretic.mmproj-f16.gguf', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
+        { name: 'model', text: '', value_type: 'text', value_num: null, value_time: null, has_script: false, script_error: null, read_only: false },
       ],
       media: false,
       revision: 1,
@@ -322,6 +325,36 @@ const handlers = {
     };
     M.notes.set(id, n);
     return n;
+  },
+  model_status: ({ noteId }) => M.models?.[noteId] ?? 'unloaded',
+  model_load: ({ noteId }) => ((M.models ||= {})[noteId] = 'loaded'),
+  model_unload: ({ noteId }) => ((M.models ||= {})[noteId] = 'unloaded'),
+  model_prepare: () => null,
+  set_bound: ({ noteId, prop, control }) => {
+    const n = M.notes.get(noteId);
+    const name = prop.replace(/^fields\./, '');
+    n.fields = [...n.fields.filter((f) => f.name !== name), { name, text: control.type === 'checkbox' ? (control.checked ? 'on' : 'off') : control.value }];
+    return structuredClone(n);
+  },
+  // `M.setup`: what the model setup is told; `needed` until a model is saved
+  setup_needed: () => Boolean(M.setup?.needed),
+  setup_state: () => structuredClone(M.setup),
+  setup_look: ({ path }) => ({ title: 'Own', path, file: path.split('/').pop(), size: 5e9, capabilities: 'chat', mmproj: '', settings: [['temperature', '0.7']], projectors: structuredClone(M.setup.projectors || []) }),
+  setup_projector: ({ path }) => ({ path, file: path.split('/').pop(), size: 9e8, name: 'Own' }),
+  setup_search: ({ words }) => structuredClone(M.setup.found[words] || { models: [], too_big: 0, unsupported: 0, gated: 0, unread: 0 }),
+  setup_download: ({ repo, choice, projector, folder }) => (M.setup.download = { state: 'running', title: 'Model B', repo, choice, projector, folder, doing: 'a.gguf', done: 1e9, total: 4e9, error: '', path: null, projector_path: null }),
+  setup_download_resume: () => Object.assign(M.setup.download, { state: 'running', error: '' }),
+  setup_download_clear: () => void (M.setup.download = { state: 'idle' }),
+  setup_download_status: () => structuredClone(M.setup.download),
+  setup_download_stop: () => void (M.setup.download.state = 'stopped'),
+  setup_save: () => {
+    M.setup.needed = false;
+    return { id: 'own', title: 'Own' };
+  },
+  set_chat_model: ({ noteId, path }) => {
+    const n = M.notes.get(noteId);
+    n.fields = [...n.fields.filter((f) => f.name !== 'model'), { name: 'model', text: path.split('/').pop().replace('.gguf', '') }];
+    return structuredClone(n);
   },
   llm_chat: async ({ noteId, prompt }) => {
     const n = M.notes.get(noteId);

@@ -183,6 +183,22 @@ its kind from the control you choose. `placeholder`, `pattern`, `minlength`, `ma
 
 ### view
 
+The short form is `{{Note::field}}`:
+
+| Written | Shows |
+|---|---|
+| `{{Dose table}}` | that note's content |
+| `{{Dose table::notes}}` | a field of it |
+| `{{::dose}}` | a field of this note; the same as `{{*self*::dose}}` |
+| `{{Soup::time\|servings=4, unit=min}}` | a field of it, given parameters |
+
+A parameter has a name and a value. The note it is given to reads it in Scheme, `(param :servings)`, as text, or `#f` when it
+was not given: `@(or (param :servings) "2")`. Parameters go to that note alone, and not to the notes it shows in turn. A value
+ends at the next `,` or at `}}`; put one that holds `,` `|` or `}}` in quotes, `{{Soup|note="hot, not boiling"}}`. Write
+`\{{` for the braces themselves; in code and math they are only text. In a chat's
+post or system prompt it is the text of the note or the field, for the model to read, unless the model may not read that
+note. A title that holds `::` or a brace needs the tag:
+
 `<view field="dose"/>` shows a value without letting you change it. Give `note`, `field`, or
 both; with only `note` it shows that note's text.
 

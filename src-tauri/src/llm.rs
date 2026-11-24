@@ -12,8 +12,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use teke::prompts::PromptCatalog;
 use teke::tool::{ToolEffect, ToolOutcome, ToolSpec};
-use teke::{Backend, Config, Message, Model, SessionParams};
+use teke::sampler::SamplerOverrides;
+use teke::{Config, Message, SessionParams};
 use teke_chat::{Chat, ChatEvent, FinishReason, TurnRequest};
+
+use rana::markup::transclude::{transclusion, Transclusion};
 
 use crate::markup::Vault;
 use crate::note::{find_note_id, load_note, write_note, ConnVault, FieldIn, NoteIn, NoteOut};
@@ -21,14 +24,14 @@ use crate::vault::AppState;
 
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 16_384;
 pub const DEFAULT_MAX_TOKENS: u32 = 8_192;
-pub const DEFAULT_MODEL: &str = "Qwen3.8-27B-MPOA-heretic.Q6_K.gguf";
-pub const DEFAULT_MMPROJ: &str = "Qwen3.8-27B-MPOA-heretic.mmproj-f16.gguf";
 pub const DEFAULT_SYSTEM_PROMPT: &str = "Vague passages of text require a summary of what is salient about the text, extract details, present them and add your background knowledge if you are certain its relevant. Separate facts from your own inference by clearly stating when you are using your own thinking instead of the material presented. Otherwise follow along with the user's requests and try to accomplish what they wish as best you can. The user is always right about time, they may be wrong about historical events but give the benefit of the doubt. Be friendly, match the user's tone, educate the user on vocabulary if you notice them circling a proper technical term but aren't using it.";
 
 pub const FIELD_SYSTEM_PROMPT: &str = "system-prompt";
 pub const FIELD_CONTEXT_WINDOW: &str = "context-window";
 pub const FIELD_MAX_TOKENS: &str = "max-tokens";
-pub const FIELD_MODEL: &str = "coqui:llm-model";
+/// On a chat: the title of a model note, or the full path of a `.gguf` file.
+pub const FIELD_MODEL: &str = "model";
+/// On a chat, as on a model's note: the full path of its projector, or `none`.
 pub const FIELD_MMPROJ: &str = "mmproj-model";
 /// On a chat a REPL made: the id of that REPL, so the REPL asks its next question in the same chat. Not an official field: a
 /// note of your own, with a name of your own, that this only reads.
@@ -84,9 +87,6 @@ impl ChatOverrides {
     }
 }
 
-static BACKEND: OnceLock<Backend> = OnceLock::new();
-static MODEL_CACHE: OnceLock<Mutex<Option<(String, Arc<Model>)>>> = OnceLock::new();
-
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
@@ -103,102 +103,6 @@ pub fn expand_tilde(path: &str) -> String {
         }
     }
     trimmed.to_string()
-}
-
-/// List `.gguf` files in `~/Models`, sorted by filename.
-fn all_ggufs() -> Vec<PathBuf> {
-    let Some(home) = home_dir() else {
-        return Vec::new();
-    };
-    let dir = home.join("Models");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut candidates: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
-        })
-        .collect();
-    candidates.sort();
-    candidates
-}
-
-/// List non-embedding, non-mmproj `.gguf` files in `~/Models`, sorted by filename.
-fn available_ggufs() -> Vec<PathBuf> {
-    all_ggufs()
-        .into_iter()
-        .filter(|p| {
-            !p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| {
-                    let lower = n.to_ascii_lowercase();
-                    lower.contains("embedding") || lower.contains("mmproj")
-                })
-        })
-        .collect()
-}
-
-/// Default model name for new chat notes.
-pub fn default_model_name() -> String {
-    DEFAULT_MODEL.to_string()
-}
-
-fn resolve_gguf_in_models(trimmed: &str, candidates: Vec<PathBuf>) -> String {
-    let expanded = expand_tilde(trimmed);
-    if Path::new(&expanded).is_file() {
-        return expanded;
-    }
-    if let Some(home) = home_dir() {
-        let models_dir = home.join("Models");
-        let direct = models_dir.join(trimmed);
-        if direct.is_file() {
-            return direct.to_string_lossy().into_owned();
-        }
-        let with_ext = models_dir.join(format!("{trimmed}.gguf"));
-        if with_ext.is_file() {
-            return with_ext.to_string_lossy().into_owned();
-        }
-    }
-    let needle = trimmed.to_ascii_lowercase();
-    if let Some(found) = candidates.into_iter().find(|p| {
-        p.file_stem()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.to_ascii_lowercase().contains(&needle))
-    }) {
-        return found.to_string_lossy().into_owned();
-    }
-    expanded
-}
-
-/// Resolve a `coqui:llm-model` value (model name, stem, filename, or path) to a `.gguf` file path.
-pub fn resolve_model_path(spec: &str) -> String {
-    let trimmed = spec.trim();
-    if trimmed.is_empty() {
-        let default_resolved = resolve_gguf_in_models(DEFAULT_MODEL, available_ggufs());
-        if Path::new(&default_resolved).is_file() {
-            return default_resolved;
-        }
-        return available_ggufs()
-            .into_iter()
-            .next()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or(default_resolved);
-    }
-    resolve_gguf_in_models(trimmed, available_ggufs())
-}
-
-/// Resolve a `mmproj-model` value (name, stem, filename, or path) to a `.gguf` file path, or `""` when unset.
-pub fn resolve_mmproj_path(spec: &str) -> String {
-    let trimmed = spec.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    resolve_gguf_in_models(trimmed, all_ggufs())
 }
 
 /// The note a new chat is cloned from.
@@ -228,31 +132,13 @@ pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
 fn default_chat_in(conn: &Connection, title: &str) -> Result<NoteOut, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let fields = vec![
-        FieldIn {
-            name: FIELD_SYSTEM_PROMPT.to_string(),
-            text: DEFAULT_SYSTEM_PROMPT.to_string(),
-        },
-        FieldIn {
-            name: FIELD_CONTEXT_WINDOW.to_string(),
-            text: DEFAULT_CONTEXT_WINDOW.to_string(),
-        },
-        FieldIn {
-            name: FIELD_MAX_TOKENS.to_string(),
-            text: DEFAULT_MAX_TOKENS.to_string(),
-        },
-        FieldIn {
-            name: FIELD_MODEL.to_string(),
-            text: default_model_name(),
-        },
-        FieldIn {
-            name: FIELD_MMPROJ.to_string(),
-            text: DEFAULT_MMPROJ.to_string(),
-        },
+        FieldIn { name: FIELD_SYSTEM_PROMPT.to_string(), text: DEFAULT_SYSTEM_PROMPT.to_string() },
         FieldIn { name: FIELD_THINKING.to_string(), text: "on".to_string() },
         FieldIn { name: FIELD_SAVE_THOUGHTS.to_string(), text: "false".to_string() },
         FieldIn { name: FIELD_THINKING_BUDGET.to_string(), text: DEFAULT_THINKING_BUDGET.to_string() },
         FieldIn { name: FIELD_REASONING_EFFORT.to_string(), text: "xhigh".to_string() },
         FieldIn { name: "icon".to_string(), text: "icon:chat-dots".to_string() },
+        FieldIn { name: FIELD_MODEL.to_string(), text: String::new() },
     ];
     write_note(
         conn,
@@ -289,8 +175,9 @@ pub fn owned_chat(conn: &Connection, owner: &str) -> Result<Option<NoteOut>, Str
 /// Whether a chat's conversation fills most of its context window, so that asking in it again would soon not fit: about
 /// three characters of the note for a token, against 70% of `context-window`. The note holds the thinking and tool calls as
 /// well as the conversation, so this errs on the side of an earlier new chat.
-pub fn is_nearly_full(chat: &NoteOut) -> bool {
-    let window = parse_u32_field(chat, FIELD_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, 512) as usize;
+pub fn is_nearly_full(conn: &Connection, chat: &NoteOut) -> bool {
+    let text = crate::model_note::setting(conn, chat, FIELD_CONTEXT_WINDOW).unwrap_or_default();
+    let window = whole(&text, DEFAULT_CONTEXT_WINDOW, 512) as usize;
     chat.content.chars().count() / 3 > window * 7 / 10
 }
 
@@ -359,7 +246,11 @@ fn field_str<'a>(note: &'a NoteOut, name: &str) -> &'a str {
 
 /// Whether a chat note says the model thinks: `off`, `false`, `no` or `0` say it does not; anything else, or nothing, says it does.
 pub fn thinking_of(note: &NoteOut) -> bool {
-    !matches!(field_str(note, FIELD_THINKING).trim().to_ascii_lowercase().as_str(), "off" | "false" | "no" | "0")
+    says_thinking(field_str(note, FIELD_THINKING))
+}
+
+pub fn says_thinking(text: &str) -> bool {
+    !matches!(text.trim().to_ascii_lowercase().as_str(), "off" | "false" | "no" | "0")
 }
 
 /// Whether a chat note keeps what the model thought: `true`, `on`, `yes` or `1` say it does; `false`, anything else, or nothing
@@ -404,11 +295,13 @@ fn write_partial(conn: &Connection, note_id: &str, base: &str, thought: &str, re
 }
 
 fn parse_u32_field(note: &NoteOut, name: &str, default: u32, min: u32) -> u32 {
-    let raw = field_str(note, name).trim();
-    if raw.is_empty() {
-        return default;
-    }
-    raw.parse::<u32>().map(|v| v.max(min)).unwrap_or(default)
+    whole(field_str(note, name), default, min)
+}
+
+fn whole(text: &str, default: u32, min: u32) -> u32 {
+    let raw = text.trim();
+    // a number a script gives may be written `16384.0`
+    raw.parse::<u32>().ok().or_else(|| raw.parse::<f64>().ok().filter(|n| n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n)).map(|n| n as u32)).map_or(default, |v| v.max(min))
 }
 
 /// The most text one `@(...)` may put in what is sent to the model.
@@ -418,9 +311,10 @@ pub fn max_expansion_bytes(context_window: u32) -> usize {
 
 /// Run each `@(...)` in text sent to the model where it stands, and put what it gives in its place, as text: a note it
 /// shows is the note's text as written (`@(note "Vegeta")`), a field its value, a tool's answer the answer. It sees only
-/// the notes the model may (see `LlmVault`). `\@(` stays `@(`, as text; an `@(` never closed is text.
-pub fn expand_calls(conn: &Connection, input: &str, context_window: u32) -> String {
-    let (text, media) = expand_calls_with_media(conn, input, context_window);
+/// the notes the model may (see `LlmVault`), and `*self*` is the chat, `chat_id`. `\@(` stays `@(`, as text; an `@(` never closed is text.
+/// `{{Note::field}}` is the text of the field, outside code and math.
+pub fn expand_calls(conn: &Connection, chat_id: Option<&str>, input: &str, context_window: u32) -> String {
+    let (text, media) = expand_calls_with_media(conn, chat_id, input, context_window);
     let mut media = media.into_iter();
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -445,11 +339,17 @@ struct CallMedia {
 }
 
 /// `expand_calls`, with the pictures and sounds the calls give, each where it stands marked `CALL_MEDIA`.
-fn expand_calls_with_media(conn: &Connection, input: &str, context_window: u32) -> (String, Vec<CallMedia>) {
+fn expand_calls_with_media(conn: &Connection, chat_id: Option<&str>, input: &str, context_window: u32) -> (String, Vec<CallMedia>) {
     let mut media = Vec::new();
-    let max_bytes = max_expansion_bytes(context_window);
     let inner = ConnVault::new(conn);
     let vault = LlmVault { inner: &inner };
+    let out = expand(&vault, chat_id, input, max_expansion_bytes(context_window), true, 0, &mut media);
+    (out, media)
+}
+
+/// `acts` is whether the calls may act: those a person wrote in a post may, and those of a note it transcludes only show.
+fn expand(vault: &LlmVault, scope: Option<&str>, input: &str, max_bytes: usize, acts: bool, depth: usize, media: &mut Vec<CallMedia>) -> String {
+    let verbatim = if input.contains("{{") { verbatim_ranges(input) } else { Vec::new() };
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < input.len() {
@@ -459,14 +359,21 @@ fn expand_calls_with_media(conn: &Connection, input: &str, context_window: u32) 
             i += 3;
             continue;
         }
+        let literal = || verbatim.iter().any(|r| r.contains(&i));
+        if rest.starts_with("\\{{") && !literal() {
+            out.push_str("{{");
+            i += 3;
+            continue;
+        }
         if rest.starts_with("@(") {
             if let Some(len) = rana::markup::inline::sexpr_len(&rest[1..]) {
                 let expr = &rest[1..1 + len];
-                let text = match crate::script::eval_acting(expr, &vault, None) {
+                let given = if acts { crate::script::eval_acting(expr, vault, scope) } else { crate::script::eval(expr, vault, scope) };
+                let text = match given {
                     Ok(crate::script::Shown::Text(t)) => t,
                     Ok(crate::script::Shown::Page(node)) => {
                         let mut t = String::new();
-                        model_text(&node, &vault, max_bytes, &mut t, &mut media);
+                        model_text(&node, vault, max_bytes, &mut t, media);
                         t
                     }
                     Err(err) => format!("({expr} failed: {err})"),
@@ -480,11 +387,94 @@ fn expand_calls_with_media(conn: &Connection, input: &str, context_window: u32) 
                 continue;
             }
         }
+        if rest.starts_with("{{") && !literal() {
+            match transclusion(rest) {
+                Some(Ok(t)) => {
+                    let written = &rest[..t.len];
+                    match transcluded(vault, scope, written, &t, max_bytes, depth, media) {
+                        Some(text) if text.len() > max_bytes => out.push_str(&format!("({written} gives more than the size limit)")),
+                        Some(text) => out.push_str(&text),
+                        // what names nothing the model may read is text: code of other languages is written so too
+                        None => out.push_str(written),
+                    }
+                    i += t.len;
+                    continue;
+                }
+                Some(Err(why)) => out.push_str(&format!("({why}) ")),
+                None => {}
+            }
+            out.push_str("{{");
+            i += 2;
+            continue;
+        }
         let c = rest.chars().next().unwrap_or_default();
         out.push(c);
         i += c.len_utf8().max(1);
     }
-    (out, media)
+    out
+}
+
+/// What a `{{Note::field}}` of a post is to the model: the text of the note or the field, with its own calls run, for
+/// which `*self*` is that note. None when there is no such thing.
+fn transcluded(vault: &LlmVault, scope: Option<&str>, written: &str, t: &Transclusion, max_bytes: usize, depth: usize, media: &mut Vec<CallMedia>) -> Option<String> {
+    let id = match t.title(written) {
+        Some(title) => vault.load(title)?.id,
+        None => scope?.to_string(),
+    };
+    let note = vault.note_data(&id)?;
+    if t.field.is_empty() && crate::content_type::is_media(&note.content_type) {
+        return Some(format!("(note {} is media; name a field of it to read)", note.title));
+    }
+    let prop = rana::markup::bind::canonical(if t.field.is_empty() { "content" } else { &t.field }).ok()?;
+    let text = vault.value(&id, &prop)?;
+    // a note that is the chat itself, or that comes round to itself, is as it is written
+    if depth >= 4 || (prop == "content" && scope == Some(id.as_str())) || !(prop != "content" || crate::content_type::is_markup(&note.content_type)) {
+        return Some(text);
+    }
+    if text.len() > max_bytes {
+        return Some(text);
+    }
+    Some(crate::script::with_params(t.params.clone(), || expand(vault, Some(&id), &text, max_bytes, false, depth + 1, media)))
+}
+
+/// Where a post is code or math, in which `{{` is text.
+fn verbatim_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let (mut out, mut i) = (Vec::new(), 0);
+    while let Some(at) = text[i..].find(['`', '$', '\\', '@']).map(|p| p + i) {
+        let rest = &text[at..];
+        i = match rest.as_bytes()[0] {
+            b'`' => {
+                let ticks = rest.bytes().take_while(|b| *b == b'`').count();
+                match rest[ticks..].find(&rest[..ticks]) {
+                    Some(close) => at + 2 * ticks + close,
+                    // a fence that is not closed yet is code to the end
+                    None if ticks >= 3 => text.len(),
+                    None => {
+                        i = at + ticks;
+                        continue;
+                    }
+                }
+            }
+            b'$' => match rana::markup::inline::dollar_math_len(rest) {
+                Some(len) => at + len,
+                None => {
+                    i = at + 1;
+                    continue;
+                }
+            },
+            b'@' => {
+                i = at + 1 + rest[1..].starts_with('(').then(|| rana::markup::inline::sexpr_len(&rest[1..])).flatten().unwrap_or(0);
+                continue;
+            }
+            // the escaped character, which may be one of these
+            _ => {
+                i = at + 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+                continue;
+            }
+        };
+        out.push(at..i);
+    }
+    out
 }
 
 /// A page from `@(...)` as text for the model: a note shown is its text as written, a field its value. A picture or a
@@ -688,10 +678,10 @@ fn parse_tag_attr(attrs: &str, name: &str) -> Option<String> {
 /// What the model is given for a post: its calls run and its `<image>` and `<audio>` tags read, with the pictures and
 /// sounds they give, as files, in the order they are written. Where each stands is `<__media__>` when the model can take
 /// them, else it is named, `[image: Vegeta]`.
-pub fn turn_text(conn: &Connection, text: &str, has_mmproj: bool, context_window: u32) -> Result<(String, Vec<String>), String> {
+pub fn turn_text(conn: &Connection, chat_id: Option<&str>, text: &str, has_mmproj: bool, context_window: u32) -> Result<(String, Vec<String>), String> {
     let text: String = text.chars().filter(|c| *c != TAG_MEDIA && *c != CALL_MEDIA).collect();
     let (tagged_text, tagged) = extract_turn_media(conn, &text)?;
-    let (text, called) = expand_calls_with_media(conn, &tagged_text, context_window);
+    let (text, called) = expand_calls_with_media(conn, chat_id, &tagged_text, context_window);
     let (mut tagged, mut called) = (tagged.into_iter(), called.into_iter());
     let (mut out, mut paths) = (String::with_capacity(text.len()), Vec::new());
     for c in text.chars() {
@@ -871,26 +861,6 @@ pub fn parse_conversation(content: &str) -> Vec<Message> {
     }
     flush(current_role, &mut buf, &mut messages);
     messages
-}
-
-fn load_cached_model(model_path: &str, cfg: &Config) -> Result<Arc<Model>, String> {
-    let _ = BACKEND.get_or_init(Backend::init);
-    let cache = MODEL_CACHE.get_or_init(|| Mutex::new(None));
-    {
-        let guard = cache.lock().map_err(|_| "model cache poisoned".to_string())?;
-        if let Some((cached_path, model)) = guard.as_ref() {
-            if cached_path == model_path {
-                return Ok(Arc::clone(model));
-            }
-        }
-    }
-    let model = Arc::new(
-        Model::load(Path::new(model_path), &cfg.model)
-            .map_err(|e| format!("failed to load model {model_path}: {e}"))?,
-    );
-    let mut guard = cache.lock().map_err(|_| "model cache poisoned".to_string())?;
-    *guard = Some((model_path.to_string(), Arc::clone(&model)));
-    Ok(model)
 }
 
 /// A chat note changed under the page (a turn started from a REPL wrote into it): read it again.
@@ -1133,8 +1103,9 @@ fn register_vault_tools<R: Runtime>(
 fn run_completion<R: Runtime>(
     app: &AppHandle<R>,
     note_id: &str,
-    model_path: &str,
+    choice: &crate::model_note::Choice,
     mmproj_path: &str,
+    sampling: &SamplerOverrides,
     system_prompt: &str,
     context_window: u32,
     max_tokens: u32,
@@ -1147,12 +1118,6 @@ fn run_completion<R: Runtime>(
     thinking: bool,
     hooks: &TurnHooks,
 ) -> Result<(String, String, Vec<ToolCallRecord>), String> {
-    if model_path.is_empty() {
-        return Err("no coqui:llm-model set and no .gguf model found in ~/Models".to_string());
-    }
-    if !Path::new(model_path).is_file() {
-        return Err(format!("model file not found: {model_path}"));
-    }
     if !mmproj_path.is_empty() && !Path::new(mmproj_path).is_file() {
         return Err(format!("mmproj file not found: {mmproj_path}"));
     }
@@ -1162,7 +1127,7 @@ fn run_completion<R: Runtime>(
         cfg.model.mmproj = mmproj_path.to_string();
     }
     let prompts = Arc::new(PromptCatalog::builtin().map_err(|e| e.to_string())?);
-    let model = load_cached_model(model_path, &cfg)?;
+    let model = crate::model_note::take(choice)?;
 
     let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());
     let model_max_ctx = model.context_length();
@@ -1173,6 +1138,7 @@ fn run_completion<R: Runtime>(
     };
     params.max_tokens = max_tokens;
     params.think_tokens = think_tokens;
+    params.sampling = params.sampling.merged(sampling);
     params.reasoning_effort = reasoning_effort;
     params.thinking = thinking;
     params.system_prompt = system_prompt.trim().to_string();
@@ -1256,19 +1222,11 @@ fn run_completion<R: Runtime>(
     Ok((thought, reply, recorded))
 }
 
-/// Run a single non-streaming completion against the default local `.gguf` model.
-pub fn complete_once(system_prompt: &str, prompt: &str, max_tokens: u32) -> Result<String, String> {
-    let model_path = resolve_model_path("");
-    if model_path.is_empty() {
-        return Err("no .gguf model found in ~/Models".to_string());
-    }
-    if !Path::new(&model_path).is_file() {
-        return Err(format!("model file not found: {model_path}"));
-    }
-
+/// Run a single non-streaming completion against a model.
+pub fn complete_once(choice: &crate::model_note::Choice, system_prompt: &str, prompt: &str, max_tokens: u32) -> Result<String, String> {
     let cfg = Config::default();
     let prompts = Arc::new(PromptCatalog::builtin().map_err(|e| e.to_string())?);
-    let model = load_cached_model(&model_path, &cfg)?;
+    let model = crate::model_note::take(choice)?;
 
     let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());
     let model_max_ctx = model.context_length();
@@ -1341,40 +1299,36 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
 
-    let (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, base_content) = {
+    let (system_prompt, context_window, max_tokens, choice, mmproj_path, sampling, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, base_content) = {
         let guard = session_slot.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let note = load_note(&session.conn, note_id)?
             .ok_or_else(|| "chat note not found".to_string())?;
+        let raw = note;
+        let note = crate::model_note::with_settings(&session.conn, &raw)?;
         let context_window = parse_u32_field(&note, FIELD_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, 512);
-        let system_prompt = expand_calls(&session.conn, field_str(&note, FIELD_SYSTEM_PROMPT), context_window);
+        let system_prompt = expand_calls(&session.conn, Some(note_id), field_str(&note, FIELD_SYSTEM_PROMPT), context_window);
         let max_tokens = parse_u32_field(&note, FIELD_MAX_TOKENS, DEFAULT_MAX_TOKENS, 1);
-        let model_raw = {
-            let v = field_str(&note, FIELD_MODEL);
-            if v.trim().is_empty() { field_str(&note, "chat-model") } else { v }
-        };
-        let model_path = resolve_model_path(model_raw);
-        let mmproj_raw = {
-            let v = field_str(&note, FIELD_MMPROJ);
-            if v.trim().is_empty() { field_str(&note, "coqui:mmproj-model") } else { v }
-        };
-        let mmproj_path = resolve_mmproj_path(mmproj_raw);
-        let has_mmproj = !mmproj_path.is_empty();
+        // a chat with no model to run has its post kept as any other, and the failure said after
+        let choice = crate::model_note::choose(&session.conn, &note);
+        let mmproj_path = crate::model_note::mmproj_of(&note);
+        let sampling = crate::model_note::sampling_of(&note)?;
+        let has_mmproj = mmproj_path.as_ref().is_ok_and(|p| !p.is_empty());
         let raw_history = parse_conversation(&note.content);
         let mut history = Vec::with_capacity(raw_history.len());
         for msg in raw_history {
             match msg {
                 Message::User { text, images } if images.is_empty() => {
-                    let (text, images) = turn_text(&session.conn, &text, has_mmproj, context_window)?;
+                    let (text, images) = turn_text(&session.conn, Some(note_id), &text, has_mmproj, context_window)?;
                     history.push(Message::User { text, images });
                 }
                 other => history.push(other),
             }
         }
-        let (prompt_for_llm, prompt_images) = turn_text(&session.conn, &prompt_trimmed, has_mmproj, context_window)?;
+        let (prompt_for_llm, prompt_images) = turn_text(&session.conn, Some(note_id), &prompt_trimmed, has_mmproj, context_window)?;
         let tools = ConnVault::new(&session.conn).global_scripts().tools.clone();
         let with_user = append_user_post(&note.content, &prompt_trimmed);
-        write_note(&session.conn, &note_to_in(&note, with_user.clone()))?;
+        write_note(&session.conn, &note_to_in(&raw, with_user.clone()))?;
         // whether it thinks: what this turn says, else what the note says
         let thinking = hooks.thinking.unwrap_or_else(|| thinking_of(&note));
         // a level for the template; `none` is no thinking at all
@@ -1386,7 +1340,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         let keep_thoughts = save_thoughts_of(&note);
         // a note without the field is limited as a new chat is; `0` says no limit
         let think_tokens = parse_u32_field(&note, FIELD_THINKING_BUDGET, DEFAULT_THINKING_BUDGET, 0);
-        (system_prompt, context_window, max_tokens, model_path, mmproj_path, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, with_user)
+        (system_prompt, context_window, max_tokens, choice, mmproj_path, sampling, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, with_user)
     };
 
     // a turn that has no one watching it but the note writes what the model has given so far into the note as it comes, and
@@ -1419,8 +1373,9 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
     let (thought, md_reply, tool_records) = run_completion(
         app,
         note_id,
-        &model_path,
-        &mmproj_path,
+        &choice?,
+        &mmproj_path?,
+        &sampling,
         &system_prompt,
         context_window,
         max_tokens,
@@ -1595,11 +1550,11 @@ mod tests {
         assert!(note.title.starts_with("Chat "), "unexpected title: {}", note.title);
         assert_eq!(note.content_type, crate::content_type::LLM);
         assert_eq!(note.tags, vec!["llm"]);
-        assert_eq!(field_str(&note, FIELD_CONTEXT_WINDOW), "16384");
-        assert_eq!(field_str(&note, FIELD_MAX_TOKENS), "8192");
+        let set = crate::model_note::with_settings(&conn, &note).unwrap();
+        assert_eq!(field_str(&set, FIELD_CONTEXT_WINDOW), "16384");
+        assert_eq!(field_str(&set, FIELD_MAX_TOKENS), "8192");
         assert_eq!(field_str(&note, FIELD_SYSTEM_PROMPT), DEFAULT_SYSTEM_PROMPT);
-        assert_eq!(field_str(&note, FIELD_MODEL), DEFAULT_MODEL);
-        assert_eq!(field_str(&note, FIELD_MMPROJ), DEFAULT_MMPROJ);
+        assert_eq!((field_str(&set, FIELD_MODEL), field_str(&set, FIELD_MMPROJ), field_str(&set, "top-p")), ("", "", ""));
     }
 
     #[test]
@@ -1607,12 +1562,54 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
         let t = find_note_id(&conn, CHAT_TEMPLATE).unwrap();
-        crate::note::bind_set(&conn, &t, "fields.coqui:llm-model", "my-favorite.gguf").unwrap();
+        crate::note::bind_set(&conn, &t, "fields.model", "My Favorite").unwrap();
         let note = open_chat_in(&conn).unwrap();
         assert_eq!((note.content_type.as_str(), note.tags.clone()), (crate::content_type::LLM, vec!["llm".to_string()]));
-        assert_eq!(field_str(&note, FIELD_MODEL), "my-favorite.gguf");
-        assert_eq!(field_str(&note, FIELD_CONTEXT_WINDOW), "16384");
+        assert_eq!(field_str(&note, FIELD_MODEL), "My Favorite");
+        let set = crate::model_note::with_settings(&conn, &note).unwrap();
+        assert_eq!((field_str(&set, FIELD_CONTEXT_WINDOW), field_str(&set, FIELD_MAX_TOKENS), field_str(&set, FIELD_MMPROJ)), ("16384", "8192", ""));
         assert_eq!(field_str(&note, "coqui:creates"), "", "the template's own field is not on the chat");
+    }
+
+    #[test]
+    fn braces_in_a_post_are_the_text_of_a_note_or_a_field() {
+        let conn = crate::db::open_scratch().unwrap();
+        let put = |title: &str, content: &str, fields: &[(&str, &str)]| {
+            let fields = fields.iter().map(|(n, t)| FieldIn { name: n.to_string(), text: t.to_string() }).collect();
+            write_note(&conn, &NoteIn { id: title.into(), title: title.into(), content: content.into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields }).unwrap();
+        };
+        put("Soup", "Serves @(or (param :servings) \"2\"). See {{Salt}}.", &[("time", "20"), ("cost", "@(* 2 3)")]);
+        put("Salt", "a pinch @(param :servings)", &[]);
+        put("Round", "r {{Round}}", &[]);
+        put("Secret", "hidden", &[("coqui:permissions", "none"), ("x", "hidden")]);
+        put("Gemma", "", &[("model-file", "g"), ("path", "/no/g.gguf"), ("capabilities", "chat")]);
+        put("Acts", "@(model:unload! \"Gemma\")", &[]);
+        put("Chat", "c", &[("mood", "calm")]);
+        let says = |text: &str| expand_calls(&conn, Some("Chat"), text, 16_384);
+        assert_eq!(says("It takes {{Soup::time}}, {{Soup::cost}}; {{::mood}} {{*self*::mood}}"), "It takes 20, 6; calm calm");
+        // its parameters are its own, and not those of what it transcludes
+        assert_eq!(says("{{Soup|servings=6}}"), "Serves 6. See a pinch #false.");
+        assert!(says("{{Soup}}").starts_with("Serves 2."));
+        assert!(says("{{Round}}").len() < 100);
+        // what the model may not read, what is not there, and code and math are as written
+        for text in ["{{Secret}}", "{{Secret::x}}", "{{Nobody}}", "{{Soup::nothing}}", "`{{Soup}}`", "```\n{{Soup}}\n```", "```\n{{Soup}}", "$x_{{Soup}}$", "{{ user.name }}", "{{{Soup}}}", "\\frac{{a}}{b}"] {
+            assert_eq!(says(text), text);
+        }
+        assert_eq!(says("\\{{Soup}} `a` {{Soup::time}}"), "{{Soup}} `a` 20");
+        assert!(says("{{Soup|a=1,a=2}}").contains("twice"));
+        assert!(says("{{Acts}}").contains(crate::script::MAY_NOT_ACT), "a note that is transcluded does not act: {}", says("{{Acts}}"));
+        assert!(!says("@(model:unload! \"Gemma\")").contains(crate::script::MAY_NOT_ACT), "a call of the post's own may");
+    }
+
+    #[test]
+    fn self_in_a_chats_calls_is_the_chat() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        let chat = open_chat_in(&conn).unwrap();
+        crate::note::bind_set(&conn, &chat.id, "fields.model", "Gemma").unwrap();
+        assert_eq!(expand_calls(&conn, Some(&chat.id), "I am @(note:read :model)", 8192), "I am Gemma");
+        let (text, _) = turn_text(&conn, Some(&chat.id), "@(note:read *self* :model)?", false, 8192).unwrap();
+        assert_eq!(text, "Gemma?");
     }
 
     #[test]
@@ -1633,7 +1630,7 @@ mod tests {
         )
         .unwrap();
 
-        let turn = |text: &str, mmproj: bool| turn_text(&conn, text, mmproj, DEFAULT_CONTEXT_WINDOW);
+        let turn = |text: &str, mmproj: bool| turn_text(&conn, None, text, mmproj, DEFAULT_CONTEXT_WINDOW);
         let (text, paths) = turn("Look at <image note=\"Vegeta\" />!", true).unwrap();
         assert_eq!(text, "Look at <__media__>!");
         assert_eq!(paths.len(), 1);
@@ -1692,7 +1689,7 @@ mod tests {
         )
         .unwrap();
 
-        let x = |text: &str| expand_calls(&conn, text, DEFAULT_CONTEXT_WINDOW);
+        let x = |text: &str| expand_calls(&conn, None, text, DEFAULT_CONTEXT_WINDOW);
         assert_eq!(
             x(r#"Look at @(note "vegeta" :field 'title) (@(note-field "vegeta" 'powerLevel)): @(note "vegeta")"#),
             "Look at vegeta (9001): Prince of all Saiyans."
@@ -1741,7 +1738,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            expand_calls(&conn, r#"Weather: @(weather :zip "04462")"#, DEFAULT_CONTEXT_WINDOW),
+            expand_calls(&conn, None, r#"Weather: @(weather :zip "04462")"#, DEFAULT_CONTEXT_WINDOW),
             "Weather: {\"zip\":\"04462\"}"
         );
 
@@ -1749,7 +1746,7 @@ mod tests {
         let llm_vault = LlmVault { inner: &conn_vault };
         assert!(llm_vault.load("Secret Note").is_none(), "private note must be hidden from LLM tools");
         assert!(llm_vault.load("weather.scm").is_some(), "unrestricted note is readable by LLM tools");
-        assert_eq!(expand_calls(&conn, r#"@(note "Secret Note")"#, DEFAULT_CONTEXT_WINDOW), "(note Secret Note) does not exist.", "nor by a call in the text");
+        assert_eq!(expand_calls(&conn, None, r#"@(note "Secret Note")"#, DEFAULT_CONTEXT_WINDOW), "(note Secret Note) does not exist.", "nor by a call in the text");
 
         let md = format_tool_calls_markdown(&[ToolCallRecord {
             name: "weather".into(),
@@ -1778,7 +1775,7 @@ mod tests {
         .unwrap();
 
         let prompt = "Use `<image note=\"diagram.png\"/>` and ```\n<audio note=\"clip.wav\"/>\n``` with @(note \"How to write a note\")";
-        let (expanded, media) = turn_text(&conn, prompt, true, DEFAULT_CONTEXT_WINDOW).unwrap();
+        let (expanded, media) = turn_text(&conn, None, prompt, true, DEFAULT_CONTEXT_WINDOW).unwrap();
         assert!(media.is_empty(), "code-span tags must not be materialized as media");
         assert!(expanded.contains("missing-diagram.png"), "{expanded}");
         assert!(expanded.contains("diagram.png"), "{expanded}");
@@ -1791,12 +1788,12 @@ mod tests {
             return;
         };
         let path = path.as_path();
-        let _ = BACKEND.get_or_init(Backend::init);
+        crate::model_note::start_backend();
         let mut cfg = Config::default();
         if let Some(mmproj) = std::env::var_os("COQUI_TEST_MMPROJ").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
             cfg.model.mmproj = mmproj.to_string_lossy().into_owned();
         }
-        let model = Arc::new(Model::load(path, &cfg.model).expect("COQUI_TEST_MODEL should load"));
+        let model = Arc::new(teke::Model::load(path, &cfg.model).expect("COQUI_TEST_MODEL should load"));
         assert!(model.context_length() > 0);
         let prompts = Arc::new(PromptCatalog::builtin().unwrap());
         let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());

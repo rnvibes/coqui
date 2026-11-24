@@ -136,6 +136,7 @@ pub fn status(state: State<AppState>) -> Status {
 fn switch(open: &mut Option<Session>, to: Option<Session>) -> Option<Session> {
     let before = std::mem::replace(open, to);
     crate::script::forget_vault();
+    crate::model_note::forget();
     before
 }
 
@@ -155,6 +156,8 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String, sa
     crate::builtin::seed(&conn)?;
     // references from before they kept BibTeX's own field names are brought up to them, once
     crate::citation::migrate(&conn)?;
+    // and the chat template, to saying its model in `model`, once
+    crate::model_note::migrate_template(&conn)?;
     let mut session = state.session.lock().unwrap();
     switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) }));
     Ok(status_of(&session))
@@ -241,10 +244,13 @@ mod tests {
         let scratch = || Session { conn: db::open_scratch().unwrap(), path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false };
         let mut open = None;
         for to in [Some(scratch()), Some(scratch()), None] {
+            let models = || crate::model_note::FORGOTTEN.load(std::sync::atomic::Ordering::SeqCst);
+            let models_before = models();
             let (before, was_open, opens) = (crate::script::vaults_forgotten(), open.is_some(), to.is_some());
             assert_eq!(switch(&mut open, to).is_some(), was_open);
             assert_eq!(open.is_some(), opens);
             assert!(crate::script::vaults_forgotten() > before);
+            assert!(models() > models_before, "and of its models");
         }
     }
 

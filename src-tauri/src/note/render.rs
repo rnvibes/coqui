@@ -45,15 +45,15 @@ impl crate::markup::Vault for ConnVault<'_> {
         self.notes_by_id(&[id.to_string()]).ok()?.pop()
     }
 
-    fn kept_page(&self, id: &str, content: &str) -> Option<crate::node::Node> {
-        let (page, reads) = self.pages?.get(self.conn, id, content)?;
+    fn kept_page(&self, key: &str, content: &str) -> Option<crate::node::Node> {
+        let (page, reads) = self.pages?.get(self.conn, key, content)?;
         self.deps.borrow_mut().merge(&reads);
         Some(page)
     }
 
-    fn keep_page(&self, id: &str, content: &str, page: &crate::node::Node, reads: crate::deps::Deps) {
+    fn keep_page(&self, key: &str, content: &str, page: &crate::node::Node, reads: crate::deps::Deps) {
         if let Some(pages) = self.pages {
-            pages.put(self.conn, id, content, page, reads);
+            pages.put(self.conn, key, content, page, reads);
         }
     }
 

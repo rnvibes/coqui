@@ -48,7 +48,7 @@ fn megabytes(bytes: u64) -> String {
 }
 
 /// A title for a file name: the name, with what a title cannot hold made into `_`, and ` (2)`, ` (3)` ... until no note has it.
-fn free_title(conn: &Connection, file_name: &str) -> Result<String, String> {
+pub(crate) fn free_title(conn: &Connection, file_name: &str) -> Result<String, String> {
     let clean: String = file_name.chars().map(|c| if matches!(c, '|' | '[' | ']' | '"' | '\n' | '\r') { '_' } else { c }).collect();
     let base = if clean.trim().is_empty() { "image".to_string() } else { clean.trim().to_string() };
     let taken = |t: &str| -> Result<bool, String> {
@@ -170,6 +170,9 @@ pub struct KeptNote {
 /// changed); the checksum is the answer that decides, and also finds a copy kept from another path. A file over the
 /// limit is not hashed: it could not have been kept.
 pub fn kept_of(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<Option<KeptNote>, String> {
+    if crate::gguf::is_gguf(path) {
+        return Ok(crate::model_note::with_path(conn, path)?.map(|(id, title)| KeptNote { id, title, same: true }));
+    }
     if !importable(path) || crate::pdf::is_pdf(path) || crate::epub::is_epub(path) {
         return Ok(None);
     }
@@ -268,10 +271,11 @@ fn resolve_epub_images(conn: &Connection, epub_path: &str, chapter_path: Option<
 
 /// The kinds of file the Files tab viewer can bring into the vault: the images, and viewed text formats (Markdown, Org, Tid, HTML).
 pub fn importable(path: &str) -> bool {
-    crate::content_type::is_media(crate::media::mime_of(path)) || crate::mdview::is_viewed_text(path)
+    crate::gguf::is_gguf(path) || crate::content_type::is_media(crate::media::mime_of(path)) || crate::mdview::is_viewed_text(path)
 }
 
-/// Bring the file `path` into the vault as a note and return it. An image is the same note as it would be from a tag
+/// Bring the file `path` into the vault as a note and return it. A model (`.gguf`) is a note of what its header says,
+/// and stays where it is. An image is the same note as it would be from a tag
 /// (the same bytes are one note); a Markdown file is a new `text/markdown` note holding its text, and `.org`, `.tid`,
 /// and `.html` files are converted to Rana (`text/vnd.coqui`, or native type for `.tid`) with extracted metadata.
 /// The file on disk is not touched.
@@ -281,7 +285,9 @@ pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u
 
 pub fn import_file_page_in(conn: &Connection, path: &str, page: Option<usize>, max_image: u64, max_text: u64) -> Result<NoteOut, String> {
     let name = file_name(path);
-    let id = if crate::mdview::is_viewed_text(path) {
+    let id = if crate::gguf::is_gguf(path) {
+        crate::model_note::import(conn, path)?
+    } else if crate::mdview::is_viewed_text(path) {
         let meta = std::fs::metadata(path).map_err(|e| format!("can't read {path}: {e}"))?;
         if !meta.is_file() {
             return Err(format!("{path} is not a file"));

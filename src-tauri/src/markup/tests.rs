@@ -891,6 +891,9 @@ fn pathological_inputs_stay_fast() {
         ("nested <b>", format!("{}x{}", "<span>".repeat(3_000), "</span>".repeat(3_000))),
         ("- list", "- a\n".repeat(20_000)),
         ("\\", "\\".repeat(50_000)),
+        ("{{", "{{".repeat(20_000)),
+        ("{{a|", "{{a|b=".repeat(10_000)),
+        ("{{a", "{{a ".repeat(10_000)),
     ];
     for (name, src) in cases {
         let t = std::time::Instant::now();
@@ -919,6 +922,7 @@ fn corpus_inputs() -> Vec<String> {
         "a <!-- x --> b", "<!-- x -->", "<!--\n| a | b |\n-->", "`<!-- x -->`", "<!-- open", "\\<!-- x -->", "<!-- a --> **b** <!-- c -->",
         "@(f \"<!-- x -->\")", "<span title=\"<!-- x -->\">s</span>", "<!-- [[T]] -->", "x <!-- -> -- ... --> y",
         ": Vegeta\n:: The Saiyan prince\n:: Rival to Goku\n: Nappa\n:: Vegeta's partner.", ":: alone", ": **T** -- t", "  :: indented", ":) hi", "::: x",
+        "{{T}}", "a {{T::f}} b", "{{::f}}", "{{*self*::f}}", "{{T|a=1,b=\"x, }} y\"}}", "{{}}", "{{T", "{{T::}}", "{{{T}}}", "{{{{T}}}}", "`{{T}}`", "\\{{T}}", "**{{T}}**", "**a {{T::f}}**", "{{T|a}}", "{{T|a={{x}}}}", "{{a}} {{b}}", "| {{T|a=1}} | b |", "[[T]] {{T}}", "@(f \"{{T}}\")",
         "\\: x", "a:: b", ":x", "prose\n: T\n:: d", ": [[Vegeta]]\n:: ~gone~",
     ]
     .iter()
@@ -940,12 +944,20 @@ fn corpus_inputs() -> Vec<String> {
     v
 }
 
+fn transcluded(node: &Node) -> usize {
+    match node {
+        Node::Text(_) => 0,
+        Node::Fragment(kids) => kids.iter().map(transcluded).sum(),
+        Node::Element { tag, children, .. } => (tag == "note-view") as usize + children.iter().map(transcluded).sum::<usize>(),
+    }
+}
+
 fn features(src: &str) -> serde_json::Value {
     let out = html(src);
     let n = |needle: &str| out.matches(needle).count();
     serde_json::json!({
         "Strong": n("<strong>"), "Emphasis": n("<em>"), "Underline": n("text-decoration: underline"), "Strike": n("<del>"),
-        "InlineCode": n("<code>"), "InlineScript": parse_full(src).scripts.len(), "Comment": rana::markup::comment::ranges(src).len(), "Term": n("<dt>"), "Definition": n("<dd>"), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"),
+        "InlineCode": n("<code>"), "InlineScript": parse_full(src).scripts.len(), "Comment": rana::markup::comment::ranges(src).len(), "Term": n("<dt>"), "Definition": n("<dd>"), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"), "Transclusion": transcluded(&parse_full(src).tree),
     })
 }
 

@@ -43,6 +43,8 @@ test('formats need flanking and a closer, and nest', () => {
   assert.ok(has('go &darr; &#8595; &#x2193; now', 'Entity') && !has('<code>&darr;</code>', 'Entity') && !has('x & y &', 'Entity'), 'character references in prose, not in raw bodies');
   assert.ok(has('a -> b <- c', 'Arrow') && !has('<code>a -> b</code>', 'Arrow'), 'arrows in prose, not in raw bodies');
   assert.ok(has('see [[Dune]] and [[a|Dune]]', 'WikiLink') && !has('[ ] [x] [[a', 'WikiLink') && !has('<code>[[a]]</code>', 'WikiLink'));
+  for (const yes of ['{{Note}}', 'a {{Note::field}} b', '{{::path}}', '{{*self*::path}}', '{{N|a=1, b="x }} | y"}}', '{{N|a=“x, y”}}', '| {{N|a=1}} | b |']) assert.ok(has(yes, 'Transclusion'), yes);
+  for (const no of ['{{}}', '{{N', '{{N::}}', '`{{N}}`', '<code>{{N}}</code>', '\\{{N}}', '{{{N}}}', '{N}', '@(f "{{N}}")']) assert.ok(!has(no, 'Transclusion'), no);
 });
 
 test('tags: names, attributes, flags, raw bodies', () => {

@@ -11,6 +11,7 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
+teke-select = { path = "../../teke/crates/teke-select", features = ["made"] }
 tauri = { version = "2", features = ["test"] }
 
 [dependencies]
@@ -39,11 +40,15 @@ zip = "9.5.1"
 quick-xml = "0.42.0"
 rana = { path = "../../rana" }
 teke = { path = "../../teke", default-features = false, features = ["metal"] }
+teke-select = { path = "../../teke/crates/teke-select" }
 teke-chat = { path = "../../teke/crates/teke-chat" }
 teke-time = { path = "../../teke/crates/teke-time" }
 teke-recall = { path = "../../teke/crates/teke-recall" }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
 
 # Steel with an engine copy that shares nothing: see vendor/steel-core/COQUI.md
 [patch.crates-io]

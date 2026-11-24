@@ -82,7 +82,8 @@ pub async fn prepare_citation(path: String, state: State<'_, AppState>) -> Resul
         return Ok(());
     }
     let p = path.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || scan_file(&p)).await.map_err(|e| format!("citation scan failed: {e}"))?;
+    let model = with_conn(&state, |conn| Ok(crate::model_note::of_new_chats(conn)))?;
+    let found = tauri::async_runtime::spawn_blocking(move || scan_file(&p, model.as_ref())).await.map_err(|e| format!("citation scan failed: {e}"))?;
     SCANNED.lock().unwrap().insert(path, found);
     Ok(())
 }
@@ -99,7 +100,8 @@ pub async fn ensure_citation(path: String, state: State<'_, AppState>) -> Result
         Some(found) => found,
         None => {
             let p = path.clone();
-            tauri::async_runtime::spawn_blocking(move || scan_file(&p)).await.map_err(|e| format!("citation scan failed: {e}"))?
+            let model = with_conn(&state, |conn| Ok(crate::model_note::of_new_chats(conn)))?;
+            tauri::async_runtime::spawn_blocking(move || scan_file(&p, model.as_ref())).await.map_err(|e| format!("citation scan failed: {e}"))?
         }
     };
     with_conn(&state, |conn| {

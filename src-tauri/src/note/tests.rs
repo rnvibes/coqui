@@ -609,6 +609,115 @@ fn a_page_that_hit_the_loop_limit_is_not_kept() {
 }
 
 #[test]
+fn braces_show_a_note_or_a_field_and_give_it_parameters() {
+    let conn = crate::db::open_scratch().unwrap();
+    let pages = crate::pages::PageCache::default();
+    let put = |id: &str, title: &str, content: &str, fields: &[(&str, &str)]| {
+        let fields = fields.iter().map(|(n, t)| FieldIn { name: n.to_string(), text: t.to_string() }).collect();
+        write_note(&conn, &NoteIn { fields, ..with_content(id, title, content) }).unwrap();
+    };
+    put("p", "Pie", "for @(or (param :servings) \"two\"), <view note=\"Crust\"/>", &[("time", "20"), ("say", "@(string-append (param \"who\") \"!\")")]);
+    put("c", "Crust", "crust @(if (param :servings) \"given\" \"not given\")", &[]);
+    put("h", "Here", "", &[("mood", "calm")]);
+    let html = |src: &str| render_page_with(Some((&conn, &pages)), src, crate::content_type::NOTE, Some("h"));
+    assert!(html("takes {{Pie::time}} min").contains("takes <data value=\"20\">20</data> min"), "{}", html("takes {{Pie::time}} min"));
+    assert!(html("{{::mood}} {{*self*::mood}}").matches(">calm<").count() == 2);
+    // a content is a block, whatever is beside it
+    let page = html("a {{Pie|servings=6}} b");
+    assert!(page.contains("<article>") && page.contains("<p>a") && page.contains(">6</span>,"), "{page}");
+    // parameters are the note's alone, and not those of the notes it shows
+    assert!(page.contains(">not given<"), "{page}");
+    // the same note with others, or with none, is not the page kept for these
+    assert!(html("{{Pie|servings=8}}").contains(">8</span>,"));
+    assert!(html("{{Pie}}").contains(">two</span>,"));
+    assert!(html("{{Pie|servings=6}} {{Pie|servings=8}} {{Pie}}").contains(">6</span>,"));
+    assert!(html("{{Pie::say|who=you, there}}").contains("name=value"));
+    assert!(html("{{Pie::say|who=\"you, there\"}}").contains(">you, there!<"));
+    // a note that is not there shows as a link to it, and a field that is not there shows nothing
+    assert!(html("x {{Nobody::time}} y").contains("Nobody") && html("{{Nobody}}").contains("Nobody"));
+    assert_eq!(html("x {{Pie::nothing}} y"), "<p>x  y</p>");
+    // no note shows itself
+    put("r", "Round", "r {{Round}}", &[]);
+    assert!(html("{{Round}}").matches("<p>r").count() == 1, "{}", html("{{Round}}"));
+    // a value is text, and not markup or code of the page it is given to
+    assert!(html("{{Pie|servings=\"<b>@(+ 1 1)</b>\"}}").contains("&lt;b&gt;@(+ 1 1)&lt;/b&gt;"), "{}", html("{{Pie|servings=\"<b>@(+ 1 1)</b>\"}}"));
+    // drawing never acts, whatever is given
+    put("g", "Gemma", "", &[("model-file", "g"), ("path", "/no/g.gguf"), ("capabilities", "chat")]);
+    put("w", "Acts", "@(model:unload! (param :t))", &[]);
+    assert!(html("{{Acts|t=Gemma}}").contains(crate::script::MAY_NOT_ACT));
+    // and what one note was given is gone after it
+    assert!(html("@(if (param :t) \"left over\" \"clean\")").contains("clean"));
+}
+
+#[test]
+fn a_rename_is_followed_by_braces_in_the_text_and_the_fields() {
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(&conn, &with_content("t", "Old", "x")).unwrap();
+    let f = vec![FieldIn { name: "f".into(), text: "{{Old::path}}".into() }];
+    write_note(&conn, &NoteIn { fields: f, ..with_content("a", "A", "{{Old}} {{ Old ::x|a=Old}} `{{Old}}`") }).unwrap();
+    // only a field names it
+    let f = vec![FieldIn { name: "f".into(), text: "{{Old::path}}".into() }];
+    write_note(&conn, &NoteIn { fields: f, ..with_content("b", "B", "") }).unwrap();
+    write_note(&conn, &with_content("t", "New", "x")).unwrap();
+    assert_eq!(content_of(&conn, "a"), "{{New}} {{ New ::x|a=Old}} `{{Old}}`");
+    for id in ["a", "b"] {
+        assert_eq!(load_note(&conn, id).unwrap().unwrap().fields[0].text, "{{New::path}}");
+    }
+}
+
+#[test]
+fn the_field_function_takes_a_note_after_the_field() {
+    let conn = crate::db::open_scratch().unwrap();
+    let put = |id: &str, title: &str, foo: &str| {
+        let fields = vec![FieldIn { name: "foo".into(), text: foo.into() }];
+        write_note(&conn, &NoteIn { fields, ..with_content(id, title, "") }).unwrap();
+    };
+    put("h", "Here", "mine");
+    put("n", "note", "theirs");
+    let html = |src: &str| render_page(Some(&conn), src, crate::content_type::NOTE, Some("h"));
+    for src in ["@(field :foo \"note\")", "@(field 'foo \"note\")", "@(field :foo (note-get \"note\"))", "@(field :foo :note \"note\")", "@(field :foo \"note\" \"gone\")", "{{note::foo}}"] {
+        assert!(html(src).contains(">theirs<"), "{src}: {}", html(src));
+    }
+    assert!(html("@(field :foo)").contains(">mine<"));
+    // text that is no note's title is the fallback, and so is what is after the note
+    assert!(html("@(field :foo \"no such note\")").contains(">mine<"));
+    assert!(html("@(field :bar \"none yet\")").contains("none yet"));
+    assert!(html("@(field :bar \"note\" \"none yet\")").contains("none yet"));
+    // it is followed by a rename, and is the note's still
+    write_note(&conn, &with_content("a", "A", "@(field :foo \"note\")")).unwrap();
+    put("n", "anothername", "theirs");
+    assert_eq!(content_of(&conn, "a"), "@(field :foo \"anothername\")");
+    assert!(html(&content_of(&conn, "a")).contains(">theirs<"));
+}
+
+#[test]
+fn a_rename_is_followed_by_scheme_that_names_the_note() {
+    let conn = crate::db::open_scratch().unwrap();
+    let put = |id: &str, title: &str, ty: &str, content: &str, field: &str| {
+        let fields = vec![FieldIn { name: "f".into(), text: field.into() }];
+        write_note(&conn, &NoteIn { content_type: ty.into(), fields, ..with_content(id, title, content) }).unwrap();
+    };
+    use crate::content_type::{LLM, NOTE, PLAIN, SCHEME};
+    let text = "@(field :foo \"Old\") @(list \"Old\")\n<script>\n(note:read \"Old\" :x)\n</script>\n`@(note-id \"Old\")`";
+    put("t", "Old", NOTE, "x", "");
+    put("a", "A", NOTE, text, "@(note:read \"Old\" :path)");
+    put("s", "S", SCHEME, "(define x (note-get \"Old\")) ; \"Old\"", "(string-append (note-title \"Old\"))");
+    put("c", "C", LLM, "> about @(note \"Old\")", "");
+    put("f", "F", NOTE, "", "@(note:read \"Old\" :path)");
+    put("p", "P", PLAIN, "@(note-id \"Old\")", "");
+    put("t", "New", NOTE, "x", "@(note:read \"Old\" :y)");
+    assert_eq!(content_of(&conn, "a"), "@(field :foo \"New\") @(list \"Old\")\n<script>\n(note:read \"New\" :x)\n</script>\n`@(note-id \"Old\")`");
+    assert_eq!(content_of(&conn, "s"), "(define x (note-get \"New\")) ; \"Old\"");
+    assert_eq!(content_of(&conn, "c"), "> about @(note \"New\")");
+    assert_eq!(content_of(&conn, "p"), "@(note-id \"Old\")");
+    let field = |id: &str| load_note(&conn, id).unwrap().unwrap().fields[0].text.clone();
+    assert_eq!(field("a"), "@(note:read \"New\" :path)");
+    assert_eq!(field("f"), "@(note:read \"New\" :path)");
+    assert_eq!(field("s"), "(string-append (note-title \"New\"))");
+    assert_eq!(field("t"), "@(note:read \"New\" :y)", "its own too");
+}
+
+#[test]
 fn rendering_without_a_vault_marks_every_link_missing() {
     let html = render_page(None, "<link to=\"A\"/>", crate::content_type::NOTE, None);
     assert!(html.contains("class=\"missing\""));
@@ -1516,7 +1625,9 @@ fn a_page_is_redone_when_a_note_it_looked_up_by_title_changes() {
     save(&conn, "w", "Pointer", "x", &[], &[("target", "Other")]);
     assert_eq!(script_edges(&conn, "p"), [("Other".to_string(), None)], "a field it read changed");
     save(&conn, "w", "Renamed", "x", &[], &[("target", "Other")]);
-    assert!(script_edges(&conn, "p").is_empty(), "the note was renamed away");
+    assert!(content_of(&conn, "p").contains("(note:exists? \"Renamed\")"), "the script follows the note");
+    assert_eq!(script_edges(&conn, "p"), [("Other".to_string(), None)]);
+    assert_eq!(dep_rows(&conn, "p"), [("title".to_string(), "Renamed".to_string())], "and depends on it by its new title");
 }
 
 #[test]

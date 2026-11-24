@@ -125,6 +125,9 @@ pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> R
         let piece = crate::mdview::open(&path)?;
         return Ok(Some(Viewed { html: piece.html, session: piece.more.then_some(piece.id), quotable: true, importable: true, kept: kept() }));
     }
+    if crate::gguf::is_gguf(&path) {
+        return Ok(Some(Viewed { html: crate::model_note::view(&path)?, session: None, quotable: false, importable: true, kept: kept() }));
+    }
     let Some(content) = viewer_note(&path)? else { return Ok(None) };
     Ok(Some(Viewed { html: crate::note::render_sync(&state, &content, None, None), session: None, quotable: false, importable: crate::import::importable(&path), kept: kept() }))
 }

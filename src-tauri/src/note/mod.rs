@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::links::{is_external, rename_target, scan_links, title_problem};
+use crate::links::{is_external, rename_in_content, rename_in_field, scan_links, title_problem};
 use crate::vault::AppState;
 
 mod render;
@@ -246,8 +246,8 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
 
     // a link from the note's own text follows the rename
     let content = match renaming {
-        Some(old) if crate::content_type::is_markup(&note.content_type) => rename_target(&note.content, old, title),
         _ if has_data => String::new(), // an image has no text
+        Some(old) => rename_in_content(&note.content, &note.content_type, old, title),
         _ => note.content.clone(),
     };
 
@@ -279,9 +279,10 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
         let name = f.name.trim();
         // a link in the note's own fields follows the rename too
         let text = match renaming {
-            Some(old) => rename_target(&f.text, old, title),
+            Some(old) => rename_in_field(&f.text, old, title),
             None => f.text.clone(),
         };
+        let text = crate::model_note::straight(&text).into_owned();
         let (kind, num, boolean, time) = match infer(&text) {
             FieldValue::Text(_) => ("text", None, None, None),
             FieldValue::Number(n) => ("number", Some(n), None, None),
@@ -308,9 +309,14 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     // links: rewrite the other notes that name the old title, in the same transaction
     if let Some(old) = renaming {
         let sources: Vec<String> = tx
-            .prepare("SELECT DISTINCT src_id FROM note_edge WHERE dst_id = ?1 AND kind = 'link' AND src_id <> ?1")
+            .prepare(
+                "SELECT src_id FROM note_edge WHERE dst_id = ?1 AND kind = 'link' AND src_id <> ?1
+                 UNION SELECT id FROM notes WHERE instr(content, ?2) AND id <> ?1
+                 UNION SELECT note_id FROM note_field WHERE instr(value_text, ?2) AND note_id <> ?1",
+            )
             .map_err(|e| e.to_string())?
-            .query_map([&note.id], |r| r.get(0))
+            // the links are known; a title in Scheme is a string in the text
+            .query_map([&note.id, &format!("\"{}\"", crate::scheme_refs::written(old))], |r| r.get(0))
             .map_err(|e| e.to_string())?
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
@@ -318,7 +324,7 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
             let (text, ty): (String, String) = tx
                 .query_row("SELECT content, content_type FROM notes WHERE id = ?1", [&src], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map_err(|e| e.to_string())?;
-            let rewritten = if crate::content_type::is_markup(&ty) { rename_target(&text, old, title) } else { text.clone() };
+            let rewritten = rename_in_content(&text, &ty, old, title);
             let mut changed = rewritten != text;
             if changed {
                 tx.execute("UPDATE notes SET content = ?1 WHERE id = ?2", [&rewritten, &src]).map_err(|e| e.to_string())?;
@@ -332,7 +338,7 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
                 .collect::<Result<_, _>>()
                 .map_err(|e| e.to_string())?;
             for (name, value) in fields {
-                let new = rename_target(&value, old, title);
+                let new = rename_in_field(&value, old, title);
                 if new != value {
                     tx.execute("UPDATE note_field SET value_text = ?1 WHERE note_id = ?2 AND name = ?3", [&new, &src, &name])
                         .map_err(|e| e.to_string())?;
@@ -358,6 +364,10 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
             for id in icon_notes {
                 tx.execute("UPDATE notes SET revision = revision + 1 WHERE id = ?1", [&id]).map_err(|e| e.to_string())?;
             }
+        }
+        // a chat that asks a model names the model's note
+        if note.fields.iter().any(|f| f.name.trim() == crate::model_note::FIELD_FILE && !f.text.trim().is_empty()) {
+            crate::model_note::rename(&tx, old, title)?;
         }
     } else if renamed_from.is_some() {
         // the title was blanked: links to it keep their text and dangle
@@ -735,8 +745,15 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
             }
             match note.fields.iter_mut().find(|f| f.name == name) {
                 Some(f) => {
+                    // a box ticked for a field that says `on` or `off` says it so
+                    let value = match (f.text.trim(), value) {
+                        ("on" | "off", "true") => "on",
+                        ("on" | "off", "false") => "off",
+                        _ => value,
+                    };
                     let (old, new) = (infer(&f.text), infer(value));
-                    if !f.text.trim().is_empty() && !value.trim().is_empty() && std::mem::discriminant(&old) != std::mem::discriminant(&new) {
+                    // an expression has no kind of its own: what it gives does
+                    if !crate::model_note::is_expression(&f.text) && !f.text.trim().is_empty() && !value.trim().is_empty() && std::mem::discriminant(&old) != std::mem::discriminant(&new) {
                         return Err(format!("`{name}` holds {}, and \"{value}\" is {}", kind_name(&old), kind_name(&new)));
                     }
                     // a time kept on a zone stays on it when a control changes it: the control shows

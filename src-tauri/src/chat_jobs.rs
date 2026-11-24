@@ -177,7 +177,7 @@ pub fn model_turn() -> std::sync::MutexGuard<'static, ()> {
 
 /// Whether an error from a completion says the model (or its projector) is missing.
 pub fn is_model_missing(err: &str) -> bool {
-    err.starts_with("model file not found") || err.starts_with("mmproj file not found") || err.starts_with("no coqui:llm-model set")
+    err.starts_with("model file not found") || err.starts_with("mmproj file not found") || err.starts_with("no model set")
 }
 
 /// What the page is told as a chat started from a REPL goes on (`repl:chat`): its status, and with `done` nothing more is
@@ -353,7 +353,7 @@ mod tests {
     fn a_missing_model_is_told_from_other_failures() {
         assert!(is_model_missing("model file not found: /x/y.gguf"));
         assert!(is_model_missing("mmproj file not found: /x/p.gguf"));
-        assert!(is_model_missing("no coqui:llm-model set and no .gguf model found in ~/Models"));
+        assert!(is_model_missing("no model set: choose one"));
         assert!(!is_model_missing("generation cancelled"));
     }
 }

@@ -2682,6 +2682,173 @@
     gap: 0.5rem;
   }
 
+  /* the Chats panel fills the sidebar, so what new chats are set to is at its foot */
+  .chats-panel {
+    box-sizing: border-box;
+    min-height: 100%;
+  }
+
+  .chat-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .chat-setting {
+    display: grid;
+    grid-template-columns: 7.5em minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .chat-setting-name { color: var(--text-muted); }
+  .chat-setting input,
+  .chat-setting select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    font: inherit;
+  }
+
+  .chat-setting input[type='checkbox'] {
+    width: auto;
+    justify-self: start;
+  }
+
+  .chat-settings-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  /* the setup of a model */
+  .model-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    width: min(38rem, 84vw);
+    padding: 0.5rem;
+  }
+
+  .model-setup h2,
+  .model-setup p { margin: 0; }
+  .model-setup .setup-about,
+  .model-setup .setup-fine { color: var(--text-muted); }
+  .model-setup .setup-fine { display: block; font-size: 0.85em; }
+  .model-setup .setup-error { color: var(--color-danger); }
+  .model-setup .setup-error:empty { display: none; }
+
+  .setup-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .setup-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border-faint);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .setup-results { max-height: min(24rem, 48vh); overflow: auto; }
+  .setup-results .setup-cards { padding: 2px; }
+  .setup-card { overflow-wrap: anywhere; }
+  .setup-badge.warn { background: var(--color-danger); color: var(--color-white); }
+  .setup-search { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .setup-search input { flex: 1 1 12rem; min-width: 0; }
+  .setup-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .setup-chips button { border: 1px solid var(--border-faint); border-radius: 999px; background: none; padding: 0.1rem 0.75rem; cursor: pointer; }
+  .setup-chips button:hover { border-color: var(--current-border); background: var(--current-bg); }
+  .setup-machine { display: flex; gap: 0.5rem; align-items: center; color: var(--text-muted); }
+  .setup-own { margin-right: auto; }
+  .setup-facts select { max-width: 100%; }
+
+  .setup-card:hover,
+  .setup-card:focus-visible {
+    border-color: var(--current-border);
+    background: var(--current-bg);
+  }
+
+  .setup-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .setup-badge {
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 0.75em;
+  }
+
+  .setup-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.3rem 1rem;
+    margin: 0;
+  }
+
+  .setup-facts dt { color: var(--text-muted); }
+  .setup-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .model-setup progress { width: 100%; }
+
+  .setup-file {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .setup-eyes {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border-faint);
+    border-radius: 8px;
+  }
+
+  .setup-eyes label {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .setup-advanced[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .setup-advanced .chat-setting { margin-top: 0.4rem; }
+
+  .setup-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  .setup-foot .setup-main {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
   .repl-btn,
   .side-btn {
     display: inline-flex;

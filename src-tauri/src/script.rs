@@ -133,6 +133,8 @@ enum Msg {
     Controller(steel::steel_vm::ThreadStateController),
     /// A table cell: a field of a note, as `<view>` shows it.
     Cell(String, String, Sender<Node>),
+    /// A parameter given to the note in scope, by name.
+    Param(String, Sender<Option<String>>),
     /// Import image bytes fetched from Chromium CDP into the vault as a regular image note.
     ImportImage {
         title_hint: String,
@@ -233,6 +235,8 @@ const PRELUDE: &str = r##"
   (let ([n (__as-note n0)]) (if n (__edges (__note-id n) #t) '())))
 (define (coqui:note-age [n0 *self*])
   (let ([n (__as-note n0)]) (if n (__age (__note-created n)) #f)))
+;; (param :servings): what {{Note|servings=4}} gave this note by that name, as text, or #f
+(define (param k) (__param (__field-name k)))
 ;; The `note:` functions. Each takes the note first, as a note or a title; leave it out and it is the note in scope:
 ;; (note:read :title) is (note:read *self* :title). A field is named by a keyword, `:power-level`.
 (define (__note-and-rest args)
@@ -298,7 +302,13 @@ const PRELUDE: &str = r##"
 ;; (note "Vegeta" ...) is (view :note "Vegeta" ...): with nothing more, (render (note-field "Vegeta" 'content))
 (define (note title . rest) (apply view (cons (string->symbol "#:note") (cons title rest))))
 ;; (field 'power-level ...) is (view :field 'power-level ...)
-(define (field k . rest) (apply view (cons (string->symbol "#:field") (cons k rest))))
+;; (field 'power-level "Vegeta" ...) is (view :note "Vegeta" :field 'power-level ...): a note, or the title of one there is.
+;; Any other text is the fallback
+(define (field k . rest)
+  (let* ([n (if (pair? rest) (car rest) #f)]
+         [note? (or (__note? n) (and (string? n) (if (__note-of n) #t #f)))]
+         [of (cons (string->symbol "#:field") (cons k (if note? (cdr rest) rest)))])
+    (apply view (if note? (cons (string->symbol "#:note") (cons n of)) of))))
 (define (__note-id-of n0)
   (let ([n (__as-note n0)])
     (if (__note? n) (__note-id n) (error! "note-query: the source must be a list of notes, or their titles"))))
@@ -772,6 +782,18 @@ const PRELUDE: &str = r##"
                     999)])
     (__model-believes m-path m-ngl state statement given (list independent ordered score temp))))
 
+(define (__model-field title field)
+  (let ([v (note:read title field)]) (if v (to-string v) "")))
+
+(define (__model-path title)
+  (let ([p (__model-field title "path")])
+    (if (equal? p "") (error! "there is no model note titled" title) p)))
+
+(define (model:status title) (__model-status (__model-path title)))
+(define (model:loaded? title) (if (member (model:status title) '("loaded" "busy")) #t #f))
+(define (model:load! title) (__model-load! (__model-path title) (__model-field title "unload-after")))
+(define (model:unload! title) (__model-unload! (__model-path title)))
+
 (define (model:relevant? content . rest)
   (let* ([topics-opt (or (member #:topics rest) (member #:given rest))]
          [topics (if topics-opt (cadr topics-opt) (error! "model:relevant?: :topics is required"))]
@@ -842,6 +864,16 @@ fn ask(title: Option<String>) -> Vec<SteelVal> {
         return vec![];
     }
     to_steel(answer.recv().ok().flatten())
+}
+
+/// A parameter given to the note in scope (see `with_params`), or `#f`.
+fn param(name: String) -> SteelVal {
+    let given = CURRENT.with(|c| c.borrow().clone()).and_then(|tx| {
+        let (reply, answer) = channel();
+        tx.send(Msg::Param(name, reply)).ok()?;
+        answer.recv().ok().flatten()
+    });
+    given.map_or(SteelVal::BoolV(false), |v| SteelVal::StringV(v.into()))
 }
 
 /// Read a `select` call's keywords and boolean clauses into a query.
@@ -1121,6 +1153,24 @@ thread_local! {
     static CURRENT: std::cell::RefCell<Option<Sender<Msg>>> = const { std::cell::RefCell::new(None) };
     /// Whether the script now running on this thread may act (see `may_act`). Off unless the job running turned it on.
     static ACTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the note being read on this thread was given by `{{Note|name=value}}`.
+    static PARAMS: std::cell::RefCell<Params> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub type Params = Vec<(String, String)>;
+
+/// Do `read` with `params` given to the note it reads. They are that note's alone: what it transcludes in turn has only
+/// what it gives it.
+pub fn with_params<T>(params: Params, read: impl FnOnce() -> T) -> T {
+    struct Back(Option<Params>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let before = self.0.take().unwrap_or_default();
+            PARAMS.with(|p| *p.borrow_mut() = before);
+        }
+    }
+    let _back = Back(Some(PARAMS.with(|p| p.replace(params))));
+    read()
 }
 
 /// What a script that may not act is told, after the name of what it called.
@@ -3036,6 +3086,7 @@ fn template() -> Result<Engine, String> {
     crate::html::register(&mut built);
     register_printing(&mut built);
     built.register_fn("__self", || ask(None));
+    built.register_fn("__param", param);
     built.register_fn("__load", |title: String| ask(Some(title)));
     built.register_fn("__select", note_query);
     built.register_fn("__def-xml", define_tag);
@@ -3076,6 +3127,16 @@ fn template() -> Result<Engine, String> {
     built.register_fn("__model-pop-state", || { teke::decision_manager::pop_state(); true });
     built.register_fn("__model-current-state", || teke::decision_manager::current_state().unwrap_or_default());
     built.register_fn("__model-believes", model_believes);
+    built.register_fn("__model-status", |path: String| crate::model_note::status(&path));
+    built.register_fn("__model-load!", |path: String, after: String| {
+        may_act("model:load!")?;
+        crate::model_note::load_later(&path, &after).map_err(chromium_err)
+    });
+    built.register_fn("__model-unload!", |path: String| {
+        may_act("model:unload!")?;
+        crate::model_note::unload(&path);
+        steel::rvals::Result::Ok(true)
+    });
     built.register_fn("__chart-build", chart_build_val);
     run(&mut built, PRELUDE)?;
     Ok(built)
@@ -3356,6 +3417,8 @@ pub fn global_scripts_from_sources(sources: Vec<String>) -> std::sync::Arc<Globa
 pub struct Session<'v> {
     vault: &'v dyn Vault,
     scope: Option<String>,
+    /// What the note in scope was given when it was transcluded.
+    params: Params,
     global_sources: Vec<String>,
     /// The note's engine, once a script has needed it.
     worker: Option<Sender<Job>>,
@@ -3401,6 +3464,7 @@ impl<'v> Session<'v> {
         Session {
             vault,
             scope: scope.map(str::to_string),
+            params: PARAMS.with(|p| p.borrow().clone()),
             global_sources: Vec::new(),
             worker: None,
             taken_at: 0,
@@ -3430,6 +3494,7 @@ impl<'v> Session<'v> {
         Session {
             vault,
             scope: scope.map(str::to_string),
+            params: PARAMS.with(|p| p.borrow().clone()),
             global_sources: global.sources.clone(),
             worker: None,
             taken_at: 0,
@@ -3644,6 +3709,9 @@ impl<'v> Session<'v> {
                 Ok(Msg::ImportImage { title_hint, mime_hint, source_url, page_url, bytes, reply }) => {
                     let res = self.vault.import_image(&title_hint, mime_hint.as_deref(), &source_url, page_url.as_deref(), &bytes);
                     let _ = reply.send(res);
+                }
+                Ok(Msg::Param(name, reply)) => {
+                    let _ = reply.send(self.params.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone()));
                 }
                 Ok(Msg::Load(title, reply)) => {
                     let id = match title {

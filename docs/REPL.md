@@ -104,6 +104,7 @@ scope (the REPL note itself) when it is left out. A field is named by a keyword.
 | `(note:tag-exists? [note] tag)` | whether it has the tag |
 | `(note:exists? note)` | whether there is such a note |
 | `(note:age [note])` | seconds since it was made |
+| `(param :servings)` | what `{{Note\|servings=4}}` gave the note this is in, as text, or `#f` |
 
 What every note has is read the same way: `:id`, `:title`, `:content` (what the page shows), `:content-type`,
 `:created`, `:modified`, `:tags`, `:links` and `:backlinks`. A field holding a number is a number, so

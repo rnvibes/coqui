@@ -359,7 +359,7 @@ fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> 
         }
         None if call.new_chat => (crate::llm::new_chat_in(conn, call.title.as_deref(), &call.overrides, Some(repl_id))?, false, false),
         None => match crate::llm::owned_chat(conn, repl_id)? {
-            Some(owned) if crate::llm::is_nearly_full(&owned) => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, true),
+            Some(owned) if crate::llm::is_nearly_full(conn, &owned) => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, true),
             Some(owned) if !call.overrides.is_empty() => {
                 return Err(format!("this REPL already has the chat \"{}\": give :new-note to start another with these settings", owned.title));
             }
@@ -1000,7 +1000,7 @@ mod tests {
         let chat = note::load_note(&conn, &req.chat_note_id).unwrap().unwrap();
         assert_eq!(chat.content_type, crate::content_type::LLM);
         assert_eq!(field(&chat, "max-tokens"), "64", "what the call gave is what the chat is set to");
-        assert_eq!(field(&chat, "context-window"), "16384", "and the rest is the template's");
+        assert_eq!(crate::model_note::setting(&conn, &chat, "context-window").unwrap(), "16384", "and the rest is the template's");
         assert!(out.notice.as_deref().unwrap().contains("chat started in \"Q and A\""), "{:?}", out.notice);
         // without a title, the template's makes one, and a second chat gets another
         let a = full(&conn, "rc1", "(chat \"one\" :new-note #t)").unwrap().chats.remove(0);
@@ -1094,7 +1094,7 @@ mod tests {
         let first = full(&conn, "full1", "(chat \"one\" :context-window 512)").unwrap().chats.remove(0);
         // 512 tokens is about 1500 characters of conversation, and 70% of it is the line
         let mut chat = note::load_note(&conn, &first.chat_note_id).unwrap().unwrap();
-        assert!(!crate::llm::is_nearly_full(&chat));
+        assert!(!crate::llm::is_nearly_full(&conn, &chat));
         chat.content = "x".repeat(1100);
         note::write_note(&conn, &as_in(&chat)).unwrap();
         let next = full(&conn, "full1", "(chat \"two\")").unwrap();

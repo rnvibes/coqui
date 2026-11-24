@@ -34,11 +34,28 @@ fn article(note_id: &str, page: Node) -> Node {
     Node::el_attrs("article", vec![(super::passes::VIEW_NOTE, note_id.to_string())], vec![page])
 }
 
+/// What a view gives the note it shows, as `{{Note|name=value}}` writes it.
+fn params(attrs: &[(String, String)]) -> crate::script::Params {
+    attrs.iter().filter_map(|(k, v)| Some((k.strip_prefix(rana::markup::views::PARAM)?.to_string(), v.clone()))).collect()
+}
+
+/// Whether a `{{Note}}` names a note that is not there, so that its name shows.
+pub(super) fn names_nothing(attrs: &[(String, String)], vault: &dyn Vault) -> bool {
+    attr(attrs, "note").is_some_and(|n| vault.load(n).is_none())
+}
+
 /// What a `<view>` shows, or `None` when it cannot show it: the note or the field is
 /// missing, or the view includes itself. The caller then shows the view's fallback.
 /// A view of a note's content is an `<article>`; a field's value that is not blocks is a
 /// `<data>` whose `value` is the value as stored.
 pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) -> Option<Node> {
+    let params = params(attrs);
+    // a page is kept for what it was given
+    let given = if params.is_empty() { String::new() } else { format!("{params:?}") };
+    crate::script::with_params(params, || show_given(attrs, &given, vault, scope, stack))
+}
+
+fn show_given(attrs: &[(String, String)], given: &str, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) -> Option<Node> {
     let block = attr(attrs, "block") == Some("1");
     let (id, loaded_content) = match attr(attrs, "note") {
         Some(title) => {
@@ -92,7 +109,8 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
 
     // Full-note content view in block mode: reuse the page cache
     if prop == "content" && block && fmt == "markup" && problem_msg.is_none() {
-        if let Some(page) = vault.kept_page(&id, &text) {
+        let kept = format!("{id}{given}");
+        if let Some(page) = vault.kept_page(&kept, &text) {
             return Some(article(&id, page));
         }
         let ct = loaded_ct.or_else(|| vault.value(&id, "content_type")).unwrap_or_default();
@@ -107,7 +125,7 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
         stack.pop();
         // a page with a loop/depth error in it depends on where it was included from: not kept
         if super::passes::loops_count() == loops_before {
-            vault.keep_page(&id, &text, &tree, reads);
+            vault.keep_page(&kept, &text, &tree, reads);
         }
         return Some(article(&id, tree));
     }

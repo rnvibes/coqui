@@ -966,11 +966,11 @@ mod tests {
         assert_eq!(img_name, crate::script::Shown::Text("some.png".into()));
 
         // @(chromium:select-image "some.png") in chat -> imports note & attaches media like @(image "some.png")
-        let expanded = crate::llm::expand_calls(&conn, r#"Look at @(chromium:select-image "some.png")"#, 8192);
+        let expanded = crate::llm::expand_calls(&conn, None, r#"Look at @(chromium:select-image "some.png")"#, 8192);
         assert_eq!(expanded, "Look at [image: some.png]");
         assert!(vault.load("some.png").is_some(), "some.png should now exist as a vault note");
         // And @(image "some.png") now works anywhere in Coqui!
-        assert_eq!(crate::llm::expand_calls(&conn, r#"Again @(image "some.png")"#, 8192), "Again [image: some.png]");
+        assert_eq!(crate::llm::expand_calls(&conn, None, r#"Again @(image "some.png")"#, 8192), "Again [image: some.png]");
 
         // In a REPL note, @(chromium:read-site) and @(chromium:select-image ...) append the expanded Rana literal
         // directly into note.content, NOT the `@(...)` call text.
@@ -991,7 +991,7 @@ mod tests {
         assert!(after_img.content.contains(r#"<image note="some.png"/>"#), "{}", after_img.content);
 
         // @(chromium:screenshot) imports a screenshot note and attaches it in chat & REPL
-        let shot_chat = crate::llm::expand_calls(&conn, "See @(chromium:screenshot)", 8192);
+        let shot_chat = crate::llm::expand_calls(&conn, None, "See @(chromium:screenshot)", 8192);
         assert!(shot_chat.starts_with("See [image: "), "{shot_chat}");
 
         // :tab N (1-based) selects the tab and exposes :index in (chromium:tabs) and titles in (chromium:tab-list)

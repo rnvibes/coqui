@@ -48,7 +48,7 @@ const markupStyle = styleTags({
   InlineScript: t.processingInstruction,
   Comment: t.blockComment,
   'Dash Ellipsis Arrow Entity': t.operator,
-  WikiLink: t.link,
+  'WikiLink Transclusion': t.link,
   'TagOpen ScriptOpen CodeOpen MathOpen CloseTag CloseScript CloseCode CloseMath': t.tagName,
   'TagEnd TagSelfEnd': t.angleBracket,
   AttributeName: t.attributeName,

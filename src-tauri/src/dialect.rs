@@ -59,6 +59,13 @@ fn verbatim_end(chars: &[char], i: usize) -> Option<usize> {
     }
 }
 
+/// How many bytes the block comment (or string, or other text kept as it is) at the start of `s` takes.
+pub fn comment_len(s: &str) -> usize {
+    let chars: Vec<char> = s.chars().collect();
+    let end = verbatim_end(&chars, 0).unwrap_or(1);
+    chars[..end.min(chars.len())].iter().map(|c| c.len_utf8()).sum()
+}
+
 /// Steel reads a keyword as `#:name`; Coqui scripts write `:name`. `%(...)` is a
 /// one-argument function whose argument is `_`: `(map %(+ _ 1) xs)`. The symbols
 /// of the table below are read as the words they stand for.

@@ -62,7 +62,7 @@ Facts: author and committer on all 98 commits is `Blood Orange <blood.orange@nor
 - [ ] Toggle, models folder and hardware defaults live in app config outside the vault; model name and samplers live in the per-vault chat note
 - [ ] Recommended-model table shipped as a data file in the repo (vendor or packager repos such as Unsloth or bartowski; four tiers by memory: 8 GB, 16 GB, 32 GB, more than 32 GB). Dialog and docs carry the line: "The following model choices are developer recommendations, use them at your own discretion."
 - [ ] Before each release: every pinned repo, filename and SHA-256 still resolves; each model's licence is shown and accepted; the table's "as of" date is current
-- [ ] Remove the hardcoded personal default model (`DEFAULT_MODEL` in `src-tauri/src/llm.rs`) and the `~/Models` assumption
+- [x] Remove the hardcoded personal default model and the `~/Models` assumption (chats; the decision model's default is still in teke)
 - [ ] Sampler fields in the chat note (temperature, top-k, top-p, min-p, repeat penalty, mirostat, seed, max tokens) with documented ranges
 - [ ] Bundle PDFium prebuilts (macOS arm64 and x64 for now), pinned checksums, notices in `COPYING.md`, codesign and notarize
 

@@ -8,7 +8,7 @@ import { NodeProp } from '@lezer/common';
 import { coquiMarkup } from '../lang/language.js';
 
 const corpus = JSON.parse(readFileSync(new URL('./corpus.json', import.meta.url), 'utf8'));
-const NAMES = ['Strong', 'Emphasis', 'Underline', 'Strike', 'InlineCode', 'InlineScript', 'Comment', 'Term', 'Definition', 'WikiLink', 'Arrow', 'Dash', 'Ellipsis'];
+const NAMES = ['Strong', 'Emphasis', 'Underline', 'Strike', 'InlineCode', 'InlineScript', 'Comment', 'Term', 'Definition', 'WikiLink', 'Arrow', 'Dash', 'Ellipsis', 'Transclusion'];
 
 const ordered = (counts) => Object.fromEntries(NAMES.map((n) => [n, counts[n]]));
 
@@ -29,8 +29,8 @@ function found(src) {
 
 // Where the colouring is knowingly simpler than the meaning: a run of three delimiters (`***`, `___`), which the
 // parser pairs by length and the grammar does not, and a format inside the label of a `[[...]]` link, which the
-// grammar colours as one piece. Each must still differ, so an entry that is fixed has to be taken off.
-const KNOWN = new Set(['***both***', '[[**b**|T]]', '~***.[[L|T]]**', '~**))__a**', '_)___']);
+// grammar colours as one piece, and a `{{...}}` whose parameters are wrong. Each must still differ, so an entry that is fixed has to be taken off.
+const KNOWN = new Set(['***both***', '[[**b**|T]]', '~***.[[L|T]]**', '~**))__a**', '_)___', '{{T|a}}']);
 
 test('the editor grammar finds what the Rust parser finds in the corpus', () => {
   assert.ok(corpus.length > 300);

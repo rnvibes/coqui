@@ -9,7 +9,7 @@ import { renderCharts } from './charts.js';
 import { renderMath } from './math.js';
 import { showFullScreenError } from './full-screen-error.js';
 import { listen } from '@tauri-apps/api/event';
-import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
@@ -21,11 +21,14 @@ import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
 import { buildFeedBar, isFeed } from './feed-bar.js';
+import { buildModelBar, isModel } from './model-bar.js';
+import { straightQuotes } from './quotes.js';
 import { addLogInputs } from './log-input.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
+import { openModelSetup } from './model-setup.js';
 import { SETTINGS_TITLE, applySettings, isFontSetting, loadFontSettings, loadSettings, refreshThemeIfActive } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
@@ -154,7 +157,9 @@ export function showNote(root, status, onLock, notice = '') {
     showMain: (html, opts) => stage.showPanel(html, opts),
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
-    onNewChat: () => enqueue(() => openChat()),
+    onSetModel: (templateId) => enqueue(() => chooseModel(templateId)),
+    onSetupModel: () => enqueue(() => setupModel()),
+    onNewChat: () => enqueue(() => newChat()),
     setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
@@ -268,7 +273,8 @@ export function showNote(root, status, onLock, notice = '') {
     readout.textContent = `${e.target.value}${suffix}`;
   });
 
-  viewEl.addEventListener('change', (e) => {
+  // the sidebar has bound controls too (the settings of new chats)
+  const onBoundChange = (e) => {
     const task = taskOf(e.target.dataset);
     const bound = !task && e.target.dataset && bindingOf(e.target.dataset);
     if ((!task && !bound) || e.target.readOnly || e.target.disabled) return;
@@ -280,10 +286,14 @@ export function showNote(root, status, onLock, notice = '') {
     // what the reader chose, read now: by the time the queue gets to it the control may have moved on
     const done = e.target.checked;
     const control = bound ? { type: e.target.type, checked: e.target.checked, value: e.target.value } : null;
-    enqueue(() => applyChange({ task, bound, done, control }));
-  });
+    // a change in the sidebar leaves a chat's page as it is, with what is being typed in its box
+    const repaint = viewEl.contains(e.target) || !isLlmNote();
+    enqueue(() => applyChange({ task, bound, done, control, repaint }));
+  };
+  viewEl.addEventListener('change', onBoundChange);
+  panel.addEventListener('change', onBoundChange);
 
-  async function applyChange({ task, bound, done, control }) {
+  async function applyChange({ task, bound, done, control, repaint }) {
     if ((task || bound).noteId === note.id) {
       syncFromEditor();
       if (!(await save())) return;
@@ -300,9 +310,26 @@ export function showNote(root, status, onLock, notice = '') {
     } catch (err) {
       setMessage(String(err));
     }
-    await paintView();
+    if (repaint) await paintView();
     paintModeline();
     void refreshSidebar();
+  }
+
+  // choose the file of the model new chats ask; the backend makes its note and sets the template
+  async function chooseModel(templateId) {
+    const path = await openDialog({ title: 'Choose a model', multiple: false, filters: [{ name: 'GGUF model', extensions: ['gguf'] }] });
+    if (!path) return;
+    if (templateId === note.id) {
+      syncFromEditor();
+      if (!(await save())) return;
+    }
+    const saved = await call('set_chat_model', { noteId: templateId, path });
+    if (saved.id === note.id) {
+      applySaved(saved);
+      await paintView();
+    }
+    setMessage('');
+    await refreshSidebar();
   }
 
   const setMessage = (text) => {
@@ -369,6 +396,17 @@ export function showNote(root, status, onLock, notice = '') {
     paintModeline.clearToast(fieldToast);
     fieldToast = null;
   }
+  // an expression's quotes are straight, whatever macOS made of them; the caret stays where it is
+  fieldsEl.addEventListener('input', (e) => {
+    const box = e.target;
+    if (!box.classList?.contains('field-value')) return;
+    const plain = straightQuotes(box.value);
+    if (plain === box.value) return;
+    const { selectionStart, selectionEnd } = box;
+    box.value = plain;
+    box.setSelectionRange(selectionStart, selectionEnd);
+  }, true);
+
   function paintFields() {
     fieldsEl.replaceChildren();
     note.fields.forEach((f, index) => {
@@ -715,6 +753,7 @@ export function showNote(root, status, onLock, notice = '') {
     paintLlmComposer();
     paintReplComposer();
     paintFeedBar();
+    void paintModelBar();
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
@@ -728,6 +767,46 @@ export function showNote(root, status, onLock, notice = '') {
     footerEl.querySelector('.feed-bar')?.remove();
     if (mode !== 'view' || stage.current || !isFeed(note)) return;
     footerEl.prepend(buildFeedBar(note, () => enqueue(() => refreshFeed())));
+  }
+
+  // A model's note: the bar under it says how the model is, and loads it or lets it go. The backend keeps the model; this
+  // asks, and asks again when told that one changed (`model:changed`).
+  let modelTicket = 0;
+  async function paintModelBar() {
+    const ticket = ++modelTicket;
+    const shown = () => mode === 'view' && !stage.current && isModel(note);
+    if (!shown()) {
+      footerEl.querySelector('.model-bar')?.remove();
+      return;
+    }
+    const id = note.id;
+    let status = null;
+    try {
+      status = await call('model_status', { noteId: id });
+    } catch (e) {
+      status = `failed: ${e}`;
+    }
+    if (ticket !== modelTicket) return;
+    footerEl.querySelector('.model-bar')?.remove();
+    if (!shown() || note.id !== id) return;
+    footerEl.prepend(buildModelBar(status, async (act) => {
+      try {
+        await call(act === 'load' ? 'model_load' : 'model_unload', { noteId: id });
+      } catch (e) {
+        setMessage(String(e));
+      }
+      await paintModelBar();
+    }));
+  }
+
+  // a chat whose model is not to wait for its first question (`lazy-load: false`) has it loaded when the chat is opened
+  let preparedFor = null;
+  function prepareModel(isChat) {
+    if (!isChat) preparedFor = null;
+    else if (preparedFor !== note.id) {
+      preparedFor = note.id;
+      void call('model_prepare', { noteId: note.id }).catch(() => {});
+    }
   }
 
   async function refreshFeed() {
@@ -1000,6 +1079,7 @@ export function showNote(root, status, onLock, notice = '') {
     dropLlmComposer();
     const isChat = mode === 'view' && !stage.current && isLlmNote();
     viewEl.classList.toggle('llm-chat', isChat);
+    prepareModel(isChat);
     if (!isChat) return;
     activeChatComposer = buildChatComposer({
       call,
@@ -1497,6 +1577,44 @@ export function showNote(root, status, onLock, notice = '') {
     await showLoaded(n);
   }
 
+  /** A new chat, after the setup of a model when new chats have none. "Not now" is for as long as the window is open. */
+  let setupSkipped = false;
+  async function newChat() {
+    if (!setupSkipped && !dialogEl.open && (await call('setup_needed').catch(() => false))) {
+      return setupModel({
+        then: () => openChat(),
+        skip: () => {
+          setupSkipped = true;
+          enqueue(openChat);
+        },
+      });
+    }
+    await openChat();
+  }
+
+  async function setupModel({ then, skip } = {}) {
+    if (dialogEl.open) return;
+    syncFromEditor();
+    if (!(await save())) return;
+    await openModelSetup(dialogEl, {
+      call,
+      pick: openDialog,
+      skip,
+      done: (model) =>
+        enqueue(async () => {
+          // the note on the page may be one of those it wrote
+          const fresh = await call('get_note', { id: note.id });
+          if (fresh && JSON.stringify(fresh.fields) !== JSON.stringify(note.fields)) {
+            applySaved(fresh);
+            await paintView();
+          }
+          await refreshSidebar();
+          if (then) await then();
+          setMessage(`New chats use "${model.title}"`);
+        }),
+    });
+  }
+
   async function openChat() {
     syncFromEditor();
     if (!(await save())) return;
@@ -1672,7 +1790,8 @@ export function showNote(root, status, onLock, notice = '') {
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
     { name: 'journal', short: 'journal', run: (args) => openJournal(args[0] || '') },
     { name: 'calendar', short: 'cal', run: (args) => openCalendar(args.join(' ')) },
-    { name: 'chat', short: 'chat', run: () => openChat() },
+    { name: 'chat', short: 'chat', run: () => newChat() },
+    { name: 'model-setup', short: 'model-setup', run: () => setupModel() },
     { name: 'repl', short: 'repl', run: () => openRepl() },
     { name: 'mcp', short: 'mcp', run: (args) => mcpCommand(args[0] || '') },
   ];
@@ -1838,7 +1957,7 @@ export function showNote(root, status, onLock, notice = '') {
     // the menu
     ['new-note', fromMenu(newNote)],
     ['remove-thought-blocks', fromMenu(removeThoughts)],
-    ['new-chat', fromMenu(openChat)],
+    ['new-chat', fromMenu(newChat)],
     ['new-repl', fromMenu(openRepl)],
     ['save-note', fromMenu(saveNote)],
     ['save-note-as', fromMenu(async () => saveNoteAs())],
@@ -1856,6 +1975,7 @@ export function showNote(root, status, onLock, notice = '') {
     })],
     // what goes on in the vault
     ['repl:chat', ({ payload }) => enqueue(() => onReplChat(payload))],
+    ['model:changed', () => void paintModelBar()],
     ['chat:updated', ({ payload }) => {
       if (payload && payload.noteId === note.id) void refreshChatFromBackend();
     }],

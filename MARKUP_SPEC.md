@@ -71,6 +71,7 @@ A list line is a chain of `*` (bullet) and `+` (numbered), then a space: `+* a b
 | Em-dash | `--` becomes `—` |
 | Ellipsis | `...` becomes `…` |
 | Link | `[[Title]]` or `[[Label\|Title]]`: the same as `<link to="Title">Label</link>`. One line, no brackets inside, at most one `\|` (a title cannot hold one). A `\|` in it is not a table cell edge. `\[[` is plain text |
+| Transclusion | `{{Note::field\|name=value, other=value}}`: what the field of the note shows, as `<view>` does; without `::field`, its content. `{{::field}}` is `{{*self*::field}}`, the note it is in. What is after the bar is given to the note, whose scripts read it with `(param :name)`. One line. A value is the text to the next `,` or the closing `}}`, trimmed; one that holds `,` `\|` or `}}` goes in quotes. The note is a link for renames and backlinks. `\{{` is plain text |
 | Arrows | `->` becomes `→` and `<-` becomes `←` (not in code, math or script bodies; `-->` is a dash and then `>`) |
 | Character reference | `&darr;`, `&#8595;` and `&#x2193;` become `↓`. Only the names in `markup/entities.rs` are known (arrows, maths, logic, fractions, Greek, bullets, `&lt; &gt; &amp; &quot; &apos;`); another `&name;` stays as typed. Not in code, math or script bodies. `\&` is a plain `&`. What it stands for is text, never markup |
 
@@ -292,11 +293,11 @@ be added without breaking a link written today, since a target with no place in 
 
 - A note is named by its exact, case-sensitive title.
 - Links and transclusions are found by the parser, which records the span of each `to` / `note` value. Renaming a note rewrites exactly those values, in other notes and in field text.
-- Links inside `code`, `script`, backticks and escapes are not links.
+- Links inside `code`, `script`, backticks and escapes are not links. (A title a script gives a call is followed by a rename, and is no link.)
 - A title cannot contain `|`, `[`, `]`, `"` or a line break.
 - **Deleting a note** removes its tags, fields, edges and dependency rows. Links to it from other notes stay as written and dangle (`dst_id` becomes null) and settle again when a note takes the title. The pages that looked it up by title or queried for it are rebuilt. A deleted built-in note leaves a mark in `app_data` (namespace `builtin`) so that it is not seeded again. `app_data` is the vault's private store for the app (`app_data.rs`): rows of `(namespace, key, value)` that no note, query, script or MCP client can read or write. See `docs/HOTKEYS.md`.
 - **Clicks.** A link to a note opens it (a missing one starts it as a draft). A link to the web (`http`, `https` or `mailto`) opens in the default browser, through the opener plugin with only the open-url permission. The window never follows a link itself, so no link can navigate it away from the app. Any other link in a page does nothing. A middle click does nothing either.
-- **Deep rename.** Links in a note's fields are found the same way and are edges like links in its content, so renaming a note rewrites the links in other notes' text and in their fields, and in its own fields. Fields are always read as markup, whatever the note's type.
+- **Deep rename.** Links in a note's fields are found the same way and are edges like links in its content, so renaming a note rewrites the links in other notes' text and in their fields, and in its own fields. A title that a script, an `@(...)` or a Scheme note gives a call that takes a note is renamed too (`scheme_refs.rs`), and so is the `model` of a chat. Fields are always read as markup, whatever the note's type.
 
 ## Errors
 

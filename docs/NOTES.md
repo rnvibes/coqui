@@ -281,6 +281,37 @@ so does a file whose note you have since edited. A Markdown note records the che
 `coqui:captured-sha256`; an image note is found by its bytes. If the file changed since it was kept, the button is
 there again with a hint naming the earlier note, and pressing it makes a new note.
 
+## Models
+
+The first new chat, when new chats have no model, opens a setup. It reads what this computer is (its GPU, memory and free disk), searches Hugging Face for the words you give it, and shows only the models it can run; or you choose a `.gguf` file you have. `:model-setup` and **Set Up…** in the Chats panel open it again. Nothing is sent until you search, and then only the words and the order. A model is left out when it is too big, when llama.cpp does not load its kind, when it has no chat template, or when it asks for an account. Whether one fits is an estimate, with room for a chat's context; of its versions the largest of up to 6 bits that fits well is suggested. Nothing is downloaded until you press Download, which says the file, its size, its licence, where it is from and the folder (`~/Models`, unless you choose another), in which the model has a folder of its own. A download can be hidden, stopped and gone on with, and is kept only if its checksum is the one Hugging Face lists. A projector (the part that looks at pictures) whose header has the same name as the model's is proposed, and used only if you leave it chosen. What the setup saves is what this chapter describes: a note for the model, one for the projector, and the `model` of `@:/template/chat`. The choosing is teke's (`teke-select`); Coqui shows it.
+
+A model a chat can ask is a `.gguf` file on your disk. Open one in the Files tab and press the import button: only its header is read, and a note is made of what it says. The file stays where it is, and nothing is copied.
+
+A model's note is one with a `model-file` field:
+
+| field | what it is |
+|---|---|
+| `model-file` | the file's name, to read |
+| `path` | the full path of the file. Nothing is looked up by a name; if you move the file, change this |
+| `quantization`, `architecture`, `parameters`, `file-size`, `context-max` | what the header says |
+| `capabilities` | what it can do: `chat`, `tools`, `embed`, `vision`, `audio`, and `projector` for an mmproj file, with spaces between. The header cannot tell `code` or `decision`, nor `vision` of a model whose projector is another file: add those yourself |
+| `mmproj-model` | the full path of its projector, or a field of its note: `{{My projector::path}}` |
+| `context-window`, `max-tokens`, `temperature`, `top-p`, `top-k`, `min-p`, `repeat-penalty` | what its chats use where they say nothing |
+| `lazy-load` | `true`: loaded at the first question. `false`: loaded when a chat of it is opened |
+| `unload-after` | seconds after the last answer until it is let go (`90`, `2.5`); `0` is at once, blank is never |
+
+To use one for new chats, choose it at the foot of the Chats panel: **Set Model** (or **Change Model**) takes a `.gguf` file, makes its note if it has none, and sets `@:/template/chat`; the button's tooltip says which model it is. **Thinking** is whether the model thinks before it answers, and **Reasoning effort**, which is there when it does, how hard: a model whose template takes no level pays it no mind. Max tokens and context window are the template's, and one left empty is the model's own, shown in grey. For one chat, put the model's title in that chat's `model` field. `model` can also be the full path of a file. Any other setting a chat leaves blank, or does not have, is its model's own, and then the default. Give the chat the field to set that chat alone; `mmproj-model: none` is a chat that takes no pictures.
+
+A setting can be a field of another note, `{{My projector::path}}`, or of the note it is in, `{{::path}}`, or one `@(...)`, which can read notes and cannot act. `frequency-penalty`, `presence-penalty`, `typical-p` and `seed` are read too.
+
+One model is in memory at a time: another is loaded once the first is done answering and is let go. The bar under a model's note says how it is, and loads it or lets it go. Locking the vault lets it go. In a script:
+
+| call | |
+|---|---|
+| `(model:status "Title")` | `unloaded`, `loading`, `loaded`, `busy`, or `failed: ` and why |
+| `(model:loaded? "Title")` | whether it is in memory |
+| `(model:load! "Title")`, `(model:unload! "Title")` | ask for it, without waiting. In a REPL, a chat or a tool; not in a page being drawn |
+
 ## The journal
 
 `:journal` opens today's journal, and `:journal 2026-11-13` opens that day's. A day is a note of its own, titled

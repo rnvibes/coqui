@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use teke_select::gguf;
+
 mod app_data;
 mod audience;
 mod audit;
@@ -25,6 +27,7 @@ mod image_meta;
 mod import;
 mod journal;
 mod links;
+mod scheme_refs;
 mod llm;
 mod template;
 mod thumbnail;
@@ -33,6 +36,9 @@ mod markdown;
 mod mcp;
 mod mdview;
 mod media;
+mod model_note;
+mod model_pool;
+mod model_setup;
 mod net;
 mod markup;
 use rana::node;
@@ -138,6 +144,22 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             template::new_from_template,
             template::fill_template,
             llm::llm_chat,
+            model_note::model_status,
+            model_note::model_load,
+            model_note::model_unload,
+            model_note::model_prepare,
+            model_note::set_chat_model,
+            model_setup::setup_needed,
+            model_setup::setup_state,
+            model_setup::setup_search,
+            model_setup::setup_look,
+            model_setup::setup_projector,
+            model_setup::setup_save,
+            model_setup::setup_download,
+            model_setup::setup_download_status,
+            model_setup::setup_download_stop,
+            model_setup::setup_download_resume,
+            model_setup::setup_download_clear,
             llm::resolve_tool_approval,
             llm::render_chat_markdown,
             thumbnail::preview_call,
@@ -193,8 +215,21 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
     ]
 }
 
+/// macOS makes a typed `"` curly where its smart quotes are on, and a curly quote is not one in Scheme or in markup. Off for
+/// this app alone: a setting of its own goes over the system's. WebKit reads it when the first page is made.
+#[cfg(target_os = "macos")]
+fn plain_quotes() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let own = NSUserDefaults::standardUserDefaults();
+    for key in ["NSAutomaticQuoteSubstitutionEnabled", "WebAutomaticQuoteSubstitutionEnabled"] {
+        own.setBool_forKey(false, &NSString::from_str(key));
+    }
+}
+
 fn main() {
     use tauri::Emitter;
+    #[cfg(target_os = "macos")]
+    plain_quotes();
     script::warm(); // build the script engine while the app starts
     tauri::Builder::default()
         .menu(build_menu)
@@ -211,6 +246,7 @@ fn main() {
         .manage(mcp::McpState::default())
         .setup(|app| {
             chromium::init(app.handle().clone());
+            model_note::init(app.handle().clone());
             Ok(())
         })
         .invoke_handler(invoke_handler())

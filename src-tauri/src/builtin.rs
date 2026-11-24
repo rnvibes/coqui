@@ -84,11 +84,9 @@ pub const BUILTINS: &[Builtin] = &[
             ("coqui:title", "(string-append \"Chat \" (format :time \"%Y-%m-%d-%H:%M\" now))"),
             ("icon", "icon:chat-dots"),
             ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
-            ("context-window", "16384"),
-            ("max-tokens", "8192"),
             ("thinking", "on"),
-            ("coqui:llm-model", crate::llm::DEFAULT_MODEL),
-            ("mmproj-model", crate::llm::DEFAULT_MMPROJ),
+            // blank, with the rest left out: those are the model's own
+            (crate::llm::FIELD_MODEL, ""),
         ],
         tags: &[crate::template::TEMPLATE_TAG, "llm"],
     },
@@ -635,6 +633,15 @@ pub const BUILTINS: &[Builtin] = &[
         content: "",
         content_type: crate::content_type::SCHEME,
         fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "chats-panel"), ("locations", "sidebar.chats"), ("label", "Chats"), ("icon", "chat-dots")],
+        tags: &[],
+    },
+    // At the foot of the Chats panel: what new chats are set to. `template` is the note its controls are bound to.
+    Builtin {
+        id: "builtin:component-chat-settings",
+        title: "@:/component/sidebar/chat-settings",
+        content: "",
+        content_type: crate::content_type::SCHEME,
+        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "chat-settings"), ("locations", "sidebar.chats.settings"), ("label", "Chat Settings"), ("icon", "cube"), ("template", crate::llm::CHAT_TEMPLATE)],
         tags: &[],
     },
     // The REPL sidebar panel.

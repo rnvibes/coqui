@@ -7,7 +7,7 @@ import {
   HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar,
   Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
   ScriptBody, CodeBody, MathBody,
-  Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Escape,
+  Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Transclusion, Escape,
 } from './markup-parser.terms.js';
 
 const code = (c) => c.charCodeAt(0);
@@ -20,7 +20,7 @@ const isSpace = (c) => c === SPACE || c === TAB || c === NL || c === CR;
 const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isNameChar = (c) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
 const isPunct = (c) => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
-const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@:'.split('').map(code));
+const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@:{'.split('').map(code));
 /** What a format may open straight after, besides whitespace, as the Rust parser reads it. */
 const OPENS_AFTER = new Set('([{"\'“‘—–'.split('').map(code));
 
@@ -233,7 +233,42 @@ function sexprLength(input, from) {
   return 0;
 }
 
-/** Escapes, code spans, `@(...)`, and the four formats. */
+const [LBRACE, RBRACE, EQUALS] = ['{', '}', '='].map(code);
+const isQuote = (c) => c === QUOTE2 || c === 0x201c || c === 0x201d;
+
+/**
+ * The length of the `{{Note::field|name=value}}` that starts here; 0 when it is text. It holds one line, and braces only in
+ * a value in quotes.
+ */
+function transclusionLength(input) {
+  // a run of braces is read two by two
+  let run = 0;
+  while (input.peek(-run - 1) === LBRACE) run++;
+  if (run % 2) return 0;
+  let n = 2, head = '';
+  for (; ; n++) {
+    const c = input.peek(n);
+    if (c < 0 || c === NL || c === CR || c === LBRACE) return 0;
+    if (c === RBRACE || c === PIPE) break;
+    head += String.fromCharCode(c);
+  }
+  const at = head.indexOf('::');
+  const name = (at < 0 ? head : head.slice(0, at)).trim();
+  if (/["[\]]/.test(name) || (at < 0 ? !name : !head.slice(at + 2).trim())) return 0;
+  if (input.peek(n) === RBRACE) return input.peek(n + 1) === RBRACE ? n + 2 : 0;
+  let quoted = false, before = PIPE;
+  for (n++; n < 20000; n++) {
+    const c = input.peek(n);
+    if (c < 0 || c === NL || c === CR) return 0;
+    if (isQuote(c) && (quoted || before === EQUALS)) quoted = !quoted;
+    else if (!quoted && c === RBRACE) return input.peek(n + 1) === RBRACE ? n + 2 : 0;
+    else if (!quoted && c === LBRACE) return 0;
+    if (c !== SPACE && c !== TAB) before = c;
+  }
+  return 0;
+}
+
+/** Escapes, code spans, `@(...)`, `{{...}}`, and the four formats. */
 export const spans = new ExternalTokenizer(
   (input, stack) => {
     const c = input.next;
@@ -242,6 +277,9 @@ export const spans = new ExternalTokenizer(
     } else if (c === AT && input.peek(1) === LPAREN) {
       const len = stack.canShift(InlineScript) ? sexprLength(input, 1) : 0;
       if (len) input.acceptToken(InlineScript, 1 + len);
+    } else if (c === LBRACE && input.peek(1) === LBRACE) {
+      const len = stack.canShift(Transclusion) ? transclusionLength(input) : 0;
+      if (len) input.acceptToken(Transclusion, len);
     } else if (c === BACKTICK) {
       if (!stack.canShift(InlineCode)) return;
       let n = 1;

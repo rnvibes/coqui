@@ -981,6 +981,180 @@ export async function runChecks() {
   await wait(400);
   check('menu: New Repl opens a REPL note', Boolean($('#note-view .repl-composer')), $('#note-view')?.className);
 
+  // a model's note: the bar says how the model is, follows `model:changed`, and loads it or lets it go
+  seed('MM', 'A model', '');
+  M().notes.get('MM').fields = [{ name: 'model-file', text: 'a.gguf' }, { name: 'capabilities', text: 'chat tools' }];
+  await command('open A model');
+  await wait(300);
+  const modelBar = () => $$('#note-view .model-bar');
+  check('model: its note has one bar, and the model is not loaded', modelBar().length === 1 && modelBar()[0].textContent.includes('Not loaded'), modelBar().map((b) => b.textContent));
+  modelBar()[0]?.querySelector('button').click();
+  await wait(200);
+  check('model: the button loads it', modelBar().length === 1 && M().models?.MM === 'loaded' && modelBar()[0].textContent.includes('Unload'), modelBar().map((b) => b.textContent));
+  (M().models ||= {}).MM = 'unloaded';
+  await Promise.all((window.__listeners['model:changed'] || []).map((f) => f({ payload: null })));
+  await wait(200);
+  check('model: a change in the backend is shown', modelBar().length === 1 && modelBar()[0].textContent.includes('Not loaded'), modelBar().map((b) => b.textContent));
+  seed('ME', 'A projector', '');
+  M().notes.get('ME').fields = [{ name: 'model-file', text: 'b.gguf' }, { name: 'capabilities', text: 'projector vision' }];
+  await command('open A projector');
+  await wait(300);
+  check('model: a projector has no bar', modelBar().length === 0, modelBar().length);
+
+  // macOS's smart quotes, in a field that is an expression
+  {
+    seed('SQ', 'Smart quotes', '');
+    M().notes.get('SQ').fields = [{ name: 'a', text: '' }];
+    await command('open Smart quotes');
+    await wait(300);
+    key(document.body, 'e');
+    await wait(300);
+    const typed = $('#note-edit .field-value');
+    const type = (text, caret) => {
+      typed.value = text;
+      typed.setSelectionRange(caret, caret);
+      typed.dispatchEvent(new Event('input', { bubbles: true }));
+      return [typed.value, typed.selectionStart];
+    };
+    const said = JSON.stringify([type('@(note:read "Eye” :path)', 16), type('“Know thyself”', 3)]);
+    check('quotes: in an expression they are straight and the caret stays; in other text they are left', said === JSON.stringify([['@(note:read "Eye" :path)', 16], ['“Know thyself”', 3]]), said);
+    await escEsc();
+    await wait(200);
+  }
+
+  // the Chats panel: what new chats are set to, bound to the chat template, with a button that chooses a model's file
+  {
+    seed('tc', '@:/template/chat', '');
+    M().notes.get('tc').fields = [{ name: 'model', text: '' }, { name: 'max-tokens', text: '8192' }, { name: 'context-window', text: '16384' }];
+    M().withChats = true;
+    await emit('new-chat');
+    await wait(400);
+    $('aside [data-panel="sidebar.chats"]')?.click();
+    await wait(300);
+    const held = (name) => M().notes.get('tc').fields.find((f) => f.name === name)?.text;
+    const settings = () => $('aside .chat-settings');
+    const foot = settings()?.getBoundingClientRect().bottom;
+    const panelFoot = $('aside .aside-panel').getBoundingClientRect().bottom;
+    check('chats: the settings are at the foot of the panel', foot > 0 && panelFoot - foot >= 0 && panelFoot - foot < 24, { foot, panelFoot });
+    const chatBox = () => $('#note-view .llm-composer');
+    const keptBox = chatBox();
+    const maxTokens = settings().querySelector('[data-bind="fields.max-tokens"]');
+    maxTokens.value = '512';
+    maxTokens.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(300);
+    check('chats: a number is saved on the template', String(held('max-tokens')) === '512', held('max-tokens'));
+    check('chats: and the chat being written in keeps its box', keptBox && chatBox() === keptBox, null);
+    const effortRow = () => settings().querySelector('[data-bind="fields.reasoning-effort"]');
+    const thinkingBox = () => settings().querySelector('[data-bind="fields.thinking"]');
+    const without = !effortRow();
+    thinkingBox().click();
+    await wait(300);
+    check('chats: the reasoning effort is there while thinking is on', without && held('thinking') === 'on' && Boolean(effortRow()), held('thinking'));
+    check('chats: the thinking box is the size of a box', thinkingBox().getBoundingClientRect().width < 30, thinkingBox().getBoundingClientRect().width);
+    thinkingBox().click();
+    await wait(300);
+    check('chats: and goes when it is off', held('thinking') === 'off' && !effortRow(), held('thinking'));
+    M().pick = null;
+    settings().querySelector('[data-chat-action="model"]').click();
+    await wait(200);
+    check('chats: choosing no file changes nothing', held('model') === '', held('model'));
+    M().pick = '/m/Gemma.gguf';
+    settings().querySelector('[data-chat-action="model"]').click();
+    await wait(300);
+    check('chats: the button sets the model and then offers to change it', held('model') === 'Gemma' && settings().textContent.includes('Change Model'), { held: held('model'), text: settings().textContent });
+    M().pick = null;
+    M().withChats = false;
+  }
+
+  // the setup of a model: before the first chat when new chats have none
+  {
+    const dialog = () => $('dialog[open] .model-setup');
+    const press = async (text) => {
+      [...dialog().querySelectorAll('button')].find((b) => b.textContent === text)?.click();
+      await wait(250);
+    };
+    const said = () => M().calls.filter(([c]) => c === 'setup_save').at(-1)?.[1];
+    const choice = (q, gb, fit) => ({ name: `m-${q}.gguf`, quantization: q, size: gb * 1e9, fit, files: [{}] });
+    const modelOf = (repo, choices, best, eyes) => ({ repo, title: repo.split('/')[1], author: 'x', license: 'mit', downloads: 5200, choices, best, projectors: eyes ? [{ path: 'mmproj.gguf', size: 1e9 }] : [] });
+    const found = { models: [modelOf('x/A', [choice('Q4_K_M', 5, 'well'), choice('Q6_K', 8, 'well')], 1, true), modelOf('x/B', [choice('Q2_K', 90, 'tight')], 0, false)], too_big: 3, unsupported: 0, gated: 1, unread: 0 };
+    M().setup = { needed: true, folder: '/m', machine: { gpu: 'GPU', memory: 2 ** 37, budget: 2 ** 36, disk: 1e12 }, found: { uncensored: found }, download: { state: 'idle' }, projectors: [{ path: '/m/eye.gguf', file: 'eye.gguf', size: 9e8, name: 'Own' }] };
+    const searches = () => M().calls.filter(([c]) => c === 'setup_search').map(([, a]) => a);
+    await command('open Menu note');
+    await wait(300);
+    await emit('new-chat');
+    await wait(300);
+    const cards = () => [...dialog().querySelectorAll('.setup-card')];
+    check('setup: a new chat with no model shows what this computer is, and asks nothing of the internet', dialog()?.textContent.includes('GPU, 128 GB of memory. A model can use 64 GB') && searches().length === 0, dialog()?.textContent);
+    await press('Uncensored');
+    check('setup: a search shows what fits, and how many do not', JSON.stringify(searches()) === JSON.stringify([{ words: 'uncensored', order: 'downloads' }]) && cards().map((c) => c.dataset.repo).join() === 'x/A,x/B' && dialog().textContent.includes('3 too big for this computer; 1 asking for an account'), dialog().textContent);
+    check('setup: the disk is said in TB', dialog().textContent.includes('1.0 TB of disk'), dialog().textContent);
+    check('setup: one that barely fits says so', cards()[1].textContent.includes('Barely fits') && !cards()[0].textContent.includes('Barely fits'), null);
+    M().fail.setup_search = 'no internet';
+    await press('Coding');
+    check('setup: a search that fails says why', dialog().textContent.includes('no internet'), dialog().textContent);
+    delete M().fail.setup_search;
+    await press('Uncensored');
+    cards()[0].click();
+    await wait(100);
+    const said1 = dialog().textContent;
+    check('setup: what would be downloaded, and from where, is said before it is', said1.includes('huggingface.co/x/A') && said1.includes('9.0 GB') && said1.includes('mit') && dialog().querySelector('[name=choice]').value === 'm-Q6_K.gguf' && !M().calls.some(([c]) => c === 'setup_download'), said1);
+    dialog().querySelector('[name=choice]').selectedIndex = 0;
+    dialog().querySelector('[name=choice]').dispatchEvent(new Event('change'));
+    check('setup: another version has its own size', dialog().textContent.includes('6.0 GB'), dialog().textContent);
+    await press('Download');
+    check('setup: a download shows how far it is', dialog().querySelector('progress')?.value === 0.25 && JSON.stringify(M().calls.findLast(([c]) => c === 'setup_download')[1]) === JSON.stringify({ repo: 'x/A', choice: 'm-Q4_K_M.gguf', projector: 'mmproj.gguf', folder: '/m' }), dialog().textContent);
+    await press('Hide');
+    check('setup: hidden, the download goes on', !dialog() && M().setup.download.state === 'running', null);
+    await command('model-setup');
+    await wait(300);
+    check('setup: and opened again it is there', dialog()?.querySelector('progress'), null);
+    Object.assign(M().setup.download, { state: 'failed', error: 'the download broke off' });
+    await wait(700);
+    check('setup: a failure says why, and can be tried again', dialog().textContent.includes('broke off') && dialog().textContent.includes('Try again'), dialog().textContent);
+    await press('Try again');
+    Object.assign(M().setup.download, { state: 'done', path: '/m/a.gguf', projector_path: '/m/a-eye.gguf' });
+    await wait(800);
+    check('setup: what was downloaded is shown with its own projector, not another of the same name', [...dialog().querySelectorAll('[name=mmproj]')].map((r) => r.value).join() === ',/m/a-eye.gguf' && !said(), dialog().textContent);
+    await press('Use this model');
+    await wait(300);
+    check('setup: it is saved with its projector', JSON.stringify(said()) === JSON.stringify({ path: '/m/a.gguf', mmproj: '/m/a-eye.gguf', settings: [] }), said());
+
+    Object.assign(M().setup, { needed: true, download: { state: 'idle' } });
+    await command('open Menu note');
+    await wait(300);
+    await emit('new-chat');
+    await wait(300);
+    M().pick = '/m/own.gguf';
+    dialog().querySelector('.setup-own').click();
+    await wait(300);
+    const temperature = dialog().querySelector('[name=temperature]');
+    check('setup: a file that is there is shown with a projector that says it is for it', dialog().querySelector('[name=mmproj]:checked')?.value === '/m/eye.gguf' && temperature.value === '0.7', dialog().textContent);
+    dialog().querySelector('[name=mmproj][value=""]').click();
+    temperature.value = '0.2';
+    M().fail.setup_save = 'no room';
+    await press('Use this model');
+    check('setup: a failure to save keeps what was typed', dialog()?.textContent.includes('no room') && temperature.value === '0.2', dialog()?.textContent);
+    delete M().fail.setup_save;
+    await press('Use this model');
+    await wait(400);
+    check('setup: only what was changed is sent, and the projector only if it is chosen', JSON.stringify(said()) === JSON.stringify({ path: '/m/own.gguf', mmproj: null, settings: [['temperature', '0.2']] }), said());
+    check('setup: and then the chat opens', !dialog() && Boolean($('#note-view footer > .llm-composer')), title());
+
+    M().setup.needed = true;
+    await command('open Menu note');
+    await wait(300);
+    await emit('new-chat');
+    await wait(300);
+    await press('Not now');
+    await wait(300);
+    check('setup: "Not now" opens the chat with no model', !dialog() && Boolean($('#note-view footer > .llm-composer')), title());
+    await emit('new-chat');
+    await wait(300);
+    check('setup: and it does not ask again', !dialog(), null);
+    M().pick = null;
+    M().setup = null;
+  }
+
   // events: a script's (display :toast ...) arrives on the one channel, and the page shows it where it is told, or at the pointer
   const fireEvent = (event) => Promise.all((window.__listeners['coqui:event'] || []).map((f) => f({ payload: event })));
   window.dispatchEvent(new PointerEvent('pointermove', { clientX: 150, clientY: 120 }));

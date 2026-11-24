@@ -149,8 +149,8 @@ fn grounded_in(mut cite: Citation, text: &str) -> Citation {
     cite
 }
 
-/// Everything the sources can say about the file at `path` (its key is left for the store to give).
-pub fn scan_file(path: &str) -> Citation {
+/// Everything the sources, and the model if there is one, can say about the file at `path` (its key is left for the store to give).
+pub fn scan_file(path: &str, model: Option<&crate::model_note::Choice>) -> Citation {
     scan_with(path, |text, known| {
         let filename = Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or(path);
         let prompt = format!(
@@ -160,7 +160,7 @@ pub fn scan_file(path: &str) -> Citation {
             known.field("year"),
             known.field("doi"),
         );
-        crate::llm::complete_once(SYSTEM_PROMPT, &prompt, 512).ok()
+        crate::llm::complete_once(model?, SYSTEM_PROMPT, &prompt, 512).ok()
     })
 }
 
@@ -267,7 +267,7 @@ mod tests {
     #[ignore]
     fn real_files() {
         for path in std::env::var("CITE_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
-            let cite = if std::env::var("CITE_MODEL").is_ok() { scan_file(path) } else { scan_with(path, |_, _| None) };
+            let cite = if std::env::var("CITE_MODEL").is_ok() { scan_file(path, None) } else { scan_with(path, |_, _| None) };
             println!("{path}\n  {} {:?}\n  key: {}", cite.kind(), cite.fields, super::super::key::cite_key(&cite, path));
         }
     }

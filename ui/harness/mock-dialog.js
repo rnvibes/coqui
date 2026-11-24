@@ -4,5 +4,5 @@ export async function save() {
 }
 
 export async function open() {
-  return null;
+  return window.__mock?.pick ?? null;
 }

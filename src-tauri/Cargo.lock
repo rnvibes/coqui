@@ -877,6 +877,7 @@ dependencies = [
  "imagesize",
  "jiff",
  "kamadak-exif",
+ "objc2-foundation",
  "pdfium-render",
  "percent-encoding",
  "pulldown-cmark",
@@ -895,6 +896,7 @@ dependencies = [
  "teke",
  "teke-chat",
  "teke-recall",
+ "teke-select",
  "teke-time",
  "thiserror 2.0.21",
  "tungstenite",
@@ -5225,6 +5227,17 @@ dependencies = [
  "fsrs",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "teke-select"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "teke",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! Links in note text: finding them, and renaming a target.
 //!
 //! A link is a tag, `<link to="Title">label</link>`, and a transclusion is
-//! `<transclude note="Title"/>`. The parser is the only reader of the markup,
+//! `{{Title}}` or `<view note="Title"/>`. The parser is the only reader of the markup,
 //! so what it renders as a link and what is found here cannot disagree: this
 //! module asks the parser, which records the span of each target value.
 
@@ -50,13 +50,40 @@ pub fn scan_links(src: &str) -> Vec<LinkRef> {
 }
 
 /// `src` with `old` replaced by `new` as the target of every link that names
-/// it exactly (case-sensitive). Everything else in the text is kept.
+/// it exactly (case-sensitive), and wherever its scripts, and its `@(...)`, name it
+/// as a note (see `scheme_refs`). Everything else in the text is kept.
 pub fn rename_target(src: &str, old: &str, new: &str) -> String {
+    let parsed = parse_full(src);
+    let mut changes: Vec<(std::ops::Range<usize>, String)> =
+        parsed.links.iter().filter(|l| l.target == old).map(|l| (l.start..l.end, new.to_string())).collect();
+    for script in parsed.scripts {
+        let found = crate::scheme_refs::titles(&src[script.clone()], old).into_iter();
+        changes.extend(found.map(|r| (script.start + r.start..script.start + r.end, crate::scheme_refs::written(new))));
+    }
+    changes.sort_by_key(|(r, _)| r.start);
+    changes.dedup_by_key(|(r, _)| r.start);
     let mut out = src.to_string();
-    for l in scan_links(src).iter().rev().filter(|l| l.target == old) {
-        out.replace_range(l.start..l.end, new);
+    for (r, with) in changes.into_iter().rev() {
+        out.replace_range(r, &with);
     }
     out
+}
+
+/// A note's text after a rename of another: markup, or Scheme. Text of any other kind is left as it is.
+pub fn rename_in_content(text: &str, content_type: &str, old: &str, new: &str) -> String {
+    if crate::content_type::is_markup(content_type) {
+        rename_target(text, old, new)
+    } else if [crate::content_type::SCHEME, crate::content_type::SYSTEM].contains(&content_type) {
+        crate::scheme_refs::rename(text, old, new)
+    } else {
+        text.to_string()
+    }
+}
+
+/// A field's text after a rename: markup, or Scheme when it begins with a parenthesis, as `coqui:title` may.
+pub fn rename_in_field(text: &str, old: &str, new: &str) -> String {
+    let text = rename_target(text, old, new);
+    if text.trim_start().starts_with('(') { crate::scheme_refs::rename(&text, old, new) } else { text }
 }
 
 #[cfg(test)]

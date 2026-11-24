@@ -1,6 +1,7 @@
 //! The one way Coqui reaches the internet. Nothing else in the app opens a socket to a server, and a script, a chat or an
-//! MCP client cannot call this: a note is fetched only by a command that names a note of the user's own, and the address is
-//! that note's field.
+//! MCP client cannot call this: a feed is fetched only by a command that names a note of the user's own, and the address is
+//! that note's field; models are searched for and downloaded only when the setup asks, and only at huggingface.co and where it
+//! redirects to (`model_setup::Hub`).
 //!
 //! It is made hard to turn against the machine it runs on, or the network that machine is in:
 //!
@@ -147,6 +148,71 @@ fn agent() -> Agent {
         .timeout_global(Some(WHOLE_CALL))
         .build();
     Agent::with_parts(config, DefaultConnector::default(), GuardResolver)
+}
+
+/// As `agent`, for a file that takes as long as it takes: what is limited is the wait for each piece.
+fn file_agent() -> Agent {
+    let config = Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .proxy(None)
+        .user_agent("Coqui")
+        .accept("*/*")
+        .max_response_header_size(16 * 1024)
+        .max_idle_connections(0)
+        .timeout_resolve(Some(Duration::from_secs(10)))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .build();
+    Agent::with_parts(config, DefaultConnector::default(), GuardResolver)
+}
+
+/// The bytes of the file at `address` from the offset `from`, and whether the server began there. Each hop of a redirect is
+/// checked as a feed's is. How much is read is for the caller, who knows the size of the file, to limit.
+pub fn open_file(address: &str, from: u64) -> Result<(bool, Box<dyn std::io::Read>), String> {
+    let agent = file_agent();
+    let mut url = url::Url::parse(address).map_err(|e| format!("not an address: {e}"))?;
+    for _ in 0..=MAX_REDIRECTS {
+        checked(&url)?;
+        // as it is, not compressed: an offset is one into the file
+        let mut request = agent.get(url.as_str()).header("Accept-Encoding", "identity");
+        if from > 0 {
+            request = request.header("Range", format!("bytes={from}-"));
+        }
+        let response = request.call().map_err(|e| describe(&e))?;
+        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        match response.status().as_u16() {
+            301 | 302 | 303 | 307 | 308 => {
+                url = url.join(&header("location")).map_err(|e| format!("redirected to something that is not an address: {e}"))?;
+            }
+            200 => return Ok((from == 0, Box::new(response.into_body().into_reader()))),
+            206 if header("content-range").starts_with(&format!("bytes {from}-")) => return Ok((true, Box::new(response.into_body().into_reader()))),
+            other => return Err(format!("the server answered {other}")),
+        }
+    }
+    Err(format!("redirected more than {MAX_REDIRECTS} times"))
+}
+
+/// The text at `address`, of at most `max` bytes.
+pub fn read_text(address: &str, max: u64) -> Result<String, String> {
+    let (_, mut body) = open_file(address, 0)?;
+    let until = std::time::Instant::now() + WHOLE_CALL;
+    let (mut all, mut buf) = (Vec::new(), [0u8; 16 * 1024]);
+    loop {
+        let n = body.read(&mut buf).map_err(|e| format!("the answer broke off: {e}"))?;
+        if n == 0 {
+            return String::from_utf8(all).map_err(|_| "the answer is not text".into());
+        }
+        all.extend_from_slice(&buf[..n]);
+        if all.len() as u64 > max {
+            return Err("the answer is too long".into());
+        }
+        if std::time::Instant::now() > until {
+            return Err("the answer took too long".into());
+        }
+    }
 }
 
 /// Whether a content type is one a feed has: some kind of XML, or plain text.

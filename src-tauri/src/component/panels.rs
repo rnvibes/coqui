@@ -5,6 +5,7 @@ use rusqlite::params;
 
 use super::{CQComponent, Cx};
 use crate::node::Node;
+use crate::note::NoteOut;
 
 fn icon(name: &str) -> Node {
     Node::el_attrs("span", vec![("class", format!("ph ph-{name}")), ("aria-hidden", "true".into())], vec![])
@@ -75,11 +76,155 @@ impl CQComponent for ChatsPanel {
                 .map(|(id, title)| Node::el("li", vec![icon("chat"), Node::text(" "), note_link(&label_for(cx, id, title), id)]))
                 .collect()
         };
-        Ok(Node::el_attrs(
-            "div",
-            vec![("class", "side-panel".into()), ("data-location", cx.location.to_string())],
-            vec![head("Chats", Some(new_btn)), Node::el_attrs("ul", vec![("class", "side-list".into())], items)],
-        ))
+        let mut kids = vec![head("Chats", Some(new_btn)), Node::el_attrs("ul", vec![("class", "side-list".into())], items)];
+        // what is under this place is at the foot of the panel
+        kids.extend(cx.parts().iter().map(|at| cx.draw(at)));
+        Ok(Node::el_attrs("div", vec![("class", "side-panel chats-panel".into()), ("data-location", cx.location.to_string())], kids))
+    }
+}
+
+/// What new chats are set to: controls bound to the fields of the chat template, and a button that chooses a model's file.
+pub struct ChatSettings;
+
+impl ChatSettings {
+    fn named(label: &str) -> Node {
+        Node::el_attrs("span", vec![("class", "chat-setting-name".into())], vec![Node::text(label)])
+    }
+
+    fn row(label: &str, control: Node) -> Node {
+        Node::el_attrs("label", vec![("class", "chat-setting".into())], vec![Self::named(label), control])
+    }
+
+    /// A setting of the template: what it says, and what it is while it says nothing.
+    fn read(cx: &Cx, template: &NoteOut, name: &str, problems: &mut Vec<Node>) -> (String, String) {
+        let quiet = cx.scene.safe_mode && crate::model_note::is_expression(crate::model_note::plain(template, name));
+        let mut read = |what: fn(&rusqlite::Connection, &NoteOut, &str) -> Result<String, String>| {
+            let given = if quiet { Ok(String::new()) } else { what(cx.scene.conn, template, name) };
+            given.unwrap_or_else(|e| {
+                let said = super::mistake(&e);
+                if !problems.contains(&said) {
+                    problems.push(said);
+                }
+                String::new()
+            })
+        };
+        (read(crate::model_note::own), read(crate::model_note::setting))
+    }
+
+    fn bound(template: &NoteOut, name: &str) -> Vec<(&'static str, String)> {
+        vec![("data-bind", format!("fields.{name}")), ("data-note", template.id.clone())]
+    }
+
+    fn number(cx: &Cx, template: &NoteOut, name: &str, min: u32, problems: &mut Vec<Node>) -> Node {
+        let (value, effective) = Self::read(cx, template, name, problems);
+        let mut attrs = vec![("type", "number".into()), ("min", min.to_string()), ("step", "1".into())];
+        attrs.extend(Self::bound(template, name));
+        attrs.extend([("placeholder", effective), ("value", value)]);
+        Node::el_attrs("input", attrs, vec![])
+    }
+
+    /// Whether new chats think, and the control that says.
+    fn thinking(cx: &Cx, template: &NoteOut, problems: &mut Vec<Node>) -> (bool, Node) {
+        let name = crate::llm::FIELD_THINKING;
+        let on = crate::llm::says_thinking(&Self::read(cx, template, name, problems).1);
+        let mut attrs = vec![("type", "checkbox".into())];
+        attrs.extend(Self::bound(template, name));
+        if on {
+            attrs.push(("checked", String::new()));
+        }
+        (on, Node::el_attrs("input", attrs, vec![]))
+    }
+
+    fn effort(cx: &Cx, template: &NoteOut, problems: &mut Vec<Node>) -> Node {
+        let name = crate::llm::FIELD_REASONING_EFFORT;
+        let (value, effective) = Self::read(cx, template, name, problems);
+        let own = if value.is_empty() && !effective.is_empty() { format!("Default ({effective})") } else { "Default".into() };
+        let mut options = vec![("", own.as_str()), ("low", "Low"), ("medium", "Medium"), ("xhigh", "Highest")];
+        // one that was written by hand is kept
+        if !options.iter().any(|(v, _)| *v == value) {
+            options.push((&value, &value));
+        }
+        let options = options
+            .into_iter()
+            .map(|(v, label)| {
+                let mut attrs = vec![("value", v.to_string())];
+                if v == value {
+                    attrs.push(("selected", String::new()));
+                }
+                Node::el_attrs("option", attrs, vec![Node::text(label)])
+            })
+            .collect();
+        Node::el_attrs("select", Self::bound(template, name), options)
+    }
+}
+
+impl CQComponent for ChatSettings {
+    fn name(&self) -> &'static str {
+        "chat-settings"
+    }
+    fn params(&self) -> &'static [&'static str] {
+        &["icon", "template"]
+    }
+    fn draw(&self, cx: &Cx) -> Result<Node, String> {
+        let conn = cx.scene.conn;
+        let title = cx.param("template").unwrap_or(crate::llm::CHAT_TEMPLATE);
+        let template = crate::note::find_note_id(conn, title)
+            .ok()
+            .and_then(|id| crate::note::load_note(conn, &id).transpose())
+            .transpose()?
+            .ok_or_else(|| format!("there is no \"{title}\": run :restore-initial-notes"))?;
+        let mut problems = Vec::new();
+
+        let spec = crate::model_note::spec_of(&template).to_string();
+        let path = match crate::model_note::choose(conn, &template) {
+            Ok(c) => c.path,
+            Err(_) if spec.is_empty() => String::new(),
+            Err(e) => {
+                problems.push(super::mistake(&e));
+                String::new()
+            }
+        };
+        let says = match (spec.is_empty(), path.is_empty()) {
+            (true, _) => "Choose a model's .gguf file for new chats".to_string(),
+            (false, true) => spec.clone(),
+            (false, false) => format!("{spec}\n{path}"),
+        };
+        let (thinks, thinking) = Self::thinking(cx, &template, &mut problems);
+        let effort = thinks.then(|| Self::effort(cx, &template, &mut problems));
+        let tokens = Self::number(cx, &template, crate::llm::FIELD_MAX_TOKENS, 1, &mut problems);
+        let window = Self::number(cx, &template, crate::llm::FIELD_CONTEXT_WINDOW, 512, &mut problems);
+        let button = Node::el_attrs(
+            "a",
+            vec![
+                ("href", "#".into()),
+                ("role", "button".into()),
+                ("class", "side-btn".into()),
+                ("data-chat-action", "model".into()),
+                ("data-note", template.id.clone()),
+                ("title", says),
+            ],
+            vec![icon("cube"), Node::text(if spec.is_empty() { " Set Model" } else { " Change Model" })],
+        );
+        let setup = Node::el_attrs(
+            "a",
+            vec![
+                ("href", "#".into()),
+                ("role", "button".into()),
+                ("class", "side-btn".into()),
+                ("data-chat-action", "setup".into()),
+                ("title", "Download a model, or set one up step by step".into()),
+            ],
+            vec![icon("download-simple"), Node::text(" Set Up…")],
+        );
+        let mut kids = vec![
+            Node::el_attrs("div", vec![("class", "side-title".into())], vec![Node::text("New chats")]),
+            Self::row("Thinking", thinking),
+        ];
+        kids.extend(effort.map(|e| Self::row("Reasoning effort", e)));
+        kids.extend([Self::row("Max tokens", tokens), Self::row("Context window", window)]);
+        kids.extend(problems);
+        kids.push(Node::el_attrs("div", vec![("class", "chat-settings-foot".into())], vec![setup, button]));
+        Ok(Node::el_attrs("div", vec![("class", "chat-settings".into()), ("data-location", cx.location.to_string())], kids))
     }
 }
 
@@ -221,6 +366,48 @@ mod tests {
         assert!(html.contains(r#"data-chat-action="new""#) && html.contains(">Planning chat</a>"), "{html}");
         let notes = crate::node::to_html(&scene.draw("sidebar.notes"));
         assert!(!notes.contains(">Planning chat</a>"), "chats must not be in the Notes panel: {notes}");
+    }
+
+    #[test]
+    fn the_chats_panel_ends_in_the_settings_of_new_chats() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        let drawn = || crate::node::to_html(&crate::component::Scene::new(&conn, false).unwrap().draw("sidebar.chats"));
+        let html = drawn();
+        assert!(html.find("side-list").unwrap() < html.find("chat-settings").unwrap(), "{html}");
+        assert!(html.contains(" Set Model") && !html.contains("component-error"), "{html}");
+        for (field, value) in [("max-tokens", "8192"), ("context-window", "16384")] {
+            assert!(html.contains(&format!(r#"data-bind="fields.{field}" data-note="builtin:template-chat" placeholder="{value}" value="""#)), "{field}: {html}");
+        }
+        assert!(!html.contains("Chat model") && !html.contains(">Path<"), "{html}");
+        // how hard to reason is asked only of a model that thinks
+        let thinking = |on: bool| crate::note::bind_set(&conn, "builtin:template-chat", "fields.thinking", if on { "true" } else { "false" });
+        let word = || crate::model_note::plain(&crate::note::load_note(&conn, "builtin:template-chat").unwrap().unwrap(), "thinking").to_string();
+        let bound = r#"type="checkbox" data-bind="fields.thinking" data-note="builtin:template-chat" checked"#;
+        assert!(html.contains(bound) && html.contains(r#"<select data-bind="fields.reasoning-effort""#), "{html}");
+        thinking(false).unwrap();
+        assert!(word() == "off" && !drawn().contains(bound) && !drawn().contains("reasoning-effort"), "{}", drawn());
+        thinking(true).unwrap();
+        assert!(word() == "on" && drawn().contains(bound), "{}", drawn());
+        let effort = |e: &str| crate::note::bind_set(&conn, "builtin:template-chat", "fields.reasoning-effort", e).unwrap();
+        for e in ["low", "medium", "xhigh", "none"] {
+            effort(e);
+            assert!(drawn().contains(&format!(r#"<option value="{e}" selected"#)), "{e}: {}", drawn());
+        }
+        effort("");
+        assert!(drawn().contains(r#"<option value="" selected="">Default</option>"#) || drawn().contains(r#"<option value="" selected>Default</option>"#), "{}", drawn());
+        // the numbers are the chosen model's own, and so is the effort
+        put(&conn, "m1", "Gemma", &[], &[("model-file", "g.gguf"), ("path", "/no/g.gguf"), ("capabilities", "chat tools"), ("context-window", "4096"), ("reasoning-effort", "low")], crate::content_type::NOTE);
+        crate::note::bind_set(&conn, "builtin:template-chat", "fields.model", "Gemma").unwrap();
+        let html = drawn();
+        assert!(html.contains(r#"title="Gemma""#) && html.contains("Default (low)"), "{html}");
+        assert!(html.contains(" Change Model") && html.contains(r#"placeholder="4096" value="""#), "{html}");
+        assert!(html.contains("model file not found: /no/g.gguf"), "a file that is gone is said: {html}");
+        // a number put in is the chat's, and taken out again it is the model's own
+        crate::note::bind_set(&conn, "builtin:template-chat", "fields.context-window", "2048").unwrap();
+        assert!(drawn().contains(r#"placeholder="2048" value="2048""#));
+        crate::note::bind_set(&conn, "builtin:template-chat", "fields.context-window", "").unwrap();
+        assert!(drawn().contains(r#"placeholder="4096" value="""#), "{}", drawn());
     }
 
     #[test]

@@ -138,6 +138,7 @@ These put a note, or a field of one, on the page, as `<view>` does:
 | `(view :note "Vegeta" (h1 "Gone!"))` | `<view note="Vegeta"><h1>Gone!</h1></view>`: the rest is the fallback |
 | `(note "Vegeta" ...)` | `(view :note "Vegeta" ...)`, and `(render (note-field "Vegeta"))` |
 | `(field 'power-level ...)` | `(view :field 'power-level ...)` |
+| `(field 'power-level "Vegeta" ...)` | `(view :note "Vegeta" :field 'power-level ...)`, when there is a note of that title; any other text there is the fallback |
 | `(render "**text**")` | the markup made into page, its scripts run and its views shown |
 
 A field is named in quotes, as a keyword or as a quoted symbol: `"power-level"`, `:power-level`, `'power-level`.
@@ -381,6 +382,9 @@ ones:
 ## What a script's reads mean for other notes
 
 Links a script makes count as links: `:linked-to` and `:linked-from` find them, but renaming
-a note never rewrites them, since they are not in the text. When you
+a note does not rewrite them, since they are not in the text. A note's title written in a script is in the text, and
+renaming the note renames it: `(note:read "Vegeta" :power)`, `(field :power "Vegeta")`, `:note "Vegeta"`, `:tag "Vegeta"`,
+wherever a call takes a note. The same words as plain text, `(display "Vegeta")`, are left, and so is a title a script puts
+together, or a call of your own takes. When you
 save a note, every page whose scripts looked it up or queried for it is brought up to date.
 Pages themselves are not stored; they are built each time you look at them.

@@ -87,7 +87,7 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
 
     let listed = ok("list_notes", json!({}));
     let labels: Vec<&str> = listed.as_array().unwrap().iter().map(|n| n["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Annotation Template", "Baseline Font", "Browser", "Calendar", "Calendars", "Catppuccin Latte", "Catppuccin Mocha", "Chat Template", "Chats", "Chromium Image List Thumbnail", "Chromium Links Thumbnail", "Chromium Read Site Thumbnail", "Chromium Select Element Thumbnail", "Chromium Select Image Thumbnail", "Components", "Concrete Slab", "Coqui Dark", "Coqui Default", "Day", "Day View", "Dracula", "Dune", "Event Template", "Everforest Dark", "Everforest Light", "Feed Template", "Files", "Fixed Width Font", "Folio", "Folio Night", "Fonts", "Gruvbox Dark", "Gruvbox Light", "Hazard Terminal", "How to write a note", "How to write scheme", "Image Thumbnail", "Journal", "Journal Template", "Kanagawa", "Library", "Media", "Month", "Month View", "Nord", "Note Field Thumbnail", "Note Thumbnail", "Notes", "One Dark", "Other", "Phosphor Bunker", "Pinned", "Raw Telemetry", "Reference Template", "REPL", "REPL Template", "Rosé Pine", "Rosé Pine Dawn", "Settings", "Sidebar Rail", "Solarized Dark", "Solarized Light", "Swiss Grid", "System", "System Font", "Templates", "Themes", "Thumbnails", "Tokyo Night", "Tomorrow Day", "Tomorrow Night", "Week", "Week View"], "builtins are in every vault");
+    assert_eq!(labels, ["Annotation Template", "Baseline Font", "Browser", "Calendar", "Calendars", "Catppuccin Latte", "Catppuccin Mocha", "Chat Settings", "Chat Template", "Chats", "Chromium Image List Thumbnail", "Chromium Links Thumbnail", "Chromium Read Site Thumbnail", "Chromium Select Element Thumbnail", "Chromium Select Image Thumbnail", "Components", "Concrete Slab", "Coqui Dark", "Coqui Default", "Day", "Day View", "Dracula", "Dune", "Event Template", "Everforest Dark", "Everforest Light", "Feed Template", "Files", "Fixed Width Font", "Folio", "Folio Night", "Fonts", "Gruvbox Dark", "Gruvbox Light", "Hazard Terminal", "How to write a note", "How to write scheme", "Image Thumbnail", "Journal", "Journal Template", "Kanagawa", "Library", "Media", "Month", "Month View", "Nord", "Note Field Thumbnail", "Note Thumbnail", "Notes", "One Dark", "Other", "Phosphor Bunker", "Pinned", "Raw Telemetry", "Reference Template", "REPL", "REPL Template", "Rosé Pine", "Rosé Pine Dawn", "Settings", "Sidebar Rail", "Solarized Dark", "Solarized Light", "Swiss Grid", "System", "System Font", "Templates", "Themes", "Thumbnails", "Tokyo Night", "Tomorrow Day", "Tomorrow Night", "Week", "Week View"], "builtins are in every vault");
     assert_eq!(ok("get_note", json!({ "id": "n1" }))["tags"], json!(["book"]));
     assert_eq!(ok("open_note", json!({ "title": "Dun" }))["id"], "n1");
     assert_eq!(ok("note_label", json!({ "id": "abcdef123456", "title": "" })), "Untitled (abcdef12)");
@@ -179,7 +179,7 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
     assert_eq!(ok("get_note", json!({ "id": id }))["content"], text);
 
     // a chat whose model is not there: the job runs for real until it looks for the file
-    let out = run("(chat \"hello there\" :new-note \"Hi chat\" :model \"no-such-model.gguf\")").unwrap();
+    let out = run("(chat \"hello there\" :new-note \"Hi chat\" :model \"/no/such-model.gguf\")").unwrap();
     assert!(out["chat"]["handle"].is_string() && out["chat"]["title"] == "Hi chat", "{out}");
     let asked = format!("{text}\n\n> hello there");
     assert_eq!(out["note"]["content"], asked, "the handle is not logged, the question is");
@@ -201,7 +201,7 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
     let chat = ok("open_note", json!({ "title": "Hi chat" }));
     assert_eq!(chat["content_type"], "vnd.note-chat");
     assert!(chat["content"].as_str().unwrap().contains("hello there"), "{chat}");
-    assert!(chat["fields"].as_array().unwrap().iter().any(|f| f["name"] == "coqui:llm-model" && f["text"] == "no-such-model.gguf"));
+    assert!(chat["fields"].as_array().unwrap().iter().any(|f| f["name"] == "model" && f["text"] == "/no/such-model.gguf"));
     // and `get` says what happened, as a notice and not as a log entry; `why` gives the reason
     let got = run("(get *last-chat*)").unwrap();
     assert_eq!(got["notice"], "model-not-found");
@@ -238,11 +238,14 @@ fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real
             },
         )
         .unwrap();
+        crate::model_note::tests::make_older(&conn, &[]);
         crate::db::export_encrypted(&conn, &vault, "pass phrase").unwrap();
     }
 
     assert_eq!(call(&window, "unlock_vault", json!({ "path": vault.to_str().unwrap(), "passphrase": "wrong" })).unwrap_err(), json!("could not unlock"));
     ok("unlock_vault", json!({ "path": vault.to_str().unwrap(), "passphrase": "pass phrase" }));
+    let template = ok("get_note", json!({ "id": "builtin:template-chat" })).to_string();
+    assert!(template.contains(r#""name":"model""#) && !template.contains("max-tokens") && !template.contains("coqui:llm-model"), "{template}");
     let r1 = ok("get_note", json!({ "id": "r1" }));
     let field = |note: &Value, name: &str| note["fields"].as_array().unwrap().iter().find(|f| f["name"] == name).map(|f| f["text"].as_str().unwrap().to_string());
     assert_eq!(field(&r1, "author").as_deref(), Some("Bhagat, E. and Floury, J."), "{r1}");
