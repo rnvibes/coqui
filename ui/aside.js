@@ -1,14 +1,16 @@
-// The aside: the rail of panels down its left edge, and the panel it has open beside it (see sidebar.js, which fills
-// both from the app's components). Its right edge is a handle that sets the panel's width.
+// The asides, the bars down the sides of the page. Each is a panel that scrolls, the edge it has by the note, and a handle
+// on that edge that sets its width. The left one has the rail of panels too (see sidebar.js, which fills it); the right one
+// is that of a chat (see chat-side.js).
 
 import { invoke } from '@tauri-apps/api/core';
 import { el, icon } from './dom.js';
 
-/** Build the aside: `rail` and `panel` are for sidebar.js to fill. */
-export function buildAside() {
-  const aside = el('aside');
+/** Build the aside at `side`, `left` or `right`: `rail` (the left one's) and `panel` are for the caller to fill. */
+export function buildAside(side) {
+  const aside = el('aside', '', { className: `aside-${side}` });
   const rail = el('div', '', { className: 'aside-rail' });
   const panel = el('section', '', { className: 'aside-panel' });
+  const edge = el('div', '', { className: 'aside-edge' });
   const resizer = el('div', '', { className: 'aside-resizer', 'aria-hidden': 'true' });
   resizer.addEventListener('pointerdown', (e) => {
     const app = aside.parentElement;
@@ -20,8 +22,8 @@ export function buildAside() {
     const onMove = (ev) => {
       const min = 180;
       const max = Math.max(min, Math.round(window.innerWidth * 0.6));
-      const next = Math.min(max, Math.max(min, Math.round(startWidth + (ev.clientX - startX))));
-      app.style.setProperty('--aside-width', `${next}px`);
+      const next = Math.min(max, Math.max(min, Math.round(startWidth + (side === 'left' ? ev.clientX - startX : startX - ev.clientX))));
+      app.style.setProperty(`--aside-${side}-width`, `${next}px`);
     };
     const stop = () => {
       resizer.removeEventListener('pointermove', onMove);
@@ -32,7 +34,8 @@ export function buildAside() {
     resizer.addEventListener('pointerup', stop);
     resizer.addEventListener('pointercancel', stop);
   });
-  aside.append(rail, panel, resizer);
+  if (side === 'left') aside.append(rail);
+  aside.append(panel, edge, resizer);
   return { aside, rail, panel };
 }
 

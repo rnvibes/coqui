@@ -14,6 +14,7 @@ mod content_type;
 mod db;
 mod deps;
 mod dialect;
+mod dialect_template;
 mod doc_ir;
 mod epub;
 mod events;
@@ -144,6 +145,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             template::new_from_template,
             template::fill_template,
             llm::llm_chat,
+            llm::llm_stop,
+            llm::llm_pause,
             llm::chat_title,
             model_note::model_status,
             model_note::model_load,

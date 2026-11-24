@@ -53,6 +53,7 @@ export function createChatStream({ box, scroller, render, decorate }) {
   }
 
   function atEnd() {
+    if (!box.isConnected) return false; // the chat is not the page now
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   }
 

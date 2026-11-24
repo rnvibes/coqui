@@ -2,6 +2,7 @@
 //!
 //! - `:name` is Steel's `#:name`
 //! - `%(body)` is `(lambda (_) (body))`, with `_` the argument
+//! - `@{text ${expr}}` is markup (see `dialect_template`)
 //!
 //! A rewrite only touches code. Strings, comments (`;`, `#| |#`) and character
 //! literals (`#\:`) are copied as they are, and line breaks are never added or
@@ -70,7 +71,17 @@ pub fn comment_len(s: &str) -> usize {
 /// one-argument function whose argument is `_`: `(map %(+ _ 1) xs)`. The symbols
 /// of the table below are read as the words they stand for.
 pub fn rewrite(src: &str) -> String {
+    rewrite_as(src, false)
+}
+
+/// `rewrite`, for a note that others `require`.
+pub fn rewrite_library(src: &str) -> String {
+    rewrite_as(src, true)
+}
+
+fn rewrite_as(src: &str, library: bool) -> String {
     let src = unprettify(src);
+    let src = crate::dialect_template::expand(&src, library);
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len() + 8);
     let mut i = 0;
@@ -127,9 +138,31 @@ pub fn rewrite(src: &str) -> String {
 pub const SYMBOLS: &[(&str, &str)] =
     &[("lambda", "λ"), ("->", "→"), ("<=", "≤"), (">=", "≥"), ("!=", "≠"), ("sqrt", "√")];
 
+/// How many characters the template at `i` takes, if one is there.
+fn template_chars(chars: &[char], i: usize) -> Option<usize> {
+    if chars[i] != '@' || chars.get(i + 1) != Some(&'{') {
+        return None;
+    }
+    let rest: String = chars[i..].iter().collect();
+    rana::markup::template::read(&rest).map(|t| rest[..t.len].chars().count())
+}
+
+fn map_template(src: &str, f: &dyn Fn(&str) -> Option<&'static str>, out: &mut String) {
+    use rana::markup::template::{read, Piece};
+    let mut from = 0;
+    for p in read(src).map(|t| t.pieces).unwrap_or_default() {
+        if let Piece::Hole(r) = p {
+            out.push_str(&src[from..r.start]);
+            out.push_str(&map_words(&src[r.clone()], f));
+            from = r.end;
+        }
+    }
+    out.push_str(&src[from..]);
+}
+
 /// Replace each whole word of the code that `f` maps; strings, comments and
 /// characters are copied as they are.
-fn map_words(src: &str, f: impl Fn(&str) -> Option<&'static str>) -> String {
+fn map_words(src: &str, f: &dyn Fn(&str) -> Option<&'static str>) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
@@ -137,6 +170,11 @@ fn map_words(src: &str, f: impl Fn(&str) -> Option<&'static str>) -> String {
         if let Some(end) = verbatim_end(&chars, i) {
             out.extend(&chars[i..end]);
             i = end;
+        } else if let Some(len) = template_chars(&chars, i) {
+            // the text of a template is kept, and the code in it is code
+            let template: String = chars[i..i + len].iter().collect();
+            map_template(&template, &f, &mut out);
+            i += len;
         } else if is_delimiter(chars[i]) {
             out.push(chars[i]);
             i += 1;
@@ -157,12 +195,12 @@ fn map_words(src: &str, f: impl Fn(&str) -> Option<&'static str>) -> String {
 
 /// `lambda` as `λ`, and the rest of the table.
 pub fn prettify(src: &str) -> String {
-    map_words(src, |w| SYMBOLS.iter().find(|(plain, _)| *plain == w).map(|(_, sym)| *sym))
+    map_words(src, &|w| SYMBOLS.iter().find(|(plain, _)| *plain == w).map(|(_, sym)| *sym))
 }
 
 /// The symbols of the table back as words.
 pub fn unprettify(src: &str) -> String {
-    map_words(src, |w| SYMBOLS.iter().find(|(_, sym)| *sym == w).map(|(plain, _)| *plain))
+    map_words(src, &|w| SYMBOLS.iter().find(|(_, sym)| *sym == w).map(|(plain, _)| *plain))
 }
 
 /// Whether any code in `src` is still a word the table has a symbol for.

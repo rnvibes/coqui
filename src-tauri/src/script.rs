@@ -522,6 +522,32 @@ const PRELUDE: &str = r##"
         [(number? v) (if (integer? v) v (* 1.0 v))]
         [(boolean? v) (if v "true" "false")]
         [else (error! "a formula gives a number or text")]))
+(define (__markup-fn name params inline defaults f)
+  (if (boolean? inline) (__def-markup-tag name inline) #f)
+  (lambda args (apply f (cons (car args) (__markup-args name params defaults (cdr args))))))
+(define (__markup-call f) (lambda args (apply f (cons '() args))))
+(define (__markup-error name text) (error! (string-append (symbol->string name) ": " text)))
+(define (__markup-given name params args given)
+  (cond [(null? args) given]
+        [(__keyword? (car args))
+         (let ([p (string->symbol (__key-name (car args)))])
+           (cond [(not (member p params)) (__markup-error name (string-append "it has no :" (symbol->string p)))]
+                 [(assoc p given) (__markup-error name (string-append ":" (symbol->string p) " is given twice"))]
+                 [(null? (cdr args)) (__markup-error name (string-append ":" (symbol->string p) " needs a value"))]
+                 [else (__markup-given name params (cddr args) (cons (cons p (list (cadr args))) given))]))]
+        [else
+         (let ([free (filter (lambda (p) (not (assoc p given))) params)])
+           (if (null? free)
+               (__markup-error name "it was given too much")
+               (__markup-given name params (cdr args) (cons (cons (car free) (list (car args))) given))))]))
+(define (__markup-args name params defaults args)
+  (let ([given (__markup-given name params args '())])
+    (map (lambda (p default)
+           (let ([g (assoc p given)])
+             (cond [g (cadr g)]
+                   [default (default)]
+                   [else (__markup-error name (string-append "it needs :" (symbol->string p)))])))
+         params defaults)))
 (define-syntax def-xml
   (syntax-rules ()
     ((_ name . opts) (define name (__def-xml 'name (list . opts))))))
@@ -1842,6 +1868,24 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
     Ok(renders)
 }
 
+/// A `def` with a template in its body: the tag of the function's name, if it can be one. A name that no tag can have
+/// (`row!`) is a function alone.
+fn define_markup_tag(name: SteelVal, inline: bool) -> steel::rvals::Result<SteelVal> {
+    use steel::rerrs::{ErrorKind, SteelErr};
+    let SteelVal::SymbolV(name) = &name else { return Ok(SteelVal::Void) };
+    let can_be_a_tag = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !can_be_a_tag {
+        return Ok(SteelVal::Void);
+    }
+    if let Some(problem) = crate::markup::tag_name_problem(name) {
+        return Err(SteelErr::new(ErrorKind::Generic, format!("def: {problem}")));
+    }
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Defined(name.to_string(), format!("__tag:{}", name.as_str()), inline));
+    }
+    Ok(SteelVal::Void)
+}
+
 fn parse_tool_params(value: &SteelVal) -> steel::rvals::Result<Vec<ToolParam>> {
     use steel::rerrs::{ErrorKind, SteelErr};
     let fail = |m: String| SteelErr::new(ErrorKind::Generic, m);
@@ -2053,7 +2097,7 @@ struct SchemeNotes;
 impl SchemeNotes {
     fn source(key: &str) -> String {
         match load_note_by_title(key) {
-            Some(n) if n.content_type == crate::content_type::SCHEME => crate::dialect::rewrite(&n.content),
+            Some(n) if n.content_type == crate::content_type::SCHEME => crate::dialect::rewrite_library(&n.content),
             Some(_) => format!("(error! {:?})", format!("require: \"{key}\" is not a Scheme note")),
             None => format!("(error! {:?})", format!("require: there is no Scheme note \"{key}\"")),
         }
@@ -3090,6 +3134,7 @@ fn template() -> Result<Engine, String> {
     built.register_fn("__load", |title: String| ask(Some(title)));
     built.register_fn("__select", note_query);
     built.register_fn("__def-xml", define_tag);
+    built.register_fn("__def-markup-tag", define_markup_tag);
     built.register_fn("__def-tool", define_tool);
     built.register_fn("__def-css", define_css);
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
@@ -3363,6 +3408,11 @@ pub struct GlobalScripts {
 }
 
 static GLOBAL_CACHE: std::sync::RwLock<Option<std::sync::Arc<GlobalScripts>>> = std::sync::RwLock::new(None);
+
+/// The inline tags of the global scripts last built.
+pub fn global_inline() -> std::collections::HashSet<String> {
+    GLOBAL_CACHE.read().ok().and_then(|g| g.as_ref().map(|g| g.inline_tags.clone())).unwrap_or_default()
+}
 
 /// Build or reuse cached `GlobalScripts` from ordered `<script>` sources.
 /// Safe for concurrent reads (`RwLock::read`); updates atomically on change.

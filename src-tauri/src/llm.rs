@@ -14,7 +14,7 @@ use teke::prompts::PromptCatalog;
 use teke::tool::{ToolEffect, ToolOutcome, ToolSpec};
 use teke::sampler::SamplerOverrides;
 use teke::{Config, Message, SessionParams};
-use teke_chat::{Chat, ChatEvent, FinishReason, TurnRequest};
+use teke_chat::{Chat, ChatEvent, FinishReason, TurnControl, TurnRequest};
 
 use rana::markup::transclude::{transclusion, Transclusion};
 
@@ -54,13 +54,102 @@ pub enum Phase {
     Responding,
 }
 
-/// How a turn is watched and held back when it is not the chat page's own: by whom it is cancelled, what hears its phases,
+/// What stops, holds and resumes a turn, from before its model is loaded until it ends. A stop is for good.
+#[derive(Default)]
+pub struct Switch {
+    stopped: AtomicBool,
+    paused: AtomicBool,
+    turn: Mutex<Option<TurnControl>>,
+}
+
+impl Switch {
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        self.tell();
+    }
+
+    pub fn pause(&self, on: bool) {
+        self.paused.store(on, Ordering::Relaxed);
+        self.tell();
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// The turn has started: what was asked while it was not there is asked of it now.
+    fn attach(&self, turn: TurnControl) {
+        *self.turn.lock().unwrap_or_else(|p| p.into_inner()) = Some(turn);
+        self.tell();
+    }
+
+    fn tell(&self) {
+        let turn = self.turn.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(turn) = turn.as_ref() else { return };
+        if self.stopped() {
+            turn.cancel();
+        } else if self.paused.load(Ordering::Relaxed) {
+            turn.pause();
+        } else {
+            turn.resume();
+        }
+    }
+}
+
+/// The turns the chat page has going, by chat note. One note has one at a time.
+fn running() -> &'static Mutex<HashMap<String, Arc<Switch>>> {
+    static T: OnceLock<Mutex<HashMap<String, Arc<Switch>>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A turn in `running`, for as long as this lives.
+struct Running(String, Arc<Switch>);
+
+impl Running {
+    fn begin(note_id: &str) -> Result<Running, String> {
+        let mut all = running().lock().unwrap_or_else(|p| p.into_inner());
+        if all.contains_key(note_id) {
+            return Err("this chat is already being answered".to_string());
+        }
+        let switch = Arc::new(Switch::default());
+        all.insert(note_id.to_string(), Arc::clone(&switch));
+        Ok(Running(note_id.to_string(), switch))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        running().lock().unwrap_or_else(|p| p.into_inner()).remove(&self.0);
+    }
+}
+
+fn running_in(note_id: &str) -> Option<Arc<Switch>> {
+    running().lock().unwrap_or_else(|p| p.into_inner()).get(note_id).cloned()
+}
+
+/// Stop the answer being written in a chat. What was written of it is kept.
+#[tauri::command]
+pub fn llm_stop(note_id: String) {
+    if let Some(s) = running_in(&note_id) {
+        s.stop();
+    }
+}
+
+/// Hold the answer being written in a chat, or let it go on.
+#[tauri::command]
+pub fn llm_pause(note_id: String, paused: bool) {
+    if let Some(s) = running_in(&note_id) {
+        s.pause(paused);
+    }
+}
+
+/// How a turn is watched and held back when it is not the chat page's own: by what it is stopped, what hears its phases,
 /// and whether a write it asks for can be put to someone (a chat started from a REPL has no one to ask, so such a write is
 /// refused at once).
 #[derive(Clone, Default)]
 pub struct TurnHooks {
     pub no_approval: bool,
-    pub cancel: Option<Arc<AtomicBool>>,
+    pub switch: Option<Arc<Switch>>,
     /// Told of each piece the model gives, with how many pieces of that kind there have been (about a token each).
     pub on_phase: Option<Arc<dyn Fn(Phase, usize) + Send + Sync>>,
     /// Whether the model thinks for this turn, over what the chat note says.
@@ -1100,6 +1189,9 @@ fn register_vault_tools<R: Runtime>(
     Ok(())
 }
 
+/// What a turn that was stopped with nothing to keep says.
+const CANCELLED: &str = "generation cancelled";
+
 fn run_completion<R: Runtime>(
     app: &AppHandle<R>,
     note_id: &str,
@@ -1128,6 +1220,9 @@ fn run_completion<R: Runtime>(
     }
     let prompts = Arc::new(PromptCatalog::builtin().map_err(|e| e.to_string())?);
     let model = crate::model_note::take(choice)?;
+    if hooks.switch.as_ref().is_some_and(|s| s.stopped()) {
+        return Err(CANCELLED.to_string());
+    }
 
     let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());
     let model_max_ctx = model.context_length();
@@ -1157,14 +1252,14 @@ fn run_completion<R: Runtime>(
         req = req.with_images(prompt_images);
     }
     let mut turn = chat.send(req).map_err(|e| e.to_string())?;
+    if let Some(switch) = &hooks.switch {
+        switch.attach(turn.control());
+    }
     let mut thought = String::new();
     let mut reply = String::new();
     let (mut thought_pieces, mut reply_pieces) = (0usize, 0usize);
     let mut last_flush = std::time::Instant::now();
     while let Some(event) = turn.next() {
-        if hooks.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-            turn.cancel();
-        }
         if let Some(flush) = &hooks.on_text {
             if last_flush.elapsed() >= Duration::from_secs(1) && (!thought.is_empty() || !reply.is_empty()) {
                 flush(&thought, &reply);
@@ -1206,7 +1301,7 @@ fn run_completion<R: Runtime>(
                 FinishReason::Error(err) => return Err(err.to_string()),
                 FinishReason::Cancelled => {
                     if reply.is_empty() && thought.is_empty() {
-                        return Err("generation cancelled".to_string());
+                        return Err(CANCELLED.to_string());
                     }
                 }
                 FinishReason::Stop | FinishReason::Limit => {}
@@ -1422,6 +1517,11 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         format!("<thought>\n{thought_body}\n</thought>\n\n{body_with_tools}")
     };
 
+    // stopped while it thought, and thoughts are not kept: there is no answer to write
+    if assistant_body.trim().is_empty() && hooks.switch.as_ref().is_some_and(|s| s.stopped()) {
+        return Err(CANCELLED.to_string());
+    }
+
     let guard = session_slot.lock().unwrap();
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     let note = load_note(&session.conn, note_id)?
@@ -1538,14 +1638,42 @@ pub async fn llm_chat<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
     let session = state.session.clone();
-    tauri::async_runtime::spawn_blocking(move || chat_turn_blocking(&app, &session, &note_id, &prompt, &TurnHooks::default()).map(|(note, _)| note))
-        .await
-        .map_err(|e| format!("llm task failed: {e}"))?
+    let turn = Running::begin(&note_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let hooks = TurnHooks { switch: Some(Arc::clone(&turn.1)), ..TurnHooks::default() };
+        match chat_turn_blocking(&app, &session, &note_id, &prompt, &hooks) {
+            // stopped before there was anything to keep: the note is as it is, with the post
+            Err(_) if turn.1.stopped() => {
+                let guard = session.lock().unwrap();
+                let conn = &guard.as_ref().ok_or_else(crate::note::no_vault)?.conn;
+                load_note(conn, &note_id)?.ok_or_else(|| "chat note not found".to_string())
+            }
+            done => done.map(|(note, _)| note),
+        }
+    })
+    .await
+    .map_err(|e| format!("llm task failed: {e}"))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_has_one_turn_at_a_time_and_it_is_stopped_by_its_note() {
+        let turn = Running::begin("sw1").unwrap();
+        assert!(Running::begin("sw1").is_err(), "it is already being answered");
+        let other = Running::begin("sw2").unwrap();
+        llm_pause("sw1".into(), true);
+        assert!(turn.1.paused.load(Ordering::Relaxed) && !other.1.paused.load(Ordering::Relaxed));
+        llm_pause("sw1".into(), false);
+        assert!(!turn.1.paused.load(Ordering::Relaxed));
+        llm_stop("sw1".into());
+        assert!(turn.1.stopped() && !other.1.stopped());
+        drop(turn);
+        llm_stop("sw1".into()); // nothing is there: nothing happens
+        assert!(!Running::begin("sw1").unwrap().1.stopped(), "a new turn is not the one that was stopped");
+    }
 
     #[test]
     fn the_title_is_what_the_model_said_without_its_trimmings() {

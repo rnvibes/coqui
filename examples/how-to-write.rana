@@ -206,9 +206,9 @@ The double-bracket form is the short way to write a link: `[[Title]]`, or `[[Lab
 
 ### Code
 
-A block of code goes between `<code>` and `</code>`. Add `lang="scheme"` to name its language and `highlight` to colour it. This one is written as `<code lang="scheme" highlight>`:
+A block of code goes between `<code>` and `</code>`. Add `lang="scheme"` to name its language, and it is coloured. This one is written as `<code lang="scheme">`:
 
-<code lang="scheme" highlight>
+<code lang="scheme">
 (define (square x) (* x x))
 </code>
 
@@ -322,7 +322,7 @@ To stop typing out a table of rows, write a `<script draft>` that builds it (see
 
 For a journal, type `:journal` for today's note (or `:journal 2026-11-13` for a day). It holds an interstitial log, written `<interstitial-log/>`: a table of the time of each entry and what happened, with the box to log the next one as its first row. Type in the box and press Enter to log something at the current minute; an entry is a field of the note named like `09:31`, and its text can be a checklist you tick in the log.
 
-You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` in a script, then write `<red>some text</red>` in the note. Leave out `:tag` and the tag is the name itself: `(def-xml red-text ...)` is `<red-text>`. The tag belongs to that note.
+You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style "color: red" _))` in a script, then write `<red>some text</red>` in the note. Leave out `:tag` and the tag is the name itself: `(def-xml red-text ...)` is `<red-text>`. The tag belongs to that note. To write what it shows as markup, use `(def (red title) @{**${title}**: ${_}})`, then `<red title="Note">some text</red>`.
 
 `(note-query *all-notes* :tag "anime")` is the notes with that tag, each a note you can read with `(note-title n)` or `(note-field n :year)`. Add `:sort :title`, `:desc #t`, `:limit 10`, `:field :year 1995`, `:search "text"`. So `(ul (map %(li (link :to (note-title _))) (note-query :tag "anime")))` lists them as links. `%(...)` is a short function of one argument, `_`. Press Alt twice in the editor to turn `lambda` into `λ` (and `<=` into `≤`, `sqrt` into `√`) in your scripts, and again to turn them back; the script means the same either way. The notes to look at come first, as `*all-notes*` or a list, and default to all of them. So one `note-query` can follow another: `(note-query (note-query *all-notes* :tag "anime") :field :year 1995)` narrows the anime to those from 1995.
 

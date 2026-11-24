@@ -174,7 +174,7 @@ pub(super) fn record_loop() {
 pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) {
     let mut session = crate::script::Session::new(vault, scope);
     walk(node, vault, scope, stack, &mut session);
-    expand_custom(node, &mut session, vault, scope);
+    expand_custom(node, &mut session, vault, scope, stack, &mut Vec::new());
     split_paragraphs(node);
     merge_lists(node);
     super::ui::populate_toc(node);
@@ -226,9 +226,12 @@ fn merge_lists(node: &mut Node) {
     fn flatten(node: Node, out: &mut Vec<Node>) {
         match node {
             Node::Fragment(kids) => kids.into_iter().for_each(|k| flatten(k, out)),
-            Node::Text(ref t) if t.trim().is_empty() => {}
             other => out.push(other),
         }
+    }
+
+    fn blank(node: &Node) -> bool {
+        matches!(node, Node::Text(t) if t.trim().is_empty())
     }
 
     fn can_merge_attrs(prev_tag: &str, prev_attrs: &[(String, String)], cur_attrs: &[(String, String)]) -> bool {
@@ -274,6 +277,7 @@ fn merge_lists(node: &mut Node) {
                     attrs.retain(|(k, _)| k != VIEW_NOTE);
                     let mut inside = Vec::new();
                     kids.iter().cloned().for_each(|k| flatten(k, &mut inside));
+                    inside.retain(|n| !blank(n));
                     if let [Node::Element { tag: lt, attrs: la, children: items }] = inside.as_slice() {
                         if lt == "ul" || lt == "ol" {
                             let stamped = || -> Vec<Node> {
@@ -313,6 +317,10 @@ fn merge_lists(node: &mut Node) {
                     let mut spliced = Vec::new();
                     for k in splice_kids {
                         flatten(k, &mut spliced);
+                    }
+                    // the spaces between blocks are nothing; between words they are spaces
+                    if spliced.iter().any(super::block::is_block) {
+                        spliced.retain(|n| !blank(n));
                     }
                     if let Some(Node::Element { tag: lt, attrs: la, children: lc }) = out.last_mut() {
                         if (lt == "ul" || lt == "ol") && is_pure_list(&spliced, lt, la) {
@@ -460,16 +468,18 @@ fn expand_custom(
     session: &mut crate::script::Session,
     vault: &dyn Vault,
     scope: Option<&str>,
+    stack: &mut Vec<String>,
+    within: &mut Vec<String>,
 ) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(children) => children
             .iter_mut()
-            .for_each(|c| expand_custom(c, session, vault, scope)),
+            .for_each(|c| expand_custom(c, session, vault, scope, stack, within)),
         Node::Element { tag, attrs, children } => {
             children
                 .iter_mut()
-                .for_each(|c| expand_custom(c, session, vault, scope));
+                .for_each(|c| expand_custom(c, session, vault, scope, stack, within));
             if tag != "note-custom" {
                 return;
             }
@@ -490,7 +500,9 @@ fn expand_custom(
                     }
                 }
             };
-            *node = if session.defines(&name) {
+            *node = if within.contains(&name) {
+                error_node(format!("<{name}> is in what it shows itself"))
+            } else if session.defines(&name) {
                 let tag_inline = !force_block && (explicit_inline || session.is_inline(&name));
                 if tag_inline && was_block {
                     // `block.rs` parsed the body as blocks; unwrap a single `<p>` so an inline tag stays inline
@@ -500,8 +512,17 @@ fn expand_custom(
                     attrs.iter().filter_map(|(k, v)| k.strip_prefix("x:").map(|n| (n.to_string(), v.clone()))).collect();
                 match session.expand(&name, given, body) {
                     Ok(crate::script::Shown::Page(mut page)) => {
+                        // what the tag shows may hold views, scripts and tags of its own
+                        let mut links = Vec::new();
+                        note_links(&page, &mut links);
+                        vault.script_ran(&links);
+                        walk(&mut page, vault, scope, stack, session);
+                        within.push(name.clone());
+                        expand_custom(&mut page, session, vault, scope, stack, within);
+                        within.pop();
                         add_class(&mut page, &name);
-                        if was_block && tag_inline && !super::block::is_block(&page) {
+                        let loose = matches!(&page, Node::Fragment(_)) && !super::block::is_block(&page);
+                        if was_block && (tag_inline || loose) && !super::block::is_block(&page) {
                             Node::el("p", vec![page])
                         } else {
                             page

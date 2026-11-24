@@ -1,5 +1,6 @@
 // What is around a chat being read: the bar on its right, which is drawn by the backend and folds away, and the header
 // of its note, with its tokens and the buttons of its model.
+import { buildAside } from './aside.js';
 import { el, icon } from './dom.js';
 import { straightQuotes } from './quotes.js';
 import { chatTokenStats, tokensText } from './modeline.js';
@@ -17,10 +18,10 @@ const kept = () => {
 
 /** The bar. `draw(noteId)` gives its page, `onChange` is told of its controls, and `onTitle(noteId)` has the model title it. */
 export function createChatSide({ draw, onChange, onTitle }) {
-  const side = el('section', '', { id: 'chat-side', hidden: true });
+  const { aside: side, panel: body } = buildAside('right');
+  side.id = 'chat-side';
+  side.hidden = true;
   side.setAttribute('aria-label', 'Chat settings');
-  const body = el('div', '', { className: 'chat-side-body' });
-  side.append(body, el('div', '', { className: 'chat-side-edge' }));
   side.classList.toggle('folded', kept());
   function toggle() {
     const folded = side.classList.toggle('folded');

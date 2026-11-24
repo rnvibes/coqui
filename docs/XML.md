@@ -63,7 +63,7 @@ goes missing.
 | `image` | `src`, `path` or `note`, `alt` | an image: from the web, a file on disk, or a note |
 | `audio` | `path` | an audio player |
 | `video` | `path` | a video player |
-| `code` | `lang`, `highlight`, `inline` | code, exactly as typed |
+| `code` | `lang`, `highlight`, `inline` | code, exactly as typed, coloured if `lang` is a language that is known |
 | `math` | `block` | a formula, typeset |
 | `script` | | runs a program: see [SCRIPTS.md](SCRIPTS.md) |
 | `hr` | `class`, `style` | a horizontal rule: `<hr />` |
@@ -319,6 +319,24 @@ To use attributes, take them after the body as keywords:
 attribute has no look of its own, so it is left out when the page is written:
 `%(span (em _))` gives just the `<em>`. A style rule that selects `span` or `div` by name
 will not find these; select by class.
+
+### A tag from markup
+
+Often it is shorter to write what the tag shows as markup, with `def` and `@{...}`. The attributes are the parameters, and
+`${_}` is the body:
+
+```coqui
+<script>
+(def (complaint badge title) @{
+  : <badge>${badge}</badge> ${title}
+  :: ${_}
+})
+</script>
+
+<complaint badge="ADD" title="A new feature">Whatever is here.</complaint>
+```
+
+See *Markup in Scheme* in [SCRIPTS.md](SCRIPTS.md).
 
 ## Styling
 

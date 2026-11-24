@@ -233,7 +233,7 @@ impl CQComponent for ChatSettings {
         kids.extend([Self::row("Max tokens", tokens), Self::row("Context window", window)]);
         kids.extend(problems);
         kids.push(Self::system_prompt(&note));
-        Ok(Node::el_attrs("div", vec![("class", "chat-settings".into()), ("data-location", cx.location.to_string())], kids))
+        Ok(Node::el_attrs("div", vec![("class", "side-panel chat-settings".into()), ("data-location", cx.location.to_string())], kids))
     }
 }
 

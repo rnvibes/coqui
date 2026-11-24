@@ -81,7 +81,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 
 **Containment.** A format cannot cross a tag boundary: delimiters pair only inside one scope (a paragraph, heading, cell, list item or tag body). A format left open in a tag body, or left open in a paragraph that contains a tag after it, is an error.
 
-**Escapes.** A backslash before any of `\ * _ ~ ` < > # | - . +` makes that character literal. A backslash before anything else is a backslash.
+**Escapes.** A backslash before any of `\ * _ ~ ` < > # | - . + { }` makes that character literal. A backslash before anything else is a backslash.
 
 ## Tags
 
@@ -113,7 +113,7 @@ A single `*` is never a format; it is a list marker at a line start and text els
 | `image` | `src`, `path` or `note`, `alt`, `width`, `height`, `title` | An image. `src` passes only `http`, `https`, `mailto` and relative URLs. `path` is a file on disk (absolute, or starting `~/`), shown as it is when the page is drawn; a file that cannot be read is an error where the tag stands. `note` is the exact title of an image kept in the vault (see Images in the vault); it is an edge like a link's, and a rename rewrites it. Give one of the three |
 | `audio` | `path`, `title`, `loop` (flag), `muted` (flag) | A player for an audio file on disk |
 | `video` | `path`, `width`, `height`, `title`, `loop` (flag), `muted` (flag) | A player for a video file on disk |
-| `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x` |
+| `code` | `lang`, `highlight` (flag), `inline` (flag) | `<pre><code>`, or `<code>` when inline. `lang` becomes `language-x`, and a language that is known is coloured when the page is drawn (`highlight` is read, and not needed) |
 | `math` | `block` (flag) | TeX, set by KaTeX when the page is drawn. The body is verbatim, like `code`. Inline in the paragraph, or a display equation with `block`. Until KaTeX has run, or if it cannot, the TeX shows as text |
 | `script` | `inline` (flag) | Runs the body as Scheme (Steel, sandboxed: no files or processes, 2 second limit). The source is never shown. The last value is shown as a block: nodes as they are, with no wrapper, and text in `<pre class="result">`. With `inline` it flows in the paragraph: nodes as they are, text in `<span class="result">`. A script that gives nothing shows nothing. An error shows in place (a `div`, or a `span` when inline) and the page goes on. A result that holds blocks (a list, a table) cannot sit in a paragraph, so the paragraph is split where it is |
 | `input` | `bind`, `type`, `min`, `max`, `step`, `options`, `rows` | A control bound to a property of the note in scope. See Inputs below |
@@ -555,6 +555,8 @@ A script builds a page with one function per allowed tag, and `link`:
 ### Script dialect
 
 Keywords are written `:title`; Steel's own `#:title` also works. `%(body)` is a function of one argument, `_`: `(map %(+ _ 1) xs)` is `(map (lambda (_) (+ _ 1)) xs)`. They nest, and each `_` belongs to the nearest `%(`. `%` only starts one at the front of a word and before a round bracket, so `50%(x)`, a lone `%` and `%[` are unchanged. `src-tauri/src/dialect.rs` rewrites the source before Steel reads it, touching only code: strings, comments (`;`, `#| |#`) and character literals such as `#\:` are copied as they are, and a `:` inside a word (`a:b`) is left alone. Lines never move, so an error's line number still points at the script as written.
+
+**Templates.** `@{text ${expr}}` is markup with values in it (`dialect_template.rs` reads it, `markup/literal.rs` makes the nodes). The text is read as markup first, with a mark for each value, and the values are put in as nodes, so a value is never read as markup. Where only text can go (an attribute, a link's target) the value's text is put in before the read, with what would end it hidden; in code that runs (a table formula) it is an error. `(def (name param [param default]) ... @{...} ...)` at the top of a script also defines the tag `<name>`: it is called with its attributes as keywords, its body is `_`, and it is inline when every template in it is one paragraph. A tag's nodes may hold other tags, views and scripts, which are expanded; a tag inside what it shows itself is an error.
 
 **Symbols.** The reader takes each symbol as the word it stands for, whole words only:
 

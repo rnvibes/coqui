@@ -9,6 +9,7 @@ pub use rana::markup::{align_table, expand_path, image_path_at, is_external, tag
 mod bind;
 pub mod chart;
 mod interstitial_log;
+mod literal;
 mod passes;
 mod sheet;
 mod show;
@@ -16,6 +17,7 @@ mod ui;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use literal::{build as literal, flows as literal_flows};
 pub use interstitial_log::is_time_key;
 pub(crate) use interstitial_log::accepts_input as interstitial_log_accepts_input;
 pub use show::{cell, root_stack, view_content_block};

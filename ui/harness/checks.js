@@ -549,6 +549,23 @@ export async function runChecks() {
   await wait(100);
   check('markdown: Esc lets the file go, and the note is back', $('#stage-view').hidden && !$('#note-view').hidden && JSON.stringify(M().closed) === '["/Read.md"]', M().closed);
   // a short one has no more to read
+  {
+    const rust = '// hi\nfn main() {\n    let s = "a &lt; b";\n}\n';
+    window.__mock.markdown = { '/Read.md': { pieces: [`<pre><code class="language-rust">${rust}</code></pre><pre><code class="language-klingon">fn x</code></pre><pre><code>fn y</code></pre>`] } };
+    fileRow('Read.md').click();
+    await wait(150);
+    const codes = () => [...viewing().querySelectorAll('code')];
+    for (let i = 0; i < 40 && !codes()[0]?.childElementCount; i += 1) await wait(50);
+    const ink = (word) => {
+      const span = [...codes()[0].querySelectorAll('span')].find((e) => e.textContent === word);
+      return span && getComputedStyle(span).color;
+    };
+    const plain = getComputedStyle(codes()[0]).color;
+    check('code: a language that is known is coloured, with its text as it was', new Set([plain, ink('fn'), ink('"a < b"'), ink('// hi')]).size === 4 && ink('fn') && codes()[0].textContent === '// hi\nfn main() {\n    let s = "a < b";\n}\n', codes()[0]?.outerHTML);
+    check('code: one that is not known, or not named, is left as it is', codes().length === 3 && !codes()[1].childElementCount && !codes()[2].childElementCount, null);
+    esc();
+    await wait(100);
+  }
   window.__mock.markdown = { '/Read.md': { pieces: ['<p>Short</p>'] } };
   M().calls.length = 0;
   fileRow('Read.md').click();
@@ -1043,7 +1060,7 @@ export async function runChecks() {
       await wait(300);
     };
     const box = (q) => $(q).getBoundingClientRect();
-    check('chat bar: it is on the right, over the modeline, and not in the panel', settings() && !$('aside .chat-settings') && box('#chat-side').left >= box('#note-view').right - 1 && box('#chat-side').bottom <= box('#modeline').top + 1 && box('#chat-side').right <= innerWidth, { side: box('#chat-side'), view: box('#note-view') });
+    check('chat bar: it is on the right, over the modeline, and not in the panel', settings() && !$('.aside-left .chat-settings') && box('#chat-side').left >= box('#note-view').right - 1 && box('#chat-side').bottom <= box('#modeline').top + 1 && box('#chat-side').right <= innerWidth, { side: box('#chat-side'), view: box('#note-view') });
     const keptBox = chatBox();
     await put(bar('fields.max-tokens'), '512');
     check('chat bar: a number is saved on the chat, not on the template', String(held('max-tokens')) === '512' && held('max-tokens', M().notes.get('tc')) === '8192', held('max-tokens'));
@@ -1085,6 +1102,37 @@ export async function runChecks() {
     M().answering = null;
     await wait(500);
     check('chat bar: and the answer is there', $('#note-view .note-body').textContent.includes('Mock reply') && title() === 'Renamed' && sparkle().getAttribute('aria-disabled') === 'false', title());
+    {
+      const btn = (q) => chatBox().querySelector(q);
+      const last = (c) => JSON.stringify(M().calls.filter(([k]) => k === c).at(-1)?.[1]);
+      M().answering = new Promise((ok) => (answer = ok));
+      check('chat buttons: with nothing being written there is Send alone', btn('.llm-send-btn').checkVisibility() && !btn('.llm-pause-btn').checkVisibility() && !btn('.llm-stop-btn').checkVisibility(), null);
+      await send('and coffee?');
+      check('chat buttons: while the model answers, pause and stop are in its place', !btn('.llm-send-btn').checkVisibility() && btn('.llm-pause-btn .ph-pause')?.checkVisibility() && btn('.llm-stop-btn .ph-stop')?.checkVisibility(), chatBox().outerHTML);
+      btn('.llm-pause-btn').click();
+      await wait(100);
+      check('chat buttons: pause holds the answer and is now play', last('llm_pause') === JSON.stringify({ noteId: id, paused: true }) && btn('.llm-pause-btn .ph-play') && !document.documentElement.hasAttribute('data-working'), last('llm_pause'));
+      const name = title();
+      await command('open Menu note');
+      await wait(300);
+      const left = title() !== name && !chatBox();
+      await command(`open ${name}`);
+      await wait(300);
+      check('chat buttons: a paused chat can be left, and is still paused when it is opened again', left && title() === name && btn('.llm-pause-btn .ph-play') && $('#note-view .llm-streaming'), [left, title()]);
+      $('#modeline [data-action="toggle-mode"]').click();
+      await wait(200);
+      check('chat buttons: and it is not edited while it is being answered', !editing(), null);
+      btn('.llm-pause-btn').click();
+      await wait(100);
+      check('chat buttons: play goes on', last('llm_pause') === JSON.stringify({ noteId: id, paused: false }) && btn('.llm-pause-btn .ph-pause') && document.documentElement.hasAttribute('data-working'), last('llm_pause'));
+      btn('.llm-stop-btn').click();
+      await wait(100);
+      check('chat buttons: stop stops it, once', last('llm_stop') === JSON.stringify({ noteId: id }) && btn('.llm-stop-btn').disabled && btn('.llm-pause-btn').disabled, last('llm_stop'));
+      answer();
+      M().answering = null;
+      await wait(500);
+      check('chat buttons: and Send is back', btn('.llm-send-btn').checkVisibility() && !btn('.llm-stop-btn').checkVisibility() && $('#note-view .note-body').textContent.includes('and coffee?'), null);
+    }
     let titled;
     M().titling = new Promise((ok) => (titled = ok));
     sparkle().click();
@@ -1113,8 +1161,10 @@ export async function runChecks() {
     prompt.dispatchEvent(new Event('input', { bubbles: true }));
     await put(prompt, prompt.value);
     check('chat bar: and sets the field, with an expression as it is written, its quotes straight', held('system-prompt') === '@(note "Some prompt")' && bar('fields.system-prompt').value === '@(note "Some prompt")', held('system-prompt'));
-    const edge = $('#chat-side .chat-side-edge');
-    check('chat bar: it has the glow of the sidebar, on the edge by the note', ['animationName', 'width', 'right'].every((p) => getComputedStyle(edge, '::before')[p] === getComputedStyle($('#app > aside'), '::before')[p]) && getComputedStyle(edge).transform.startsWith('matrix(-1'), null);
+    const edge = $('#chat-side > .aside-edge');
+    const look = (e, at) => ['backgroundColor', 'backgroundImage', 'boxShadow', 'borderTopColor', 'color', 'fontSize'].map((p) => getComputedStyle(e, at)[p]).join('|');
+    check('chat bar: it is the same component as the sidebar, and looks the same', side().tagName === 'ASIDE' && look(side()) === look($('.aside-left')) && look(edge) === look($('.aside-left > .aside-edge')), [look(side()), look($('.aside-left'))]);
+    check('chat bar: it has the glow of the sidebar, on the edge by the note', ['animationName', 'width', 'right'].every((p) => getComputedStyle(edge, '::before')[p] === getComputedStyle($('.aside-left > .aside-edge'), '::before')[p]) && getComputedStyle(edge).transform.startsWith('matrix(-1'), null);
 
     const wide = box('#note-view').width;
     $('#modeline [data-action="toggle-mode"]').click();

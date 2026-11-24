@@ -918,7 +918,7 @@ fn corpus_inputs() -> Vec<String> {
         "[[Title]]", "[[Label|Title]]", "a [[T]] b", "[[]]", "[[a|]]", "[[a|b|c]]", "[[a [b]]]", "[[open", "\\[[T]]", "[[T]] and [[U|V]]", "[[**b**|T]]", "`[[T]]`",
         "->", "<-", "<->", "->->", "- > x", "a->b", "a<-b", "--", "---", "----", "...", "....", "a...b",
         "**bold** -> _it_ ... done -- ok", "~s~ `c` [[L|T]]", "~~", "~ ~", "``", "` `", "**", "__", "_", "*", "~",
-        "@(f)", "a @(f x) b", "a@(f)", "ann@site.com and @ann", "@", "@(", "@(open", "\\@(f)", "@(display \")\") x", "@(list #\\) 1)", "@(f #| ) |# x) y", "@(f #| a #| ) |# ) |# x) y", "@(f #| x)", "`@(f)`", "**@(f)**", "@(f) @(g (h))",
+        "@(f)", "a @(f x) b", "a@(f)", "ann@site.com and @ann", "@", "@(", "@(open", "\\@(f)", "@(display \")\") x", "@(list #\\) 1)", "@(f #| ) |# x) y", "@(f #| a #| ) |# ) |# x) y", "@(f #| x)", "@(f @{:) \"${x}\"}) y", "@(f @{${\"}\"} (}) y", "@(f @{x) y", "\\} x", "`@(f)`", "**@(f)**", "@(f) @(g (h))",
         "a <!-- x --> b", "<!-- x -->", "<!--\n| a | b |\n-->", "`<!-- x -->`", "<!-- open", "\\<!-- x -->", "<!-- a --> **b** <!-- c -->",
         "@(f \"<!-- x -->\")", "<span title=\"<!-- x -->\">s</span>", "<!-- [[T]] -->", "x <!-- -> -- ... --> y",
         ": Vegeta\n:: The Saiyan prince\n:: Rival to Goku\n: Nappa\n:: Vegeta's partner.", ":: alone", ": **T** -- t", "  :: indented", ":) hi", "::: x",
@@ -1462,4 +1462,140 @@ fn links_in_random_text_are_always_well_formed() {
 fn at_paren_runs_scheme_where_it_stands() {
     assert_eq!(resolved("one plus two is @(+ 1 2)."), resolved("one plus two is <script inline>(+ 1 2)</script>."));
     assert_eq!(resolved("one plus two is @(+ 1 2)."), "<p>one plus two is <span class=\"result\">3</span>.</p>");
+}
+
+// ---- markup in Scheme: `@{...}` ---------------------------------------------------------------------------------------
+
+const COMPLAINT: &str = "<script>\n(def (complaint badge title [description \"none\"]) @{\n  : <badge>${badge}</badge> ${title}\n  :: ${description}\n})\n</script>\n\n";
+
+fn after(def: &str, text: &str) -> String {
+    resolved(&format!("{def}{text}"))
+}
+
+#[test]
+fn a_def_with_a_template_is_a_function_and_a_tag() {
+    let want = "<dl><dt><span class=\"ui-badge\">ADD</span> A new feature</dt><dd>Whatever.</dd></dl>";
+    for call in ["@(complaint :badge \"ADD\" :title \"A new feature\" :description \"Whatever.\")", "@(complaint \"ADD\" \"A new feature\" \"Whatever.\")", "@(complaint :title \"A new feature\" \"ADD\" \"Whatever.\")"] {
+        assert_eq!(after(COMPLAINT, call), want, "{call}");
+    }
+    let tag = "<complaint badge=\"ADD\" title=\"A new feature\" description=\"Whatever.\"/>";
+    assert_eq!(after(COMPLAINT, tag), want.replace("<dl>", "<dl class=\"complaint\">"));
+    // above its definition too, and with what is left out
+    let early = resolved(&format!("<complaint badge=\"A\" title=\"B\"/>\n\n{COMPLAINT}"));
+    assert!(early.contains("<dd>none</dd>"), "{early}");
+    let mut t = parse(&format!("{COMPLAINT}{tag}"));
+    resolve(&mut t, &TestVault(vec![]), None, &mut Vec::new());
+}
+
+#[test]
+fn a_template_says_what_is_wrong_with_what_it_is_given() {
+    for (call, says) in [
+        ("<complaint badge=\"A\"/>", "complaint: it needs :title"),
+        ("<complaint badge=\"A\" title=\"B\" colour=\"C\"/>", "complaint: it has no :colour"),
+        ("@(complaint \"a\" \"b\" \"c\" \"d\")", "given too much"),
+        ("@(complaint :badge \"a\" :badge \"b\" \"c\")", "given twice"),
+        ("@(complaint \"a\" :title)", ":title needs a value"),
+    ] {
+        let h = after(COMPLAINT, call);
+        assert!(h.contains("class=\"error\"") && h.contains(says), "{call}: {h}");
+    }
+    for (script, says) in [
+        ("(def (link a) @{${a}})", "built-in"),
+        ("@{${}}", "empty"),
+        ("(list 1\n@{x)", "line 2 of the script is never closed"),
+        ("@{${#t}}", "true/false"),
+        ("@{<em>x}", "line 1 of the template"),
+        ("(def (a) @{<a/>})", ""),
+    ] {
+        let h = resolved(&format!("<script>\n{script}\n</script>"));
+        assert!(says.is_empty() || (h.contains("class=\"error\"") && h.contains(says)), "{script}: {h}");
+    }
+}
+
+fn show(expr: &str) -> String {
+    resolved(&format!("<script>\n{expr}\n</script>"))
+}
+
+#[test]
+fn a_value_is_content_and_is_never_read_as_markup() {
+    assert_eq!(show("@{**${\"*a* <b>[[N]] {{N}} @(f) $x$ # | -- \"}**}"), "<strong>*a* &lt;b&gt;[[N]] {{N}} @(f) $x$ # | -- </strong>");
+    assert_eq!(show("@{| A | B |\n|---|---|\n| ${\"x|y\"} | ${\"= (+ 1 2)\"} |}").matches("<td").count(), 2);
+    assert!(show("@{| A |\n|---|\n| ${\"=(+ 1 2)\"} |}").contains("=(+ 1 2)"));
+    // a node, a list, a number, and nothing
+    assert_eq!(show("@{a ${(em \"b\")} ${(list 1 \" \" (strong \"c\"))}${#f}${void}}"), "a <em>b</em> 1 <strong>c</strong>");
+    assert_eq!(show("@{x\n\n${#f}}"), "<p>x</p>");
+    assert_eq!(show("@{* a\n${(ul (li \"z\"))}}").matches("<ul").count(), 2);
+    // a template in an expression
+    assert_eq!(show("@{* x\n\n${(map (lambda (x) @{(_${x}_)}) '(\"a\" \"b\"))}}"), "<ul><li>x</li></ul><p>(<em>a</em>)(<em>b</em>)</p>");
+}
+
+#[test]
+fn in_an_attribute_or_a_target_a_value_is_text() {
+    let link = |v: &str| show(&format!("@{{<link to=\"${{{v}}}\">x</link>}}"));
+    assert!(link("\"https://x.org/?a=1&b=2\"").contains("href=\"https://x.org/?a=1&amp;b=2\""), "{}", link("\"https://x.org/?a=1&b=2\""));
+    assert!(!link("\"javascript:alert(1)\"").contains("href=\"javascript"));
+    assert_eq!(show("@{<span title=\"${\"a\\\" onclick=\\\"b\"}\">x</span>}"), "<span title=\"a&quot; onclick=&quot;b\">x</span>");
+    assert_eq!(show("@{<span title=${\"a b\"}>x</span>}"), "<span title=\"a b\">x</span>");
+    assert_eq!(show("@{<span title=\"${(em \"a\")}\">x</span>}"), "<span title=\"a\">x</span>");
+    assert!(show("@{[[${\"A *b* note\"}]]}").contains(">A *b* note</a>"));
+    assert!(show("@{[[x|${\"A *b* note\"}]]}").contains("data-target=\"A *b* note\""));
+    assert!(show("@{[[x|${\"https://x.org/a_b_\"}]]}").contains("href=\"https://x.org/a_b_\""));
+    assert!(show("@{{{${\"Nope\"}}}}").contains("Nope"));
+    assert!(show("@{$x_{1} + ${\"y\"}$}").contains("data-math=\"x_{1} + y\""));
+    // code that runs is never put together from values
+    let vault_code = show("@{| A |\n|---|\n| = (+ 1 ${\"2\"}) |}");
+    assert!(vault_code.contains("cannot be in code that runs"), "{vault_code}");
+    assert!(show("@{@(string-append \"${x}\" \"!\")}").contains("${x}!"));
+}
+
+#[test]
+fn a_template_of_one_paragraph_flows() {
+    let def = "<script>(def (hi name) @{hello **${name}**})</script>\n\n";
+    assert_eq!(after(def, "Say <hi name=\"A\"/> now, @(hi \"B\")."), "<p>Say hello <strong>A</strong> now, hello <strong>B</strong>.</p>");
+    assert_eq!(after(def, "<hi name=\"A\"/>"), "<p>hello <strong>A</strong></p>");
+    let mixed = "<script>(def (m [b #f]) (if b @{: a\n:: b} @{one}))</script>\n\n";
+    assert_eq!(after(mixed, "<m/>"), "<p>one</p>");
+    assert_eq!(after(mixed, "<m b=\"1\"/>"), "<dl class=\"m\"><dt>a</dt><dd>b</dd></dl>");
+}
+
+#[test]
+fn a_tag_of_a_template_has_a_body_and_may_hold_other_tags() {
+    let def = "<script>(def-xml loud :inline #t :renders %(strong _))\n(def (box title) @{\n  # <loud>${title}</loud>\n\n  ${_}\n})\n(def (two) @{<box title=\"t\">b <loud>c</loud></box>})</script>\n\n";
+    assert_eq!(after(def, "<box title=\"t\">\nx **y**\n\nz\n</box>"), "<h1><strong class=\"loud\">t</strong></h1><p>x <strong>y</strong></p><p>z</p>");
+    assert_eq!(after(def, "<two/>"), "<h1><strong class=\"loud\">t</strong></h1><p>b <strong class=\"loud\">c</strong></p>");
+    assert_eq!(after(def, "@(two)"), after(def, "<two/>"));
+    let loops = "<script>(def (a) @{x <b/>})(def (b) @{y <a/>})</script>\n\n";
+    assert!(after(loops, "<a/>").contains("in what it shows itself"));
+    assert!(after(loops, "@(a)").contains("in what it shows itself"));
+    // the keywords of a function made by hand work from a tag
+    let kw = "<script>(def-xml k :renders (lambda (kids #:badge b #:n [n \"no\"]) (p b n)))</script>\n\n";
+    assert_eq!(after(kw, "<k badge=\"B\" n=\"N\"/>"), "<p class=\"k\">BN</p>");
+}
+
+#[test]
+fn a_task_in_a_template_cannot_be_ticked() {
+    let h = show("@{* [ ] a}");
+    assert!(h.contains("disabled") && !h.contains("data-task-at"), "{h}");
+}
+
+#[test]
+fn links_in_a_template_are_links_of_the_note_and_are_renamed() {
+    let src = "é <script>\n(def (c t) @{it's [[Old]] \"${(note-title \"Old\")} [[${t}]] @(note:read \"Old\" :x) ${(p @{<link to=\"Old\"/>})} (})\n(note-id \"Old\") \"[[Old]]\"\n</script>";
+    let found: Vec<String> = crate::links::scan_links(src).into_iter().map(|l| l.target).collect();
+    assert_eq!(found, ["Old", "Old"]);
+    let new = crate::links::rename_target(src, "Old", "N");
+    assert_eq!(new.matches("Old").count(), 1, "{new}");
+    assert!(new.contains("it's [[N]] \"${(note-title \"N\")} [[${t}]] @(note:read \"N\" :x) ${(p @{<link to=\"N\"/>})} (})\n(note-id \"N\") \"[[Old]]\""), "{new}");
+    assert_eq!(crate::scheme_refs::rename("(f @{[[Old]] ;} (note-id \"Old\"))", "Old", "N"), "(f @{[[N]] ;} (note-id \"N\"))");
+}
+
+#[test]
+fn an_inline_script_may_hold_a_template() {
+    assert_eq!(resolved("a @((lambda (x) @{:) \"**${x}**}) \"b\") c"), "<p>a :) &quot;<strong>b</strong> c</p>");
+}
+
+#[test]
+fn a_function_of_a_library_is_not_a_tag() {
+    let lib = crate::dialect::rewrite_library("(def (c t) @{x ${t}})");
+    assert!(lib.contains("'library"), "{lib}");
 }

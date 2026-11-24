@@ -6,11 +6,12 @@
 //! while the first runs. A job lives until the app closes.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::atomic::{AtomicU64, AtomicU8};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::Emitter;
+
+use crate::llm::Switch;
 
 /// What a job is doing.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +34,7 @@ pub enum Status {
 
 struct Job {
     status: Status,
-    cancel: Arc<AtomicBool>,
+    switch: Arc<Switch>,
 }
 
 #[derive(Default)]
@@ -76,10 +77,10 @@ pub struct ChatRequest {
 }
 
 /// Make a job (queued) for a request, and say it is the newest of its REPL.
-pub fn register(req: &ChatRequest) -> Arc<AtomicBool> {
-    let cancel = Arc::new(AtomicBool::new(false));
+pub fn register(req: &ChatRequest) -> Arc<Switch> {
+    let switch = Arc::new(Switch::default());
     with(|t| {
-        t.jobs.insert(req.handle.clone(), Job { status: Status::Queued, cancel: cancel.clone() });
+        t.jobs.insert(req.handle.clone(), Job { status: Status::Queued, switch: switch.clone() });
         t.order.push_back(req.handle.clone());
         t.last.insert(req.repl_note_id.clone(), req.handle.clone());
         while t.order.len() > KEEP {
@@ -90,7 +91,7 @@ pub fn register(req: &ChatRequest) -> Arc<AtomicBool> {
             }
         }
     });
-    cancel
+    switch
 }
 
 pub fn set(handle: &str, status: Status) {
@@ -117,7 +118,7 @@ pub fn last_of(repl_note_id: &str) -> Option<String> {
 pub fn cancel(handle: &str) -> bool {
     with(|t| match t.jobs.get_mut(handle) {
         Some(j) if matches!(j.status, Status::Queued | Status::Thinking | Status::Responding) => {
-            j.cancel.store(true, Ordering::Relaxed);
+            j.switch.stop();
             // a job still waiting never starts; one running says so itself when the model stops
             if j.status == Status::Queued {
                 j.status = Status::Cancelled;
@@ -195,7 +196,7 @@ struct ReplChatEvent {
 /// that answers has its answer added to the REPL's log, as if the input that asked had returned it, and the page is told at
 /// each step.
 pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Option<crate::vault::Session>>>, req: ChatRequest) {
-    let cancel = register(&req);
+    let switch = register(&req);
     let say = {
         let (app, repl, handle) = (app.clone(), req.repl_note_id.clone(), req.handle.clone());
         move |status: &'static str, text: String| {
@@ -205,7 +206,7 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
     say("queued", String::new());
     tauri::async_runtime::spawn_blocking(move || {
         let _model = model_turn();
-        if cancel.load(Ordering::Relaxed) {
+        if switch.stopped() {
             set(&req.handle, Status::Cancelled);
             say("cancelled", String::new());
             return;
@@ -224,7 +225,7 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
             no_approval: true,
             thinking: req.thinking,
             stream_to_note: true,
-            cancel: Some(cancel.clone()),
+            switch: Some(switch.clone()),
             // what the model is thinking, as the last of it on one line: the page shows it with the wait, and it is not kept
             // in the note unless the chat says so (`save-thoughts`)
             on_text: Some(Arc::new(move |thought: &str, reply: &str| {
@@ -251,7 +252,7 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
         };
         let result = crate::llm::chat_turn_blocking(&app, &session, &req.chat_note_id, &req.prompt, &hooks);
         let status = match result {
-            _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
+            _ if switch.stopped() => Status::Cancelled,
             Ok((_, answer)) => Status::Done(answer),
             Err(e) if is_model_missing(&e) => Status::NotFound(e),
             Err(e) => Status::Error(e),
@@ -324,17 +325,17 @@ mod tests {
 
     #[test]
     fn cancel_stops_a_job_that_has_not_finished_and_only_that() {
-        let flag = register(&req("j3", "r3"));
+        let switch = register(&req("j3", "r3"));
         assert!(cancel("j3"));
         assert_eq!(report("j3").0, "cancelled", "a queued job never starts");
-        assert!(flag.load(Ordering::Relaxed));
+        assert!(switch.stopped());
         assert!(!cancel("j3"), "nothing left to stop");
         register(&req("j4", "r3"));
         set("j4", Status::Thinking);
-        let flag = register(&req("j5", "r3"));
+        let switch = register(&req("j5", "r3"));
         set("j5", Status::Responding);
         assert!(cancel("j5"));
-        assert!(flag.load(Ordering::Relaxed));
+        assert!(switch.stopped());
         assert_eq!(report("j5").0, "responding", "a running job says so itself when the model stops");
         set("j4", Status::Done("x".into()));
         assert!(!cancel("j4"));

@@ -46,6 +46,7 @@ fn string_len(s: &str) -> Option<usize> {
 
 /// Where `title` is written as a note in `src`, quotes aside.
 pub fn titles(src: &str, title: &str) -> Vec<Range<usize>> {
+    let src = &*crate::dialect_template::code_only(src);
     let written = written(title);
     let mut out = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -139,6 +140,29 @@ fn is_note(o: &Open) -> bool {
     EVERY.contains(&head) || (o.args == 0 && FIRST.contains(&head)) || (o.args == 1 && SECOND.contains(&head))
 }
 
+/// The links written in the markup of some Scheme's templates.
+pub fn links(src: &str) -> Vec<rana::markup::LinkRef> {
+    let mut out = Vec::new();
+    for (at, text) in crate::dialect_template::texts(src) {
+        // a target with an expression in it is not known until it runs
+        out.extend(crate::links::scan_links(&text).into_iter().filter(|l| !l.target.contains('\0')).map(|l| rana::markup::LinkRef { start: at + l.start, end: at + l.end, target: l.target }));
+    }
+    out
+}
+
+/// Where the markup of some Scheme's templates names the note `old`, and what to write there when it is `new`: a link to it,
+/// or a call in an `@(...)` of the text.
+pub fn renames_in_markup(src: &str, old: &str, new: &str) -> Vec<(Range<usize>, String)> {
+    let mut out: Vec<(Range<usize>, String)> = links(src).into_iter().filter(|l| l.target == old).map(|l| (l.start..l.end, new.to_string())).collect();
+    for (at, text) in crate::dialect_template::texts(src) {
+        for script in crate::markup::parse_full(&text).scripts {
+            let from = at + script.start;
+            out.extend(titles(&text[script], old).into_iter().map(|r| (from + r.start..from + r.end, written(new))));
+        }
+    }
+    out
+}
+
 /// A title as a string of Scheme holds it.
 pub fn written(title: &str) -> String {
     title.replace('\\', "\\\\")
@@ -147,8 +171,11 @@ pub fn written(title: &str) -> String {
 /// `src` with `old` made `new` wherever it is written as a note.
 pub fn rename(src: &str, old: &str, new: &str) -> String {
     let mut out = src.to_string();
-    for r in titles(src, old).into_iter().rev() {
-        out.replace_range(r, &written(new));
+    let mut changes: Vec<(Range<usize>, String)> = titles(src, old).into_iter().map(|r| (r, written(new))).collect();
+    changes.extend(renames_in_markup(src, old, new));
+    changes.sort_by_key(|(r, _)| r.start);
+    for (r, with) in changes.into_iter().rev() {
+        out.replace_range(r, &with);
     }
     out
 }

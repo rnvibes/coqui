@@ -152,6 +152,41 @@ value, `@(weather :zip "04462")` the tool's answer. It sees only the notes the m
 `@(image "Vegeta")` and `@(audio "Clip")` give the model the picture or the sound, where the call stands, when its
 model can take them; a model that cannot is told their names. `\@(` keeps an `@(` as text.
 
+## Markup in Scheme: `@{...}`
+
+`@{...}` is markup, written in Scheme. `${...}` in it is the value of an expression. A function made with `def` that has one
+in its body is also a **tag** of the note:
+
+```
+(def (complaint badge title [description "Not said"]) @{
+  : <badge>${badge}</badge> ${title}
+  :: ${description}
+})
+```
+
+All of these show the same:
+
+```
+<complaint badge="ADD" title="A new feature"/>
+@(complaint :badge "ADD" :title "A new feature")
+@(complaint "ADD" "A new feature")
+```
+
+- **Parameters** are given by name or in order. One with a default, `[description "Not said"]`, can be left out. A missing
+  one, or a name it does not have, is an error where the tag or the call stands.
+- **The body** of the tag, already read, is `${_}`.
+- **Values are content.** Text in a value is never read as markup: a title holding `<b>` or `**` shows just that. A value
+  can be text, a number, a node (`(em "x")`, another `@{...}`) or a list of these. `#f` shows nothing. In a tag's attribute, a
+  `[[link]]` or a `{{transclusion}}` the value's text is used.
+- **`@{...}` is a value**, so it goes anywhere: `(if x @{: a} @{b})`, `(map (lambda (x) @{_${x}_}) xs)`.
+- **Inline or block.** One paragraph flows in a sentence. Anything more stands on its own.
+- The indent that the lines share is dropped, and so are the first and last line when they are empty.
+- Braces in the text come in pairs (`{{Note}}`, `$x_{1}$`); one alone is `\{` or `\}`, and `\${` is not an expression. An
+  `@(...)` in the text runs on the page, where the parameters are not known, so use `${...}` for those.
+- Links in the text are links of the note, and follow a rename.
+- The tag comes from a `def` with named parameters at the top of a `<script>`, and not of a library (`require` gives the
+  function). Other forms, such as `(def (f . rest) @{...})`, are functions only. A name of a built-in tag is an error.
+
 ## Previews: thumbnails
 
 While you type a call in the chat box or the note editor, it can show what it will give. What a call previews as is a

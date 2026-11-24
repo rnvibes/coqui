@@ -278,6 +278,37 @@ fn view(note: String, field: String, fallback: SteelVal) -> SteelResult<SteelVal
     NodeVal(Node::Element { tag: "note-view".into(), attrs, children: kids }).into_steelval()
 }
 
+/// `@{text ${expr}}`, as the dialect writes it: the texts and the values, taking turns. `#f` shows nothing.
+fn markup_value(args: &[SteelVal]) -> SteelResult<SteelVal> {
+    use steel::rvals::IntoSteelVal;
+    let (mut texts, mut values): (Vec<&str>, Vec<Vec<Node>>) = (Vec::new(), Vec::new());
+    for (i, arg) in args.iter().enumerate() {
+        match arg {
+            SteelVal::StringV(s) if i % 2 == 0 => texts.push(s.as_str()),
+            SteelVal::BoolV(false) => values.push(vec![]),
+            other => {
+                let mut nodes = Vec::new();
+                content(other, &mut nodes)?;
+                values.push(nodes);
+            }
+        }
+    }
+    let node = match crate::markup::literal(&texts, &values) {
+        Ok(node) => node,
+        Err(why) => return fail(why),
+    };
+    count(size(&node))?;
+    NodeVal(node).into_steelval()
+}
+
+fn size(node: &Node) -> usize {
+    match node {
+        Node::Text(_) => 1,
+        Node::Fragment(kids) => kids.iter().map(size).sum(),
+        Node::Element { children, .. } => 1 + children.iter().map(size).sum::<usize>(),
+    }
+}
+
 /// `(render markup)`: markup made into page, with its scripts run and its views shown. Markup from `note-field` is read
 /// as the note it came from, which is that note's `<view>`; text is read as the note in scope.
 fn render(v: SteelVal) -> SteelResult<SteelVal> {
@@ -430,6 +461,7 @@ pub fn register(engine: &mut Engine) {
     for (tag, f) in UI_CONSTRUCTORS {
         engine.register_value(tag, SteelVal::FuncV(*f));
     }
+    engine.register_value("__rana", SteelVal::FuncV(markup_value));
     engine.register_value("link", SteelVal::FuncV(link_value));
     engine.register_value("image", SteelVal::FuncV(image_value));
     engine.register_value("audio", SteelVal::FuncV(audio_value));

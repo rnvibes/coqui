@@ -196,10 +196,11 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
  * Create the CodeMirror-powered chat composer for `vnd.note-chat` notes.
  * Supports:
  * - Previews of calls `@(...)` as they are typed (see lang/thumbnails.js): `@(image "Vegeta")` shows the image
+ * - Pause (or play) and Stop in place of Send while an answer is written (`setTurn`)
  * - Live Vim mode toggle persisted in localStorage
  * - Cmd+V image paste -> editable note modal before saving to vault
  */
-export function buildChatComposer({ call, onSubmit, onRefreshSidebar, setMessage }) {
+export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSidebar, setMessage }) {
   const form = el('form', '', { className: 'llm-composer' });
   const editorHost = el('div', '', { className: 'llm-composer-editor' });
   const controls = el('div', '', { className: 'llm-composer-controls' });
@@ -218,11 +219,33 @@ export function buildChatComposer({ call, onSubmit, onRefreshSidebar, setMessage
   vimSwitch.append(el('span', 'Vim'), vimBtn);
 
   const sendBtn = el('button', 'Send', { type: 'submit', className: 'llm-send-btn' });
-  controls.append(vimSwitch, sendBtn);
+  const pauseBtn = el('button', '', { type: 'button', className: 'llm-pause-btn' });
+  const stopBtn = el('button', '', { type: 'button', className: 'llm-stop-btn', title: 'Stop the answer' });
+  stopBtn.setAttribute('aria-label', 'Stop');
+  stopBtn.append(icon('stop'));
+  const turnBtns = el('div', '', { className: 'llm-turn-btns', hidden: true });
+  turnBtns.append(pauseBtn, stopBtn);
+  controls.append(vimSwitch, sendBtn, turnBtns);
   form.append(editorHost, controls);
 
   let editorView = null;
   let disabled = false;
+  let paused = false;
+
+  /** What the answer is doing: `running`, `paused`, `stopping`, or nothing when there is none. */
+  function setTurn(state) {
+    disabled = Boolean(state);
+    paused = state === 'paused';
+    sendBtn.hidden = disabled;
+    turnBtns.hidden = !disabled;
+    vimBtn.disabled = disabled;
+    pauseBtn.disabled = stopBtn.disabled = state === 'stopping';
+    pauseBtn.replaceChildren(icon(paused ? 'play' : 'pause'));
+    pauseBtn.title = paused ? 'Go on with the answer' : 'Pause the answer';
+    pauseBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+  }
+  pauseBtn.addEventListener('click', () => onPause(!paused));
+  stopBtn.addEventListener('click', () => onStop());
 
   // a pasted image, kept in a note, is shown in the post by a call: `@(image "Title")`
   const insertImageCall = (title) => {
@@ -341,16 +364,14 @@ export function buildChatComposer({ call, onSubmit, onRefreshSidebar, setMessage
     if (disabled) return;
     const text = editorView.state.doc.toString();
     if (!text.trim()) return;
+    if (onSubmit(text) === false) return; // what was typed stays
     editorView.dispatch({ changes: { from: 0, to: editorView.state.doc.length, insert: '' } });
-    disabled = true;
-    sendBtn.disabled = true;
-    vimBtn.disabled = true;
-    sendBtn.textContent = 'Thinking…';
-    onSubmit(text);
+    setTurn('running');
   });
 
   return {
     el: form,
+    setTurn,
     focus: () => editorView?.focus(),
     destroy: () => editorView?.destroy(),
   };

@@ -88,8 +88,17 @@ pub fn is_markup(t: &str) -> bool {
     t == NOTE || is_llm(t) || is_repl(t) || is_calendar(t) || is_template(t)
 }
 
-fn shown_as_typed(content: &str) -> Node {
-    Node::el("pre", vec![Node::text(content)])
+/// The text as it was written. Code says what language it is in, and the page colours it.
+fn shown_as_typed(content: &str, t: &str) -> Node {
+    let text = Node::text(content);
+    Node::el(
+        "pre",
+        vec![match t {
+            SCHEME => Node::el_attrs("code", vec![("class", "language-scheme".into())], vec![text]),
+            CSS => Node::el_attrs("code", vec![("class", "language-css".into())], vec![text]),
+            _ => text,
+        }],
+    )
 }
 
 /// The page for a note's text, with any markup errors listed above it. A type
@@ -111,7 +120,7 @@ pub fn page_with_inline(content: &str, t: &str, global_inline: &std::collections
     } else if t == MARKDOWN {
         crate::markdown::to_node(content)
     } else {
-        shown_as_typed(content)
+        shown_as_typed(content, t)
     }
 }
 
@@ -130,7 +139,7 @@ pub fn tree_with_inline(content: &str, t: &str, global_inline: &std::collections
     } else if is_markup(t) {
         crate::markup::parse_full_with_inline(content, global_inline).tree
     } else {
-        shown_as_typed(content)
+        shown_as_typed(content, t)
     }
 }
 
@@ -169,7 +178,7 @@ mod tests {
             ]
         );
         assert_eq!(t.markup, vec![NOTE, LLM, REPL, CALENDAR, TEMPLATE]);
-        assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre>body { color: red; }</pre>");
+        assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre><code class=\"language-css\">body { color: red; }</code></pre>");
         assert!(!is_markup(CSS));
         assert!(known(CSS));
     }

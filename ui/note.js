@@ -7,6 +7,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderCharts } from './charts.js';
 import { renderMath } from './math.js';
+import { highlightBlocks } from './lang/code.js';
 import { showFullScreenError } from './full-screen-error.js';
 import { listen } from '@tauri-apps/api/event';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
@@ -128,7 +129,7 @@ export function showNote(root, status, onLock, notice = '') {
   metaEl.append(titleLabel, titleInput, typeLabel, typeSelect, tagsLabel, tags.el, fieldsEl);
   editorHost.className = 'note-edit-editor';
   editEl.append(toolbar, editorHost, mediaEl, metaEl);
-  const { aside, rail, panel } = buildAside();
+  const { aside, rail, panel } = buildAside('left');
   const chatSide = createChatSide({
     draw: (id) => call('draw_component', { location: 'sidebar.chats.settings', note: id }),
     onChange: (e) => onBoundChange(e),
@@ -303,7 +304,7 @@ export function showNote(root, status, onLock, notice = '') {
     // that is being written
     const inSide = chatSide.el.contains(e.target);
     const change = () => applyChange({ task, bound, done, control, inSide });
-    if (inSide && llmSending) change().catch((err) => setMessage(String(err)));
+    if (inSide && turnHere()) change().catch((err) => setMessage(String(err)));
     else enqueue(change);
   };
   viewEl.addEventListener('change', onBoundChange);
@@ -605,6 +606,8 @@ export function showNote(root, status, onLock, notice = '') {
   async function save() {
     syncFromEditor();
     if (!everSaved && isBlank()) return true; // nothing was written: there is nothing to keep
+    // nor has a chat that is being answered: the backend has written the post since the page read it
+    if (everSaved && mode === 'view' && turnHere()) return true;
     // a REPL note that is only being viewed has nothing of the page's to save: its log is written by the backend, and a
     // chat may have added to it since the page last read it, which saving what the page holds would undo
     if (everSaved && mode === 'view' && note.content_type === 'vnd.note-repl') return true;
@@ -644,6 +647,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** What a drawn page needs once it is in the document. */
   function decorate(target) {
     renderMath(target, katex.render);
+    highlightBlocks(target);
     renderCharts(target);
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addImageThumbs(target, call);
@@ -796,6 +800,7 @@ export function showNote(root, status, onLock, notice = '') {
       if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
       bodyEl.innerHTML = html;
       decorate(bodyEl);
+      if (turnHere()) bodyEl.append(...(note.content === llmTurn.before ? llmTurn.boxes : llmTurn.boxes.slice(1)));
     } catch (e) {
       if (ticket !== paintTicket) return;
       bodyEl.textContent = '';
@@ -913,8 +918,8 @@ export function showNote(root, status, onLock, notice = '') {
   /** The chat is over (or there is none): stop counting seconds. */
   /** The page says the model is at work (the aurora around the prompt box shows it) while a chat message or a REPL chat goes on. */
   function syncWorking() {
-    chatSide.setSending(llmSending);
-    document.documentElement.toggleAttribute('data-working', llmSending || Boolean(replChat));
+    chatSide.setSending(turnHere());
+    document.documentElement.toggleAttribute('data-working', Boolean(llmTurn && llmTurn.state !== 'paused') || Boolean(replChat));
   }
   function endChat() {
     replChat = null;
@@ -1142,17 +1147,48 @@ export function showNote(root, status, onLock, notice = '') {
     if (!isChat) return;
     activeChatComposer = buildChatComposer({
       call,
-      onSubmit: (text) => enqueue(() => sendLlmMessage(text)),
+      onSubmit: (text) => {
+        if (llmTurn) {
+          setMessage('Another chat is being answered. Stop it, or wait for it, to send this.');
+          return false;
+        }
+        void enqueue(() => sendLlmMessage(text));
+        return true;
+      },
+      onStop: () => controlTurn('stopping', 'llm_stop'),
+      onPause: (paused) => controlTurn(paused ? 'paused' : 'running', 'llm_pause', { paused }),
       onRefreshSidebar: () => refreshSidebar(),
       setMessage,
     });
     // in the note's footer, after the last message: part of the page, not laid over it
     footerEl.append(activeChatComposer.el);
+    if (turnHere()) activeChatComposer.setTurn(llmTurn.state);
+    syncWorking();
+  }
+
+  // The answer being written: in which chat, and what it is doing. Not queued: the queue waits for the answer.
+  let llmTurn = null; // { noteId, state, boxes, before }
+  const turnHere = () => llmTurn?.noteId === note.id;
+  function setTurn(turn) {
+    llmTurn = turn;
+    if (!turn || turnHere()) activeChatComposer?.setTurn(turn?.state);
+    syncWorking();
+  }
+  async function controlTurn(state, command, args = {}) {
+    const turn = llmTurn;
+    if (!turn || turn.state === 'stopping') return;
+    const was = turn.state;
+    setTurn({ ...turn, state });
+    try {
+      await call(command, { noteId: turn.noteId, ...args });
+    } catch (e) {
+      if (llmTurn?.noteId === turn.noteId) setTurn({ ...turn, state: was });
+      setMessage(String(e));
+    }
   }
 
   // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
   // the chat note, and tells the page (`chat:updated`) to read it again, keeping the box where you are typing.
-  let llmSending = false;
   let chatRefresh = null; // the refresh in progress, and whether another was asked for meanwhile
   async function refreshChatFromBackend() {
     if (chatRefresh) {
@@ -1163,14 +1199,14 @@ export function showNote(root, status, onLock, notice = '') {
     try {
       do {
         chatRefresh.again = false;
-        if (llmSending || !isLlmNote() || mode !== 'view' || stage.current) return;
+        if (turnHere() || !isLlmNote() || mode !== 'view' || stage.current) return;
         const id = note.id;
         const fresh = await call('get_note', { id });
-        if (!fresh || llmSending || note.id !== id || mode !== 'view') return;
+        if (!fresh || turnHere() || note.id !== id || mode !== 'view') return;
         const atEnd = viewEl.scrollHeight - viewEl.scrollTop - viewEl.clientHeight < 120;
         applySaved(fresh);
         const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
-        if (llmSending || note.id !== id) return;
+        if (turnHere() || note.id !== id) return;
         bodyEl.innerHTML = html;
         decorate(bodyEl);
         if (atEnd) viewEl.scrollTop = viewEl.scrollHeight;
@@ -1207,67 +1243,75 @@ export function showNote(root, status, onLock, notice = '') {
     dlg.showModal();
   }
 
+  /** Send a post. The queue waits for it to be sent, and not for the answer: the page can be left meanwhile. */
   async function sendLlmMessage(text) {
     syncFromEditor();
-    if (!(await save())) return;
-    const targetId = note.id;
+    if (!(await save())) return activeChatComposer?.setTurn(null);
     const userPreview = el('div', '', { className: 'llm-user-preview' });
     const streamBox = el('div', '', { className: 'llm-streaming' });
     bodyEl.append(userPreview, streamBox);
+    const noteId = note.id;
+    // the boxes are drawn again when the page is; the post only until the note's own text has it
+    setTurn({ noteId, state: 'running', boxes: [userPreview, streamBox], before: note.content });
     const quoted = text
       .trim()
       .split('\n')
       .map((l) => (l.trim() ? `> ${l}` : '>'))
       .join('\n');
     try {
-      userPreview.innerHTML = await call('render', { content: quoted, contentType: 'text/vnd.coqui', noteId: targetId });
+      userPreview.innerHTML = await call('render', { content: quoted, contentType: 'text/vnd.coqui', noteId });
       decorate(userPreview);
     } catch {
       userPreview.textContent = quoted;
     }
     viewEl.scrollTop = viewEl.scrollHeight;
+    void answerTurn(noteId, text, streamBox);
+  }
 
+  async function answerTurn(noteId, text, box) {
     const stream = createChatStream({
-      box: streamBox,
+      box,
       scroller: viewEl,
       render: (content) => call('render_chat_markdown', { content }),
       decorate,
     });
-    let active = true;
-    llmSending = true;
-    syncWorking();
     const offs = []; // the listeners this turn adds, taken away when it ends however it ends
     let updated;
+    let failure = '';
     try {
       offs.push(
         await listen('llm:stream', ({ payload }) => {
-          if (!active || !payload || payload.noteId !== targetId) return;
-          stream.push(payload.kind, payload.text);
+          if (payload?.noteId === noteId) stream.push(payload.kind, payload.text);
         }),
       );
       offs.push(
         await listen('llm:tool-approval', ({ payload }) => {
-          if (active && payload && payload.noteId === targetId) askToolApproval(payload);
+          if (payload?.noteId === noteId) askToolApproval(payload);
         }),
       );
-      updated = await call('llm_chat', { noteId: targetId, prompt: text });
+      const answer = call('llm_chat', { noteId, prompt: text });
+      // pressed before there was a turn to stop or hold: it is told now
+      if (llmTurn.state === 'stopping') void call('llm_stop', { noteId });
+      else if (llmTurn.state === 'paused') void call('llm_pause', { noteId, paused: true });
+      updated = await answer;
     } catch (e) {
-      setMessage(String(e));
-    } finally {
-      active = false;
-      llmSending = false;
-      syncWorking();
-      stream.stop();
-      for (const off of offs) off();
+      failure = String(e);
     }
-    if (!updated) return paintView();
-    if (updated.id === note.id) applySaved(updated);
-    setMessage('');
-    await paintView();
-    paintModeline();
-    void refreshSidebar();
-    viewEl.scrollTop = viewEl.scrollHeight;
-    activeChatComposer?.focus();
+    stream.stop();
+    for (const off of offs) off();
+    await enqueue(async () => {
+      setTurn(null);
+      setMessage(failure);
+      void refreshSidebar();
+      if (note.id !== noteId) return; // it was left: the answer is in the note
+      updated ??= await call('get_note', { id: noteId }); // a failed turn has kept the post
+      if (updated) applySaved(updated);
+      await paintView();
+      paintModeline();
+      if (stage.current || mode !== 'view') return;
+      viewEl.scrollTop = viewEl.scrollHeight;
+      if (!failure) activeChatComposer?.focus();
+    });
   }
 
   /** The note on screen has been closed: save it, and show a blank one. */
@@ -1412,6 +1456,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   function enterEdit(focusTitle = false) {
+    if (turnHere()) return setMessage('This chat is being answered. Stop it to edit it.');
     if (mode === 'edit') return;
     mode = 'edit';
     setMessage('');

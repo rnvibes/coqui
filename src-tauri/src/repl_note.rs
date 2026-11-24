@@ -159,7 +159,9 @@ pub fn prompt_of(conn: &Connection, note: &NoteOut, last_note: Option<&str>, now
 
 /// The top-level forms of some Scheme, as written. Strings, comments and `#\(` are skipped over.
 fn top_forms(src: &str) -> Vec<String> {
-    let chars: Vec<(usize, char)> = src.char_indices().collect();
+    // the text of a template is not code; the form is cut from the source as written
+    let code = crate::dialect_template::code_only(src);
+    let chars: Vec<(usize, char)> = code.char_indices().collect();
     let (mut forms, mut depth, mut start) = (Vec::new(), 0usize, 0usize);
     let (mut in_str, mut esc, mut in_comment) = (false, false, false);
     let mut i = 0;

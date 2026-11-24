@@ -1028,6 +1028,14 @@ pub fn plist_try_get_positional(
     Ok(default_value)
 }
 
+// COQUI: a keyword made while running (by the host, or `string->symbol`) is not the one the compiler interned
+fn same_key(x: &SteelVal, key: &SteelVal) -> bool {
+    match (x, key) {
+        (SteelVal::SymbolV(x), SteelVal::SymbolV(key)) => x == key,
+        _ => x.ptr_eq(key),
+    }
+}
+
 #[steel_derive::function(name = "plist-get-kwarg", constant = true)]
 pub fn plist_get_context(
     list: &List<SteelVal>,
@@ -1035,7 +1043,7 @@ pub fn plist_get_context(
     func: &SteelVal,
 ) -> Result<SteelVal> {
     let mut iter = list.iter();
-    let symbol = iter.find(|x| x.ptr_eq(key));
+    let symbol = iter.find(|x| same_key(x, key));
     let value = iter.next();
     match (symbol, value) {
         (None, _) => stop!(Generic => format!("{} : Key not found: {}", func, key)),
@@ -1059,7 +1067,7 @@ pub(crate) fn plist_try_get_impl<'a>(
     default_value: SteelVal,
 ) -> Result<SteelVal> {
     Ok(iter
-        .find(|x| x.ptr_eq(key))
+        .find(|x| same_key(x, key))
         .and_then(|_| iter.next().cloned())
         .unwrap_or(default_value))
 }

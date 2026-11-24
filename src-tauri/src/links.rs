@@ -46,7 +46,14 @@ pub fn title_problem(title: &str) -> Option<String> {
 
 /// Every note-or-URL link and transclusion in `src`, in order.
 pub fn scan_links(src: &str) -> Vec<LinkRef> {
-    parse_full(src).links
+    let parsed = parse_full(src);
+    let mut links = parsed.links;
+    for script in parsed.scripts {
+        // the markup a script holds in `@{...}`
+        links.extend(crate::scheme_refs::links(&src[script.clone()]).into_iter().map(|l| LinkRef { start: script.start + l.start, end: script.start + l.end, target: l.target }));
+    }
+    links.sort_by_key(|l| l.start);
+    links
 }
 
 /// `src` with `old` replaced by `new` as the target of every link that names
@@ -57,6 +64,8 @@ pub fn rename_target(src: &str, old: &str, new: &str) -> String {
     let mut changes: Vec<(std::ops::Range<usize>, String)> =
         parsed.links.iter().filter(|l| l.target == old).map(|l| (l.start..l.end, new.to_string())).collect();
     for script in parsed.scripts {
+        let in_markup = crate::scheme_refs::renames_in_markup(&src[script.clone()], old, new).into_iter();
+        changes.extend(in_markup.map(|(r, with)| (script.start + r.start..script.start + r.end, with)));
         let found = crate::scheme_refs::titles(&src[script.clone()], old).into_iter();
         changes.extend(found.map(|r| (script.start + r.start..script.start + r.end, crate::scheme_refs::written(new))));
     }

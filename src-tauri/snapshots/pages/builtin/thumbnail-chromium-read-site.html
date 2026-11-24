@@ -1,4 +1,4 @@
-<pre>(lambda rest
+<pre><code class="language-scheme">(lambda rest
   (let* ([st (__chromium-status)]
          [conn (cadr (member #:connected st))]
          [title (cadr (member #:title st))]
@@ -6,4 +6,4 @@
     (if conn
         (string-append &quot;Read site as Rana: &quot; (if title title &quot;&quot;) (if url (string-append &quot; (&quot; url &quot;)&quot;) &quot;&quot;))
         &quot;Chromium CDP not connected (will auto-connect if a debuggable browser is running)&quot;)))
-</pre>
+</code></pre>

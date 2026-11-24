@@ -21,6 +21,7 @@ const schemeStyle = styleTags({
   Special: t.keyword,
   Identifier: t.variableName,
   Dot: t.punctuation,
+  'TemplateOpen TemplateClose TemplateHole HoleClose': t.processingInstruction,
   "' ` , ,@ #;": t.operator,
   '( ) #( %(': t.paren,
   '[ ]': t.squareBracket,
@@ -56,7 +57,9 @@ const markupStyle = styleTags({
   '=': t.definitionOperator,
 });
 
-const scheme = schemeParser.configure({
+export const scheme = schemeParser.configure({
+  // the text of a template is markup, around its expressions
+  wrap: parseMixed((node) => (node.name === 'Template' ? { parser: markup, overlay: (n) => n.name === 'TemplateText' } : null)),
   props: [
     schemeStyle,
     indentNodeProp.add({
@@ -118,11 +121,16 @@ export const coquiHighlight = HighlightStyle.define([
   { tag: t.keyword, color: syn('keyword', '#1d5fa8'), fontWeight: 'bold' },
   { tag: t.propertyName, color: syn('prop', '#7b4fb3') },
   { tag: t.variableName, color: 'inherit' },
-  { tag: t.string, color: syn('string', '#a3441f') },
+  { tag: [t.definition(t.variableName), t.function(t.variableName), t.function(t.propertyName), t.macroName], color: syn('prop', '#7b4fb3') },
+  { tag: [t.typeName, t.className, t.namespace], color: syn('tag', '#1d7a5a') },
+  { tag: [t.meta, t.labelName], color: syn('accent', '#b4541a') },
+  { tag: t.inserted, color: syn('number', '#1d7a5a') },
+  { tag: t.deleted, color: syn('string', '#a3441f') },
+  { tag: [t.string, t.regexp], color: syn('string', '#a3441f') },
   { tag: t.number, color: syn('number', '#1d7a5a') },
   { tag: t.bool, color: syn('number', '#1d7a5a') },
   { tag: t.character, color: syn('number', '#1d7a5a') },
-  { tag: [t.lineComment, t.blockComment], color: syn('comment', '#6a737d'), fontStyle: 'italic' },
+  { tag: t.comment, color: syn('comment', '#6a737d'), fontStyle: 'italic' },
   { tag: [t.paren, t.squareBracket, t.punctuation], color: syn('punct', '#8a8f98') },
 ]);
 

@@ -3,6 +3,7 @@
 // character before. Each reads the same rules as the Rust parser (`markup/`), in less detail.
 
 import { ExternalTokenizer } from '@lezer/lr';
+import { sexprLength } from './sexpr.js';
 import {
   HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar,
   Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
@@ -20,7 +21,7 @@ const isSpace = (c) => c === SPACE || c === TAB || c === NL || c === CR;
 const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isNameChar = (c) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
 const isPunct = (c) => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
-const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@:{'.split('').map(code));
+const ESCAPABLE = new Set('\\*_~`<>#|-.+[&@:{}'.split('').map(code));
 /** What a format may open straight after, besides whitespace, as the Rust parser reads it. */
 const OPENS_AFTER = new Set('([{"\'“‘—–'.split('').map(code));
 
@@ -200,37 +201,6 @@ function format(input, term, delim) {
     }
   }
   return false;
-}
-
-/**
- * The length of the Scheme expression that starts at offset `from` (its `(`), to the `)` that closes it: strings,
- * `;` comments, `#| |#` comments (which nest) and the characters `#\\(` and `#\\)` hold parentheses that do not
- * count. 0 when it is never closed.
- */
-function sexprLength(input, from) {
-  let depth = 0;
-  for (let n = from; n < from + 20000; n++) {
-    const c = input.peek(n);
-    if (c < 0) return 0;
-    if (c === QUOTE2) {
-      for (n++; input.peek(n) >= 0 && input.peek(n) !== QUOTE2; n++) if (input.peek(n) === BACKSLASH) n++;
-    } else if (c === SEMI) {
-      while (input.peek(n + 1) >= 0 && input.peek(n + 1) !== NL) n++;
-    } else if (c === HASH && input.peek(n + 1) === BACKSLASH) n += 2;
-    else if (c === HASH && input.peek(n + 1) === PIPE) {
-      // a `#| |#` comment, which nests
-      let open = 1;
-      for (n += 2; open > 0; n++) {
-        const d = input.peek(n);
-        if (d < 0) return 0;
-        if (d === HASH && input.peek(n + 1) === PIPE) open++, n++;
-        else if (d === PIPE && input.peek(n + 1) === HASH) open--, n++;
-      }
-      n--;
-    } else if (c === LPAREN) depth++;
-    else if (c === RPAREN && --depth === 0) return n + 1 - from;
-  }
-  return 0;
 }
 
 const [LBRACE, RBRACE, EQUALS] = ['{', '}', '='].map(code);

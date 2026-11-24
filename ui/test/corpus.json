@@ -1691,6 +1691,82 @@
     }
   },
   {
+    "src": "@(f @{:) \"${x}\"}) y",
+    "found": {
+      "Strong": 0,
+      "Emphasis": 0,
+      "Underline": 0,
+      "Strike": 0,
+      "InlineCode": 0,
+      "InlineScript": 1,
+      "Comment": 0,
+      "Term": 0,
+      "Definition": 0,
+      "WikiLink": 0,
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Transclusion": 0
+    }
+  },
+  {
+    "src": "@(f @{${\"}\"} (}) y",
+    "found": {
+      "Strong": 0,
+      "Emphasis": 0,
+      "Underline": 0,
+      "Strike": 0,
+      "InlineCode": 0,
+      "InlineScript": 1,
+      "Comment": 0,
+      "Term": 0,
+      "Definition": 0,
+      "WikiLink": 0,
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Transclusion": 0
+    }
+  },
+  {
+    "src": "@(f @{x) y",
+    "found": {
+      "Strong": 0,
+      "Emphasis": 0,
+      "Underline": 0,
+      "Strike": 0,
+      "InlineCode": 0,
+      "InlineScript": 1,
+      "Comment": 0,
+      "Term": 0,
+      "Definition": 0,
+      "WikiLink": 0,
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Transclusion": 0
+    }
+  },
+  {
+    "src": "\\} x",
+    "found": {
+      "Strong": 0,
+      "Emphasis": 0,
+      "Underline": 0,
+      "Strike": 0,
+      "InlineCode": 0,
+      "InlineScript": 0,
+      "Comment": 0,
+      "Term": 0,
+      "Definition": 0,
+      "WikiLink": 0,
+      "Arrow": 0,
+      "Dash": 0,
+      "Ellipsis": 0,
+      "Transclusion": 0
+    }
+  },
+  {
     "src": "`@(f)`",
     "found": {
       "Strong": 0,

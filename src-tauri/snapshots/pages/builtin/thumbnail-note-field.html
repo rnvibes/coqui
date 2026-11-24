@@ -1,6 +1,6 @@
-<pre>(lambda (title . field)
+<pre><code class="language-scheme">(lambda (title . field)
   (let ([value (apply note-field title field)])
     (cond [value value]
           [(note-field title) (error! (string-append title &quot; has no such field&quot;))]
           [else (error! (string-append &quot;there is no note titled &quot; title))])))
-</pre>
+</code></pre>

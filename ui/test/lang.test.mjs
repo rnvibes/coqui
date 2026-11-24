@@ -1,6 +1,7 @@
 // The grammars that colour the editor: what they find in a note, and that a mistake never breaks the rest.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { NodeProp } from '@lezer/common';
 import { coquiMarkup } from '../lang/language.js';
 
 /** The names of the nodes in the text, with their text, in order. Text and other characters are left out. */
@@ -75,4 +76,27 @@ test('Scheme: the dialect', () => {
     assert.ok(n.includes(want), want);
   }
   assert.ok(!n.includes('⚠'));
+});
+
+test('Scheme: a template is markup, around its expressions', () => {
+  // the text of a template is a second parse, mounted in the first
+  const all = (text) => {
+    const out = [];
+    const walk = (tree) => tree.iterate({
+      enter(n) {
+        out.push([n.name, text.slice(n.from, n.to)]);
+        const mounted = n.tree && n.tree.prop(NodeProp.mounted);
+        if (mounted) walk(mounted.tree);
+      },
+    });
+    walk(coquiMarkup.parser.parse(text));
+    return out;
+  };
+  const src = '<script>\n(def (c title) @{\n  : <badge>${title}</badge> **b** (" { } ;\n  ${(map %(f _ "}" @{_x_}) xs)} $x_{1}$ \\}\n})\n(g 1)\n</script>\n\n# After';
+  const found = all(src);
+  const n = found.map(([name]) => name);
+  for (const want of ['Template', 'TemplateText', 'TemplateBraces', 'Hole', 'TagOpen', 'TermMark', 'ShortFn', 'Number']) assert.ok(n.includes(want), want);
+  assert.ok(!n.includes('⚠'), n.join(' '));
+  assert.ok(n.includes('Strong') && n.includes('Emphasis') && has(src, 'HeadingMark'));
+  assert.ok(has('a @((f) @{:) "${x}"}) b', 'InlineScript', '@((f) @{:) "${x}"})'));
 });

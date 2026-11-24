@@ -113,7 +113,7 @@
 
   #app:has(> #modeline) {
     display: grid;
-    grid-template-columns: var(--aside-width, clamp(12rem, 30vw, 60vw)) minmax(0, 1fr) auto;
+    grid-template-columns: var(--aside-left-width, clamp(12rem, 30vw, 60vw)) minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr) auto auto auto auto;
     height: 100%;
     max-height: 100%;
@@ -122,10 +122,8 @@
   }
 
   #app:has(> #modeline) > aside {
-    grid-column: 1;
     grid-row: 1 / 4;
     position: relative;
-    box-shadow: var(--edge-shadow, none); /* a theme may shade the sidebar's edge */
     min-width: 0;
     resize: none;
     /* the rail down its left edge, and the open panel beside it, which scrolls. The
@@ -138,6 +136,25 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+
+  #app:has(> #modeline) > .aside-left { grid-column: 1; }
+
+  #app:has(> #modeline) > .aside-right {
+    grid-column: 3;
+    box-sizing: border-box;
+    width: var(--aside-right-width, clamp(13rem, 24vw, 19rem));
+  }
+
+  /* the edge by the note, which a theme may shade, and which has the aurora; the right aside's is the other way round */
+  .aside-edge {
+    position: absolute;
+    inset: 0;
+    box-shadow: var(--edge-shadow, none);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .aside-right > .aside-edge { transform: scaleX(-1); }
 
   /* the aurora: slow ribbons of a theme's three hues (--aurora-1..3, set by dark themes) along the sidebar edge and the
      status bar, and around the prompt box while the model works. Settings set its strength (0 to 1), speed and width (multipliers);
@@ -165,10 +182,8 @@
     66% { box-shadow: 0 0 calc(16px * var(--aurora-width, 1)) -2px var(--aurora-c3); }
   }
 
-  #app:has(> #modeline) > aside::before,
-  .chat-side-edge::before,
-  #app:has(> #modeline) > aside::after,
-  .chat-side-edge::after {
+  .aside-edge::before,
+  .aside-edge::after {
     content: '';
     position: absolute;
     top: 0;
@@ -182,16 +197,14 @@
     mask-image: linear-gradient(to left, #000, transparent);
   }
 
-  #app:has(> #modeline) > aside::before,
-  .chat-side-edge::before {
+  .aside-edge::before {
     background-image: linear-gradient(180deg, var(--aurora-c1), var(--aurora-c2), var(--aurora-c3), var(--aurora-c1));
     background-size: 100% 480px;
     animation: aurora-drift calc(40s / var(--aurora-speed, 1)) linear infinite;
   }
 
   /* a second ribbon, going the other way at another pace, so the two never line up twice */
-  #app:has(> #modeline) > aside::after,
-  .chat-side-edge::after {
+  .aside-edge::after {
     background-image: linear-gradient(180deg, var(--aurora-c3), var(--aurora-c1), var(--aurora-c2), var(--aurora-c3));
     background-size: 100% 320px;
     animation: aurora-drift calc(27s / var(--aurora-speed, 1)) linear infinite reverse;
@@ -208,10 +221,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #app:has(> #modeline) > aside::before,
-    .chat-side-edge::before,
-    #app:has(> #modeline) > aside::after,
-    .chat-side-edge::after,
+    .aside-edge::before,
+    .aside-edge::after,
     #modeline,
     :root[data-working] .llm-composer-editor,
     :root[data-working] .repl-composer {
@@ -220,12 +231,11 @@
   }
 
   /* folded, the sidebar is its rail */
-  #app:has(> #modeline):has(> aside.folded) {
+  #app:has(> #modeline):has(> .aside-left.folded) {
     grid-template-columns: var(--rail-width, 2.75rem) minmax(0, 1fr) auto;
   }
 
-  aside.folded > .aside-panel,
-  aside.folded > .aside-resizer {
+  .aside-left.folded > :is(.aside-panel, .aside-resizer) {
     display: none;
   }
 
@@ -237,6 +247,11 @@
     width: 6px;
     cursor: col-resize;
     z-index: 4;
+  }
+
+  .aside-right > .aside-resizer {
+    right: auto;
+    left: 0;
   }
 
   #app:has(> #modeline) > #note-view,
@@ -1608,6 +1623,29 @@
     opacity: 0.9;
   }
 
+  /* while an answer is written, in Send's place: pause or play, and stop */
+  .llm-turn-btns {
+    flex: 1;
+    display: flex;
+    gap: 0.4rem;
+  }
+
+  .llm-turn-btns[hidden],
+  .llm-send-btn[hidden] {
+    display: none;
+  }
+
+  .llm-composer-controls .llm-turn-btns button {
+    flex: 1;
+    padding: 0.3rem 0;
+    font-size: 1.15rem;
+    line-height: 1;
+  }
+
+  .llm-composer-controls .llm-stop-btn:hover:not(:disabled) {
+    color: var(--error, #c33);
+  }
+
   /* the Vim switch: its name, and a pill that slides its knob across when on */
   .llm-vim-switch {
     display: flex;
@@ -2703,20 +2741,6 @@
   }
 
   /* the bar on the right of a chat being read */
-  #app:has(> #modeline) > #chat-side {
-    grid-column: 3;
-    grid-row: 1 / 4;
-    position: relative;
-    width: clamp(13rem, 24vw, 19rem);
-    height: 0;
-    min-height: 100%;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-  }
-
   #app > #chat-side[hidden],
   #app:has(> #note-view[hidden]) > #chat-side {
     display: none !important;
@@ -2724,26 +2748,12 @@
 
   #app > #chat-side.folded { display: none !important; }
 
-  /* what the sidebar has along its edge, the other way round: the bar's is the one by the note */
-  .chat-side-edge {
-    position: absolute;
-    inset: 0;
-    transform: scaleX(-1);
-    box-shadow: var(--edge-shadow, none);
-    pointer-events: none;
-    z-index: 3;
-  }
-
-  .chat-side-body {
-    flex: 1 1 0;
-    min-height: 0;
+  #chat-side > .aside-panel {
     display: flex;
     flex-direction: column;
-    padding: 0.75rem 0.5rem 0.5rem;
-    overflow-y: auto;
   }
 
-  .chat-side-body > .chat-settings { flex: 1 0 auto; }
+  #chat-side > .aside-panel > .chat-settings { flex: 1 0 auto; }
 
   /* the system prompt takes the room that is left */
   .chat-system {
@@ -2790,14 +2800,27 @@
     z-index: 3;
     flex: none;
     padding-block: 0.4rem;
+    margin-bottom: var(--chat-head-fade);
     background: var(--bg-surface);
+    --chat-head-fade: 1.25rem;
+  }
+
+  /* text fades out as it nears the header; at the top of the note the fade is over the room left for it, not the text */
+  #note-view > note > header:has(> .chat-head)::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    height: var(--chat-head-fade);
+    background: linear-gradient(to bottom, var(--bg-surface), transparent);
+    pointer-events: none;
   }
 
   /* the header is at the very top; a theme's padding would let it move before it stays */
   #app > #note-view:has(> note > header > .chat-head) { padding-top: 0 !important; }
 
   /* what is scrolled to is under the header, not behind it */
-  #note-view:has(> note > header > .chat-head) { scroll-padding-top: 3rem; }
+  #note-view:has(> note > header > .chat-head) { scroll-padding-top: 4.25rem; }
 
   .chat-head {
     display: flex;
