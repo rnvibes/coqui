@@ -1022,46 +1022,182 @@ export async function runChecks() {
     await wait(200);
   }
 
-  // the Chats panel: what new chats are set to, bound to the chat template, with a button that chooses a model's file
+  // a chat: the bar on its right, with its title and settings, and the header of its note
   {
     seed('tc', '@:/template/chat', '');
-    M().notes.get('tc').fields = [{ name: 'model', text: '' }, { name: 'max-tokens', text: '8192' }, { name: 'context-window', text: '16384' }];
+    M().notes.get('tc').fields = [{ name: 'model', text: '' }, { name: 'max-tokens', text: '8192' }];
     M().withChats = true;
     await emit('new-chat');
     await wait(400);
     $('aside [data-panel="sidebar.chats"]')?.click();
     await wait(300);
-    const held = (name) => M().notes.get('tc').fields.find((f) => f.name === name)?.text;
-    const settings = () => $('aside .chat-settings');
-    const foot = settings()?.getBoundingClientRect().bottom;
-    const panelFoot = $('aside .aside-panel').getBoundingClientRect().bottom;
-    check('chats: the settings are at the foot of the panel', foot > 0 && panelFoot - foot >= 0 && panelFoot - foot < 24, { foot, panelFoot });
+    const chat = () => [...M().notes.values()].find((n) => n.title === title());
+    const held = (name, n = chat()) => n?.fields.find((f) => f.name === name)?.text;
+    const side = () => $('#chat-side');
+    const settings = () => $('#chat-side .chat-settings');
+    const bar = (bind) => settings().querySelector(`[data-bind="${bind}"]`);
     const chatBox = () => $('#note-view .llm-composer');
+    const put = async (at, value) => {
+      at.value = value;
+      at.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(300);
+    };
+    const box = (q) => $(q).getBoundingClientRect();
+    check('chat bar: it is on the right, over the modeline, and not in the panel', settings() && !$('aside .chat-settings') && box('#chat-side').left >= box('#note-view').right - 1 && box('#chat-side').bottom <= box('#modeline').top + 1 && box('#chat-side').right <= innerWidth, { side: box('#chat-side'), view: box('#note-view') });
     const keptBox = chatBox();
-    const maxTokens = settings().querySelector('[data-bind="fields.max-tokens"]');
-    maxTokens.value = '512';
-    maxTokens.dispatchEvent(new Event('change', { bubbles: true }));
+    await put(bar('fields.max-tokens'), '512');
+    check('chat bar: a number is saved on the chat, not on the template', String(held('max-tokens')) === '512' && held('max-tokens', M().notes.get('tc')) === '8192', held('max-tokens'));
+    check('chat bar: and the box being typed in stays', keptBox && chatBox() === keptBox, null);
+    const without = !bar('fields.reasoning-effort');
+    bar('fields.thinking').click();
     await wait(300);
-    check('chats: a number is saved on the template', String(held('max-tokens')) === '512', held('max-tokens'));
-    check('chats: and the chat being written in keeps its box', keptBox && chatBox() === keptBox, null);
-    const effortRow = () => settings().querySelector('[data-bind="fields.reasoning-effort"]');
-    const thinkingBox = () => settings().querySelector('[data-bind="fields.thinking"]');
-    const without = !effortRow();
-    thinkingBox().click();
+    check('chat bar: the reasoning effort is there while thinking is on', without && held('thinking') === 'on' && Boolean(bar('fields.reasoning-effort')), held('thinking'));
+    check('chat bar: the thinking box is the size of a box', bar('fields.thinking').getBoundingClientRect().width < 30, null);
+    bar('fields.thinking').click();
     await wait(300);
-    check('chats: the reasoning effort is there while thinking is on', without && held('thinking') === 'on' && Boolean(effortRow()), held('thinking'));
-    check('chats: the thinking box is the size of a box', thinkingBox().getBoundingClientRect().width < 30, thinkingBox().getBoundingClientRect().width);
-    thinkingBox().click();
+    check('chat bar: and goes when it is off', held('thinking') === 'off' && !bar('fields.reasoning-effort'), held('thinking'));
+    const id = chat().id;
+    await put(bar('title'), 'Mine');
+    check('chat bar: its title is changed there', M().notes.get(id).title === 'Mine' && title() === 'Mine' && chatBox() === keptBox, title());
+    await put(bar('title'), '@:/template/chat');
+    check('chat bar: one that is taken is refused and put back', title() === 'Mine' && bar('title').value === 'Mine' && document.querySelector('[role=alert]') && [...document.querySelectorAll('#app > p')].some((p) => p.textContent.includes('already exists')), bar('title').value);
+    const sparkle = () => settings().querySelector('[data-chat-action="title"]');
+    M().titles = 'Theirs';
+    sparkle().click();
     await wait(300);
-    check('chats: and goes when it is off', held('thinking') === 'off' && !effortRow(), held('thinking'));
-    M().pick = null;
-    settings().querySelector('[data-chat-action="model"]').click();
+    check('chat bar: a chat with nothing in it keeps its title', title() === 'Mine', title());
+
+    // an answer being written: the bar still works, and nothing of it undoes the answer
+    const send = async (text) => {
+      const cm = chatBox().querySelector('.cm-content').cmTile.view;
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text } });
+      chatBox().requestSubmit();
+      await wait(200);
+    };
+    let answer;
+    M().answering = new Promise((ok) => (answer = ok));
+    await send('why tea?');
+    check('chat bar: while the model answers it is not asked for a title', sparkle().getAttribute('aria-disabled') === 'true', null);
+    const saves = M().calls.filter(([c]) => c === 'save_note').length;
+    await put(bar('title'), 'Renamed');
+    check('chat bar: a title is changed meanwhile, at once', M().notes.get(id).title === 'Renamed' && M().calls.filter(([c]) => c === 'save_note').length === saves, M().notes.get(id).title);
+    answer();
+    M().answering = null;
+    await wait(500);
+    check('chat bar: and the answer is there', $('#note-view .note-body').textContent.includes('Mock reply') && title() === 'Renamed' && sparkle().getAttribute('aria-disabled') === 'false', title());
+    let titled;
+    M().titling = new Promise((ok) => (titled = ok));
+    sparkle().click();
+    await wait(100);
+    const working = sparkle().classList.contains('working');
+    titled();
+    M().titling = null;
+    await wait(400);
+    check('chat bar: the model titles it', working && title() === 'Theirs' && bar('title').value === 'Theirs' && !sparkle().classList.contains('working'), title());
+    M().fail.chat_title = 'no model set';
+    sparkle().click();
+    await wait(300);
+    check('chat bar: when it cannot, it says why', [...document.querySelectorAll('#app > p')].some((p) => p.textContent.includes('no model set')), null);
+    delete M().fail.chat_title;
+
+    // what is being typed outlives a drawing of the bar
+    bar('title').focus();
+    bar('title').value = 'Half a ti';
+    await put(bar('fields.max-tokens'), '600');
+    check('chat bar: what is being typed in it is not lost', bar('title').value === 'Half a ti', bar('title').value);
+    bar('title').value = 'Theirs';
+
+    const prompt = bar('fields.system-prompt');
+    check('chat bar: the system prompt takes the room that is left', prompt.getBoundingClientRect().height > 200 && box('#chat-side').bottom - prompt.getBoundingClientRect().bottom < 24, prompt.getBoundingClientRect().height);
+    prompt.value = '@(note “Some prompt”)';
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    await put(prompt, prompt.value);
+    check('chat bar: and sets the field, with an expression as it is written, its quotes straight', held('system-prompt') === '@(note "Some prompt")' && bar('fields.system-prompt').value === '@(note "Some prompt")', held('system-prompt'));
+    const edge = $('#chat-side .chat-side-edge');
+    check('chat bar: it has the glow of the sidebar, on the edge by the note', ['animationName', 'width', 'right'].every((p) => getComputedStyle(edge, '::before')[p] === getComputedStyle($('#app > aside'), '::before')[p]) && getComputedStyle(edge).transform.startsWith('matrix(-1'), null);
+
+    const wide = box('#note-view').width;
+    $('#modeline [data-action="toggle-mode"]').click();
     await wait(200);
-    check('chats: choosing no file changes nothing', held('model') === '', held('model'));
+    check('modeline: a click on the mode edits', editing(), null);
+    $('#modeline [data-action="toggle-mode"]').click();
+    await wait(400);
+    check('modeline: and again reads', !editing(), null);
+    const gear = () => $('#modeline .modeline-right-settings');
+    const last = gear() && box('#modeline .modeline-right').right - gear().getBoundingClientRect().right < 2 && gear().querySelector('.ph-gear-six');
+    gear().click();
+    await wait(100);
+    check('chat bar: the gear at the end of the modeline puts it away, and the note has its room', last && !$('#chat-side button') && !side().checkVisibility() && box('#note-view').width > wide + 200, box('#note-view').width);
+    gear().click();
+    await wait(100);
+    check('chat bar: and brings it back', side().checkVisibility() && box('#note-view').width === wide, null);
+
+    const head = () => $('#note-view note > header .chat-head');
+    // a page that is not looked at runs no transitions: what it ends at
+    const seen = () => {
+      head().style.transition = 'none';
+      return getComputedStyle(head()).opacity !== '0';
+    };
+    const over = (q) => $(q).dispatchEvent(new PointerEvent('pointerenter'));
+    const out = (q) => $(q).dispatchEvent(new PointerEvent('pointerleave'));
+    document.activeElement?.blur();
+    const quiet = head() && !seen();
+    const top = box('#note-view .note-body').top;
+    over('#note-view .note-body');
+    await wait(1500);
+    out('#note-view .note-body');
+    await wait(2000);
+    const left = !seen();
+    over('#note-view .note-body');
+    await wait(2500);
+    const early = !seen();
+    await wait(1000);
+    check('chat header: it shows when the pointer has been on the text for 3 seconds', quiet && left && early && seen(), { quiet, left, early, shown: seen() });
+    {
+      // a row of the note, in its flow, that stays at the top as the text scrolls
+      const view = $('#note-view');
+      const row = $('#note-view note > header');
+      const under = box('#note-view .note-body').top >= row.getBoundingClientRect().bottom - 0.5;
+      const long = document.createElement('div');
+      long.style.height = '3000px';
+      $('#note-view .note-body').append(long);
+      const at = row.getBoundingClientRect().top;
+      view.scrollTop = 1500;
+      const still = Math.abs(row.getBoundingClientRect().top - view.getBoundingClientRect().top) <= 2 && view.scrollTop > 1000;
+      const solid = getComputedStyle(row).backgroundColor;
+      view.scrollTop = 0;
+      long.remove();
+      check('chat header: the text begins under it, and it stays while the text scrolls', under && still && !/, 0\)$|transparent/.test(solid), { under, still, solid, at });
+    }
+    check('chat header: and moves nothing', box('#note-view .note-body').top === top, null);
+    check('chat header: it has the tokens, which the modeline has not', /^note\(\d+ tok\) think\(\d+ tok\)$/.test(head().querySelector('.chat-tokens').textContent) && !$('#modeline').textContent.includes('tok'), head().textContent);
+    out('#note-view .note-body'); // to the header
+    const onIt = seen();
+    M().pick = null;
+    const modelButton = () => [...head().querySelectorAll('button')].at(-1);
+    modelButton().click();
+    await wait(200);
+    check('chat header: choosing no file changes nothing', onIt && held('model') === '' && modelButton().textContent.includes('Set Model'), held('model'));
     M().pick = '/m/Gemma.gguf';
-    settings().querySelector('[data-chat-action="model"]').click();
+    modelButton().click();
+    await wait(400);
+    check('chat header: the button sets the model of the chat alone, and then offers to change it', held('model') === 'Gemma' && held('model', M().notes.get('tc')) === '' && modelButton().textContent.includes('Change Model'), head().textContent);
+    document.activeElement?.blur();
+    out('#note-view');
+    await wait(400);
+    check('chat header: it goes when the pointer leaves the note', !seen(), null);
+
+    await command('open Menu note');
     await wait(300);
-    check('chats: the button sets the model and then offers to change it', held('model') === 'Gemma' && settings().textContent.includes('Change Model'), { held: held('model'), text: settings().textContent });
+    check('chat: another note has neither, nor the gear', side().hidden && !head() && !gear(), null);
+    await command('open @:/template/chat');
+    await wait(300);
+    check('chat: the template has the settings of new chats', settings()?.textContent.includes('New chats') && !bar('title') && head(), settings()?.textContent);
+    key(document.body, 'i');
+    await wait(200);
+    check('chat: while a note is edited the bar is away', !side().checkVisibility(), null);
+    await escEsc();
+    await wait(300);
     M().pick = null;
     M().withChats = false;
   }

@@ -66,7 +66,7 @@ export function markCurrent(root, id) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, onNewChat, onSetModel, onSetupModel, setMessage }) {
+export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, onNewChat, setMessage }) {
   const state = loadSidebarState();
   // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
   // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
@@ -241,12 +241,6 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     }
     else if (at.dataset.chatAction === 'new') {
       onNewChat?.();
-    }
-    else if (at.dataset.chatAction === 'model') {
-      onSetModel?.(at.dataset.note);
-    }
-    else if (at.dataset.chatAction === 'setup') {
-      onSetupModel?.();
     }
     else if (at.hasAttribute('data-fold')) fold();
     else onOpen(at.dataset.id);

@@ -128,6 +128,8 @@ pub struct Scene<'a> {
     /// Today, and the date the calendar is looking at (today until the page says otherwise).
     pub today: jiff::civil::Date,
     pub focus: jiff::civil::Date,
+    /// The note on the page, for a component that is about it.
+    pub about: Option<String>,
     /// The place being drawn, and what the scripts of the notes at and under it gave, by note id. They are run
     /// together, on one engine, the first time one is asked for.
     root: std::cell::RefCell<String>,
@@ -140,6 +142,7 @@ impl<'a> Scene<'a> {
         Ok(Scene {
             today,
             focus: today,
+            about: None,
             conn,
             safe_mode,
             notes: component_notes(conn)?,
@@ -151,6 +154,11 @@ impl<'a> Scene<'a> {
     }
 
     /// The calendar looks at `focus`, a date such as `2026-03-15`; one that is not a date leaves it on today.
+    pub fn about(mut self, note: Option<String>) -> Self {
+        self.about = note;
+        self
+    }
+
     pub fn focused(mut self, focus: Option<&str>) -> Self {
         if let Some(d) = focus.and_then(|f| f.trim().parse::<jiff::civil::Date>().ok()) {
             self.focus = d;
@@ -299,12 +307,12 @@ pub fn mistake(msg: &str) -> Node {
 /// The component at a place, as a page. Drawn off the main thread: its scripts may take a while, and the window must
 /// not wait on them.
 #[tauri::command]
-pub async fn draw_component(state: tauri::State<'_, crate::vault::AppState>, location: String, focus: Option<String>) -> Result<String, String> {
+pub async fn draw_component(state: tauri::State<'_, crate::vault::AppState>, location: String, focus: Option<String>, note: Option<String>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = session.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-        let scene = Scene::new(&session.conn, session.safe_mode)?.focused(focus.as_deref());
+        let scene = Scene::new(&session.conn, session.safe_mode)?.focused(focus.as_deref()).about(note);
         Ok(crate::node::to_html(&scene.draw(&location)))
     })
     .await

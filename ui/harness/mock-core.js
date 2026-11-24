@@ -100,7 +100,7 @@ const handlers = {
   },
   // the sidebar as the app draws it with its shipped components and no lists: the rail, the Notes panel listing every
   // note, and the Files panel's mount point (see src-tauri/src/component)
-  draw_component: ({ location, focus }) => {
+  draw_component: ({ location, focus, note }) => {
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     if (location === 'sidebar.collapsed') {
       const panel = (at, label, icon) => `<a href="#" role="button" class="rail-panel" data-panel="${at}" title="${label}" aria-label="${label}"><span class="ph ph-${icon}" aria-hidden="true"></span></a>`;
@@ -108,9 +108,17 @@ const handlers = {
     }
     // the Chats panel, as the backend draws it, with what the template holds
     if (location === 'sidebar.chats') {
-      const set = (name) => esc(M.notes.get('tc')?.fields.find((f) => f.name === name)?.text ?? '');
-      const number = (name, label) => `<label class="chat-setting"><span class="chat-setting-name">${label}</span><input type="number" min="1" step="1" data-bind="fields.${name}" data-note="tc" placeholder="16384" value="${set(name)}"></label>`;
-      return `<div class="side-panel chats-panel" data-location="sidebar.chats"><div class="side-head"><strong>Chats</strong><a href="#" role="button" class="side-btn" data-chat-action="new"><span class="ph ph-plus"></span> New chat</a></div><ul class="side-list"></ul><div class="chat-settings" data-location="sidebar.chats.settings"><div class="side-title">New chats</div><label class="chat-setting"><span class="chat-setting-name">Thinking</span><input type="checkbox" data-bind="fields.thinking" data-note="tc"${set('thinking') === 'on' ? ' checked' : ''}></label>${set('thinking') === 'on' ? '<label class="chat-setting"><span class="chat-setting-name">Reasoning effort</span><select data-bind="fields.reasoning-effort" data-note="tc"><option value="">Default</option><option value="low">Low</option></select></label>' : ''}${number('max-tokens', 'Max tokens')}${number('context-window', 'Context window')}<div class="chat-settings-foot"><a href="#" role="button" class="side-btn" data-chat-action="setup"><span class="ph ph-download-simple"></span> Set Up…</a><a href="#" role="button" class="side-btn" data-chat-action="model" data-note="tc"><span class="ph ph-cube"></span> ${set('model') ? 'Change' : 'Set'} Model</a></div></div></div>`;
+      return '<div class="side-panel chats-panel" data-location="sidebar.chats"><div class="side-head"><strong>Chats</strong><a href="#" role="button" class="side-btn" data-chat-action="new"><span class="ph ph-plus"></span> New chat</a></div><ul class="side-list"></ul></div>';
+    }
+    // the bar of a chat, or of the template
+    if (location === 'sidebar.chats.settings') {
+      const n = M.notes.get(note);
+      const set = (name) => esc(n.fields.find((f) => f.name === name)?.text ?? '');
+      const number = (name, label) => `<label class="chat-setting"><span class="chat-setting-name">${label}</span><input type="number" min="1" step="1" data-bind="fields.${name}" data-note="${n.id}" placeholder="16384" value="${set(name)}"></label>`;
+      const top = n.content_type === 'vnd.note-chat'
+        ? `<div class="chat-setting"><span class="chat-setting-name">Chat</span><span class="chat-title"><input type="text" aria-label="Title of the chat" autocomplete="off" data-bind="title" data-note="${n.id}" value="${esc(n.title)}"><a href="#" role="button" class="side-btn" data-chat-action="title" data-note="${n.id}" title="Have the model title this chat"><span class="ph ph-sparkle"></span></a></span></div>`
+        : '<div class="side-title">New chats</div>';
+      return `<div class="chat-settings" data-location="sidebar.chats.settings">${top}<label class="chat-setting"><span class="chat-setting-name">Thinking</span><input type="checkbox" data-bind="fields.thinking" data-note="${n.id}"${set('thinking') === 'on' ? ' checked' : ''}></label>${set('thinking') === 'on' ? `<label class="chat-setting"><span class="chat-setting-name">Reasoning effort</span><select data-bind="fields.reasoning-effort" data-note="${n.id}"><option value="">Default</option><option value="low">Low</option></select></label>` : ''}${number('max-tokens', 'Max tokens')}${number('context-window', 'Context window')}<label class="chat-system"><span class="chat-setting-name">System prompt</span><textarea data-bind="fields.system-prompt" data-note="${n.id}" rows="6">${set('system-prompt')}</textarea></label></div>`;
     }
     if (location === 'sidebar.files') return '<div class="file-explorer-mount" data-mount="files" data-location="sidebar.files"></div>';
     // the calendar, much reduced: tabs over lists whose rows say what the focus becomes, and a main page that says its focus
@@ -332,6 +340,11 @@ const handlers = {
   model_prepare: () => null,
   set_bound: ({ noteId, prop, control }) => {
     const n = M.notes.get(noteId);
+    if (prop === 'title') {
+      if (byTitle(control.value) && byTitle(control.value) !== n) throw `a note titled "${control.value}" already exists`;
+      n.title = control.value;
+      return structuredClone(n);
+    }
     const name = prop.replace(/^fields\./, '');
     n.fields = [...n.fields.filter((f) => f.name !== name), { name, text: control.type === 'checkbox' ? (control.checked ? 'on' : 'off') : control.value }];
     return structuredClone(n);
@@ -351,12 +364,20 @@ const handlers = {
     M.setup.needed = false;
     return { id: 'own', title: 'Own' };
   },
+  // `M.titles` is what the model gives
+  chat_title: async ({ noteId }) => {
+    const n = M.notes.get(noteId);
+    await M.titling;
+    if (n.content.trim()) n.title = M.titles;
+    return structuredClone(n);
+  },
   set_chat_model: ({ noteId, path }) => {
     const n = M.notes.get(noteId);
     n.fields = [...n.fields.filter((f) => f.name !== 'model'), { name: 'model', text: path.split('/').pop().replace('.gguf', '') }];
     return structuredClone(n);
   },
   llm_chat: async ({ noteId, prompt }) => {
+    await M.answering;
     const n = M.notes.get(noteId);
     if (!n) throw 'chat note not found';
     const emitStream = (kind, text) => {

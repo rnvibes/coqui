@@ -1,5 +1,5 @@
 // The status line: status data, zero-churn DOM updates, and interactive segments.
-import { el } from './dom.js';
+import { el, icon } from './dom.js';
 
 export const MODE_LABELS = {
   view: 'VIEW',
@@ -58,6 +58,9 @@ export function formatTokens(n) {
   return `${Math.round(n / 1000)}K`;
 }
 
+/** What a chat holds, said. */
+export const tokensText = (t) => `note(${formatTokens(t.note)} tok) think(${formatTokens(t.think)} tok)`;
+
 export const TOAST_MAX = 100;
 /** A toast's text, cut to TOAST_MAX characters with an ellipsis. */
 export function toastText(text) {
@@ -66,13 +69,10 @@ export function toastText(text) {
 }
 
 /** The two halves of the line as text. `mode` is 'view' or a Vim mode. */
-export function modelineText({ mode = 'view', title = '', tags = [], scratch = false, words = 0, line = 1, col = 1, lines = 1, scroll = 'All', chatTokens = null }) {
+export function modelineText({ mode = 'view', title = '', tags = [], scratch = false, words = 0, line = 1, col = 1, lines = 1, scroll = 'All' }) {
   const left = [MODE_LABELS[mode] || MODE_LABELS.normal, title.trim() || 'Untitled Note', ...tags];
   if (scratch) left.push('scratch');
   const right = [];
-  if (chatTokens) {
-    right.push(`note(${formatTokens(chatTokens.note)} tok) think(${formatTokens(chatTokens.think)} tok)`);
-  }
   right.push(`${words} ${words === 1 ? 'word' : 'words'}`);
   if (mode !== 'view') right.push(`Ln ${line}, Col ${col}`);
   right.push(mode === 'view' ? scroll : scrollPercent(line, lines));
@@ -80,7 +80,7 @@ export function modelineText({ mode = 'view', title = '', tags = [], scratch = f
 }
 
 /** Build a modeline painter bound to its host and the page's live state. */
-export function createModeline({ host, getState, refresh = () => {}, onToggleMode, onSave, onScrollToggle }) {
+export function createModeline({ host, getState, refresh = () => {}, onToggleMode, onSave, onScrollToggle, onSettings }) {
   const leftEl = el('span', '', { className: 'modeline-left' });
   const midSep = el('span', '  ‖  ', { className: 'modeline-sep' });
   const rightEl = el('span', '', { className: 'modeline-right' });
@@ -115,13 +115,20 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     return token;
   };
 
-  host.addEventListener('click', (e) => {
-    const seg = e.target?.closest?.('[data-action]');
-    if (!seg) return;
-    const action = seg.dataset.action;
+  const act = (e) => {
+    const action = e.target?.closest?.('[data-action]')?.dataset.action;
     if (action === 'toggle-mode') onToggleMode?.();
     else if (action === 'save') onSave?.();
     else if (action === 'scroll') onScrollToggle?.();
+    else if (action === 'settings') onSettings?.();
+    return Boolean(action);
+  };
+  host.addEventListener('click', act);
+  host.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (!act(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
   });
 
   // Track last rendered signature per side so scroll/cursor ticks patch text in place without DOM churn.
@@ -147,14 +154,20 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     const nextCache = [];
     segments.forEach((segment, index) => {
       if (index) children.push(el('span', side === 'left' ? ' ▸ ' : ' ◂ ', { className: 'modeline-sep' }));
-      const attrs = {
-        className: `modeline-segment modeline-${side}-${segment.kind}`,
-        ...(index === 0 ? { 'data-first': '' } : {}),
-        ...(index === segments.length - 1 ? { 'data-last': '' } : {}),
-        ...(segment.action ? { 'data-action': segment.action, role: 'button', tabindex: '0' } : {}),
-        ...(segment.title ? { title: segment.title } : {}),
-      };
-      const node = el('span', segment.text, attrs);
+      const node = el('span', segment.text, { className: `modeline-segment modeline-${side}-${segment.kind}`, title: segment.title ?? '' });
+      // attributes, which the styles and the click go by
+      if (index === 0) node.dataset.first = '';
+      if (index === segments.length - 1) node.dataset.last = '';
+      if (segment.action) {
+        node.dataset.action = segment.action;
+        node.setAttribute('role', 'button');
+        node.tabIndex = 0;
+      }
+      if (segment.icon) {
+        node.append(icon(segment.icon));
+        node.setAttribute('aria-label', segment.title);
+        node.setAttribute('aria-pressed', String(Boolean(segment.pressed)));
+      }
       children.push(node);
       nextCache.push({ kind: segment.kind, text: segment.text, action: segment.action, title: segment.title, node });
     });
@@ -164,7 +177,7 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
 
   const paintModeline = function paintModeline() {
     refresh();
-    const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl } = getState();
+    const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl, side } = getState();
     if (stage?.current) {
       host.dataset.mode = 'stage';
       const left = [
@@ -179,9 +192,8 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     }
 
     let info;
-    let docText = note.content;
     if (mode === 'edit' && view) {
-      docText = view.state.doc.toString();
+      const docText = view.state.doc.toString();
       const sel = view.state.selection.main;
       const line = view.state.doc.lineAt(sel.head);
       info = { mode: vimMode, line: line.number, col: sel.head - line.from + 1, lines: view.state.doc.lines, words: countWords(docText) };
@@ -206,10 +218,6 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     if (scratch) left.push({ kind: 'scratch', text: 'scratch', action: 'save', title: 'Unsaved scratch vault — click to save' });
 
     const right = [];
-    if (note.content_type === 'vnd.note-chat') {
-      const t = chatTokenStats(docText);
-      right.push({ kind: 'tokens', text: `note(${formatTokens(t.note)} tok) think(${formatTokens(t.think)} tok)` });
-    }
     right.push({ kind: 'words', text: `${info.words} ${info.words === 1 ? 'word' : 'words'}` });
     if (info.mode !== 'view') right.push({ kind: 'position', text: `Ln ${info.line}, Col ${info.col}` });
     const scrollText = info.mode === 'view' ? info.scroll : scrollPercent(info.line, info.lines);
@@ -219,6 +227,8 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
       action: scrollText !== 'All' ? 'scroll' : undefined,
       title: scrollText !== 'All' ? 'Jump to top / bottom' : undefined,
     });
+    // the bar of a chat: `side` is 'open' or 'folded' where there is one
+    if (side) right.push({ kind: 'settings', text: '', icon: 'gear-six', pressed: side === 'open', action: 'settings', title: side === 'open' ? 'Hide the settings of this chat' : 'Show the settings of this chat' });
 
     syncSegments(leftEl, left, 'left');
     syncSegments(rightEl, right, 'right');

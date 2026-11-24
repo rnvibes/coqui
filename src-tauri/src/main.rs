@@ -144,6 +144,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             template::new_from_template,
             template::fill_template,
             llm::llm_chat,
+            llm::chat_title,
             model_note::model_status,
             model_note::model_load,
             model_note::model_unload,

@@ -160,7 +160,7 @@ pub fn scan_file(path: &str, model: Option<&crate::model_note::Choice>) -> Citat
             known.field("year"),
             known.field("doi"),
         );
-        crate::llm::complete_once(model?, SYSTEM_PROMPT, &prompt, 512).ok()
+        crate::llm::complete_once(model?, SYSTEM_PROMPT, &prompt, 512, None).ok()
     })
 }
 

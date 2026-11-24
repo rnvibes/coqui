@@ -113,7 +113,7 @@
 
   #app:has(> #modeline) {
     display: grid;
-    grid-template-columns: var(--aside-width, clamp(12rem, 30vw, 60vw)) minmax(0, 1fr);
+    grid-template-columns: var(--aside-width, clamp(12rem, 30vw, 60vw)) minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr) auto auto auto auto;
     height: 100%;
     max-height: 100%;
@@ -166,7 +166,9 @@
   }
 
   #app:has(> #modeline) > aside::before,
-  #app:has(> #modeline) > aside::after {
+  .chat-side-edge::before,
+  #app:has(> #modeline) > aside::after,
+  .chat-side-edge::after {
     content: '';
     position: absolute;
     top: 0;
@@ -180,14 +182,16 @@
     mask-image: linear-gradient(to left, #000, transparent);
   }
 
-  #app:has(> #modeline) > aside::before {
+  #app:has(> #modeline) > aside::before,
+  .chat-side-edge::before {
     background-image: linear-gradient(180deg, var(--aurora-c1), var(--aurora-c2), var(--aurora-c3), var(--aurora-c1));
     background-size: 100% 480px;
     animation: aurora-drift calc(40s / var(--aurora-speed, 1)) linear infinite;
   }
 
   /* a second ribbon, going the other way at another pace, so the two never line up twice */
-  #app:has(> #modeline) > aside::after {
+  #app:has(> #modeline) > aside::after,
+  .chat-side-edge::after {
     background-image: linear-gradient(180deg, var(--aurora-c3), var(--aurora-c1), var(--aurora-c2), var(--aurora-c3));
     background-size: 100% 320px;
     animation: aurora-drift calc(27s / var(--aurora-speed, 1)) linear infinite reverse;
@@ -205,7 +209,9 @@
 
   @media (prefers-reduced-motion: reduce) {
     #app:has(> #modeline) > aside::before,
+    .chat-side-edge::before,
     #app:has(> #modeline) > aside::after,
+    .chat-side-edge::after,
     #modeline,
     :root[data-working] .llm-composer-editor,
     :root[data-working] .repl-composer {
@@ -215,7 +221,7 @@
 
   /* folded, the sidebar is its rail */
   #app:has(> #modeline):has(> aside.folded) {
-    grid-template-columns: var(--rail-width, 2.75rem) minmax(0, 1fr);
+    grid-template-columns: var(--rail-width, 2.75rem) minmax(0, 1fr) auto;
   }
 
   aside.folded > .aside-panel,
@@ -438,6 +444,8 @@
     min-width: 3.1rem;
     justify-content: center;
   }
+
+  #modeline .modeline-right-settings { font-size: 1.25em; color: var(--text-main); }
 
   /* an empty message line is not a part worth drawing */
   #app > p:empty {
@@ -2692,10 +2700,136 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    margin-top: auto;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
   }
+
+  /* the bar on the right of a chat being read */
+  #app:has(> #modeline) > #chat-side {
+    grid-column: 3;
+    grid-row: 1 / 4;
+    position: relative;
+    width: clamp(13rem, 24vw, 19rem);
+    height: 0;
+    min-height: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+
+  #app > #chat-side[hidden],
+  #app:has(> #note-view[hidden]) > #chat-side {
+    display: none !important;
+  }
+
+  #app > #chat-side.folded { display: none !important; }
+
+  /* what the sidebar has along its edge, the other way round: the bar's is the one by the note */
+  .chat-side-edge {
+    position: absolute;
+    inset: 0;
+    transform: scaleX(-1);
+    box-shadow: var(--edge-shadow, none);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .chat-side-body {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0.75rem 0.5rem 0.5rem;
+    overflow-y: auto;
+  }
+
+  .chat-side-body > .chat-settings { flex: 1 0 auto; }
+
+  /* the system prompt takes the room that is left */
+  .chat-system {
+    flex: 1 0 10rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.5rem;
+  }
+
+  .chat-system > textarea {
+    flex: 1;
+    width: 100%;
+    box-sizing: border-box;
+    resize: none;
+    font: inherit;
+  }
+
+  .chat-title {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .chat-title > input { flex: 1; }
+  .chat-title > .side-btn { padding: 0.3rem; font-size: 0.95rem; }
+  .chat-title > .side-btn[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+  .chat-title > .side-btn.working { animation: chat-titling 1.2s ease-in-out infinite; }
+
+  @keyframes chat-titling {
+    50% { opacity: 1; color: var(--accent); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-title > .side-btn.working { animation: none; }
+  }
+
+  /* a chat's header is a row of the note that stays at the top of the view: the text begins under it and scrolls away at
+     its edge. The row is there when the header is not shown, so the text does not move when it is */
+  #note-view > note > header:has(> .chat-head) {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    flex: none;
+    padding-block: 0.4rem;
+    background: var(--bg-surface);
+  }
+
+  /* the header is at the very top; a theme's padding would let it move before it stays */
+  #app > #note-view:has(> note > header > .chat-head) { padding-top: 0 !important; }
+
+  /* what is scrolled to is under the header, not behind it */
+  #note-view:has(> note > header > .chat-head) { scroll-padding-top: 3rem; }
+
+  .chat-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+
+  .chat-head.shown,
+  .chat-head:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (hover: none) {
+    .chat-head { opacity: 1; pointer-events: auto; }
+  }
+
+  .chat-tokens {
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+
+  .chat-head-buttons { display: flex; gap: 0.5rem; margin-left: auto; }
 
   .chat-setting {
     display: grid;
@@ -2716,13 +2850,6 @@
   .chat-setting input[type='checkbox'] {
     width: auto;
     justify-self: start;
-  }
-
-  .chat-settings-foot {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
   }
 
   /* the setup of a model */

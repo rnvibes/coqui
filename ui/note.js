@@ -43,7 +43,10 @@ import { buildReplComposer } from './repl-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
+import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline } from './modeline.js';
+
+const CHAT_TEMPLATE = '@:/template/chat';
 
 let teardown = null;
 
@@ -126,7 +129,19 @@ export function showNote(root, status, onLock, notice = '') {
   editorHost.className = 'note-edit-editor';
   editEl.append(toolbar, editorHost, mediaEl, metaEl);
   const { aside, rail, panel } = buildAside();
-  root.append(aside, viewEl, editEl, stageEl, cmdForm, message, modeline);
+  const chatSide = createChatSide({
+    draw: (id) => call('draw_component', { location: 'sidebar.chats.settings', note: id }),
+    onChange: (e) => onBoundChange(e),
+    onTitle: (id) => titleChat(id),
+  });
+  const chatHeader = createChatHeader({
+    host: headerEl,
+    viewEl,
+    textEl: bodyEl,
+    onSetup: () => enqueue(() => setupModel({ chat: note.id })),
+    onModel: () => enqueue(() => chooseModel(note.id)),
+  });
+  root.append(aside, viewEl, editEl, stageEl, chatSide.el, cmdForm, message, modeline);
 
   const sidebar = createSidebar({
     aside,
@@ -157,8 +172,6 @@ export function showNote(root, status, onLock, notice = '') {
     showMain: (html, opts) => stage.showPanel(html, opts),
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
-    onSetModel: (templateId) => enqueue(() => chooseModel(templateId)),
-    onSetupModel: () => enqueue(() => setupModel()),
     onNewChat: () => enqueue(() => newChat()),
     setMessage: (text) => setMessage(text),
   });
@@ -273,7 +286,7 @@ export function showNote(root, status, onLock, notice = '') {
     readout.textContent = `${e.target.value}${suffix}`;
   });
 
-  // the sidebar has bound controls too (the settings of new chats)
+  // the bar of a chat has bound controls too
   const onBoundChange = (e) => {
     const task = taskOf(e.target.dataset);
     const bound = !task && e.target.dataset && bindingOf(e.target.dataset);
@@ -286,15 +299,19 @@ export function showNote(root, status, onLock, notice = '') {
     // what the reader chose, read now: by the time the queue gets to it the control may have moved on
     const done = e.target.checked;
     const control = bound ? { type: e.target.type, checked: e.target.checked, value: e.target.value } : null;
-    // a change in the sidebar leaves a chat's page as it is, with what is being typed in its box
-    const repaint = viewEl.contains(e.target) || !isLlmNote();
-    enqueue(() => applyChange({ task, bound, done, control, repaint }));
+    // a change in a chat's bar leaves its page as it is, with what is being typed in its box, and does not wait for an answer
+    // that is being written
+    const inSide = chatSide.el.contains(e.target);
+    const change = () => applyChange({ task, bound, done, control, inSide });
+    if (inSide && llmSending) change().catch((err) => setMessage(String(err)));
+    else enqueue(change);
   };
   viewEl.addEventListener('change', onBoundChange);
   panel.addEventListener('change', onBoundChange);
 
-  async function applyChange({ task, bound, done, control, repaint }) {
-    if ((task || bound).noteId === note.id) {
+  async function applyChange({ task, bound, done, control, inSide }) {
+    // the bar is beside a note being read, which holds nothing unsaved; saving it would undo an answer being written
+    if ((task || bound).noteId === note.id && !inSide) {
       syncFromEditor();
       if (!(await save())) return;
     }
@@ -310,12 +327,41 @@ export function showNote(root, status, onLock, notice = '') {
     } catch (err) {
       setMessage(String(err));
     }
-    if (repaint) await paintView();
+    if (inSide && isLlmNote()) void paintChatSide();
+    else await paintView();
     paintModeline();
     void refreshSidebar();
   }
 
-  // choose the file of the model new chats ask; the backend makes its note and sets the template
+  /** Have the model of a chat title it. Not in the queue: it takes a while, and the page is not waiting for it. */
+  async function titleChat(id) {
+    setMessage('');
+    const was = note.title;
+    let titled;
+    try {
+      titled = await call('chat_title', { noteId: id });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    await enqueue(async () => {
+      if (note.id === id && mode === 'view') {
+        // read again: an answer may have been written meanwhile
+        const fresh = await call('get_note', { id });
+        if (fresh && note.id === id) applySaved(fresh);
+        void paintChatSide();
+      } else if (note.id === id) {
+        // it is being edited: the title is all that changed, unless another is being typed
+        if (note.title === was) {
+          note.title = titled.title;
+          titleInput.value = titled.title;
+        }
+      }
+      paintModeline();
+      await refreshSidebar();
+    });
+  }
+
+  // choose the file of the model a chat asks, or new chats do; the backend makes its note
   async function chooseModel(templateId) {
     const path = await openDialog({ title: 'Choose a model', multiple: false, filters: [{ name: 'GGUF model', extensions: ['gguf'] }] });
     if (!path) return;
@@ -348,10 +394,15 @@ export function showNote(root, status, onLock, notice = '') {
   // ---- modeline -----------------------------------------------------------
   const paintModeline = createModeline({
     host: modeline,
-    getState: () => ({ note, mode, vimMode, scratch, view, stage, stageEl, viewEl }),
+    refresh: () => paintChatHeader(),
+    getState: () => ({ note, mode, vimMode, scratch, view, stage, stageEl, viewEl, side: hasChatSide() ? (chatSide.folded() ? 'folded' : 'open') : null }),
+    onSettings: () => {
+      chatSide.toggle();
+      paintModeline();
+    },
     onToggleMode: () => {
       if (stage.current) return;
-      if (mode === 'edit') enqueue(() => leaveEdit());
+      if (mode === 'edit') enqueue(() => exitEdit());
       else enqueue(() => editNote());
     },
     onSave: () => enqueue(async () => (scratch ? openSaveAs() : save())),
@@ -751,6 +802,8 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage(String(e));
     }
     paintLlmComposer();
+    paintChatHeader();
+    void paintChatSide();
     paintReplComposer();
     paintFeedBar();
     void paintModelBar();
@@ -860,6 +913,7 @@ export function showNote(root, status, onLock, notice = '') {
   /** The chat is over (or there is none): stop counting seconds. */
   /** The page says the model is at work (the aurora around the prompt box shows it) while a chat message or a REPL chat goes on. */
   function syncWorking() {
+    chatSide.setSending(llmSending);
     document.documentElement.toggleAttribute('data-working', llmSending || Boolean(replChat));
   }
   function endChat() {
@@ -1068,6 +1122,11 @@ export function showNote(root, status, onLock, notice = '') {
 
   const isLlmNote = () => note.content_type === 'vnd.note-chat';
   let activeChatComposer = null;
+
+  // a chat, and the template new ones begin with, have a bar of settings and a header
+  const hasChatSide = () => mode === 'view' && !stage.current && everSaved && (isLlmNote() || note.title === CHAT_TEMPLATE);
+  const paintChatSide = () => chatSide.paint(hasChatSide() ? note.id : null);
+  const paintChatHeader = () => chatHeader.paint(hasChatSide() ? note : null, isLlmNote());
 
   function dropLlmComposer() {
     activeChatComposer?.destroy();
@@ -1592,7 +1651,8 @@ export function showNote(root, status, onLock, notice = '') {
     await openChat();
   }
 
-  async function setupModel({ then, skip } = {}) {
+  /** The setup sets new chats, and `chat`, when it was opened from one. */
+  async function setupModel({ then, skip, chat } = {}) {
     if (dialogEl.open) return;
     syncFromEditor();
     if (!(await save())) return;
@@ -1602,6 +1662,7 @@ export function showNote(root, status, onLock, notice = '') {
       skip,
       done: (model) =>
         enqueue(async () => {
+          if (chat) await call('set_bound', { noteId: chat, prop: 'fields.model', control: { type: 'text', checked: false, value: model.title } });
           // the note on the page may be one of those it wrote
           const fresh = await call('get_note', { id: note.id });
           if (fresh && JSON.stringify(fresh.fields) !== JSON.stringify(note.fields)) {
@@ -1610,7 +1671,7 @@ export function showNote(root, status, onLock, notice = '') {
           }
           await refreshSidebar();
           if (then) await then();
-          setMessage(`New chats use "${model.title}"`);
+          setMessage(chat ? `This chat and new ones use "${model.title}"` : `New chats use "${model.title}"`);
         }),
     });
   }

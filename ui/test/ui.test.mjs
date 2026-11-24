@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, isActive, toggleInline, widgetTitle } from '../inline-format.js';
-import { modelineText, countWords, scrollPercent, scrollLabel, chatTokenStats, formatTokens } from '../modeline.js';
+import { modelineText, tokensText, countWords, scrollPercent, scrollLabel, chatTokenStats, formatTokens } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
 import { minimalChange, lineChanges } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
@@ -54,8 +54,9 @@ test('the modeline shows mode, title, tags and scratch on the left', () => {
   assert.equal(e.left, 'INSERT ▸ Untitled Note');
   assert.equal(e.right, '163 words ◂ Ln 1, Col 2 ◂ Top');
   assert.ok(modelineText({ mode: 'visual line' }).left.startsWith('V-LINE'));
-  const chat = modelineText({ mode: 'view', title: 'Chat', tags: ['llm'], words: 1183, scroll: 'Bot', chatTokens: { note: 12400, think: 4000 } });
-  assert.equal(chat.right, 'note(12K tok) think(4K tok) ◂ 1183 words ◂ Bot');
+  const chat = modelineText({ mode: 'view', title: 'Chat', tags: ['llm'], words: 1183, scroll: 'Bot' });
+  assert.equal(chat.right, '1183 words ◂ Bot');
+  assert.equal(tokensText({ note: 12400, think: 4000 }), 'note(12K tok) think(4K tok)');
   assert.equal(formatTokens(950), '950');
   assert.equal(formatTokens(1500), '1.5K');
   const stats = chatTokenStats('Hello world\n<thought>thinking hard here</thought>\nReply text');
