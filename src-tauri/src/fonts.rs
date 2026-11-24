@@ -38,6 +38,15 @@ pub fn system_fonts() -> Vec<String> {
     FONTS.get_or_init(query_system_fonts).clone()
 }
 
+/// The fonts a script sees: the installed ones, but in tests a list that is the same on every machine.
+pub fn fonts_for_scripts() -> Vec<String> {
+    if cfg!(test) {
+        ["Agave", "Georgia", "Zapfino"].map(String::from).to_vec()
+    } else {
+        system_fonts()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1216,7 +1216,7 @@ pub fn chromium_run_select_elements(
         limit,
         where_expr.as_deref(),
     )?;
-    let source = match crate::script::eval(&call_expr, &crate::markup::NoVault, None)? {
+    let source = match crate::script::eval_acting(&call_expr, &crate::markup::NoVault, None)? {
         crate::script::Shown::Text(t) => t,
         crate::script::Shown::Page(node) => crate::node::to_html(&node),
     };

@@ -25,7 +25,7 @@ Last updated 2026-11-11.
 | Piece | What it is today |
 |---|---|
 | Engines | The Steel engine, one per note per page build, made when the first script runs. A note's scripts share it, so a `def` in one script is there in the next. Another note has its own |
-| Engine kinds | A note whose scripts all define nothing uses a cheap reusable engine (a clone of a template, about 5 ms). Any other uses a single-use engine (about 10–40 ms to build; one is kept ready) |
+| Engine copies | Each worker thread builds one engine with the prelude in it (about 70 ms, ahead of time) and runs each note in a copy that is thrown away (about 1 ms; about 4 MB while it lives). A copy shares no names or macros with any other, which Steel's own `clone` does not give: see `src-tauri/vendor/steel-core/COQUI.md`. It does share values that can change, so the prelude holds none, and global scripts run again in every copy. Opening or closing a vault lets every worker go |
 | Limits | 2 seconds a script, then the engine is interrupted (Steel's thread state controller) and let go. 50,000 nodes a script |
 | Messages | A session talks to its engine over channels: the engine asks for notes, queries and cells, and the session answers from the vault |
 | Reads only | Every host function reads. Scripts cannot write to notes |

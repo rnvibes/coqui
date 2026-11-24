@@ -121,6 +121,8 @@ enum Msg {
     OutputClear,
     /// A script asked for an event (`(display :toast "...")`): kept for the REPL to send, and dropped by anything else.
     Event(crate::events::Event),
+    /// A script acted on the browser or the vault (see `may_act`).
+    Acted,
     /// A script defined a tag: the tag, and the name of the function that renders it.
     Defined(String, String, bool),
     /// A script defined a tool via `def-tool`.
@@ -164,9 +166,10 @@ const PRELUDE: &str = r##"
       #f
       (__note (list-ref d 0) (list-ref d 1) (list-ref d 2) (list-ref d 3)
               (list-ref d 4) (list-ref d 5) (list-ref d 6) (__fields (list-ref d 7)))))
-(define *self*
+(define (__note-in-scope)
   (let ([d (__self)])
     (if (null? d) (__note "" "" "" "text/vnd.coqui" "" "" '() (hash)) (__build d))))
+(define *self* (__note-in-scope))
 ;; a note is a note, or its title: wherever one is asked for, the title will do
 (define (__note-of title) (__build (__load title)))
 (define (__as-note n) (if (string? n) (__note-of n) n))
@@ -1116,17 +1119,49 @@ fn note_query(source: SteelVal, args: Vec<SteelVal>) -> steel::rvals::Result<Vec
 thread_local! {
     /// Where the script now running on this thread sends its requests.
     static CURRENT: std::cell::RefCell<Option<Sender<Msg>>> = const { std::cell::RefCell::new(None) };
+    /// Whether the script now running on this thread may act (see `may_act`). Off unless the job running turned it on.
+    static ACTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What a script that may not act is told, after the name of what it called.
+pub const MAY_NOT_ACT: &str = "a page being drawn cannot do this, nor can a prelude, a sidebar list or a thumbnail";
+
+/// Asked by every function that acts at once on something outside the script: the browser, or the vault. A script that is
+/// run to show something is run again whenever it is drawn, so it would act each time. Only what a person (or a tool call)
+/// asked to run once may act: a REPL's input, a call in a chat, a tool.
+fn may_act(name: &str) -> steel::rvals::Result<()> {
+    if !ACTS.with(|a| a.get()) {
+        return Err(chromium_err(format!("{name}: {MAY_NOT_ACT}; run it in a REPL")));
+    }
+    if let Some(tx) = CURRENT.with(|c| c.borrow().clone()) {
+        let _ = tx.send(Msg::Acted);
+    }
+    Ok(())
+}
+
+/// Lets scripts act while it is held, if `on`; they may not once it is dropped.
+struct Acting;
+impl Acting {
+    fn new(on: bool) -> Self {
+        ACTS.with(|a| a.set(on));
+        Acting
+    }
+}
+impl Drop for Acting {
+    fn drop(&mut self) {
+        ACTS.with(|a| a.set(false));
+    }
 }
 
 /// What a worker is asked to do. A worker holds one script's engine at a time, so its
 /// jobs arrive in order.
 enum Job {
     Begin { global_sources: Vec<String>, reply: Sender<Msg> },
-    Eval { source: String, reply: Sender<Msg> },
+    Eval { source: String, acts: bool, reply: Sender<Msg> },
     /// Run a component's note: its value as `{"notes": [ids]}` when it is a list of notes, else `{"text": ...}` or a page.
     EvalComponent { source: String, reply: Sender<Msg> },
     /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
-    Inspect { setup: String, source: String, reply: Sender<Msg> },
+    Inspect { setup: String, source: String, acts: bool, reply: Sender<Msg> },
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
     Expand { func: String, attrs: Vec<(String, String)>, children: Vec<Node>, reply: Sender<Msg> },
     End,
@@ -2301,6 +2336,7 @@ impl Vault for WorkerImportVault {
 }
 
 fn chromium_select_image(name: String) -> steel::rvals::Result<crate::html::NodeVal> {
+    may_act("chromium:select-image")?;
     let (title, alt) =
         crate::chromium::extract::select_image(&crate::chromium::manager(), &WorkerImportVault, &name).map_err(chromium_err)?;
     Ok(crate::html::NodeVal(Node::el_attrs(
@@ -2311,6 +2347,7 @@ fn chromium_select_image(name: String) -> steel::rvals::Result<crate::html::Node
 }
 
 fn chromium_screenshot(selector: String, full: bool, max_w: isize, max_h: isize) -> steel::rvals::Result<crate::html::NodeVal> {
+    may_act("chromium:screenshot")?;
     let opts = crate::chromium::extract::ScreenshotOpts {
         selector: (!selector.trim().is_empty()).then_some(selector),
         full,
@@ -2340,6 +2377,7 @@ fn chromium_status_val() -> steel::rvals::Result<SteelVal> {
 }
 
 fn chromium_select_tab_index(index: isize) -> steel::rvals::Result<SteelVal> {
+    may_act("chromium: :tab")?;
     if index < 1 {
         return Err(chromium_err("chromium: :tab must be a 1-based integer (1, 2, 3, ...)".into()));
     }
@@ -2444,6 +2482,7 @@ fn parse_motion_config(val: SteelVal) -> steel::rvals::Result<crate::chromium::i
 }
 
 fn chromium_push_motion(params: SteelVal) -> steel::rvals::Result<SteelVal> {
+    may_act("chromium:with-mouse-motion")?;
     let cfg = parse_motion_config(params)?;
     crate::chromium::manager().push_motion(cfg);
     Ok(SteelVal::Void)
@@ -2455,6 +2494,7 @@ fn chromium_pop_motion() -> steel::rvals::Result<SteelVal> {
 }
 
 fn chromium_click_link(href: String, text: String, selector: String) -> steel::rvals::Result<String> {
+    may_act("chromium:click-link!")?;
     let h = (!href.trim().is_empty()).then_some(href.as_str());
     let t = (!text.trim().is_empty()).then_some(text.as_str());
     let s = (!selector.trim().is_empty()).then_some(selector.as_str());
@@ -2462,6 +2502,7 @@ fn chromium_click_link(href: String, text: String, selector: String) -> steel::r
 }
 
 fn chromium_scroll_window(dx: SteelVal, dy: SteelVal) -> steel::rvals::Result<SteelVal> {
+    may_act("chromium:scroll-window!")?;
     let x = steel_to_f64(&dx).ok_or_else(|| chromium_err(format!("chromium:scroll-window! :x expects a number, got {dx}")))?;
     let y = steel_to_f64(&dy).ok_or_else(|| chromium_err(format!("chromium:scroll-window! :y expects a number, got {dy}")))?;
     crate::chromium::input::scroll_window(&crate::chromium::manager(), x, y).map_err(chromium_err)?;
@@ -2985,16 +3026,11 @@ fn chart_build_val(args: SteelVal) -> steel::rvals::Result<crate::html::NodeVal>
     Ok(crate::html::NodeVal(crate::markup::chart::build_chart_node(&serde_json::Value::Object(spec), &h, r)))
 }
 
-/// A thread that runs scripts on an engine it builds (about 70 ms, so not while a page waits).
-/// Steel engines cannot cross threads, and engines cloned from one share more than they
-/// should: a script that defines a name the engine already has, such as `a`, `map` or `+`,
-/// changes it for every engine cloned from that one afterwards.
+/// The engine each worker copies from: every function, and the prelude. Takes about 70 ms, so not while a page waits.
 ///
-/// So there are two kinds of worker. A *reusable* one clones its engine for each page's
-/// script, and is only given a script that cannot define a name (`is_pure`). A *single-use*
-/// one runs its engine directly and ends with its session, so whatever a script defines
-/// dies with it.
-fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
+/// A copy shares no names with it, but shares any value in it that can change, so the prelude may hold none
+/// (`the_prelude_holds_nothing_that_can_change`), and no script runs in the template itself.
+fn template() -> Result<Engine, String> {
     let mut built = Engine::new_sandboxed();
     built.register_source_module_resolver(SchemeNotes);
     crate::html::register(&mut built);
@@ -3017,7 +3053,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__cycle", cycle);
     built.register_fn("__drop", drop_items);
     built.register_fn("__contains", contains);
-    built.register_fn("system-fonts", crate::fonts::system_fonts);
+    built.register_fn("system-fonts", crate::fonts::fonts_for_scripts);
     built.register_fn("__html->sexpr", html_to_sexpr_val);
     built.register_fn("__chromium-read-site", chromium_read_site);
     built.register_fn("__chromium-ast", chromium_ast);
@@ -3041,15 +3077,24 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
     built.register_fn("__model-current-state", || teke::decision_manager::current_state().unwrap_or_default());
     built.register_fn("__model-believes", model_believes);
     built.register_fn("__chart-build", chart_build_val);
-    let mut template = Some(built);
+    run(&mut built, PRELUDE)?;
+    Ok(built)
+}
+
+/// What a copy runs before anything else: the prelude was run with no note in scope.
+const SCOPE: &str = "(set! *self* (__note-in-scope))";
+
+/// A thread that runs scripts. Steel engines cannot cross threads, so it keeps a template of its own. Each session runs
+/// in a copy of it (about 1 ms), which is dropped when the session ends, with whatever its scripts defined.
+fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
+    let template = template();
     let mut engine: Option<Engine> = None;
     for job in jobs {
         let reply = match &job {
-            Job::End if reusable => {
+            Job::End => {
                 engine = None;
                 continue;
             }
-            Job::End => return,
             Job::Begin { reply, .. }
             | Job::Eval { reply, .. }
             | Job::EvalComponent { reply, .. }
@@ -3061,12 +3106,12 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
         crate::html::reset_count();
         let out: Result<Shown, String> = match job {
             Job::Begin { global_sources, .. } => {
-                // a reusable worker clones its engine; a single-use one hands it over, once
-                let fresh = if reusable { template.clone() } else { template.take() };
-                match fresh {
-                    Some(mut fresh) => {
+                engine = None;
+                match &template {
+                    Ok(template) => {
+                        let mut fresh = template.isolated_clone();
                         let _ = reply.send(Msg::Controller(fresh.get_thread_state_controller()));
-                        let mut r = run(&mut fresh, PRELUDE).map(shown);
+                        let mut r = run(&mut fresh, SCOPE).map(|_| Shown::Text(String::new()));
                         if r.is_ok() && !global_sources.is_empty() {
                             // `GlobalScripts` already extracted tags/styles; silence `Msg::Defined`/`Msg::Styled` here.
                             CURRENT.with(|c| *c.borrow_mut() = None);
@@ -3081,11 +3126,14 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                         engine = r.is_ok().then_some(fresh);
                         r
                     }
-                    None => Err("this script engine was already used".into()),
+                    Err(why) => Err(why.clone()),
                 }
             }
-            Job::Eval { source, .. } => match engine.as_mut() {
-                Some(e) => run(e, &crate::dialect::rewrite(&source)).map(shown),
+            Job::Eval { source, acts, .. } => match engine.as_mut() {
+                Some(e) => {
+                    let _acting = Acting::new(acts);
+                    run(e, &crate::dialect::rewrite(&source)).map(shown)
+                }
                 None => Err("the scripts of this page were stopped".into()),
             },
             Job::EvalComponent { source, .. } => match engine.as_mut() {
@@ -3108,7 +3156,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                 }),
                 None => Err("the scripts of this page were stopped".into()),
             },
-            Job::Inspect { setup, source, .. } => match engine.as_mut() {
+            Job::Inspect { setup, source, acts, .. } => match engine.as_mut() {
                 Some(e) => {
                     // only this engine, which is used once and then let go, can ask for writes
                     e.register_fn("__edit", edit_request);
@@ -3129,7 +3177,11 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>, reusable: bool) {
                             // what the prelude printed is not the input's
                             let _ = reply.send(Msg::OutputClear);
                         })
-                        .and_then(|_| run(e, &crate::dialect::rewrite(&source)))
+                        .and_then(|_| {
+                            // the input may act; `setup`, which runs before every input, may not
+                            let _acting = Acting::new(acts);
+                            run(e, &crate::dialect::rewrite(&source))
+                        })
                         .map(|v| {
                             let (log, note) = echo(&v);
                             let _ = reply.send(Msg::NoteText(note, crate::html::as_node(&v).is_some(), matches!(v, SteelVal::SymbolV(_))));
@@ -3160,60 +3212,75 @@ fn expand(engine: &mut Engine, func: &str, attrs: Vec<(String, String)>, childre
     engine.call_function_by_name_with_args(func, args).map(shown).map_err(|e| e.to_string())
 }
 
-/// Idle reusable workers. A session takes one for a pure script and gives it back.
-static REUSABLE: std::sync::Mutex<Vec<Sender<Job>>> = std::sync::Mutex::new(Vec::new());
+/// Workers that are idle. A session takes one and gives it back.
+struct Pool {
+    idle: Vec<Sender<Job>>,
+    /// Counts the vaults opened and closed, so a worker taken in one is not given back in another.
+    vault: u64,
+}
 
-/// Single-use workers that have built their engine and are waiting. Each one taken is
-/// replaced at once, and the replacement builds on its own thread.
-static SINGLE: std::sync::Mutex<Vec<Sender<Job>>> = std::sync::Mutex::new(Vec::new());
+static POOL: std::sync::Mutex<Pool> = std::sync::Mutex::new(Pool { idle: Vec::new(), vault: 0 });
 
-/// How many single-use workers are kept ready. An idle engine is about 28 MB.
-const KEEP_READY: usize = 1;
-
-fn spawn_worker(reusable: bool) -> Sender<Job> {
+fn spawn_worker() -> Sender<Job> {
     let (tx, rx) = channel();
-    std::thread::spawn(move || worker(rx, reusable));
+    std::thread::spawn(move || worker(rx));
     tx
 }
 
-fn acquire_reusable() -> Sender<Job> {
-    REUSABLE.lock().unwrap().pop().unwrap_or_else(|| spawn_worker(true))
-}
+impl Pool {
+    /// A worker, and the vault count it was taken at.
+    fn take(&mut self) -> (Sender<Job>, u64) {
+        (self.idle.pop().unwrap_or_else(spawn_worker), self.vault)
+    }
 
-fn release_reusable(worker: Sender<Job>) {
-    if worker.send(Job::End).is_ok() {
-        REUSABLE.lock().unwrap().push(worker);
+    /// Give a worker back. It ends, as nothing holds it, if the vault has changed since.
+    fn give(&mut self, worker: Sender<Job>, vault: u64) {
+        if worker.send(Job::End).is_ok() && self.vault == vault {
+            self.idle.push(worker);
+        }
+    }
+
+    /// Let go of every worker, those in use too.
+    fn forget(&mut self) {
+        self.vault += 1;
+        self.idle.clear();
+    }
+
+    /// Have a worker ready, so building its engine is not paid for by the first script.
+    fn warm(&mut self) {
+        if self.idle.is_empty() {
+            self.idle.push(spawn_worker());
+        }
     }
 }
 
-fn acquire_single() -> Sender<Job> {
-    let mut free = SINGLE.lock().unwrap();
-    let taken = if free.is_empty() { None } else { Some(free.remove(0)) };
-    while free.len() < KEEP_READY {
-        free.push(spawn_worker(false));
+/// Let go of every worker that has run in the vault that was open, and of what is kept of its global
+/// scripts. For when a vault is opened or closed: what one vault's scripts made must not be there for the next.
+pub fn forget_vault() {
+    let mut pool = POOL.lock().unwrap();
+    pool.forget();
+    pool.warm();
+    drop(pool);
+    if let Ok(mut cached) = GLOBAL_CACHE.write() {
+        *cached = None;
     }
-    drop(free);
-    taken.unwrap_or_else(|| spawn_worker(false))
 }
 
-/// Start the workers ahead of the first script, so building their engines is not paid for then.
+/// Start a worker ahead of the first script.
 pub fn warm() {
-    let mut reusable = REUSABLE.lock().unwrap();
-    if reusable.is_empty() {
-        reusable.push(spawn_worker(true));
-    }
-    drop(reusable);
-    let mut single = SINGLE.lock().unwrap();
-    while single.len() < KEEP_READY {
-        single.push(spawn_worker(false));
-    }
+    POOL.lock().unwrap().warm();
 }
 
-/// Whether a script cannot define or change a name, so it is safe on a reusable engine. This
-/// reads the text a word at a time, and is cautious: any word that is `define...`, `def` or `def-...`
-/// (as `def-xml` and `def-css`), `set!`, `struct`, `eval`, `syntax...`, `macro`, `import`, `require` or
-/// `load` sends it to a single-use engine, even inside a string. A word that only contains one, like
-/// `default`, does not. The only cost of a script wrongly judged not pure is the time to build an engine for it.
+/// How many vaults have been opened and closed.
+#[cfg(test)]
+pub fn vaults_forgotten() -> u64 {
+    POOL.lock().unwrap().vault
+}
+
+/// Whether a script cannot define or change a name, as a formula may not. This reads the text a word at a
+/// time, and is cautious: any word that is `define...`, `def` or `def-...` (as `def-xml` and `def-css`), `set!`,
+/// `struct`, `eval`, `syntax...`, `macro`, `import`, `require` or `load` counts, even inside a string. A word that
+/// only contains one, like `default`, does not.
 pub fn is_pure(source: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || "-_!?*<>=/+".contains(c);
     !source.split(|c: char| !word(c)).any(|w| {
@@ -3256,7 +3323,7 @@ pub fn global_scripts_from_sources(sources: Vec<String>) -> std::sync::Arc<Globa
     }
 
     // Evaluate with NoVault so top-level global scripts cannot bake in private vault data.
-    let mut session = Session::new_plain(&crate::markup::NoVault, None, false);
+    let mut session = Session::new_plain(&crate::markup::NoVault, None);
     for src in &sources {
         let _ = session.eval(src);
     }
@@ -3289,11 +3356,11 @@ pub fn global_scripts_from_sources(sources: Vec<String>) -> std::sync::Arc<Globa
 pub struct Session<'v> {
     vault: &'v dyn Vault,
     scope: Option<String>,
-    /// Whether no script of the note can define a name, so that a reusable engine will do.
-    pure: bool,
     global_sources: Vec<String>,
     /// The note's engine, once a script has needed it.
     worker: Option<Sender<Job>>,
+    /// The vault count the worker was taken at.
+    taken_at: u64,
     /// Why there is no engine, when there is not: it could not start, or a script outran the limit.
     lost: Option<String>,
     /// How to stop the engine, if a script has to be stopped.
@@ -3323,17 +3390,20 @@ pub struct Session<'v> {
     output_cut: bool,
     /// The titles `coqui:make-note` has taken in this input.
     claimed: Vec<String>,
+    /// Whether what it runs may act (see `may_act`), and whether something did.
+    acts: bool,
+    acted: bool,
     limit: Duration,
 }
 
 impl<'v> Session<'v> {
-    fn new_plain(vault: &'v dyn Vault, scope: Option<&str>, pure: bool) -> Self {
+    fn new_plain(vault: &'v dyn Vault, scope: Option<&str>) -> Self {
         Session {
             vault,
             scope: scope.map(str::to_string),
-            pure,
             global_sources: Vec::new(),
             worker: None,
+            taken_at: 0,
             lost: None,
             controller: None,
             tags: Default::default(),
@@ -3349,20 +3419,20 @@ impl<'v> Session<'v> {
             output: String::new(),
             output_cut: false,
             claimed: Vec::new(),
+            acts: false,
+            acted: false,
             limit: Duration::from_secs(2),
         }
     }
 
-    /// `pure` says that none of the note's scripts can define a name (`is_pure`), which lets the
-    /// session use a cheap reusable engine and not a single-use one.
-    pub fn new(vault: &'v dyn Vault, scope: Option<&str>, pure: bool) -> Self {
+    pub fn new(vault: &'v dyn Vault, scope: Option<&str>) -> Self {
         let global = vault.global_scripts();
         Session {
             vault,
             scope: scope.map(str::to_string),
-            pure,
             global_sources: global.sources.clone(),
             worker: None,
+            taken_at: 0,
             lost: None,
             controller: None,
             tags: global.tags.clone(),
@@ -3378,8 +3448,15 @@ impl<'v> Session<'v> {
             output: String::new(),
             output_cut: false,
             claimed: Vec::new(),
+            acts: false,
+            acted: false,
             limit: Duration::from_secs(2),
         }
+    }
+
+    /// Give the worker back.
+    fn finish(&mut self, worker: Sender<Job>) {
+        POOL.lock().unwrap().give(worker, self.taken_at);
     }
 
     /// The note's engine, made now if no script has needed it yet.
@@ -3390,7 +3467,8 @@ impl<'v> Session<'v> {
         if let Some(worker) = &self.worker {
             return Ok(worker.clone());
         }
-        let worker = if self.pure { acquire_reusable() } else { acquire_single() };
+        let (worker, taken_at) = POOL.lock().unwrap().take();
+        self.taken_at = taken_at;
         let global_sources = self.global_sources.clone();
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Begin {
             global_sources,
@@ -3402,7 +3480,7 @@ impl<'v> Session<'v> {
             return Err(out.err().unwrap_or(why));
         }
         if let Err(why) = out {
-            finish(worker, self.pure);
+            self.finish(worker);
             self.lost = Some(why.clone());
             return Err(why);
         }
@@ -3414,8 +3492,8 @@ impl<'v> Session<'v> {
     pub fn eval(&mut self, source: &str) -> Result<Shown, String> {
         let worker = self.engine()?;
         self.defining.clear();
-        let source = source.to_string();
-        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Eval { source, reply });
+        let (source, acts) = (source.to_string(), self.acts);
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Eval { source, acts, reply });
         self.worker_after(gave_up);
         for (tag, func, inline) in self.defining.drain(..) {
             self.tags.insert(tag, (func, inline));
@@ -3434,9 +3512,10 @@ impl<'v> Session<'v> {
         self.output.clear();
         self.output_cut = false;
         self.claimed.clear();
+        self.acted = false;
         let worker = self.engine()?;
-        let (setup, source) = (setup.to_string(), source.to_string());
-        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { setup, source, reply });
+        let (setup, source, acts) = (setup.to_string(), source.to_string(), self.acts);
+        let (out, gave_up) = self.exchange(&worker, move |reply| Job::Inspect { setup, source, acts, reply });
         self.worker_after(gave_up);
         out.map(|s| match s {
             Shown::Text(t) => t,
@@ -3507,6 +3586,7 @@ impl<'v> Session<'v> {
                 }
                 Ok(Msg::Chat(call)) => self.chats.push(call),
                 Ok(Msg::Event(event)) => self.events.push(event),
+                Ok(Msg::Acted) => self.acted = true,
                 Ok(Msg::Claim(wanted, reply)) => {
                     let taken = |t: &str| self.claimed.iter().any(|c| c == t) || self.vault.load(t).is_some();
                     let got = match wanted.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -3610,43 +3690,38 @@ impl<'v> Session<'v> {
 impl Drop for Session<'_> {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
-            finish(worker, self.pure);
+            self.finish(worker);
         }
     }
 }
 
-/// Give an engine back: a reusable one to the pool, a single-use one to end.
-fn finish(worker: Sender<Job>, pure: bool) {
-    if pure {
-        release_reusable(worker);
-    } else {
-        let _ = worker.send(Job::End);
-    }
-}
-
-/// Run one script on its own, for the note in scope.
+/// Run one script on its own, for the note in scope, to show what it gives: it may not act (see `may_act`).
 pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
-    let mut session = Session::new(vault, scope, is_pure(source));
-    if source.contains("model:") {
-        session.limit = Duration::from_secs(30);
-    } else if source.contains("chromium:") {
-        session.limit = Duration::from_secs(15);
-    }
-    session.eval(source)
+    eval_with("", source, vault, scope, false)
 }
 
-/// Evaluate `source` after running `setup` (e.g. a REPL's prelude) on the same session.
-pub fn eval_with_setup(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
-    if setup.trim().is_empty() {
-        return eval(source, vault, scope);
-    }
-    let mut session = Session::new(vault, scope, false);
+/// As `eval`, for what a person asked to run once: it may act.
+pub fn eval_acting(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
+    eval_with("", source, vault, scope, true)
+}
+
+/// As `eval_acting`, after running `setup` (a REPL's header and prelude, which may not act) on the same session.
+pub fn eval_acting_with_setup(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
+    eval_with(setup, source, vault, scope, true)
+}
+
+fn eval_with(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>, acts: bool) -> Result<Shown, String> {
+    let has_setup = !setup.trim().is_empty();
+    let mut session = Session::new(vault, scope);
     if source.contains("model:") || setup.contains("model:") {
         session.limit = Duration::from_secs(30);
     } else if source.contains("chromium:") || setup.contains("chromium:") {
         session.limit = Duration::from_secs(15);
     }
-    session.eval(setup)?;
+    if has_setup {
+        session.eval(setup)?;
+    }
+    session.acts = acts;
     session.eval(source)
 }
 
@@ -3666,25 +3741,12 @@ const COMPONENT_PRELUDE: &str = r##"
 /// Run the text of a component's note (see component/): a list of notes, as `(note-query :tag "pinned")` gives, is
 /// those notes; anything else is shown as a script's value is.
 pub fn eval_component(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Given, String> {
-    // a script that defines nothing runs on an engine from the pool, as any such script does
-    let mut session = Session::new(vault, scope, is_pure(source));
-    run_component(&mut session, source)
+    run_component(&mut Session::new(vault, scope), source)
 }
 
-/// Run the texts of several component notes, `(note id, text)`, each for its own note, as `eval_component` does. The
-/// ones that define nothing share one engine, so drawing a place with many lists starts one engine, not one each.
+/// Run the texts of several component notes, `(note id, text)`, each for its own note, as `eval_component` does.
 pub fn eval_components(scripts: &[(String, String)], vault: &dyn Vault) -> Vec<Result<Given, String>> {
-    let mut shared = Session::new(vault, None, true);
-    scripts
-        .iter()
-        .map(|(id, source)| {
-            if !is_pure(source) {
-                return eval_component(source, vault, Some(id));
-            }
-            shared.scope = Some(id.clone());
-            run_component(&mut shared, source)
-        })
-        .collect()
+    scripts.iter().map(|(id, source)| eval_component(source, vault, Some(id))).collect()
 }
 
 fn run_component(session: &mut Session, source: &str) -> Result<Given, String> {
@@ -3918,24 +3980,38 @@ pub struct Inspected {
     pub chats: Vec<ChatCall>,
     /// The events it asked for (`(display :toast ...)`), in order.
     pub events: Vec<crate::events::Event>,
+    /// Whether it acted on the browser or the vault (see `may_act`).
+    pub acted: bool,
 }
 
 /// The engine is never a shared one, so the writes exist here and in no note's scripts.
 /// `setup` is run first as a program of its own (a REPL note's header and prelude), then `source`.
+/// It may not act (see `may_act`): this is for trying something out.
 pub fn inspect(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
-    let mut session = Session::new(vault, scope, false);
+    inspect_with(setup, source, vault, scope, false)
+}
+
+/// As `inspect`, for an input a person ran: `source` may act, and `setup` may not.
+pub fn inspect_acting(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Inspected, String> {
+    inspect_with(setup, source, vault, scope, true)
+}
+
+fn inspect_with(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>, acts: bool) -> Result<Inspected, String> {
+    let mut session = Session::new(vault, scope);
+    session.acts = acts;
     if source.contains("model:") || setup.contains("model:") {
         session.limit = Duration::from_secs(30);
     } else if source.contains("chromium:") || setup.contains("chromium:") {
         session.limit = Duration::from_secs(15);
     }
     let value = session.inspect(setup, source)?;
-    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats), events: std::mem::take(&mut session.events), output: std::mem::take(&mut session.output), output_cut: session.output_cut })
+    Ok(Inspected { value, edits: std::mem::take(&mut session.edits), note: std::mem::take(&mut session.note_text), page: session.note_is_page, symbol: session.note_is_symbol, chats: std::mem::take(&mut session.chats), events: std::mem::take(&mut session.events), output: std::mem::take(&mut session.output), output_cut: session.output_cut, acted: session.acted })
 }
 
 /// Evaluate a Scheme tool call expression, returning its literal payload (text or HTML) and any queued writes.
 pub fn eval_tool(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<(String, Vec<crate::writes::Request>), String> {
-    let mut session = Session::new(vault, scope, false);
+    let mut session = Session::new(vault, scope);
+    session.acts = true;
     if source.contains("model:") {
         session.limit = Duration::from_secs(30);
     } else if source.contains("chromium:") {
@@ -4156,6 +4232,131 @@ mod tests {
         })
     }
 
+    /// A vault whose global scripts are these.
+    struct WithGlobals(&'static [&'static str]);
+
+    impl Vault for WithGlobals {
+        fn load(&self, _: &str) -> Option<crate::markup::Loaded> {
+            None
+        }
+        fn value(&self, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        fn global_scripts(&self) -> std::sync::Arc<GlobalScripts> {
+            global_scripts_from_sources(self.0.iter().map(|s| s.to_string()).collect())
+        }
+    }
+
+    #[test]
+    fn a_global_script_turned_off_leaves_nothing_behind() {
+        let plain = || WithGlobals(&[]);
+        let seen = |v: &WithGlobals, src: &str| text(eval(src, v, None));
+        for (global, probe, with, without) in [
+            (&["(define (map f l) 'mine)"], "(map (lambda (x) (* 2 x)) '(1 2))", "mine", "(2 4)"),
+            (&["(define (string-append . l) \"mine\")"], "(string-append \"a\" \"b\")", "mine", "ab"),
+        ] {
+            let on = WithGlobals(global);
+            for _ in 0..3 {
+                assert_eq!(seen(&on, probe).as_deref(), Ok(with), "{global:?}");
+                assert_eq!(seen(&plain(), probe).as_deref(), Ok(without), "{global:?}");
+            }
+        }
+        assert_eq!(seen(&WithGlobals(&["(define zzq 5)"]), "zzq").as_deref(), Ok("5"));
+        let gone = seen(&plain(), "zzq").unwrap_err();
+        assert!(gone.contains("zzq"), "a name that is gone is not defined: {gone}");
+    }
+
+    #[test]
+    fn a_global_script_gives_the_same_on_every_draw() {
+        let wrap: &[&str] = &["(define builtin-map map)", "(define (map f l) (cons 'mine (builtin-map f l)))"];
+        let early: &[&str] = &["(define doubled (map (lambda (x) (* 2 x)) '(1 2)))", "(define (map f l) 'mine)"];
+        let inside: &[&str] = &["(define (string-append . l) \"mine\")"];
+        for (global, probe, want) in [
+            (wrap, "(map (lambda (x) (* 2 x)) '(1 2))", "(mine 2 4)"),
+            (early, "doubled", "(2 4)"),
+            (inside, "(p (a \"x\" :href \"y\") (strong \"z\"))", "PAGE <p><a href=\"y\">x</a><strong>z</strong></p>"),
+        ] {
+            let v = WithGlobals(global);
+            for draw in 1..=3 {
+                assert_eq!(text(eval(probe, &v, None)).as_deref(), Ok(want), "{global:?}, draw {draw}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_macro_of_a_global_script_cannot_break_the_next_note() {
+        let v = WithGlobals(&["(define-syntax mk (syntax-rules () ((_ n v) (define n v))))"]);
+        let seen = |src: &str| text(eval(src, &v, None));
+        assert_eq!(seen("(mk map 5) map").as_deref(), Ok("5"));
+        assert_eq!(seen("(map (lambda (x) x) '(1))").as_deref(), Ok("(1)"));
+        seen("(mk leaky 5)").unwrap();
+        assert!(seen("leaky").unwrap_err().contains("leaky"));
+    }
+
+    #[test]
+    fn a_pool_gives_back_the_worker_it_was_given_and_forgets_at_a_new_vault() {
+        let mut pool = Pool { idle: Vec::new(), vault: 0 };
+        let (worker, at) = pool.take();
+        pool.give(worker, at);
+        assert_eq!(pool.idle.len(), 1);
+        let (worker, at) = pool.take();
+        assert!(pool.idle.is_empty(), "the idle worker is the one taken");
+        // one in use when the vault changes is not given back, and an idle one is let go
+        pool.warm();
+        pool.forget();
+        assert!(pool.idle.is_empty());
+        pool.give(worker, at);
+        assert!(pool.idle.is_empty());
+    }
+
+    #[test]
+    fn the_copies_of_one_engine_share_nothing() {
+        let t = template().unwrap();
+        let (mut a, mut b) = (t.isolated_clone(), t.isolated_clone());
+        // both live, each defining while the other runs
+        run(&mut a, "(define only-a 1) (define (map f . l) 'mine) (struct sa (x)) (define-syntax ma (syntax-rules () ((_ x) (+ x 1))))").unwrap();
+        run(&mut b, "(define only-b 2)").unwrap();
+        let mut late = t.isolated_clone();
+        for e in [&mut b, &mut late] {
+            for gone in ["only-a", "(sa 1)", "(ma 1)"] {
+                assert!(run(e, gone).is_err(), "{gone}");
+            }
+            assert_eq!(run(e, "(map (lambda (x) (* 2 x)) '(1 2))").unwrap().to_string(), "(2 4)");
+        }
+        assert!(run(&mut late, "only-b").is_err());
+        assert_eq!(run(&mut a, "(list only-a (map + '(1)) (ma 1))").unwrap().to_string(), "(1 mine 2)");
+        assert_eq!(run(&mut b, "only-b").unwrap().to_string(), "2");
+    }
+
+    /// A macro that runs code is expanded by an engine of its own, and each copy needs one of its own.
+    #[test]
+    fn the_copies_of_one_engine_share_no_macro_code() {
+        let t = template().unwrap();
+        let (mut a, mut b) = (t.isolated_clone(), t.isolated_clone());
+        run(&mut a, "(define-syntax pm (lambda (stx) (syntax-case stx () ((_ x) #'(+ x 1)))))").unwrap();
+        assert_eq!(run(&mut a, "(pm 1)").unwrap().to_string(), "2", "it works where it was defined");
+        for e in [&mut b, &mut t.isolated_clone()] {
+            assert!(run(e, "(pm 1)").unwrap_err().contains("pm"));
+            assert_eq!(run(e, "(define (pm x) 'plain) (pm 1)").unwrap().to_string(), "plain");
+        }
+        assert_eq!(run(&mut a, "(pm 1)").unwrap().to_string(), "2");
+    }
+
+    #[test]
+    fn what_is_kept_of_global_scripts_goes_with_the_vault() {
+        let scripts = || global_scripts_from_sources(vec!["(define kept-of-globals 1)".into()]);
+        let before = scripts();
+        forget_vault();
+        assert!(!std::sync::Arc::ptr_eq(&before, &scripts()));
+    }
+
+    /// Copies of an engine share a value that can change, so the prelude may define only functions, structs and these.
+    #[test]
+    fn the_prelude_holds_nothing_that_can_change() {
+        let odd: Vec<&str> = PRELUDE.lines().filter(|l| l.starts_with('(') && !l.starts_with("(define (") && !l.starts_with("(struct ") && !l.starts_with("(define-syntax ")).collect();
+        assert_eq!(odd, ["(define nil '())", "(define *self* (__note-in-scope))", "(define *all-notes* (__all-notes))", "(define chromium:scroll chromium:scroll-window!)"]);
+    }
+
     #[test]
     fn inspect_gives_the_value_steel_sees() {
         let seen = |src: &str| inspect("", src, &NoVault, None).map(|i| i.value);
@@ -4270,7 +4471,7 @@ mod tests {
     #[test]
     fn runaway_loop_is_given_up_on() {
         let t = Instant::now();
-        let mut session = Session::new(&NoVault, None, false);
+        let mut session = Session::new(&NoVault, None);
         session.limit = Duration::from_millis(300);
         let r = session.eval("(define (f) (f)) (f)");
         assert!(r.as_ref().is_err_and(|e| e.contains("was stopped")), "the script is stopped, not just waited out: {r:?}");
@@ -4282,10 +4483,9 @@ mod tests {
     }
 
     #[test]
-    fn a_runaway_script_on_a_reusable_engine_is_stopped_too() {
-        // no `def`, so the note's engine is a reusable one: the loop is a named let
+    fn a_runaway_named_let_is_stopped_too() {
         let t = Instant::now();
-        let mut session = Session::new(&NoVault, None, true);
+        let mut session = Session::new(&NoVault, None);
         session.limit = Duration::from_millis(300);
         let r = session.eval("(let loop () (loop))");
         assert!(r.as_ref().is_err_and(|e| e.contains("was stopped")), "{r:?}");

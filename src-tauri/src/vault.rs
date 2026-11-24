@@ -132,12 +132,19 @@ pub fn status(state: State<AppState>) -> Status {
     status_of(&state.session.lock().unwrap())
 }
 
+/// Open another vault, or none: the only way the open vault changes. What its scripts ran in goes with it.
+fn switch(open: &mut Option<Session>, to: Option<Session>) -> Option<Session> {
+    let before = std::mem::replace(open, to);
+    crate::script::forget_vault();
+    before
+}
+
 #[tauri::command]
 pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false });
+    switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false }));
     Ok(status_of(&session))
 }
 
@@ -149,7 +156,7 @@ pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String, sa
     // references from before they kept BibTeX's own field names are brought up to them, once
     crate::citation::migrate(&conn)?;
     let mut session = state.session.lock().unwrap();
-    *session = Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) });
+    switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) }));
     Ok(status_of(&session))
 }
 
@@ -167,7 +174,7 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     }
     let conn = db::open_vault(&p, &passphrase)?;
     let last_viewed_file = session.as_mut().and_then(|s| s.last_viewed_file.take());
-    *session = Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false });
+    switch(&mut session, Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false }));
     remember(&app, &p)?;
     Ok(status_of(&session))
 }
@@ -206,7 +213,7 @@ fn remove_vault_files(path: &Path) -> std::io::Result<()> {
 #[tauri::command]
 pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
     let mut session = state.session.lock().unwrap();
-    let Some(open) = session.take() else { return Err("no vault is open".into()) };
+    let Some(open) = switch(&mut session, None) else { return Err("no vault is open".into()) };
     let path = open.path.clone();
     drop(open); // close the connection before the file goes
     if let Some(p) = path {
@@ -221,13 +228,33 @@ pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Re
 #[tauri::command]
 pub fn lock(state: State<AppState>) -> Status {
     let mut session = state.session.lock().unwrap();
-    *session = None;
+    switch(&mut session, None);
     status_of(&session)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_or_closing_a_vault_lets_go_of_its_script_engines() {
+        let scratch = || Session { conn: db::open_scratch().unwrap(), path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false };
+        let mut open = None;
+        for to in [Some(scratch()), Some(scratch()), None] {
+            let (before, was_open, opens) = (crate::script::vaults_forgotten(), open.is_some(), to.is_some());
+            assert_eq!(switch(&mut open, to).is_some(), was_open);
+            assert_eq!(open.is_some(), opens);
+            assert!(crate::script::vaults_forgotten() > before);
+        }
+    }
+
+    #[test]
+    fn nothing_else_changes_the_open_vault() {
+        let code = include_str!("vault.rs").split("#[cfg(test)]").next().unwrap();
+        for other in ["*session =", "session.take()"] {
+            assert!(!code.contains(other), "{other}: use `switch`");
+        }
+    }
 
     #[test]
     fn deleting_a_vault_removes_its_file_and_sqlites_side_files_and_nothing_else() {

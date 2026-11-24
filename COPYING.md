@@ -35,7 +35,7 @@ New source files should carry this header (in the file's comment syntax):
 | [teke](https://github.com/) (local-model engine over llama.cpp) | Rust dependency, `src-tauri/Cargo.toml` | AGPL-3.0-or-later; it bundles llama.cpp (MIT) |
 | Rust crates | resolved by Cargo (`src-tauri/Cargo.lock`) | Each crate's own license, mostly MIT, Apache-2.0 or both. SQLCipher is BSD-style; OpenSSL is Apache-2.0 |
 | npm packages | resolved by pnpm (`pnpm-lock.yaml`) | Each package's own license: CodeMirror, Lezer, KaTeX and Phosphor Icons are MIT; Tauri is MIT or Apache-2.0 |
-| Steel (Scheme) | Rust dependency | MIT or Apache-2.0 |
+| Steel (Scheme) | Rust dependency; `steel-core` is in `src-tauri/vendor/steel-core`, with one addition (see its `COQUI.md`) | MIT or Apache-2.0 |
 | PDFium | loaded at run time by `pdfium-render` when a PDF is viewed; not in this repository | BSD-3-Clause and Apache-2.0 |
 
 MIT, BSD and Apache-2.0 code may be combined with AGPL-3.0 code, and the combined work is distributed under the AGPL. The third-party code keeps its own license and notices. Do not remove them.

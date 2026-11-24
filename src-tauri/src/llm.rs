@@ -462,7 +462,7 @@ fn expand_calls_with_media(conn: &Connection, input: &str, context_window: u32) 
         if rest.starts_with("@(") {
             if let Some(len) = rana::markup::inline::sexpr_len(&rest[1..]) {
                 let expr = &rest[1..1 + len];
-                let text = match crate::script::eval(expr, &vault, None) {
+                let text = match crate::script::eval_acting(expr, &vault, None) {
                     Ok(crate::script::Shown::Text(t)) => t,
                     Ok(crate::script::Shown::Page(node)) => {
                         let mut t = String::new();

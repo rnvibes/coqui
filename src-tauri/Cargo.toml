@@ -45,6 +45,10 @@ teke-recall = { path = "../../teke/crates/teke-recall" }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 url = "2"
 
+# Steel with an engine copy that shares nothing: see vendor/steel-core/COQUI.md
+[patch.crates-io]
+steel-core = { path = "vendor/steel-core" }
+
 # Dependencies (Steel, SQLite) run ten times faster optimized; our own code stays quick to build and debug.
 [profile.dev.package."*"]
 opt-level = 3

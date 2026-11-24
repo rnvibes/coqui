@@ -999,14 +999,14 @@ mod tests {
         assert_eq!(tab_list, crate::script::Shown::Text("(\"Maine Notes\" \"Second Tab\")".into()));
         let tab_indices = crate::script::eval("(map (lambda (t) (cadr (member :index t))) (chromium:tabs))", &vault, None).unwrap();
         assert_eq!(tab_indices, crate::script::Shown::Text("(1 2)".into()));
-        let _ = crate::script::eval("(chromium:read-site :tab 2)", &vault, None).unwrap();
+        let _ = crate::script::eval_acting("(chromium:read-site :tab 2)", &vault, None).unwrap();
         let active_url = crate::script::eval("(cadr (member :url (chromium:status)))", &vault, None).unwrap();
         assert_eq!(active_url, crate::script::Shown::Text("https://example.com/second".into()));
-        assert!(crate::script::eval("(chromium:read-site :tab 0)", &vault, None).is_err());
-        assert!(crate::script::eval("(chromium:read-site :tab 99)", &vault, None).is_err());
+        assert!(crate::script::eval_acting("(chromium:read-site :tab 0)", &vault, None).is_err());
+        assert!(crate::script::eval_acting("(chromium:read-site :tab 99)", &vault, None).is_err());
 
         // Phase 2: with-mouse-motion + click-link! + scroll-window! (plist & note-fields)
-        let clicked = crate::script::eval(
+        let clicked = crate::script::eval_acting(
             r#"(chromium:with-mouse-motion
                  '(:interpolation :ease-in-out :duration-ms 0 :steps 5 :random-noise #t :waypoint-offsets ((-30 40) (0 10)))
                  (chromium:scroll-window! :x 0 :y 400)
@@ -1036,7 +1036,7 @@ mod tests {
             ],
         };
         crate::note::write_note(&conn, &profile).unwrap();
-        let clicked2 = crate::script::eval(
+        let clicked2 = crate::script::eval_acting(
             r#"(chromium:with-mouse-motion "Mouse Profile" (chromium:click-link! "https://example.com/docs"))"#,
             &vault,
             None,
@@ -1044,6 +1044,28 @@ mod tests {
         .unwrap();
         assert_eq!(clicked2, crate::script::Shown::Text("Docs".into()));
         assert!(mgr.current_motion().is_none());
+
+        // a page being drawn may read the browser, but not act on it or bring anything into the vault
+        let page = |script: &str| crate::note::render_page(Some(&conn), &format!("<script>{script}</script>"), crate::content_type::NOTE, None);
+        assert!(page("(chromium:tab-list)").contains("Maine Notes"));
+        for act in [
+            r#"(chromium:click-link! "https://example.com/docs")"#,
+            "(chromium:scroll-window! :x 0 :y 400)",
+            "(chromium:read-site :tab 2)",
+            r#"(chromium:select-image "some.png")"#,
+            "(chromium:screenshot)",
+            "(chromium:with-mouse-motion '(:steps 2) 1)",
+        ] {
+            let html = page(act);
+            assert!(html.contains("a page being drawn"), "{act}: {html}");
+        }
+
+        // a REPL's input acts once: what it defines by acting is not kept to act again before every input
+        let run = |input: &str| crate::repl_note::run_input(&conn, "repl-chromium", input, None, jiff::Timestamp::now()).unwrap();
+        let after = run(r#"(define acted-url "https://example.com/docs") (define acted-on (chromium:click-link! acted-url)) (define (later) (chromium:click-link! acted-url))"#);
+        let prelude = after.fields.iter().find(|f| f.name == "prelude").map(|f| f.text.clone()).unwrap_or_default();
+        assert!(!prelude.contains("acted-on"), "{prelude}");
+        assert!(prelude.contains("later"), "{prelude}");
 
         mgr.disconnect();
     }

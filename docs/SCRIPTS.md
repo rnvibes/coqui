@@ -35,6 +35,11 @@ still shows.
 - A script runs each time the page is built, so what it shows is always current.
 - **Safe by design.** A script cannot read files, start programs, use the network or touch
   the app's window. It only sees your notes, through the functions below.
+- **Drawing never acts.** A page's script, a prelude, a sidebar list and a thumbnail may read the browser
+  (`chromium:read-site`, `chromium:links`) but not act on it or import from it: `chromium:click-link!`,
+  `chromium:scroll-window!`, `chromium:with-mouse-motion`, `:tab`, `chromium:select-image` and
+  `chromium:screenshot` give an error there. They work in a REPL's input, in a chat's `@(...)`, and in a tool. A REPL
+  definition that acts is run once and is not kept in the prelude.
 - **Two seconds.** A script that runs longer is stopped and shows an error; so do the
   note's later scripts, since they share its engine.
 - **Scripts in one note share their definitions.** A `(def x 3)` in one script is there in

@@ -370,10 +370,14 @@ fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> 
     Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string(), reused, rolled_over, thinking: call.thinking })
 }
 
-/// Whether a definition starts work (a write, a chat) when it runs, which it would again before every input if it were
+/// Whether a definition starts work (a write, a chat, an act on the browser) when it runs, which it would again before every input if it were
 /// kept in the prelude. A definition that cannot be tried on its own (it uses what an earlier one defined) is taken as not.
 fn starts_work(conn: &Connection, id: &str, setup: &str, form: &str) -> bool {
-    crate::script::inspect(setup, form, &note::ConnVault::new(conn), Some(id)).is_ok_and(|d| !d.edits.is_empty() || !d.chats.is_empty())
+    match crate::script::inspect(setup, form, &note::ConnVault::new(conn), Some(id)) {
+        Ok(d) => !d.edits.is_empty() || !d.chats.is_empty(),
+        // trying it must not act again, so one that acts is one that is refused
+        Err(e) => e.contains(crate::script::MAY_NOT_ACT),
+    }
 }
 
 /// Expand `@(...)` inline calls in Rana input submitted to a REPL so the resulting Rana literal
@@ -395,7 +399,7 @@ fn expand_rana_calls(conn: &Connection, id: &str, setup: &str, input: &str) -> R
         if rest.starts_with("@(") {
             if let Some(len) = rana::markup::inline::sexpr_len(&rest[1..]) {
                 let expr = &rest[1..1 + len];
-                match crate::script::eval_with_setup(setup, expr, &vault, Some(id))? {
+                match crate::script::eval_acting_with_setup(setup, expr, &vault, Some(id))? {
                     crate::script::Shown::Text(t) => out.push_str(&t),
                     crate::script::Shown::Page(node) => out.push_str(&node_to_rana_literal(&node)),
                 }
@@ -455,7 +459,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     let mut printed = String::new();
     // a backslash before an opening bracket says it is prose: `\(lenght x\)` is the text `(lenght x)`, not code
     let escaped = escaped_prose(input);
-    let scheme = escaped.is_none().then(|| crate::script::inspect(&setup, input, &note::ConnVault::new(conn), Some(id)));
+    let scheme = escaped.is_none().then(|| crate::script::inspect_acting(&setup, input, &note::ConnVault::new(conn), Some(id)));
     match scheme {
         None => {
             let text = escaped.unwrap_or_default();
@@ -465,7 +469,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
             after = text;
         }
         Some(Ok(done)) => {
-            let worked = !done.edits.is_empty() || !done.chats.is_empty();
+            let worked = !done.edits.is_empty() || !done.chats.is_empty() || done.acted;
             crate::writes::apply(conn, done.edits)?;
             events = done.events;
             for call in done.chats {
@@ -474,7 +478,17 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
             keep = top_forms(input).into_iter().filter(|f| is_definition(f)).collect();
             if worked {
                 // a definition that starts work would start it again before every input: it is used now, and not kept
-                let (stay, drop): (Vec<String>, Vec<String>) = keep.into_iter().partition(|f| !starts_work(conn, id, &setup, f));
+                // each is tried after the ones kept before it, which it may use
+                let mut tried = setup.clone();
+                let (mut stay, mut drop): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+                for f in keep {
+                    if starts_work(conn, id, &tried, &f) {
+                        drop.push(f);
+                    } else {
+                        tried.push_str(&format!("{f}\n"));
+                        stay.push(f);
+                    }
+                }
                 keep = stay;
                 if !drop.is_empty() {
                     unkept = Some(format!("not kept for the next input, since it starts work each time it runs: {}", drop.join(" ")));

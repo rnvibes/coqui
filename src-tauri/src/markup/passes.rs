@@ -172,10 +172,7 @@ pub(super) fn record_loop() {
 /// `def-xml` are expanded, wherever they are used in the note, and any other tag the
 /// note uses is stripped and its body kept.
 pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) {
-    // one engine for the note: a cheap reusable one unless some script of it can define a name
-    let mut sources = Vec::new();
-    script_sources(node, &mut sources);
-    let mut session = crate::script::Session::new(vault, scope, sources.iter().all(|s| crate::script::is_pure(s)));
+    let mut session = crate::script::Session::new(vault, scope);
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session, vault, scope);
     split_paragraphs(node);
