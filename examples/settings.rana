@@ -11,7 +11,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
   (html:option :value val :selected (equal? val cur) label))
 
 (def sans-fonts
-  '(("" "Default (the theme's font)")
+  '(("" "Default")
     ("\"Barlow Semi Condensed\", sans-serif" "Barlow Semi Condensed")
     ("system-ui, sans-serif" "System UI")
     ("-apple-system, BlinkMacSystemFont, sans-serif" "San Francisco (macOS)")
@@ -21,7 +21,7 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
     ("Inter, system-ui, sans-serif" "Inter")))
 
 (def mono-fonts
-  '(("" "Default (System Monospace)")
+  '(("" "Default")
     ("ui-monospace, monospace" "System Monospace")
     ("\"SF Mono\", Menlo, monospace" "SF Mono")
     ("Menlo, monospace" "Menlo")
@@ -73,23 +73,34 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
     (html:select :note (note-title n) :bind "font.weight"
       (map %(opt (car _) (cadr _) cur) font-weights))))
 
-(def (font-row label role presets fallback)
+(def (number-input nt n key lo hi step)
+  (html:input :note nt :type "number" :bind key :value (note-setting n key)
+              :min lo :max hi :step step :placeholder "default"))
+
+;; one font: a table of its own, a setting to a row. `extra` is rows only this font has
+(def (font-table label role presets fallback extra)
   (let ((n (font-note role)))
-    (if n
-        (let ((sz (note-setting n :font.size))
-              (lh (note-setting n :font.line-height)))
-          (tr
-            (td label)
-            (td (font-select n presets fallback))
-            (td (html:input :note (note-title n) :type "range" :bind "font.size" :min "8" :max "48" :step "1" :value (if (equal? sz "") "16" sz))
-                " " (span (if (equal? sz "") "default" (string-append sz "px"))))
-            (td (html:input :note (note-title n) :type "range" :bind "font.line-height" :min "0.8" :max "4" :step "0.05" :value (if (equal? lh "") "1.4" lh))
-                " " (span (if (equal? lh "") "default" lh)))
-            (td (weight-select n))))
-        (tr
-          (td label)
-          (td "Missing: run :restore-initial-notes")
-          (td) (td) (td)))))
+    (list
+      (h3 label)
+      (if n
+          (let ((nt (note-title n)))
+            (table
+              (tbody
+                (tr (td "Font") (td (font-select n presets fallback)))
+                (tr (td "Size (px)") (td (number-input nt n "font.size" "6" "72" "1")))
+                (tr (td "Line Height") (td (number-input nt n "font.line-height" "0.5" "4" "0.05")))
+                (tr (td "Letter Spacing (px)") (td (number-input nt n "font.letter-spacing" "-5" "20" "0.1")))
+                (tr (td "Weight") (td (weight-select n)))
+                (extra n))))
+          (p "Missing: run :restore-initial-notes")))))
+
+(def (no-extra n) '())
+
+(def (smoothing-row n)
+  (let ((cur (note-setting n :font.smoothing)))
+    (tr (td "Smoothing")
+        (td (html:select :note (note-title n) :bind "font.smoothing"
+              (map %(opt (car _) (cadr _) cur) smoothing-options))))))
 
 (def (theme-label n)
   (let ((lbl (note-field n :label)))
@@ -119,54 +130,33 @@ Each control below is bound directly to a field on `@:/settings` (`e` to edit th
   (let ((n (note-get (if (equal? title "") default-theme title))))
     (and n (string-contains? (format :string "%s" (note-content n)) "--aurora-1"))))
 
+(def (aurora-row label key lo hi fallback)
+  (let ((a (setting key)))
+    (tr
+      (td label)
+      (td (html:input :type "range" :bind key :min lo :max hi :step "5" :value (if (equal? a "") fallback a))
+          " " (span (if (equal? a "") "default" (string-append a "%")))))))
+
 (def (aurora-rows)
   (if (theme-supports-aurora? (setting :ui.theme))
       (list
-            (tr
-              (td "Aurora Strength")
-              (td (let ((a (setting :ui.aurora)))
-                    (list (html:input :type "range" :bind "ui.aurora" :min "0" :max "100" :step "5" :value (if (equal? a "") "40" a))
-                          " " (span (if (equal? a "") "default" (string-append a "%"))))))
-              (td) (td) (td))
-            (tr
-              (td "Aurora Speed")
-              (td (let ((a (setting :ui.aurora-speed)))
-                    (list (html:input :type "range" :bind "ui.aurora-speed" :min "25" :max "300" :step "5" :value (if (equal? a "") "100" a))
-                          " " (span (if (equal? a "") "default" (string-append a "%"))))))
-              (td) (td) (td))
-            (tr
-              (td "Aurora Width")
-              (td (let ((a (setting :ui.aurora-width)))
-                    (list (html:input :type "range" :bind "ui.aurora-width" :min "25" :max "400" :step "5" :value (if (equal? a "") "100" a))
-                          " " (span (if (equal? a "") "default" (string-append a "%"))))))
-              (td) (td) (td)))
+        (aurora-row "Aurora Strength" "ui.aurora" "0" "100" "40")
+        (aurora-row "Aurora Speed" "ui.aurora-speed" "25" "300" "100")
+        (aurora-row "Aurora Width" "ui.aurora-width" "25" "400" "100"))
       '()))
 
-(table
-  (thead
-    (tr (th "Setting") (th "Value") (th "Size (px)") (th "Line Height") (th "Weight")))
-  (tbody
-    (font-row "System Font" "system" sans-fonts "sans-serif")
-    (font-row "Baseline Font" "baseline" sans-fonts "sans-serif")
-    (font-row "Fixed Width Font" "mono" mono-fonts "monospace")
-    (tr
-      (td "Fixed Width Smoothing")
-      (td (let ((n (font-note "mono")))
-            (if n
-                (let ((cur (note-setting n :font.smoothing)))
-                  (html:select :note (note-title n) :bind "font.smoothing"
-                    (map %(opt (car _) (cadr _) cur) smoothing-options)))
-                "")))
-      (td) (td) (td))
-    (tr
-      (td "Sidebar Icon Size")
-      (td (let ((isz (setting :ui.sidebar-icon-size)))
-            (list (html:input :type "range" :bind "ui.sidebar-icon-size" :min "12" :max "48" :step "1" :value (if (equal? isz "") "16" isz))
-                  " " (span (if (equal? isz "") "default" (string-append isz "px"))))))
-      (td) (td) (td))
-    (aurora-rows)
-    (tr
-      (td "Theme")
-      (td (theme-select))
-      (td) (td) (td))))
+(div
+  (h3 "Appearance")
+  (table
+    (tbody
+      (tr (td "Theme") (td (theme-select)))
+      (tr
+        (td "Sidebar Icon Size")
+        (td (let ((isz (setting :ui.sidebar-icon-size)))
+              (list (html:input :type "range" :bind "ui.sidebar-icon-size" :min "12" :max "48" :step "1" :value (if (equal? isz "") "16" isz))
+                    " " (span (if (equal? isz "") "default" (string-append isz "px")))))))
+      (aurora-rows)))
+  (font-table "System Font" "system" sans-fonts "sans-serif" no-extra)
+  (font-table "Baseline Font" "baseline" sans-fonts "sans-serif" no-extra)
+  (font-table "Fixed Width Font" "mono" mono-fonts "monospace" smoothing-row))
 </script>

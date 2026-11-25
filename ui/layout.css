@@ -27,6 +27,7 @@
     font-family: var(--font-system);
     font-size: var(--font-system-size, 1rem);
     line-height: var(--font-system-line-height, normal);
+    letter-spacing: var(--font-system-letter-spacing, normal);
     font-weight: var(--font-system-weight, 400);
   }
 
@@ -36,6 +37,13 @@
   textarea {
     font: inherit;
     color: inherit;
+  }
+
+  /* the browser's boxes are white whatever the theme: under a dark theme's text they hid what was typed */
+  input,
+  select,
+  textarea {
+    background-color: var(--bg-surface);
   }
 }
 
@@ -269,6 +277,7 @@
     font-family: var(--font-baseline);
     font-size: var(--font-baseline-size, 1rem);
     line-height: var(--font-baseline-line-height, normal);
+    letter-spacing: var(--font-baseline-letter-spacing, normal);
     font-weight: var(--font-baseline-weight, 400);
   }
 
@@ -276,6 +285,7 @@
     font-family: var(--font-mono);
     font-size: var(--font-mono-size, 1rem);
     line-height: var(--font-mono-line-height, normal);
+    letter-spacing: var(--font-mono-letter-spacing, normal);
     font-weight: var(--font-mono-weight, 400);
     -webkit-font-smoothing: var(--font-mono-smoothing, auto);
   }
@@ -283,6 +293,7 @@
   .cm-editor .cm-scroller {
     font-family: inherit !important;
     line-height: inherit !important;
+    letter-spacing: inherit;
   }
 
   code,
@@ -292,6 +303,7 @@
     font-family: var(--font-mono);
     font-size: var(--font-mono-size, 1rem);
     line-height: var(--font-mono-line-height, normal);
+    letter-spacing: var(--font-mono-letter-spacing, normal);
     font-weight: var(--font-mono-weight, 400);
     -webkit-font-smoothing: var(--font-mono-smoothing, auto);
   }
@@ -1424,6 +1436,16 @@
     color: var(--text-muted);
   }
 
+  /* the names: capitals in the fixed-width font, bold, against the line before their value */
+  #note-edit .note-edit-meta > .meta-label,
+  #note-edit .fields-grid > :is(.field-name, .field-key) {
+    justify-content: flex-end;
+    text-align: right;
+    text-transform: uppercase;
+    font-family: var(--font-mono);
+    font-weight: 700;
+  }
+
   #note-edit .note-edit-meta > .meta-label[hidden],
   #note-edit .note-edit-meta > .meta-control[hidden] { display: none; }
 
@@ -1627,6 +1649,12 @@
 
   #note-view > note > .note-body {
     flex: 1 0 auto;
+  }
+
+  /* a typed number has room for a few digits, a sign and a point (-0.25), besides its arrows */
+  #note-view input[type='number'] {
+    width: calc(6ch + 2.5em);
+    min-width: calc(6ch + 2.5em);
   }
 
   /* a row above the text and one under it, there in every note though mostly empty: what is shown in them has its own
@@ -3312,18 +3340,6 @@
   .sidebar-group-item:has(> .sidebar-group-empty) {
     display: none;
   }
-}
-
-@layer utilities {
-  .math-error {
-    color: var(--color-danger-bright);
-  }
-
-  /* what is not built yet, in red, with the decision it waits for */
-  .not-implemented {
-    color: var(--color-danger-bright);
-    font-size: 0.85em;
-  }
 
   /* ---- Login screen: full-bleed aurora canvas + glassmorphic user-picker card ---- */
   #app > .login-screen {
@@ -3697,6 +3713,18 @@
 
   dialog.login-dialog button:hover {
     background: rgba(255, 255, 255, 0.16);
+  }
+}
+
+@layer utilities {
+  .math-error {
+    color: var(--color-danger-bright);
+  }
+
+  /* what is not built yet, in red, with the decision it waits for */
+  .not-implemented {
+    color: var(--color-danger-bright);
+    font-size: 0.85em;
   }
 }
 

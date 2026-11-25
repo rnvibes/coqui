@@ -22,15 +22,15 @@ export const FONT_SETTING_TAG = 'font-setting';
  * left unset, so the theme (`--font-sans`, `--font-monospace-default`) or the app's own default shows through.
  */
 export const FONT_ROLES = {
-  system: { family: '--font-system', size: '--font-system-size', lineHeight: '--font-system-line-height', weight: '--font-system-weight' },
-  baseline: { family: '--font-baseline', size: '--font-baseline-size', lineHeight: '--font-baseline-line-height', weight: '--font-baseline-weight' },
-  mono: { family: '--font-mono', size: '--font-mono-size', lineHeight: '--font-mono-line-height', weight: '--font-mono-weight', smoothing: '--font-mono-smoothing' },
+  system: { family: '--font-system', size: '--font-system-size', lineHeight: '--font-system-line-height', letterSpacing: '--font-system-letter-spacing', weight: '--font-system-weight' },
+  baseline: { family: '--font-baseline', size: '--font-baseline-size', lineHeight: '--font-baseline-line-height', letterSpacing: '--font-baseline-letter-spacing', weight: '--font-baseline-weight' },
+  mono: { family: '--font-mono', size: '--font-mono-size', lineHeight: '--font-mono-line-height', letterSpacing: '--font-mono-letter-spacing', weight: '--font-mono-weight', smoothing: '--font-mono-smoothing' },
 };
 
 function formatSize(raw) {
   const s = (raw || '').trim();
   if (!s) return '';
-  return /^\d+(?:\.\d+)?$/.test(s) ? `${s}px` : s;
+  return /^-?\d*\.?\d+$/.test(s) ? `${s}px` : s;
 }
 
 /**
@@ -47,6 +47,7 @@ export function fontVars(notes = []) {
       [props.family]: field('font.family'),
       [props.size]: formatSize(field('font.size')),
       [props.lineHeight]: field('font.line-height'),
+      [props.letterSpacing]: formatSize(field('font.letter-spacing')),
       [props.weight]: field('font.weight'),
     };
     if (props.smoothing) want[props.smoothing] = field('font.smoothing');
@@ -55,8 +56,12 @@ export function fontVars(notes = []) {
   return vars;
 }
 
+/** Which font setting each font-setting note is, by its id, as last read. */
+let fontRoleOf = {};
+
 /** Set the font custom properties from the font-setting notes, and clear the ones they no longer ask for. */
 export function applyFontSettings(notes = []) {
+  fontRoleOf = Object.fromEntries(notes.map((n) => [n.id, (n.fields || []).find((f) => f.name === 'role')?.text?.trim()]));
   if (typeof document === 'undefined') return;
   const rootStyle = document.documentElement.style;
   const vars = fontVars(notes);
@@ -65,6 +70,45 @@ export function applyFontSettings(notes = []) {
       if (vars[name]) rootStyle.setProperty(name, vars[name]);
       else rootStyle.removeProperty(name);
     }
+  }
+}
+
+/** What a generic family is called in a list of fonts. */
+const GENERIC_NAMES = {
+  'system-ui': 'System UI',
+  '-apple-system': 'System UI',
+  BlinkMacSystemFont: 'System UI',
+  'ui-sans-serif': 'System UI',
+  'ui-monospace': 'System Monospace',
+  monospace: 'Monospace',
+  'sans-serif': 'Sans Serif',
+  serif: 'Serif',
+};
+
+/** The name of the first family in a CSS font stack: `"SF Mono", Menlo` is `SF Mono`. */
+export function firstFontName(stack) {
+  const first = (stack || '').split(',')[0].trim().replace(/^(["'])(.*)\1$/, '$2');
+  return GENERIC_NAMES[first] ?? first;
+}
+
+/** The font a role has when it is not set: the theme's, or the app's. Read with the setting taken off for a moment. */
+export function defaultFontName(role) {
+  const name = FONT_ROLES[role]?.family;
+  if (!name || typeof document === 'undefined') return '';
+  const style = document.documentElement.style;
+  const set = style.getPropertyValue(name);
+  style.removeProperty(name);
+  const stack = getComputedStyle(document.documentElement).getPropertyValue(name);
+  if (set) style.setProperty(name, set);
+  return firstFontName(stack);
+}
+
+/** In a page's font menus, the empty choice is named for the font it gives. */
+export function nameDefaultFonts(root) {
+  for (const select of root.querySelectorAll('select[data-bind="fields.font.family"]')) {
+    const empty = select.querySelector('option[value=""]');
+    const name = empty && defaultFontName(fontRoleOf[select.dataset.note]);
+    if (name) empty.textContent = name;
   }
 }
 

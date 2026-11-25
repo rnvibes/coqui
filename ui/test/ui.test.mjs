@@ -268,9 +268,14 @@ test('font-setting notes ask for custom properties by role, and an empty field a
   // empty means the theme's font: nothing is set, so --font-sans and --font-monospace-default show through
   assert.deepEqual(fontVars([note('system', { 'font.family': '', 'font.size': ' ' }), note('mono', {})]), {});
   assert.deepEqual(fontVars([note('mono', { 'font.smoothing': 'antialiased', 'font.size': '13px' })]), { '--font-mono-smoothing': 'antialiased', '--font-mono-size': '13px' });
+  assert.deepEqual(fontVars([note('baseline', { 'font.letter-spacing': '-0.2' }), note('system', { 'font.letter-spacing': '0.05em' })]), { '--font-baseline-letter-spacing': '-0.2px', '--font-system-letter-spacing': '0.05em' });
   // smoothing is the fixed-width font's only; a note with no known role is ignored
   assert.deepEqual(fontVars([note('system', { 'font.smoothing': 'none' }), note('weird', { 'font.family': 'x' }), { fields: [] }]), {});
   assert.equal(isFontSetting({ tags: ['font-setting', 'x'] }), true);
+  const { firstFontName } = await import('../settings.js');
+  assert.equal(firstFontName('"SF Mono", "JetBrains Mono", Menlo'), 'SF Mono');
+  assert.equal(firstFontName(' Charter, serif'), 'Charter');
+  assert.equal(firstFontName('system-ui, sans-serif'), 'System UI');
   assert.equal(isFontSetting({ tags: ['x'] }), false);
 });
 

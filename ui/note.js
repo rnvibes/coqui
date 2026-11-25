@@ -34,7 +34,7 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
-import { SETTINGS_TITLE, applySettings, isFontSetting, loadFontSettings, loadSettings, refreshThemeIfActive } from './settings.js';
+import { SETTINGS_TITLE, applySettings, isFontSetting, loadFontSettings, loadSettings, nameDefaultFonts, refreshThemeIfActive } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -762,6 +762,7 @@ export function showNote(root, status, onLock, notice = '') {
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
     addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
     wireUiWidgets(target);
+    nameDefaultFonts(target);
     wireCalendars(target, {
       getNote: () => ({ ...note, everSaved }),
       call,

@@ -9,6 +9,7 @@ Change it in **Settings**, or edit the fields on this note. A field left empty m
 | `font.family` | A CSS font stack, such as `"JetBrains Mono", monospace` |
 | `font.size` | Size in px |
 | `font.line-height` | A number, such as 1.5 |
+| `font.letter-spacing` | Space added between letters, in px; it can be negative, such as -0.2 |
 | `font.weight` | 100 to 900 |
 | `font.smoothing` | `antialiased` or `none`; empty is automatic |
 

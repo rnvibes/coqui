@@ -2281,11 +2281,18 @@ fn builtin_settings_renders_bound_controls_and_lists_themes() {
     assert!(!html.contains("script error"), "{html}");
     // each font setting is bound to its own note's fields: a control for the field, inside that note's id
     let font_note = |role: &str| crate::builtin::font_settings_in(&conn).unwrap().into_iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).unwrap().id;
-    for (role, field) in [("system", "font.family"), ("system", "font.size"), ("baseline", "font.line-height"), ("mono", "font.weight"), ("mono", "font.smoothing")] {
+    for (role, field) in [("system", "font.family"), ("system", "font.size"), ("baseline", "font.line-height"), ("system", "font.letter-spacing"), ("mono", "font.weight"), ("mono", "font.smoothing")] {
         let control = format!(r#"data-bind="fields.{field}""#);
         let id = format!(r#"data-note="{}""#, font_note(role));
         assert!(html.split('<').any(|tag| tag.contains(&control) && tag.contains(&id)), "no {field} control bound to the {role} note: {html}");
     }
+    // a typed number shows what is saved, not the empty box
+    let note = crate::note::load_note(&conn, &font_note("baseline")).unwrap().unwrap();
+    let mut fields: Vec<FieldIn> = note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+    fields.push(FieldIn { name: "font.letter-spacing".into(), text: "0.3".into() });
+    write_note(&conn, &NoteIn { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), tags: note.tags.clone(), fields, content_type: note.content_type.clone() }).unwrap();
+    let again = shown(&conn, &settings.id, &settings.content);
+    assert!(again.split('<').any(|tag| tag.contains(r#"data-bind="fields.font.letter-spacing""#) && tag.contains(r#"value="0.3""#)), "{again}");
     assert!(html.contains(r#"data-bind="fields.ui.theme""#), "{html}");
     assert!(html.contains(r#"data-bind="fields.ui.sidebar-icon-size""#), "{html}");
     assert!(html.contains(r#"data-note="builtin:settings""#), "{html}");
@@ -2293,6 +2300,11 @@ fn builtin_settings_renders_bound_controls_and_lists_themes() {
     assert!(html.contains(r#"<option value="Slate">Slate</option>"#), "{html}");
     // the aurora dials show only for a theme whose stylesheet gives it the hues: the default theme has none
     assert!(!html.contains("Aurora Strength"), "{html}");
+    // a table for each font, a setting to a row
+    for heading in ["Appearance", "System Font", "Baseline Font", "Fixed Width Font"] {
+        assert!(html.contains(&format!("<h3>{heading}</h3>")), "{heading}: {html}");
+    }
+    assert!(html.contains("<td>Letter Spacing (px)</td>") && html.contains("<td>Smoothing</td>"), "{html}");
     write_note(
         &conn,
         &NoteIn {
