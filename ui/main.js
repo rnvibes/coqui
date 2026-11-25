@@ -15,7 +15,7 @@ async function start(notice = '') {
     if (vaults.length === 0) {
       showNote(root, await invoke('new_scratch'), start, notice);
     } else {
-      showLogin(root, (status) => showNote(root, status, start), null, notice);
+      showLogin(root, (status) => showNote(root, status, start, status.warning ?? ''), null, notice);
     }
   } catch (e) {
     showFullScreenError(root, e);

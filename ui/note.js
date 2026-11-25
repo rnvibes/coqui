@@ -1,3 +1,4 @@
+import { showBackups } from './backups.js';
 import { isBlankDraft } from './draft.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
@@ -1583,16 +1584,16 @@ export function showNote(root, status, onLock, notice = '') {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         dialogEl.close();
-        await invoke('lock');
-        onLock();
+        const closed = await invoke('lock');
+        onLock(closed?.warning ?? '');
       });
       dialogEl.replaceChildren(form);
       dialogEl.showModal();
       return;
     }
     if (!(await save())) return;
-    await invoke('lock');
-    onLock();
+    const closed = await invoke('lock');
+    onLock(closed?.warning ?? '');
   }
 
   /** A modal question. Resolves true only for the button that does the thing; Esc and Cancel say no,
@@ -1649,12 +1650,18 @@ export function showNote(root, status, onLock, notice = '') {
     await showBlank();
   }
 
+  /** `:backups`: every vault's backups, to restore one as a new vault. */
+  function openBackups() {
+    if (dialogEl.open) return;
+    return showBackups(dialogEl, (path) => setMessage(`Restored as ${path}. It is on the list of vaults (:lock).`));
+  }
+
   /** File ▸ Delete Vault: after asking, delete the open vault and return to the start. */
   async function deleteVault() {
     if (dialogEl.open) return;
     const text = scratch
       ? 'This scratch vault exists only in memory. Everything in it will be lost.'
-      : `This deletes the file ${vaultPath} and every note in it. It cannot be undone, and there is no copy.`;
+      : `This deletes the file ${vaultPath} and every note in it. It cannot be undone. Backups already made are kept (:backups).`;
     if (!(await confirmDialog('Delete this vault?', text, 'Delete vault'))) return;
     try {
       await invoke('delete_vault');
@@ -1891,6 +1898,7 @@ export function showNote(root, status, onLock, notice = '') {
     { name: 'close', short: 'c', run: () => closeNote() },
     { name: 'saveas', short: 'sav', run: () => openSaveAs() },
     { name: 'lock', short: 'lock', run: () => lockVault() },
+    { name: 'backups', short: 'backups', run: () => openBackups() },
     { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
     { name: 'restore', short: 'restore', run: (args) => restoreInitialNote(args.join(' ')) },
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },

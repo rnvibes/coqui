@@ -19,7 +19,16 @@ A **vault** is where your notes live: one encrypted file, opened with a passphra
 - **Lock.** `:lock` closes the vault and returns to the start screen. A scratch vault asks
   first, because it would be lost.
 - **Delete.** File ▸ *Delete Note…* (Cmd+Backspace) and *Delete Vault…* (Cmd+Shift+Backspace)
-  both ask first, and there is no undo. Deleting a vault removes its file.
+  both ask first, and there is no undo. Deleting a vault removes its file;
+  the backups already made of it are kept.
+- **Backups.** A saved vault is copied when you open it and when you close it (`:lock`, or
+  quitting the app), if it changed since the last copy. A copy is encrypted with the vault's own
+  passphrase and is checked before it counts. The newest three are kept, and the last of each of 7 days
+  and of 4 weeks. `:backups`, or *Backups…* on the start screen, lists them: *Restore…* makes a
+  new vault file from one and writes over nothing. They are in Coqui's data folder (on macOS,
+  `~/Library/Application Support/app.coqui/backups`), so they do not help if the disk itself is
+  lost: copy that folder or the vault elsewhere for that. If a copy cannot be made, a message says so,
+  and every earlier one is kept.
 
 Nothing leaves your computer. There is no account and no sync.
 

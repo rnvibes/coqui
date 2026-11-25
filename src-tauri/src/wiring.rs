@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
-use tauri::{ipc::InvokeBody, WebviewWindow, WebviewWindowBuilder};
+use tauri::{ipc::InvokeBody, Manager, WebviewWindow, WebviewWindowBuilder};
 
 fn app() -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let app = mock_builder()
@@ -286,4 +286,40 @@ fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real
     }
     ok("lock", json!({}));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_vault_is_backed_up_as_it_is_opened_and_as_it_is_closed_and_comes_back_after_its_file_is_gone() {
+    let (_app, window) = app();
+    let ok = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    let dir = std::env::temp_dir().join(format!("coqui-wiring-backup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (vault, back) = (dir.join("v.vault.db"), dir.join("back.vault.db"));
+    crate::db::export_encrypted(&crate::db::open_scratch().unwrap(), &vault, "pass phrase").unwrap();
+    let open = |path: &std::path::Path| ok("unlock_vault", json!({ "path": path.to_str().unwrap(), "passphrase": "pass phrase" }));
+    let backups = || {
+        let sets = ok("list_backups", json!({}));
+        let mine = sets.as_array().unwrap().iter().find(|s| s["vault"] == vault.to_str().unwrap()).cloned();
+        mine.map_or(vec![], |s| s["backups"].as_array().unwrap().clone())
+    };
+    let status = open(&vault);
+    assert_eq!((&status["mode"], &status["warning"]), (&json!("vault"), &Value::Null));
+    assert_eq!(backups().len(), 1);
+    ok("save_note", json!({ "note": { "id": "n1", "title": "Kept", "content": "", "tags": [], "fields": [] } }));
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // a backup is named to the second
+    assert_eq!(ok("lock", json!({}))["warning"], Value::Null);
+    let made = backups();
+    assert_eq!(made.len(), 2);
+
+    std::fs::remove_file(&vault).unwrap();
+    assert_eq!(backups().len(), 2, "the backups do not go with the vault");
+    // not `delete_vault` and `restore_backup` themselves: those also write the user's list of vaults
+    let root = crate::backup::root(window.app_handle()).unwrap();
+    crate::backup::restore(&root, std::path::Path::new(made[0]["file"].as_str().unwrap()), &back).unwrap();
+    assert_eq!(open(&back)["mode"], "vault");
+    assert_eq!(ok("get_note", json!({ "id": "n1" }))["title"], "Kept");
+    ok("delete_backups", json!({ "vault": vault.to_str().unwrap() }));
+    assert!(backups().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

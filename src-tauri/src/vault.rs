@@ -51,6 +51,8 @@ pub struct Status {
     pub mode: &'static str,
     pub path: Option<String>,
     pub safe_mode: bool,
+    /// What went wrong with a backup, when one could not be made.
+    pub warning: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -78,7 +80,7 @@ fn write_registry<R: Runtime>(app: &AppHandle<R>, reg: &Registry) -> Result<(), 
     std::fs::write(registry_path(app)?, text).map_err(|e| e.to_string())
 }
 
-fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {
+pub(crate) fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {
     let mut reg = read_registry(app)?;
     let p = path.to_string_lossy().to_string();
     if !reg.vaults.contains(&p) {
@@ -90,9 +92,9 @@ fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {
 
 fn status_of(session: &Option<Session>) -> Status {
     match session {
-        None => Status { mode: "none", path: None, safe_mode: false },
-        Some(Session { path: None, safe_mode, .. }) => Status { mode: "scratch", path: None, safe_mode: *safe_mode },
-        Some(Session { path: Some(p), safe_mode, .. }) => Status { mode: "vault", path: Some(p.to_string_lossy().to_string()), safe_mode: *safe_mode },
+        None => Status { mode: "none", path: None, safe_mode: false, warning: None },
+        Some(Session { path: None, safe_mode, .. }) => Status { mode: "scratch", path: None, safe_mode: *safe_mode, warning: None },
+        Some(Session { path: Some(p), safe_mode, .. }) => Status { mode: "vault", path: Some(p.to_string_lossy().to_string()), safe_mode: *safe_mode, warning: None },
     }
 }
 
@@ -140,27 +142,58 @@ fn switch(open: &mut Option<Session>, to: Option<Session>) -> Option<Session> {
     before
 }
 
-#[tauri::command]
-pub fn new_scratch(state: State<AppState>) -> Result<Status, String> {
-    let conn = db::open_scratch()?;
-    crate::builtin::seed(&conn)?;
-    let mut session = state.session.lock().unwrap();
-    switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false }));
-    Ok(status_of(&session))
+/// Back up a vault, whose connection this is. What went wrong is for the user to read; it never stops what they were doing.
+fn back_up<R: Runtime>(app: &AppHandle<R>, conn: &Connection, path: &Path) -> Option<String> {
+    let made = crate::backup::root(app).and_then(|root| crate::backup::back_up(conn, path, &root));
+    made.err().map(|e| format!("{} was not backed up: {e}", path.display()))
+}
+
+/// Back up the open vault, before it closes. A scratch vault has no file, so no backup.
+fn back_up_open<R: Runtime>(app: &AppHandle<R>, open: &Option<Session>) -> Option<String> {
+    let session = open.as_ref()?;
+    back_up(app, &session.conn, session.path.as_ref()?)
+}
+
+/// The app is closing. A vault something else is busy with is not waited for long: it is backed up when next opened.
+pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<AppState>();
+    for _ in 0..30 {
+        if let Ok(session) = state.session.try_lock() {
+            if let Some(warning) = back_up_open(app, &session) {
+                eprintln!("{warning}");
+            }
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 #[tauri::command]
-pub fn unlock_vault(state: State<AppState>, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
+pub fn new_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
+    let conn = db::open_scratch()?;
+    crate::builtin::seed(&conn)?;
+    let mut session = state.session.lock().unwrap();
+    let warning = back_up_open(&app, &session);
+    switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false }));
+    Ok(Status { warning, ..status_of(&session) })
+}
+
+#[tauri::command]
+pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
     let p = PathBuf::from(&path);
-    let conn = db::open_vault(&p, &passphrase)?;
+    let mut session = state.session.lock().unwrap();
+    let closing = back_up_open(&app, &session);
+    let conn = db::open_keyed(&p, &passphrase)?;
+    // as it was left, before anything below changes it
+    let opening = back_up(&app, &conn, &p);
+    db::init(&conn)?;
     crate::builtin::seed(&conn)?;
     // references from before they kept BibTeX's own field names are brought up to them, once
     crate::citation::migrate(&conn)?;
     // and the chat template, to saying its model in `model`, once
     crate::model_note::migrate_template(&conn)?;
-    let mut session = state.session.lock().unwrap();
     switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) }));
-    Ok(status_of(&session))
+    Ok(Status { warning: opening.or(closing), ..status_of(&session) })
 }
 
 /// Save the scratch vault as an encrypted file and carry on working in it.
@@ -229,10 +262,11 @@ pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Re
 }
 
 #[tauri::command]
-pub fn lock(state: State<AppState>) -> Status {
+pub fn lock<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Status {
     let mut session = state.session.lock().unwrap();
+    let warning = back_up_open(&app, &session);
     switch(&mut session, None);
-    status_of(&session)
+    Status { warning, ..status_of(&session) }
 }
 
 #[cfg(test)]

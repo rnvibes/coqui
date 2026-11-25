@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import { showBackups } from './backups.js';
 import { el } from './dom.js';
 
 /**
@@ -55,7 +56,10 @@ export async function showLogin(root, onOpened, selected = null, notice = '') {
       error.textContent = String(e);
     }
   });
-  form.append(fresh, ' ', openFile);
+  const backups = el('button', 'Backups…', { type: 'button' });
+  const dialog = el('dialog');
+  backups.addEventListener('click', () => void showBackups(dialog, (path) => showLogin(root, onOpened, path, `Restored as ${path}`)));
+  form.append(fresh, ' ', openFile, ' ', backups);
 
   const doUnlock = async (safeMode) => {
     const picked = form.querySelector('input[name=vault]:checked');
@@ -78,6 +82,6 @@ export async function showLogin(root, onOpened, selected = null, notice = '') {
     await doUnlock(false);
   });
 
-  root.append(form);
+  root.append(form, dialog);
   pass.focus();
 }

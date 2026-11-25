@@ -6,6 +6,7 @@ mod app_data;
 mod audience;
 mod audit;
 mod bake;
+mod backup;
 mod builtin;
 mod calendar;
 mod chromium;
@@ -195,6 +196,9 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::unlock_vault,
             vault::save_scratch,
             vault::lock,
+            backup::list_backups,
+            backup::restore_backup,
+            backup::delete_backups,
             note::save_note,
             builtin::restore_initial_notes,
             builtin::restore_initial_note,
@@ -254,6 +258,11 @@ fn main() {
             Ok(())
         })
         .invoke_handler(invoke_handler())
-        .run(tauri::generate_context!())
-        .expect("error while running Coqui");
+        .build(tauri::generate_context!())
+        .expect("error while running Coqui")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                vault::on_exit(app);
+            }
+        });
 }

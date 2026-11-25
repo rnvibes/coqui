@@ -722,6 +722,18 @@ export async function runChecks() {
   await wait(200);
   check('B-014 the next action still runs', !editing() && title() === 'Changed', { editing: editing(), title: title() });
 
+  // :backups lists the copies kept; one is restored to the file picked, and they are deleted on the second press only
+  await command('backups');
+  await wait(200);
+  check('backups: the vault and its copies', $('dialog').open && $('dialog h3')?.textContent === '/v/My notes.vault.db' && $$('dialog li').length === 2 && $('dialog li').textContent.includes('3.2 MB'), $('dialog').textContent);
+  const dropped = () => M().calls.filter(([cmd]) => cmd === 'delete_backups').length;
+  button('Delete these backups').click();
+  await wait(100);
+  check('backups: deleting them asks first', dropped() === 0 && $('dialog').textContent.includes('Delete 2 for good?'), $('dialog').textContent);
+  button('Restore…').click();
+  await wait(200);
+  check('backups: restoring says where', !$('dialog').open && message().startsWith('Restored as /tmp/mock.vault.db') && dropped() === 0, message());
+
   // B-015: Delete Vault fails and the vault is still open: stay, with the error
   M().fail = { delete_vault: 'cannot remove the file' };
   await emit('delete-vault');

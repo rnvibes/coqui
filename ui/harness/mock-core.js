@@ -69,6 +69,9 @@ function render(content, contentType, noteId) {
 
 const handlers = {
   list_vaults: () => [],
+  list_backups: () => [{ vault: '/v/My notes.vault.db', folder: '/b', backups: [{ file: '/b/1', made: '2026-11-24T14:30:05Z', bytes: 3400000 }, { file: '/b/2', made: '2026-11-23T09:00:00Z', bytes: 900 }] }],
+  restore_backup: () => null,
+  delete_backups: () => null,
   status: () => ({ mode: M.vaultGone ? 'none' : 'scratch', path: null }),
   new_scratch: () => {
     M.notes.clear();

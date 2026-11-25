@@ -219,6 +219,13 @@ pub fn open_scratch() -> Result<Connection, String> {
 /// Open an existing vault file. A wrong passphrase, or a file that is not a
 /// vault, gives the same error on purpose.
 pub fn open_vault(path: &Path, passphrase: &str) -> Result<Connection, String> {
+    let conn = open_keyed(path, passphrase)?;
+    init(&conn)?;
+    Ok(conn)
+}
+
+/// A vault file opened but not yet brought up to date (`init`): what it holds is as it was left.
+pub fn open_keyed(path: &Path, passphrase: &str) -> Result<Connection, String> {
     const FAILED: &str = "could not unlock";
     let conn = Connection::open(path).map_err(|_| FAILED.to_string())?;
     conn.pragma_update(None, "key", passphrase).map_err(|_| FAILED.to_string())?;
@@ -227,7 +234,6 @@ pub fn open_vault(path: &Path, passphrase: &str) -> Result<Connection, String> {
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .map_err(|_| FAILED.to_string())?;
     conn.pragma_update(None, "journal_mode", "WAL").map_err(|_| FAILED.to_string())?;
-    init(&conn)?;
     Ok(conn)
 }
 
