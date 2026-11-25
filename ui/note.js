@@ -48,9 +48,11 @@ import { buildReplComposer } from './repl-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
+import { createNoteHeader } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline } from './modeline.js';
 
+const LOCKABLE = ['text/vnd.coqui', 'text/markdown', 'text/plain']; // as locked.rs has them, which has the last word
 const CHAT_TEMPLATE = '@:/template/chat';
 
 let teardown = null;
@@ -140,10 +142,16 @@ export function showNote(root, status, onLock, notice = '') {
     onChange: (e) => onBoundChange(e),
     onTitle: (id) => titleChat(id),
   });
-  const chatHeader = createChatHeader({
+  const noteHeader = createNoteHeader({
     host: headerEl,
     viewEl,
     textEl: bodyEl,
+    canEdit: () => !isReplNote() && note.lock !== 'locked',
+    onEdit: () => enqueue(async () => editNote()),
+    menuItems: noteMenuItems,
+  });
+  const chatHeader = createChatHeader({
+    host: noteHeader.slot,
     onSetup: () => enqueue(() => setupModel({ chat: note.id })),
     onModel: () => enqueue(() => chooseModel(note.id)),
   });
@@ -906,6 +914,7 @@ export function showNote(root, status, onLock, notice = '') {
       setMessage(String(e));
     }
     paintLlmComposer();
+    noteHeader.paint(note.id);
     paintChatHeader();
     void paintChatSide();
     paintReplComposer();
@@ -1560,6 +1569,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (turnHere()) return setMessage('This chat is being answered. Stop it to edit it.');
     if (mode === 'edit') return;
     mode = 'edit';
+    noteHeader.closeMenu();
     setMessage('');
     viewEl.hidden = true;
     editEl.hidden = false;
@@ -1698,6 +1708,18 @@ export function showNote(root, status, onLock, notice = '') {
     if (!made) return;
     await showLock(made.done);
     setMessage('The password was changed.');
+  }
+
+  /** What the menu in the note's header offers, as the note is now. */
+  function noteMenuItems() {
+    if (note.lock) {
+      return [
+        ['Change Password…', 'password', () => enqueue(changeNotePassword)],
+        ['Remove Lock…', 'lock-open', () => enqueue(removeLock)],
+      ];
+    }
+    const lockable = everSaved && !note.media && LOCKABLE.includes(note.content_type) && !note.title.startsWith('@:/');
+    return lockable ? [['Encrypt Note…', 'lock', () => enqueue(lockNote)]] : [];
   }
 
   async function removeLock() {
@@ -2280,7 +2302,7 @@ export function showNote(root, status, onLock, notice = '') {
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) doubleEsc.reset();
       return;
     }
-    if (dialogEl.open || !cmdForm.hidden || stage.current) return;
+    if (dialogEl.open || !cmdForm.hidden || stage.current || noteHeader.menuOpen()) return;
     if (mode === 'edit') {
       if (doubleEsc.press()) {
         e.preventDefault();

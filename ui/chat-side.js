@@ -1,12 +1,11 @@
-// What is around a chat being read: the bar on its right, which is drawn by the backend and folds away, and the header
-// of its note, with its tokens and the buttons of its model.
+// What is around a chat being read: the bar on its right, which is drawn by the backend and folds away, and what is
+// in the header of its note: its tokens and the buttons of its model.
 import { buildAside } from './aside.js';
 import { el, icon } from './dom.js';
 import { straightQuotes } from './quotes.js';
 import { chatTokenStats, tokensText } from './modeline.js';
 
 const STATE_KEY = 'coqui-chat-side-folded';
-const HOVER_MS = 3000;
 
 const kept = () => {
   try {
@@ -114,8 +113,8 @@ export function createChatSide({ draw, onChange, onTitle }) {
   };
 }
 
-/** The header: shown when the pointer has been on the text for a while, until it leaves the note. */
-export function createChatHeader({ host, viewEl, textEl, onSetup, onModel }) {
+/** What a chat has in its note's header: its tokens, and the buttons of its model. */
+export function createChatHeader({ host, onSetup, onModel }) {
   const tokens = el('span', '', { className: 'chat-tokens' });
   const setup = el('button', '', { type: 'button', className: 'side-btn' });
   setup.append(icon('download-simple'), ' Set Up…');
@@ -128,39 +127,11 @@ export function createChatHeader({ host, viewEl, textEl, onSetup, onModel }) {
   const head = el('div', '', { className: 'chat-head' });
   head.append(tokens, buttons);
 
-  let timer = 0;
-  const stop = () => {
-    clearTimeout(timer);
-    timer = 0;
-  };
-  const hide = () => {
-    stop();
-    head.classList.remove('shown');
-  };
-  textEl.addEventListener('pointerenter', () => {
-    if (!head.isConnected || timer) return;
-    timer = setTimeout(() => head.classList.add('shown'), HOVER_MS);
-  });
-  textEl.addEventListener('pointerleave', () => {
-    // once it is shown, only leaving the note puts it away
-    if (!head.classList.contains('shown')) stop();
-  });
-  viewEl.addEventListener('pointerleave', hide);
-
-  let of = null;
   let text = null;
   return {
     /** For `note`, or for none; `counted` is whether it has tokens to say. */
     paint(note, counted) {
-      if (!note) {
-        hide();
-        of = null;
-        return head.remove();
-      }
-      if (of !== note.id) {
-        hide();
-        of = note.id;
-      }
+      if (!note) return head.remove();
       if (!head.isConnected) host.append(head);
       const spec = note.fields.find((f) => f.name === 'model')?.text.trim() ?? '';
       const label = `${spec ? 'Change' : 'Set'} Model`;

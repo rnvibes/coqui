@@ -416,8 +416,8 @@ If a template is deleted or damaged (a journal without its `<interstitial-log/>`
 
 ## Locking a note
 
-Any Rana, Markdown or plain text note of yours can have a password of its own, besides the vault's. **File ▸ Lock Note…** (or
-`:lock-note`) asks for one, and the note becomes an encrypted one (its type is `vnd.note-encrypted`).
+Any Rana, Markdown or plain text note of yours can have a password of its own, besides the vault's. **Encrypt Note…**, in the menu at the
+top right of the note (it shows with the pointer there), **File ▸ Lock Note…** or `:lock-note` asks for one, and the note becomes an encrypted one (its type is `vnd.note-encrypted`).
 
 - **What is locked** is its text, its type and its fields. Its title, tags and `coqui:` fields stay readable. An image it shows
   is a note of its own, and is not locked.
@@ -427,7 +427,7 @@ Any Rana, Markdown or plain text note of yours can have a password of its own, b
 - **Nothing else reads it**, locked or open: searches, queries and other notes' scripts find no text, a note that shows it says
   *Locked note*, its links make no backlinks, and MCP clients and chats are not given it, whatever its permissions. A rename of
   another note is not followed inside it.
-- **`:note-password`** changes its password, and **`:remove-lock`** makes it an ordinary note. Both ask for the password.
+- **`:note-password`** changes its password, and **`:remove-lock`** makes it an ordinary note; the menu has both. Both ask for the password.
 - **It does not reach back.** Backups and exports from before have the note as it was, and those from before a change of
   password open with the old one. Text you copied elsewhere is not locked.
 - **Exported**, it stays locked with the same password: see below. `coqui-export` writes it out still encrypted.

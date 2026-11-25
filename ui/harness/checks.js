@@ -246,7 +246,7 @@ export async function runChecks() {
     { kept, content: M().notes.get('P').content },
   );
   const afterImg = $('#note-view img');
-  check('import: the page now shows the vault copy, with no button', afterImg && afterImg.getAttribute('src') === `media://localhost/note/${kept.id}` && !$('#note-view .importable') && !$('#note-view button'), $('#note-view').innerHTML);
+  check('import: the page now shows the vault copy, with no button', afterImg && afterImg.getAttribute('src') === `media://localhost/note/${kept.id}` && !$('#note-view .importable') && !$('#note-view .note-body button'), $('#note-view').innerHTML);
   check('import: the sidebar lists the new note with an image icon', $$('.notes-list-aside li').some((li) => li.textContent.trim() === 'pic.png' && li.querySelector('.ph-image')), $$('.notes-list-aside li').map((li) => li.outerHTML));
   await command('open pic.png');
   await wait(200);
@@ -884,6 +884,38 @@ export async function runChecks() {
     await wait(200);
   }
 
+  // the header and footer of every note, and the menu in the header
+  {
+    seed('HF', 'Plain one', 'some words');
+    await command('open Plain one');
+    await wait(200);
+    const rect = (q) => $(`#note-view > note > ${q}`).getBoundingClientRect();
+    const [h, b, f] = ['header', '.note-body', 'footer'].map(rect);
+    check('note: header, text and footer follow each other, each with its own room', h.height > 20 && f.height > 20 && h.bottom <= b.top + 0.5 && b.bottom <= f.top + 0.5, [h.bottom, b.top, b.bottom, f.top]);
+    const bar = $('.note-bar');
+    bar.style.transition = 'none';
+    document.activeElement?.blur();
+    const hidden = getComputedStyle(bar).opacity;
+    $('.note-menu-list').showPopover();
+    const labels = () => $$('.note-menu-list button').map((x) => x.textContent.trim()).join();
+    check('note menu: hidden until wanted, shown with its menu, which offers to encrypt', hidden === '0' && getComputedStyle(bar).opacity === '1' && labels() === 'Encrypt Note…', { hidden, labels: labels() });
+    check('note menu: nothing moved', rect('.note-body').top === b.top);
+    $('.note-menu-list button').click();
+    await wait(200);
+    check('note menu: which asks for a password, and the menu is gone', $('dialog').open && $('dialog').textContent.includes('Plain one') && !labels(), $('dialog').textContent);
+    button('Cancel').click();
+    await wait(100);
+    button('Edit note').click();
+    await wait(200);
+    check('note header: its button edits', editing());
+    await escEsc();
+    await command('repl');
+    await wait(400);
+    check('note header: a REPL has neither edit nor menu', button('Edit note').hidden && $('note-menu').hidden);
+    await command('open Changed');
+    await wait(200);
+  }
+
   // :export draws the notes ticked, says what there is to read before it writes, and writes on the second press
   M().exported = {
     x1: '<p data-note-id="n" onclick="x()">See <a data-target="Second" href="#">it</a>, <a data-target="Gone" class="missing" title="no note titled &quot;Gone&quot; yet">gone</a> <a href="javascript:x()">js</a></p><span class="math" data-math="E = mc^2">E</span><pre><code class="language-rust">fn x() {}</code></pre><div class="ui-chart" data-chart="{&quot;type&quot;:&quot;bar&quot;,&quot;x&quot;:[&quot;p&quot;],&quot;series&quot;:[{&quot;data&quot;:[3]}]}" style="height: 200px"></div><img data-image="pic" alt="P"><img data-file="z.png"><audio data-file="s.mp3"></audio><script>x()</script><input type="checkbox" data-task-at="3" checked=""><div class="error">line 1: bad</div>',
@@ -1377,8 +1409,9 @@ export async function runChecks() {
     const head = () => $('#note-view note > header .chat-head');
     // a page that is not looked at runs no transitions: what it ends at
     const seen = () => {
-      head().style.transition = 'none';
-      return getComputedStyle(head()).opacity !== '0';
+      const bar = head().closest('.note-bar');
+      bar.style.transition = 'none';
+      return getComputedStyle(bar).opacity !== '0';
     };
     const over = (q) => $(q).dispatchEvent(new PointerEvent('pointerenter'));
     const out = (q) => $(q).dispatchEvent(new PointerEvent('pointerleave'));
@@ -1396,20 +1429,21 @@ export async function runChecks() {
     await wait(1000);
     check('chat header: it shows when the pointer has been on the text for 3 seconds', quiet && left && early && seen(), { quiet, left, early, shown: seen() });
     {
-      // a row of the note, in its flow, that stays at the top as the text scrolls
+      // a row of the note, in its flow, that stays at the top as the text scrolls, with a fade at its seam
       const view = $('#note-view');
       const row = $('#note-view note > header');
-      const under = box('#note-view .note-body').top >= row.getBoundingClientRect().bottom - 0.5;
+      const under = box('#note-view .note-body').top - row.getBoundingClientRect().bottom + 0.5; // the room for the fade
       const long = document.createElement('div');
       long.style.height = '3000px';
       $('#note-view .note-body').append(long);
-      const at = row.getBoundingClientRect().top;
       view.scrollTop = 1500;
       const still = Math.abs(row.getBoundingClientRect().top - view.getBoundingClientRect().top) <= 2 && view.scrollTop > 1000;
       const solid = getComputedStyle(row).backgroundColor;
+      const seam = getComputedStyle(row, '::after');
+      const fade = seam.backgroundImage.includes('gradient') && parseFloat(seam.height) <= under;
       view.scrollTop = 0;
       long.remove();
-      check('chat header: the text begins under it, and it stays while the text scrolls', under && still && !/, 0\)$|transparent/.test(solid), { under, still, solid, at });
+      check('chat header: the text begins under it, and it stays while the text scrolls, fading it at the seam and not at the top', still && fade && !/, 0\)$|transparent/.test(solid), { under, still, fade, solid });
     }
     check('chat header: and moves nothing', box('#note-view .note-body').top === top, null);
     check('chat header: it has the tokens, which the modeline has not', /^note\(\d+ tok\) think\(\d+ tok\)$/.test(head().querySelector('.chat-tokens').textContent) && !$('#modeline').textContent.includes('tok'), head().textContent);
