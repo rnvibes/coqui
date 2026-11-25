@@ -236,10 +236,20 @@ export function showNote(root, status, onLock, notice = '') {
     appliedSetting(saved);
   }
 
-  /** The editor's text, all of it, replaced by `text`; the cursor goes to the start unless `keepCursor`. */
-  function setEditorText(text, keepCursor = false) {
+  /**
+   * The editor's text, all of it, replaced by `text`; the cursor goes to the start unless `keepCursor`. One editor holds
+   * every note in turn, so when it is another note's text (`fresh`) its undo history is let go, or undoing would bring the
+   * last note's text into this one.
+   */
+  function setEditorText(text, { keepCursor = false, fresh = false } = {}) {
     if (!view) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, ...(keepCursor ? {} : { selection: { anchor: 0 } }) });
+    // the history is part of the basic setup: taken out and put back, it starts empty
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      ...(keepCursor ? {} : { selection: { anchor: 0 } }),
+      ...(fresh ? { effects: setup.reconfigure([]) } : {}),
+    });
+    if (fresh) view.dispatch({ effects: setup.reconfigure(basicSetup) });
   }
 
   /**
@@ -247,6 +257,7 @@ export function showNote(root, status, onLock, notice = '') {
    * has it; `promised` the title of the missing link it was started from; `prefab` a day's journal as it was made.
    */
   function putOnPage(n, { saved, promised = null, prefab: made = null, keepCursor = false }) {
+    const fresh = note.id !== n.id;
     note.id = n.id;
     note.title = n.title ?? '';
     note.content_type = n.content_type || noteType();
@@ -257,7 +268,7 @@ export function showNote(root, status, onLock, notice = '') {
     everSaved = saved;
     promise = promised;
     prefab = made;
-    setEditorText(note.content, keepCursor);
+    setEditorText(note.content, { keepCursor, fresh });
     titleInput.value = note.title;
   }
 
@@ -635,7 +646,7 @@ export function showNote(root, status, onLock, notice = '') {
       if (saved.content !== note.content) {
         // a rename rewrote a link in this note's own text
         note.content = saved.content;
-        setEditorText(note.content, true);
+        setEditorText(note.content, { keepCursor: true });
       }
       return true;
     } catch (e) {
@@ -747,7 +758,7 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage('');
     if (changed.id === note.id) {
       note.content = changed.content;
-      setEditorText(note.content, true);
+      setEditorText(note.content, { keepCursor: true });
     }
     await paintView();
     void refreshSidebar();
@@ -764,7 +775,7 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage('');
     if (changed.id === note.id) {
       note.content = changed.content;
-      setEditorText(note.content, true);
+      setEditorText(note.content, { keepCursor: true });
     }
     await paintView();
     void refreshSidebar();
@@ -1032,7 +1043,7 @@ export function showNote(root, status, onLock, notice = '') {
       return;
     }
     note.content = text;
-    setEditorText(text, true);
+    setEditorText(text, { keepCursor: true });
     if (!(await save())) return;
     await paintView();
     paintModeline();
@@ -1325,6 +1336,7 @@ export function showNote(root, status, onLock, notice = '') {
   // the highlighting follows the note's content type
   const language = new Compartment();
   const editable = new Compartment();
+  const setup = new Compartment(); // see setEditorText
   function setLanguage() {
     if (view) view.dispatch({ effects: language.reconfigure(languageFor(note.content_type)) });
   }
@@ -1408,7 +1420,7 @@ export function showNote(root, status, onLock, notice = '') {
             },
           })),
         ),
-        basicSetup,
+        setup.of(basicSetup),
         pathCompletion((typed) => call('complete_path', { typed })),
         thumbnailPreviews('editor', call),
         EditorView.lineWrapping,

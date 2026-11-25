@@ -3,6 +3,8 @@
 
 import { EditorView } from 'codemirror';
 import { startCompletion, currentCompletions } from '@codemirror/autocomplete';
+import { redo, undo } from '@codemirror/commands';
+import { Vim, getCM } from '@replit/codemirror-vim';
 import { $, $$, M, button, panel, byTitleIn, command, editor, emit, escEsc, key, message, seed, setDoc, setTitle, title, view, wait, editing } from './drive.js';
 
 const calls = (...names) => M().calls.map(([c, a]) => (a.title ? `${c}:${a.title}` : c)).filter((c) => names.some((n) => c.startsWith(n)));
@@ -721,6 +723,46 @@ export async function runChecks() {
   await escEsc();
   await wait(200);
   check('B-014 the next action still runs', !editing() && title() === 'Changed', { editing: editing(), title: title() });
+
+  // undo and redo stay within the note they were made in: another note's text is never a step away
+  seed('UA', 'Undo A', 'the text of A');
+  seed('UB', 'Undo B', 'the text of B');
+  const steps = (f) => {
+    let n = 0;
+    while (n < 50 && f({ state: editor().state, dispatch: (tr) => editor().dispatch(tr) })) n += 1;
+    return n;
+  };
+  await command('open Undo A');
+  await wait(300);
+  key(document.body, 'i');
+  await wait(300);
+  editor().dispatch({ changes: { from: 0, insert: 'typed in A, ' } });
+  await escEsc();
+  await command('open Undo B');
+  await wait(300);
+  key(document.body, 'i');
+  await wait(300);
+  check('undo: a note just opened has nothing to undo or redo', steps(undo) === 0 && steps(redo) === 0 && editor().state.doc.toString() === 'the text of B', editor().state.doc.toString());
+  editor().dispatch({ changes: { from: 0, insert: 'typed in B, ' } });
+  const undone = steps(undo);
+  check('undo: it goes back to the text the note was opened with, and no further', undone === 1 && editor().state.doc.toString() === 'the text of B', { undone, doc: editor().state.doc.toString() });
+  steps(redo);
+  check('undo: and redo brings the typing back', editor().state.doc.toString() === 'typed in B, the text of B', editor().state.doc.toString());
+  steps(undo);
+  await escEsc();
+  await wait(200);
+  check('undo: what is saved is each note\'s own text', M().notes.get('UB').content === 'the text of B' && M().notes.get('UA').content === 'typed in A, the text of A', { a: M().notes.get('UA').content, b: M().notes.get('UB').content });
+  key(document.body, 'i');
+  await wait(300);
+  const modeSaid = () => $('.modeline-left').textContent;
+  const inserting = modeSaid();
+  Vim.handleKey(getCM(editor()), '<Esc>', 'mapping');
+  await wait(50);
+  check('undo: the Vim mode is still followed after notes are opened', inserting.includes('INSERT') && modeSaid().includes('NORMAL'), [inserting, modeSaid()]);
+  await escEsc();
+  await wait(200);
+  await command('open Changed');
+  await wait(300);
 
   // :backups lists the copies kept; one is restored to the file picked, and they are deleted on the second press only
   await command('backups');
