@@ -13,7 +13,7 @@ Tauri 2, Rust, a plain-JS frontend (Vite, CodeMirror 6 with Vim keys).
 - [docs/SCRIPTS.md](docs/SCRIPTS.md): scripts, queries, tables and formatting
 - [docs/HOTKEYS.md](docs/HOTKEYS.md): the keys
 - [docs/REPL.md](docs/REPL.md): the REPL note, a log you type into, and writing notes from it
-- [docs/MCP.md](docs/MCP.md): sharing notes read-only with an AI client
+- [docs/MCP.md](docs/MCP.md): sharing notes with an AI client
 
 ## Building
 

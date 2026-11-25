@@ -1,4 +1,4 @@
-//! A read-only Model Context Protocol server for the open vault.
+//! A Model Context Protocol server for the open vault, read-only unless writing is turned on too.
 //!
 //! Any MCP client can connect and read the notes the user has opted in with the field
 //! `coqui:permissions`, a list of words: `mcp` lets a note be searched and served here
@@ -8,10 +8,14 @@
 //! always adds the scopes asked for, and every other function here takes the `NoteId`
 //! it returns. There is deliberately no plain `get_note` here to reach for by accident.
 //!
-//! Two tools. `mcp_search_notes` returns a light list (id, title, tags, modified and
+//! Two tools read. `mcp_search_notes` returns a light list (id, title, tags, modified and
 //! the names of the fields), never content, so a long list stays small.
 //! `mcp_get_note` returns one note in full. Content is the raw source, not a
 //! rendering, so an include cannot carry a note that is not shared into the answer.
+//!
+//! Three more write, with `:mcp rw` only: `mcp_create_note`, `mcp_append_note` and `mcp_edit_note`. They never set a field of the
+//! app's (`coqui:...`) and never change a note that says how the app works (`writable`), since what a client asks for may come
+//! from the text of some note it read.
 //!
 //! The server listens on 127.0.0.1 only, wants a bearer token, refuses requests that
 //! come from a web page, and is off until the user turns it on. The vault key never
@@ -164,8 +168,47 @@ fn mcp_get_note(conn: &Connection, args: &Value) -> Result<(Value, String), Stri
     Ok((mcp_full(conn, found)?, format!("mcp_get_note {id}")))
 }
 
-/// `mcp_create_note`: create a new note in the open vault. Always stamps `coqui:permissions = mcp`
-/// so the client can read or append back to what it created, and refuses `coqui:system` or duplicate titles.
+/// The fields of the app's, `coqui:...`: what a note may do is said in them, so a client sets none.
+fn is_app_field(name: &str) -> bool {
+    name.trim().to_lowercase().starts_with("coqui:")
+}
+
+/// The app's fields that only say where a note came from and where it may appear. Any other may give its note a part in how
+/// the app works (`coqui:global-script-decl`, `coqui:kind`, `coqui:theme`), one added later too.
+fn is_about_the_note(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    name == PERMISSIONS_FIELD || name == "coqui:origin" || name.starts_with("coqui:captured-")
+}
+
+fn field_allowed(name: &str) -> Result<(), String> {
+    if is_app_field(name) {
+        return Err(format!("cannot set {name} via MCP: the coqui: fields are the app's"));
+    }
+    Ok(())
+}
+
+/// The app finds its own notes by titles that start so: settings, templates, themes.
+fn title_allowed(title: &str) -> Result<(), String> {
+    if title.starts_with("@:/") {
+        return Err("a title that starts with @:/ is for the app's notes".into());
+    }
+    Ok(())
+}
+
+/// Whether a client may change this note: not one that has a part in how the app works, shared or not.
+fn writable(note: &crate::note::NoteOut) -> Result<(), String> {
+    title_allowed(&note.title)?;
+    if crate::note::is_builtin_id(&note.id) {
+        return Err("this note is the app's, and cannot be changed via MCP".into());
+    }
+    match note.fields.iter().find(|f| is_app_field(&f.name) && !is_about_the_note(&f.name)) {
+        Some(f) => Err(format!("a note with the field {} cannot be changed via MCP", f.name)),
+        None => Ok(()),
+    }
+}
+
+/// `mcp_create_note`: create a new note in the open vault. Always stamps `coqui:permissions = mcp` so the client can read or
+/// append back to what it created. Refuses the app's fields and titles, and duplicate titles.
 fn mcp_create_note(conn: &Connection, args: &Value) -> Result<(Value, String, String), String> {
     let title = args
         .get("title")
@@ -173,6 +216,7 @@ fn mcp_create_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("title is required")?;
+    title_allowed(title)?;
     if let Some(problem) = crate::links::title_problem(title) {
         return Err(problem);
     }
@@ -202,12 +246,7 @@ fn mcp_create_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
             if name.is_empty() {
                 continue;
             }
-            if name.eq_ignore_ascii_case(crate::note::SYSTEM_FIELD) {
-                return Err("cannot set coqui:system via MCP".into());
-            }
-            if name.eq_ignore_ascii_case(PERMISSIONS_FIELD) {
-                continue;
-            }
+            field_allowed(name)?;
             let text = match v {
                 Value::String(s) => s.clone(),
                 Value::Number(n) => n.to_string(),
@@ -251,6 +290,7 @@ fn mcp_append_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
         return Err("not found".into());
     };
     let existing = crate::note::load_note(conn, &found.0)?.ok_or("not found")?;
+    writable(&existing)?;
     if existing.media {
         return Err("cannot append text to a media note".into());
     }
@@ -291,7 +331,7 @@ fn mcp_append_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
 
 /// `mcp_edit_note`: edit an existing note already shared with `mcp`.
 /// Supports updating `title`, `content` (full replacement), `replace` (`{old, new, all?}` surgical edit),
-/// `tags` (full replacement), and `fields` (merge; `null` deletes a field; refuses `coqui:system` and preserves `coqui:permissions`).
+/// `tags` (full replacement), and `fields` (merge; `null` deletes a field; the app's `coqui:` fields are refused, and kept as they are).
 fn mcp_edit_note(conn: &Connection, args: &Value) -> Result<(Value, String, String), String> {
     let id = args.get("id").and_then(Value::as_str).ok_or("id is required")?;
     let found = permitted_ids(conn, &[Scope::Mcp], vec![], Some(vec![id.to_string()]), 1)?;
@@ -299,6 +339,7 @@ fn mcp_edit_note(conn: &Connection, args: &Value) -> Result<(Value, String, Stri
         return Err("not found".into());
     };
     let existing = crate::note::load_note(conn, &found.0)?.ok_or("not found")?;
+    writable(&existing)?;
 
     let mut title = existing.title.clone();
     if let Some(t_val) = args.get("title") {
@@ -307,6 +348,7 @@ fn mcp_edit_note(conn: &Connection, args: &Value) -> Result<(Value, String, Stri
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or("title must be a non-empty string")?;
+        title_allowed(new_title)?;
         if let Some(problem) = crate::links::title_problem(new_title) {
             return Err(problem);
         }
@@ -393,12 +435,7 @@ fn mcp_edit_note(conn: &Connection, args: &Value) -> Result<(Value, String, Stri
             if name.is_empty() {
                 continue;
             }
-            if name.eq_ignore_ascii_case(crate::note::SYSTEM_FIELD) {
-                return Err("cannot set coqui:system via MCP".into());
-            }
-            if name.eq_ignore_ascii_case(PERMISSIONS_FIELD) {
-                return Err("cannot modify coqui:permissions via MCP".into());
-            }
+            field_allowed(name)?;
             fields.retain(|f| f.name != name);
             if !v.is_null() {
                 let text = match v {
@@ -458,7 +495,7 @@ fn tools(allow_write: bool) -> Value {
     if allow_write {
         list.push(json!({
             "name": "mcp_create_note",
-            "description": "Create a new note in the user's open Coqui vault. Notes created here are automatically tagged with coqui:permissions = mcp so you can read or append to them later.",
+            "description": "Create a new note in the user's open Coqui vault. Notes created here are automatically tagged with coqui:permissions = mcp so you can read or append to them later. Fields named coqui:... and titles that start with @:/ are refused.",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
@@ -487,7 +524,7 @@ fn tools(allow_write: bool) -> Value {
         }));
         list.push(json!({
             "name": "mcp_edit_note",
-            "description": "Edit an existing note that is already shared with mcp. Supports surgical text replacement via `replace` ({old, new, all?}) or full `content` replacement, plus optional `title`, `tags` (replaces tag list), and `fields` (merges; set a field value to null to remove it). Cannot modify coqui:system or coqui:permissions.",
+            "description": "Edit an existing note that is already shared with mcp. Supports surgical text replacement via `replace` ({old, new, all?}) or full `content` replacement, plus optional `title`, `tags` (replaces tag list), and `fields` (merges; set a field value to null to remove it). Cannot set or remove fields named coqui:..., or change a note that configures the app.",
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
@@ -745,6 +782,18 @@ pub struct McpState {
     log: Log,
 }
 
+impl McpState {
+    /// Stop the server. Writing goes with it: the next time it is on, it is read-only until asked again.
+    fn turn_off(&self) {
+        self.allow_write.store(false, Ordering::Relaxed);
+        let taken = self.running.lock().unwrap().take();
+        if let Some(r) = taken {
+            r.stop.store(true, Ordering::Relaxed);
+            let _ = r.thread.join();
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct McpStatus {
     pub enabled: bool,
@@ -876,11 +925,7 @@ pub fn mcp_enable<R: Runtime>(app: AppHandle<R>, state: State<McpState>) -> Resu
 
 #[tauri::command]
 pub fn mcp_disable<R: Runtime>(app: AppHandle<R>, state: State<McpState>) -> Result<McpStatus, String> {
-    let taken = state.running.lock().unwrap().take();
-    if let Some(r) = taken {
-        r.stop.store(true, Ordering::Relaxed);
-        let _ = r.thread.join();
-    }
+    state.turn_off();
     status_of(&app, &state)
 }
 
@@ -1257,5 +1302,55 @@ mod tests {
         assert!(is_err && priv_edit == "not found", "{priv_edit}");
         let (ro_edit, is_err, _) = call_rw(false, "mcp_edit_note", json!({ "id": new_id, "content": "x" }));
         assert!(is_err && ro_edit.as_str().unwrap().contains("disabled"), "{ro_edit}");
+    }
+
+    #[test]
+    fn turning_the_server_off_takes_back_writing() {
+        let state = McpState::default();
+        state.allow_write.store(true, Ordering::Relaxed);
+        let stop = Arc::new(AtomicBool::new(false));
+        *state.running.lock().unwrap() = Some(Running { stop: stop.clone(), thread: std::thread::spawn(|| {}) });
+        state.turn_off();
+        assert!(stop.load(Ordering::Relaxed) && state.running.lock().unwrap().is_none());
+        assert!(!state.allow_write.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_client_cannot_give_a_note_a_part_in_how_the_app_works_or_change_one_that_has() {
+        let conn = vault();
+        let write = |name: &str, args: Value| -> Result<Value, String> {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } });
+            let mut touched = 0;
+            let raw = handle_with_opts(Some(&conn), &body.to_string(), true, &mut |_| {}, &mut |_| touched += 1).unwrap();
+            let v: Value = serde_json::from_str(&raw).unwrap();
+            let text = v["result"]["content"][0]["text"].as_str().unwrap().to_string();
+            assert_eq!(touched == 1, v["result"]["isError"] == false);
+            if touched == 1 { Ok(serde_json::from_str(&text).unwrap()) } else { Err(text) }
+        };
+        let count = || conn.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0)).unwrap();
+        save(&conn, "plain", "Plain", "text", &[(PERMISSIONS_FIELD, "mcp"), ("coqui:captured-path", "/a.pdf"), ("coqui:origin", "feed")]);
+        let before = count();
+        for name in ["coqui:global-script-decl", "Coqui:Global-Script-Decl", " coqui:kind ", "coqui:theme", "coqui:system", "coqui:permissions", "coqui:made-later"] {
+            assert!(write("mcp_create_note", json!({ "title": "New", "fields": { name: "true" } })).unwrap_err().contains("coqui:"), "{name}");
+            for value in [json!("true"), Value::Null] {
+                assert!(write("mcp_edit_note", json!({ "id": "plain", "fields": { name: value } })).is_err(), "{name}");
+            }
+        }
+        assert!(write("mcp_create_note", json!({ "title": "@:/settings" })).is_err());
+        assert!(write("mcp_edit_note", json!({ "id": "plain", "title": "@:/template/chat" })).is_err());
+        assert_eq!(count(), before, "nothing was made");
+
+        // a note that has one, shared with the client by the user, is read and not changed
+        for (id, title, field) in [("g", "Global", "coqui:global-script-decl"), ("t", "Thumb", "coqui:kind"), ("c", "Maker", "COQUI:creates"), ("s", "@:/settings", "x"), ("builtin:y", "Shipped", "x")] {
+            save(&conn, id, title, "as it was", &[(PERMISSIONS_FIELD, "mcp"), (field, "true")]);
+            assert!(write("mcp_append_note", json!({ "id": id, "content": "more" })).is_err(), "{id}");
+            assert!(write("mcp_edit_note", json!({ "id": id, "content": "other" })).is_err(), "{id}");
+            assert_eq!(payload(&call(Some(&conn), "mcp_get_note", json!({ "id": id })))["content"], "as it was");
+        }
+        // where a note came from is no reason not to change it, and stays as it was
+        write("mcp_append_note", json!({ "id": "plain", "content": "more" })).unwrap();
+        write("mcp_edit_note", json!({ "id": "plain", "fields": { "status": "read" } })).unwrap();
+        let note = payload(&call(Some(&conn), "mcp_get_note", json!({ "id": "plain" })));
+        assert_eq!((&note["fields"]["coqui:captured-path"], &note["fields"]["coqui:permissions"], &note["fields"]["status"]), (&json!("/a.pdf"), &json!("mcp"), &json!("read")));
     }
 }

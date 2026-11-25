@@ -1,8 +1,11 @@
-# Letting an AI read your notes (MCP)
+# Sharing notes with an AI (MCP)
 
 Coqui can act as a [Model Context Protocol](https://modelcontextprotocol.io) server, so a program that speaks MCP (an AI
-assistant, say) can search some of your notes and read them. It is read-only, it is off until you turn it on, and it sees
-only the notes you have shared.
+assistant, say) can search some of your notes and read them, and change them if you let it. It is off until you turn it on,
+it is read-only until you allow writing, and it sees only the notes you have shared.
+
+What a client reads goes wherever that client sends it. If its model runs in the cloud, the notes you share are sent to
+the company that runs the model.
 
 ## Sharing a note
 
@@ -10,7 +13,7 @@ Say where a note may appear outside the app with the field `coqui:permissions`, 
 
 | Word | The note may be |
 |---|---|
-| `mcp` | searched and read by MCP clients, with `mcp_search_notes` and `mcp_get_note` |
+| `mcp` | searched and read by MCP clients, and changed by them while writing is on |
 | `chat` | given to the in-app LLM (reserved: nothing uses it yet) |
 | `embed` | turned into vector embeddings for semantic search (reserved: nothing uses it yet) |
 | `export` | exported out of the app (reserved: nothing uses it yet) |
@@ -23,7 +26,8 @@ queries as usual, and your own notes, lists and scripts are not affected.
 
 ## Turning it on
 
-`:mcp on` starts the server, `:mcp off` stops it, and `:mcp` shows the state. It prints the address
+`:mcp on` starts the server, `:mcp off` stops it, and `:mcp` shows the state. `:mcp rw` starts it if need be and lets clients
+write; `:mcp ro` takes that back, and so does `:mcp off`. The message says which it is. It prints the address
 (`http://127.0.0.1:47821/mcp`) and a token. Give a client both: it sends the token as `Authorization: Bearer <token>`.
 The server listens on this computer only, refuses requests that come from a web page, and is off again the next time
 the app starts. With no vault open it offers no tools. The token is made once and kept in the app's data folder
@@ -38,6 +42,23 @@ the app starts. With no vault open it offers no tools. The token is made once an
 
 `content` is the note's source text, not its rendering, so a `<transclude>` of a note you did not share shows as the tag and
 not as that note's text. It is cut at 64 KB (`content_truncated` says so), and an image has none.
+
+With `:mcp rw` there are three more:
+
+| Tool | What it does |
+|---|---|
+| `mcp_create_note` | `title`, and optional `content`, `tags` and `fields`. The note is shared with `mcp`, so the client can read it back. The title must not be taken. |
+| `mcp_append_note` | `id`, `content` and optional `tags`. Adds the text at the end of a shared note, and the tags to its tags. |
+| `mcp_edit_note` | `id`, and any of `title`, `content` (all of it) or `replace` (`{old, new, all}`), `tags` (all of them) and `fields` (merged; `null` removes one). Changes a shared note. |
+
+A client changes only shared notes, and a note's text stays within 64 KB. It never sets or removes a field named `coqui:...`,
+gives a note a title that starts with `@:/`, or changes a note that has a part in how Coqui works: a shipped note, one titled
+`@:/...`, or one with a `coqui:` field other than `coqui:permissions`, `coqui:origin` and `coqui:captured-...`. So it cannot make
+a script run for the whole vault (`coqui:global-script-decl`), or change one that does. The text it writes can still hold
+scripts, which run when you view that note; drawing a page changes no note. Renaming a note rewrites the links to it
+in your other notes, the ones you did not share too.
+
+There is no undo for what a client writes, beyond the vault's backups (see [NOTES.md](NOTES.md#vaults)).
 
 The search is a plain match on the words, with no stemming and no ranking; meaning-based search would come with
 embeddings and the same tools. The last fifty calls are kept in memory, for the app to show.

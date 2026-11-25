@@ -30,7 +30,8 @@ A **vault** is where your notes live: one encrypted file, opened with a passphra
   lost: copy that folder or the vault elsewhere for that. If a copy cannot be made, a message says so,
   and every earlier one is kept.
 
-Nothing leaves your computer. There is no account and no sync.
+There is no account and no sync, and your notes stay on your computer, unless you share some with a program
+that sends them on: an AI client you connect may use a model in the cloud (see [MCP.md](MCP.md)).
 
 ## A note
 
@@ -413,5 +414,5 @@ If a template is deleted or damaged (a journal without its `<interstitial-log/>`
 - [XML.md](XML.md): every tag, how to make your own, and how to style them.
 - [SCRIPTS.md](SCRIPTS.md): notes that read other notes, query the vault and build tables.
 - [HOTKEYS.md](HOTKEYS.md): the keys, and what Delete does.
-- [MCP.md](MCP.md): sharing notes read-only with an AI client.
+- [MCP.md](MCP.md): sharing notes with an AI client.
 - [REPL.md](REPL.md): the REPL note, a log you type into, and writing notes from it.

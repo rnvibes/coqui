@@ -1821,8 +1821,8 @@ export function showNote(root, status, onLock, notice = '') {
     await refreshSidebar();
   }
 
-  // `:mcp` shows whether the read-only MCP server is on, with the address and token a client needs;
-  // `:mcp on` and `:mcp off` switch it. Only notes whose `coqui:permissions` lists `mcp` (and `index`, to be searched) are shared.
+  // `:mcp` shows whether the MCP server is on, with the address and token a client needs; `:mcp on` and `:mcp off` switch it,
+  // `:mcp rw` and `:mcp ro` let clients write or not. Only notes whose `coqui:permissions` lists `mcp` are shared.
   async function mcpCommand(arg) {
     if (arg && !['on', 'off', 'rw', 'ro'].includes(arg)) {
       setMessage('Usage: :mcp [on|off|rw|ro]');

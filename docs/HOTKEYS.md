@@ -56,8 +56,8 @@ become their symbols, or the reverse:
 
 | Keys | Where | Does |
 |---|---|---|
-| `:` | view | open a command line: `:w` (save), `:c` / `:close`, `:saveas`, `:lock`, `:backups` (the copies kept of your vaults, see [NOTES.md](NOTES.md#vaults)), `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:restore name` (just one of them: `:restore settings`, `:restore folio-night`, `:restore Folio Night`), `:open Title`, `:journal [date]`, `:repl` (a new REPL, see [REPL.md](REPL.md)), `:mcp [on\|off]` |
-| `:w`, `:saveas`, `:lock`, `:backups`, `:open Title`, `:journal [date]`, `:mcp [on\|off]` | editor (Vim) | the same commands |
+| `:` | view | open a command line: `:w` (save), `:c` / `:close`, `:saveas`, `:lock`, `:backups` (the copies kept of your vaults, see [NOTES.md](NOTES.md#vaults)), `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:restore name` (just one of them: `:restore settings`, `:restore folio-night`, `:restore Folio Night`), `:open Title`, `:journal [date]`, `:repl` (a new REPL, see [REPL.md](REPL.md)), `:mcp [on\|off\|rw\|ro]` |
+| `:w`, `:saveas`, `:lock`, `:backups`, `:open Title`, `:journal [date]`, `:mcp [on\|off\|rw\|ro]` | editor (Vim) | the same commands |
 | Esc | command line | close it |
 | Cmd+N | anywhere | new note, in the editor, cursor on the title |
 | Cmd+S | anywhere | scratch vault: save it with a passphrase; saved vault: save the note |
