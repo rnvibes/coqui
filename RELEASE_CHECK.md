@@ -1,7 +1,7 @@
 # Coqui: release checklist
 
 **Date of audit:** 2026-11-17
-**Repo state audited:** `main` @ `c77daba` plus uncommitted work (95 commits, 1 local branch besides `main`, 1 stash, no remote, no tags)
+**Repo state audited:** `main` @ `659e926` plus uncommitted work (95 commits, 1 local branch besides `main`, 1 stash, no remote, no tags)
 **Status:** not released, not visible. **Not ready to publish.** Two blockers (B1, B2).
 
 `[x]` done in the working tree (uncommitted) · `[ ]` open · **Decision** needs the maintainer.
@@ -42,7 +42,7 @@
 - [x] No `.DS_Store`, `.env`, `node_modules` or key files ever committed (checked)
 - [x] Removed `/Users/aldeberan/Models/...` hardcoded model paths from `src-tauri/src/llm.rs` tests; the opt-in test now reads `COQUI_TEST_MODEL` / `COQUI_TEST_MMPROJ`
 - [x] `.gitignore` extended: `.env*`, `*.gguf`, `*.coqui-vault`, `.claude/settings.local.json`
-- [ ] The old path `/Users/aldeberan/` still exists in history (8 commits, first `1e4b1aa`). It now matches the pen-name, so it is less sensitive; it still exposes the OS account name and a home-directory layout. See History
+- [ ] The old path `/Users/aldeberan/` still exists in history (8 commits, first `a4c9ad3`). It now matches the pen-name, so it is less sensitive; it still exposes the OS account name and a home-directory layout. See History
 - [ ] `.claude/launch.json` is tracked; decide whether to keep it public or `git rm --cached` it
 
 ## History
@@ -53,7 +53,7 @@ Facts: author and committer on all 98 commits is `Blood Orange <blood.orange@nor
 - [ ] **Remove all `Co-Authored-By: Claude` trailers** from history (decided 2026-11-17; Coqui 29 commits, teke 119) and add none going forward. Credit the AI agents in the README instead (add a short "Credits" section)
 - [ ] Drop or apply `stash@{0}` (it is not pushed, but should not be forgotten)
 - [ ] Delete the merged branch `themes-and-font-settings`
-- [ ] Commit message quality: several early messages are very long single lines (e.g. `e3c4ad0`, `528dcf2`). Fine to keep; only matters if you rewrite anyway
+- [ ] Commit message quality: several early messages are very long single lines (e.g. `81f34af`, `58a816e`). Fine to keep; only matters if you rewrite anyway
 - [ ] Pending, uncommitted work to land first (git status): the `.coqui` → `.rana` renames of `examples/`, `examples/sidebar-notes.rana`, edits in `src-tauri/src/*` and the docs, and everything in this checklist
 
 ## Chat setup feature (planned)

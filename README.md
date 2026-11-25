@@ -17,13 +17,14 @@ Tauri 2, Rust, a plain-JS frontend (Vite, CodeMirror 6 with Vim keys).
 
 ## Building
 
-Coqui's local chat is built on [teke](../teke), a separate AGPL-licensed engine over llama.cpp. For now
-`src-tauri/Cargo.toml` finds it as a sibling checkout (`../../teke` from `src-tauri/`), so clone both
-side by side. You need stable Rust, Node 22, pnpm 10, CMake, a C/C++ toolchain, libclang and
+Coqui's local chat is built on [teke](../teke), a separate AGPL-licensed engine over llama.cpp, and its
+notes are read by [rana](../rana). For now `src-tauri/Cargo.toml` finds both as sibling checkouts, so clone all three
+side by side, with those names. [siblings.txt](siblings.txt) has the commit of each that this one was last checked with. You need stable Rust, Node 22, pnpm 10, CMake, a C/C++ toolchain, libclang and
 [what Tauri 2 needs on your platform](https://tauri.app/start/prerequisites/).
 
 ```
 git clone --recurse-submodules <teke-repo-url> teke
+git clone <rana-repo-url> rana
 git clone <coqui-repo-url> coqui
 ```
 
