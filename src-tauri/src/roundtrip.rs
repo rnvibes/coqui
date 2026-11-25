@@ -176,7 +176,10 @@ fn run(seed: u64) {
                     fields: before.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
                 };
                 write_note_refreshing(&back, &again).unwrap();
-                assert_eq!(format!("{:?}", load_note(&back, id).unwrap().unwrap()), format!("{before:?}"), "step {step}: saving {id} twice");
+                // another save is another revision, and nothing else
+                let after = load_note(&back, id).unwrap().unwrap();
+                let after = crate::note::NoteOut { revision: before.revision, ..after };
+                assert_eq!(format!("{after:?}"), format!("{before:?}"), "step {step}: saving {id} twice");
             }
         }
     }

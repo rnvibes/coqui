@@ -108,7 +108,7 @@ export async function runChecks() {
   const day = byTitleIn('2026/11/18');
   check(
     'journal: Enter logs the entry under the minute, the note is saved with its tag, and the log shows it with the box ready',
-    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields[0].name === '09:31' && day.fields[0].text === 'stand-up ran long' && $('#note-view td.interstitial-time:not(.interstitial-now)')?.textContent === '9:31' && $('#note-view tr:not(.interstitial-entry) td.interstitial-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
+    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields.some((f) => f.name === 'icon') && day.fields.find((f) => f.name === '09:31')?.text === 'stand-up ran long' && $('#note-view td.interstitial-time:not(.interstitial-now)')?.textContent === '9:31' && $('#note-view tr:not(.interstitial-entry) td.interstitial-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
     { day, view: $('#note-view').innerHTML },
   );
   const entryRow = $('#note-view table.interstitial-log tr:first-child');
@@ -122,7 +122,7 @@ export async function runChecks() {
   again.value = 'and another';
   key(again, 'Enter');
   await wait(300);
-  check('journal: a second entry in the same minute is added to that minute', byTitleIn('2026/11/18').fields[0].text === 'stand-up ran long\n\nand another' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('2026/11/18').fields);
+  check('journal: a second entry in the same minute is added to that minute', byTitleIn('2026/11/18').fields.find((f) => f.name === '09:31')?.text === 'stand-up ran long\n\nand another' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('2026/11/18').fields);
   M().clock = '10:05';
   const withList = $('#note-view input[data-log-note]');
   withList.value = '* [ ] call back';
@@ -761,6 +761,49 @@ export async function runChecks() {
   check('undo: the Vim mode is still followed after notes are opened', inserting.includes('INSERT') && modeSaid().includes('NORMAL'), [inserting, modeSaid()]);
   await escEsc();
   await wait(200);
+
+  // a note is saved only when it was changed, and never over a change made elsewhere since it was read
+  seed('SA', 'Save A', 'first');
+  const stored = () => M().notes.get('SA');
+  const elsewhere = (change) => M().notes.set('SA', { ...stored(), ...change, revision: (stored().revision ?? 1) + 1 });
+  const savesOf = (id) => M().calls.filter(([c, a]) => c === 'save_note' && a.note.id === id).length;
+  await command('open Save A');
+  await wait(300);
+  elsewhere({ content: 'from a feed' });
+  await command('open Undo A');
+  await wait(300);
+  check('save: a note only looked at is not saved on leaving it', savesOf('SA') === 0 && stored().content === 'from a feed', stored());
+  await command('open Save A');
+  await wait(300);
+  key(document.body, 'i');
+  await wait(300);
+  setDoc('mine');
+  elsewhere({ tags: ['new'] });
+  await escEsc();
+  await wait(300);
+  check('save: a change here and another elsewhere are both kept', stored().content === 'mine' && stored().tags.join() === 'new' && !editing(), stored());
+  const clashing = async (theirs) => {
+    key(document.body, 'i');
+    await wait(300);
+    setDoc('mine again');
+    elsewhere({ content: theirs });
+    await escEsc();
+    await wait(300);
+  };
+  await clashing('theirs');
+  check('save: the same part changed on both sides is asked about', $('dialog').open && stored().content === 'theirs', stored());
+  button('Keep both').click();
+  await wait(400);
+  check('save: Keep both leaves theirs and makes a note of mine', stored().content === 'theirs' && byTitleIn('Save A/mine')?.content === 'mine again' && !$('dialog').open && view().includes('theirs'), { stored: stored(), mine: byTitleIn('Save A/mine'), view: view() });
+  await clashing('theirs too');
+  button('Cancel').click();
+  await wait(300);
+  check('save: Cancel saves nothing and loses nothing', stored().content === 'theirs too' && editing() && editor().state.doc.toString() === 'mine again', { stored: stored(), editing: editing() });
+  await escEsc();
+  await wait(300);
+  button('Use mine').click();
+  await wait(400);
+  check('save: Use mine saves over the other change', stored().content === 'mine again' && !editing(), stored());
   await command('open Changed');
   await wait(300);
 

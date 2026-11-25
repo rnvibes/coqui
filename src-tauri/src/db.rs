@@ -237,6 +237,16 @@ pub fn open_keyed(path: &Path, passphrase: &str) -> Result<Connection, String> {
     Ok(conn)
 }
 
+/// Mark an open vault as in safe mode, for as long as it is open. The mark is on the connection itself (its temporary
+/// schema, which is never in the file), so that whatever reads the vault knows of it.
+pub fn set_safe_mode(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch("PRAGMA temp.user_version = 1").map_err(|e| e.to_string())
+}
+
+pub fn safe_mode(conn: &Connection) -> bool {
+    conn.query_row("PRAGMA temp.user_version", [], |r| r.get::<_, i64>(0)).is_ok_and(|n| n != 0)
+}
+
 /// Write the whole of `conn` into a new encrypted vault file. Refuses to
 /// overwrite an existing file.
 pub fn export_encrypted(conn: &Connection, path: &Path, passphrase: &str) -> Result<(), String> {

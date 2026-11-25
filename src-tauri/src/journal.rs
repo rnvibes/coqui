@@ -52,6 +52,7 @@ fn prefab(conn: &Connection, date: Date, title: String) -> NoteOut {
             media: false,
             tags: n.tags,
             fields: n.fields.into_iter().map(|f| crate::note::FieldOut::new(f.name, f.text)).collect(),
+            revision: 0,
         };
     }
     NoteOut {
@@ -62,6 +63,7 @@ fn prefab(conn: &Connection, date: Date, title: String) -> NoteOut {
         media: false,
         tags: vec![TAG.to_string()],
         fields: vec![crate::note::FieldOut::new("icon".to_string(), "icon:notebook".to_string())],
+        revision: 0,
     }
 }
 

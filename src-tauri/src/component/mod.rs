@@ -290,7 +290,7 @@ impl Cx<'_> {
     /// The note's text run as Scheme: the notes it finds, or what it shows. Nothing runs in safe mode.
     pub fn eval(&self) -> Result<crate::script::Given, String> {
         if self.scene.safe_mode {
-            return Err("scripts are off in safe mode".into());
+            return Err(crate::script::SAFE_MODE.into());
         }
         self.scene.given(self.note).map_err(|e| {
             let e = e.trim().strip_prefix("Error:").map(str::trim).unwrap_or(e.trim()).to_string();

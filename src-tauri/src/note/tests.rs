@@ -291,11 +291,11 @@ fn open_takes_a_unique_prefix_but_not_an_ambiguous_one() {
     write_note(&conn, &note_in("n1", "Metoprolol")).unwrap();
     write_note(&conn, &note_in("n2", "Metformin")).unwrap();
     write_note(&conn, &note_in("n3", "Diazepam")).unwrap();
-    assert_eq!(find_note_id(&conn, "Dia").unwrap(), "n3");
-    assert!(find_note_id(&conn, "dia").is_err(), "a prefix is case-sensitive too");
-    let err = find_note_id(&conn, "Met").unwrap_err();
+    assert_eq!(find_note_for_open(&conn, "Dia").unwrap(), "n3");
+    assert!(find_note_for_open(&conn, "dia").is_err(), "a prefix is case-sensitive too");
+    let err = find_note_for_open(&conn, "Met").unwrap_err();
     assert!(err.contains("several notes") && err.contains("Metformin") && err.contains("Metoprolol"), "{err}");
-    assert!(find_note_id(&conn, "   ").is_err());
+    assert!(find_note_for_open(&conn, "   ").is_err());
 }
 
 #[test]
@@ -303,9 +303,9 @@ fn open_does_not_treat_percent_or_underscore_as_wildcards() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &note_in("n1", "100% done")).unwrap();
     write_note(&conn, &note_in("n2", "other")).unwrap();
-    assert!(find_note_id(&conn, "%").unwrap_err().contains("no note titled"));
-    assert!(find_note_id(&conn, "_ther").unwrap_err().contains("no note titled"));
-    assert_eq!(find_note_id(&conn, "100%").unwrap(), "n1");
+    assert!(find_note_for_open(&conn, "%").unwrap_err().contains("no note titled"));
+    assert!(find_note_for_open(&conn, "_ther").unwrap_err().contains("no note titled"));
+    assert_eq!(find_note_for_open(&conn, "100%").unwrap(), "n1");
 }
 
 #[test]
@@ -2378,4 +2378,53 @@ fn a_tool_is_called_by_its_name() {
     let conn = crate::db::open_scratch().unwrap();
     let page = shown(&conn, "h", "<script>(def-tool weather :description \"Zip lookup\" :zip \"zip\" (lambda (:zip zip) (string-append \"zip:\" zip)))</script>\n\nResult: @(weather :zip \"04462\")");
     assert!(page.contains("Result: <span class=\"result\">zip:04462</span>"), "{page}");
+}
+
+#[test]
+fn a_title_is_looked_up_exactly_and_only_open_takes_a_prefix() {
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(&conn, &note_in("n1", "Project Alpha")).unwrap();
+    assert_eq!(find_note_for_open(&conn, "Project").unwrap(), "n1");
+    assert!(find_note_id(&conn, "Project").is_err());
+    assert!(find_note_id(&conn, " ").is_err());
+}
+
+#[test]
+fn a_save_made_from_an_older_revision_is_refused() {
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(&conn, &note_in("n1", "A")).unwrap();
+    let read = load_note(&conn, "n1").unwrap().unwrap().revision;
+    assert_eq!(unchanged_since(&conn, "n1", read), Ok(()));
+    write_note(&conn, &note_in("n1", "B")).unwrap();
+    assert_eq!(unchanged_since(&conn, "n1", read), Err(CHANGED_SINCE.to_string()));
+    assert_eq!(unchanged_since(&conn, "gone", 4), Ok(()), "a note that is gone is made again");
+}
+
+#[test]
+fn nothing_runs_in_safe_mode_and_what_scripts_read_is_kept() {
+    let conn = crate::db::open_scratch().unwrap();
+    let with = |content: &str| NoteIn { content: content.into(), ..note_in("s", "S") };
+    let links = |c: &Connection| c.query_row("SELECT count(*) FROM note_edge WHERE src_id = 's' AND kind = 'script'", [], |r| r.get::<_, i64>(0)).unwrap();
+    write_note_refreshing(&conn, &with("<script>(link :to \"T\")</script>")).unwrap();
+    let before = links(&conn);
+    assert_eq!(before, 1);
+    crate::db::set_safe_mode(&conn).unwrap();
+    write_note_refreshing(&conn, &with("<script>(link :to \"U\")</script>\n\nmore")).unwrap();
+    assert_eq!(links(&conn), before);
+    let off = |r: Result<crate::script::Shown, String>| matches!(r, Err(e) if e == crate::script::SAFE_MODE);
+    assert!(off(crate::script::eval("(+ 1 2)", &ConnVault::new(&conn), None)));
+    assert!(off(crate::script::eval_acting("(+ 1 2)", &ConnVault::new(&conn), None)));
+    let draft = "<script draft>\n\"made\"\n</script>\n";
+    write_note(&conn, &with(draft)).unwrap();
+    assert!(crate::bake::bake_in(&conn, "s", 0).is_err());
+    assert!(!render_page(Some(&conn), "<script>\"ran\"</script>", crate::content_type::NOTE, None).contains("ran"));
+}
+
+#[test]
+fn a_claim_to_be_a_system_note_is_not_seen_by_scripts_either() {
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(&conn, &note_in("n1", "A")).unwrap();
+    conn.execute("INSERT INTO note_field (note_id, name, value_type, value_text) VALUES ('n1', 'coqui:system', 'text', 'setting')", []).unwrap();
+    let data = crate::markup::Vault::note_data(&ConnVault::new(&conn), "n1").unwrap();
+    assert!(data.fields.iter().all(|(name, _)| name != SYSTEM_FIELD));
 }

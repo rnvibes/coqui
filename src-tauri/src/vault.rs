@@ -184,6 +184,9 @@ pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     let mut session = state.session.lock().unwrap();
     let closing = back_up_open(&app, &session);
     let conn = db::open_keyed(&p, &passphrase)?;
+    if safe_mode == Some(true) {
+        db::set_safe_mode(&conn)?;
+    }
     // as it was left, before anything below changes it
     let opening = back_up(&app, &conn, &p);
     db::init(&conn)?;

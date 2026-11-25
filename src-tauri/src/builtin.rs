@@ -980,7 +980,7 @@ mod tests {
         assert_eq!(id, guide().id);
         assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, guide().content);
         // a unique prefix works too
-        assert_eq!(find_note_id(&conn, "How to write a").unwrap(), guide().id);
+        assert_eq!(crate::note::find_note_for_open(&conn, "How to write a").unwrap(), guide().id);
     }
 
     #[test]

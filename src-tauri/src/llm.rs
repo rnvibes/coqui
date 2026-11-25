@@ -697,6 +697,9 @@ impl Vault for LlmVault<'_> {
     fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
         self.inner.global_scripts()
     }
+    fn safe_mode(&self) -> bool {
+        self.inner.safe_mode()
+    }
 }
 
 fn ext_for_mime(mime: &str) -> &str {

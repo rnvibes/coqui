@@ -167,6 +167,10 @@ pub fn refresh_note(conn: &Connection, id: &str) -> Result<bool, String> {
 /// After the note `id` was written (`before` is what it was just before): bring up to
 /// date this note and, one by one, every note whose scripts depend on what changed.
 pub fn refresh_after_write(conn: &Connection, id: &str, before: Touch) -> Result<(), String> {
+    // nothing runs in safe mode, so nothing new is known of what scripts read: what was recorded is kept
+    if crate::db::safe_mode(conn) {
+        return Ok(());
+    }
     let mut done: HashSet<String> = HashSet::new();
     done.insert(id.to_string());
     refresh_note(conn, id)?;

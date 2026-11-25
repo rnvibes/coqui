@@ -270,7 +270,7 @@ fn mcp_create_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
         tags,
         fields,
     };
-    crate::note::write_note(conn, &note_in)?;
+    crate::note::write_note_refreshing(conn, &note_in)?;
     let summary = mcp_summary(conn, &NoteId(id.clone()))?;
     let log = format!("mcp_create_note {title:?} -> {id}");
     Ok((summary, log, id))
@@ -323,7 +323,7 @@ fn mcp_append_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
         tags,
         fields,
     };
-    crate::note::write_note(conn, &note_in)?;
+    crate::note::write_note_refreshing(conn, &note_in)?;
     let summary = mcp_summary(conn, found)?;
     let log = format!("mcp_append_note {id} (+{} bytes)", add.len());
     Ok((summary, log, existing.id))
@@ -457,7 +457,7 @@ fn mcp_edit_note(conn: &Connection, args: &Value) -> Result<(Value, String, Stri
         tags,
         fields,
     };
-    crate::note::write_note(conn, &note_in)?;
+    crate::note::write_note_refreshing(conn, &note_in)?;
     let summary = mcp_summary(conn, found)?;
     let log = format!("mcp_edit_note {id}");
     Ok((summary, log, existing.id))
@@ -965,6 +965,19 @@ mod tests {
 
     fn titles(found: &Value) -> Vec<String> {
         found["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_title_that_only_begins_another_is_free_and_a_write_refreshes_what_depends_on_it() {
+        let conn = vault();
+        save(&conn, "a", "Project Alpha", "", &[]);
+        save(&conn, "d", "Reader", "", &[]);
+        let out = mcp_create_note(&conn, &json!({ "title": "Project", "content": "<script>(link :to \"Reader\")</script>" })).unwrap();
+        let computed: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = ?1 AND kind = 'script' AND dst_id = 'd'", [&out.2], |r| r.get(0)).unwrap();
+        assert_eq!(computed, 1);
+        assert!(mcp_create_note(&conn, &json!({ "title": "Project" })).unwrap_err().contains("already exists"));
+        let shorter = mcp_edit_note(&conn, &json!({ "id": out.2, "title": "Pro" })).unwrap();
+        assert_eq!(shorter.0["title"], "Pro");
     }
 
     #[test]

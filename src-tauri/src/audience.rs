@@ -65,6 +65,9 @@ impl Vault for Restricted<'_> {
     fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
         self.inner.global_scripts()
     }
+    fn safe_mode(&self) -> bool {
+        self.inner.safe_mode()
+    }
 }
 
 #[cfg(test)]

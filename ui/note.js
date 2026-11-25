@@ -1,5 +1,6 @@
 import { showBackups } from './backups.js';
 import { isBlankDraft } from './draft.js';
+import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
@@ -80,8 +81,9 @@ export function showNote(root, status, onLock, notice = '') {
   let scratch = status.mode === 'scratch';
   let vaultPath = status.path || null; // where the open vault is saved, once it is
   let everSaved = false;
+  let base = null; // the note as the vault had it when the page last read or saved it, with its `revision`
   let promise = null; // the title of a note started from a missing link, until it is saved
-  let prefab = null; // a day's journal as it was made ({ title, content, tags }), until something is written in it
+  let prefab = null; // a day's journal as it was made ({ title, content, tags, fields }), until something is written in it
   let view = null;
   const doubleEsc = new DoubleEsc();
   const doubleAlt = new DoubleEsc(); // the same quick double press, for Alt
@@ -266,11 +268,15 @@ export function showNote(root, status, onLock, notice = '') {
     note.tags = n.tags ?? [];
     note.fields = (n.fields ?? []).map(fieldShape);
     everSaved = saved;
+    base = saved ? snapshot(n.revision) : null;
     promise = promised;
     prefab = made;
     setEditorText(note.content, { keepCursor, fresh });
     titleInput.value = note.title;
   }
+
+  /** The note on the page, as it is now. */
+  const snapshot = (revision = null) => ({ id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: [...note.tags], fields: note.fields.map((f) => ({ ...f })), revision });
 
   /** A note that is not in the vault yet, with nothing in it. */
   const blankNote = (title = '') => ({ id: crypto.randomUUID(), title, content_type: noteType(), media: false, content: '', tags: [], fields: [] });
@@ -610,11 +616,71 @@ export function showNote(root, status, onLock, notice = '') {
 
   function isBlank() {
     // a day's journal nobody has written in is not worth a row either
-    const untouched = prefab && note.title === prefab.title && note.content === prefab.content && JSON.stringify(note.tags) === JSON.stringify(prefab.tags) && note.fields.length === 0;
+    const untouched = prefab && sameNote(note, { ...prefab, content_type: note.content_type });
     return untouched || isBlankDraft(note, promise);
   }
 
-  /** Save the note; a blank note that was never saved is not worth a row. */
+  /** The text a save is refused with when the note is not the one the page read (`CHANGED_SINCE` in note/mod.rs). */
+  const CHANGED_SINCE = /was changed since it was opened/;
+
+  /** Save what the page holds of the note over the one it read, and give it as it was saved. */
+  async function saveOver() {
+    const sent = snapshot();
+    const { revision, ...fields } = sent;
+    const saved = await call('save_note', { note: fields, base: base?.revision ?? null });
+    return { ...sent, ...saved };
+  }
+
+  /**
+   * The note was changed elsewhere since the page read it: put that change together with the page's, and save both. What
+   * both changed is asked about. Gives what was saved, or null when the note was left unsaved.
+   */
+  async function saveTogether() {
+    const id = note.id;
+    const theirs = await call('get_note', { id });
+    if (!theirs || note.id !== id) return null;
+    syncFromEditor();
+    const { note: merged, conflicts } = mergeNotes(base, snapshot(), theirs);
+    if (conflicts.length) {
+      const answer = dialogEl.open ? null : await conflictDialog(conflicts);
+      if (!answer) {
+        setMessage('Not saved: this note was changed elsewhere since it was opened.');
+        return null;
+      }
+      if (answer === 'copy') {
+        const copy = { ...snapshot(), id: crypto.randomUUID() };
+        delete copy.revision;
+        copy.title = await freeTitle(`${copy.title.trim() || 'Note'}/mine`);
+        await call('save_note', { note: copy, base: null });
+        putOnPage(theirs, { saved: true, keepCursor: true });
+        if (mode === 'edit') {
+          if (!note.media) typeSelect.value = note.content_type;
+          tags.paint();
+          paintFields();
+        }
+        void refreshSidebar();
+        return { ...snapshot(theirs.revision), copied: copy.title };
+      }
+    }
+    putOnPage({ ...theirs, ...merged, media: note.media }, { saved: true, keepCursor: true });
+    if (mode === 'edit') {
+      if (!note.media) typeSelect.value = note.content_type;
+      tags.paint();
+      paintFields();
+    }
+    base = { ...theirs };
+    return saveOver();
+  }
+
+  /** `title`, or the first of `title/1`, `title/2`... that no note has. */
+  async function freeTitle(title) {
+    const taken = new Set((await call('list_notes')).map((n) => n.title));
+    let free = title;
+    for (let n = 1; taken.has(free); n++) free = `${title}/${n}`;
+    return free;
+  }
+
+  /** Save the note; a blank note that was never saved is not worth a row, and one with nothing changed is not saved again. */
   async function save() {
     syncFromEditor();
     if (!everSaved && isBlank()) return true; // nothing was written: there is nothing to keep
@@ -623,14 +689,24 @@ export function showNote(root, status, onLock, notice = '') {
     // a REPL note that is only being viewed has nothing of the page's to save: its log is written by the backend, and a
     // chat may have added to it since the page last read it, which saving what the page holds would undo
     if (everSaved && mode === 'view' && note.content_type === 'vnd.note-repl') return true;
+    if (everSaved && base && sameNote(note, base)) {
+      setMessage('');
+      return true;
+    }
     try {
-      const saved = await call('save_note', {
-        note: { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: note.fields },
-      });
+      let saved;
+      try {
+        saved = await saveOver();
+      } catch (e) {
+        if (!CHANGED_SINCE.test(String(e))) throw e;
+        saved = await saveTogether();
+        if (!saved) return false;
+      }
       everSaved = true;
+      base = saved;
       promise = null;
       prefab = null;
-      setMessage('');
+      setMessage(saved.copied ? `Yours was kept as “${saved.copied}”.` : '');
       // a note saved with no title is given one (`Note`, `Note/1`, ...): show the name it has
       if (saved.title && saved.title !== note.title.trim()) {
         note.title = saved.title;
@@ -648,6 +724,7 @@ export function showNote(root, status, onLock, notice = '') {
         note.content = saved.content;
         setEditorText(note.content, { keepCursor: true });
       }
+      appliedSetting(note);
       return true;
     } catch (e) {
       setMessage(String(e));
@@ -756,10 +833,7 @@ export function showNote(root, status, onLock, notice = '') {
       return setMessage(String(e));
     }
     setMessage('');
-    if (changed.id === note.id) {
-      note.content = changed.content;
-      setEditorText(note.content, { keepCursor: true });
-    }
+    if (changed.id === note.id) applySaved(changed);
     await paintView();
     void refreshSidebar();
   }
@@ -773,10 +847,7 @@ export function showNote(root, status, onLock, notice = '') {
       return setMessage(String(e));
     }
     setMessage('');
-    if (changed.id === note.id) {
-      note.content = changed.content;
-      setEditorText(note.content, { keepCursor: true });
-    }
+    if (changed.id === note.id) applySaved(changed);
     await paintView();
     void refreshSidebar();
   }
@@ -1636,6 +1707,28 @@ export function showNote(root, status, onLock, notice = '') {
     });
   }
 
+  /** What to do about parts of a note changed both here and elsewhere: 'mine', 'copy', or null to leave it unsaved. */
+  function conflictDialog(names) {
+    return new Promise((resolve) => {
+      const form = el('form', '', { method: 'dialog' });
+      const copy = el('button', 'Keep both', { type: 'button', title: 'Save yours as a note of its own, and keep this one as it is in the vault' });
+      const mine = el('button', 'Use mine', { type: 'button', title: 'Save yours over the other change' });
+      const no = el('button', 'Cancel', { type: 'button' });
+      const finish = (answer) => {
+        resolve(answer); // only the first answer counts
+        if (dialogEl.open) dialogEl.close();
+      };
+      copy.addEventListener('click', () => finish('copy'));
+      mine.addEventListener('click', () => finish('mine'));
+      no.addEventListener('click', () => finish(null));
+      form.append(el('h2', 'This note was changed elsewhere'), el('p', `Both changed: ${names.join(', ')}.`), copy, ' ', mine, ' ', no);
+      dialogEl.addEventListener('close', () => finish(null), { once: true });
+      dialogEl.replaceChildren(form);
+      dialogEl.showModal();
+      copy.focus();
+    });
+  }
+
   /** Show a blank note, in view mode, with nothing saved behind it. */
   async function showBlank() {
     stage.close();
@@ -1782,7 +1875,7 @@ export function showNote(root, status, onLock, notice = '') {
     // a day with no note yet: shown, and kept only once something is written in it
     stage.close();
     const n = opened.note;
-    putOnPage({ ...n, media: false, fields: [] }, { saved: false, prefab: { title: n.title, content: n.content, tags: [...n.tags] } });
+    putOnPage({ ...n, media: false }, { saved: false, prefab: { title: n.title, content: n.content, tags: [...n.tags], fields: n.fields ?? [] } });
     await showInView();
   }
 
@@ -2115,6 +2208,8 @@ export function showNote(root, status, onLock, notice = '') {
     activeReplComposer?.destroy();
     document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('click', onExternalLink);
+    document.removeEventListener('auxclick', onExternalLink);
     viewEl.removeEventListener('scroll', onScroll);
     stageEl.removeEventListener('scroll', onScroll);
     stage.close();

@@ -201,7 +201,7 @@ pub fn with_settings(conn: &Connection, note: &NoteOut) -> Result<NoteOut, Strin
             None => fields.push(crate::note::FieldOut::new(name.to_string(), text)),
         }
     }
-    Ok(NoteOut { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), media: note.media, tags: note.tags.clone(), fields })
+    Ok(NoteOut { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), media: note.media, tags: note.tags.clone(), fields, revision: note.revision })
 }
 
 // ---- which model ----

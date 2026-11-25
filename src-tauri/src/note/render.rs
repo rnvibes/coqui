@@ -18,15 +18,15 @@ pub struct ConnVault<'a> {
 
 impl<'a> ConnVault<'a> {
     pub fn new(conn: &'a Connection) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new(), safe_mode: false }
+        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new(), safe_mode: crate::db::safe_mode(conn) }
     }
 
     pub fn with_pages(conn: &'a Connection, pages: &'a crate::pages::PageCache) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new(), safe_mode: false }
+        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new(), safe_mode: crate::db::safe_mode(conn) }
     }
 
     pub fn with_safe_mode(mut self, safe_mode: bool) -> Self {
-        self.safe_mode = safe_mode;
+        self.safe_mode |= safe_mode;
         self
     }
 }
@@ -245,6 +245,10 @@ impl ConnVault<'_> {
         for row in rows {
             let (id, name, val) = row.map_err(err)?;
             let Some(n) = notes.get_mut(&id) else { continue };
+            // as `load_note` has it: only a shipped note is a system note
+            if name == crate::note::SYSTEM_FIELD && !crate::note::is_builtin_id(&id) {
+                continue;
+            }
             match n.fields.last_mut() {
                 Some((last, vals)) if *last == name => vals.push(val),
                 _ => n.fields.push((name, vec![val])),

@@ -47,6 +47,8 @@ pub struct NoteOut {
     pub media: bool,
     pub tags: Vec<String>,
     pub fields: Vec<FieldOut>,
+    /// Which save this is, so that one made from it can tell whether the note has changed since (0: not in the vault).
+    pub revision: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -435,14 +437,33 @@ pub fn write_note_refreshing(conn: &Connection, note: &NoteIn) -> Result<Saved, 
     Ok(saved)
 }
 
+/// What a save is told when the note is not the one it was made from. The page knows it by this text (ui/note.js).
+pub const CHANGED_SINCE: &str = "this note was changed since it was opened";
+
+/// Refuse a save made from revision `base` of a note that has another by now. A note that is gone is made again.
+pub fn unchanged_since(conn: &Connection, id: &str, base: i64) -> Result<(), String> {
+    let now: Option<i64> = conn
+        .query_row("SELECT revision FROM notes WHERE id = ?1", [id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match now {
+        Some(now) if now != base => Err(CHANGED_SINCE.into()),
+        _ => Ok(()),
+    }
+}
+
+/// `base`: the revision the page's note was read at; without it, the save is made over whatever is there.
 #[tauri::command]
-pub async fn save_note(state: State<'_, AppState>, note: NoteIn) -> Result<Saved, String> {
+pub async fn save_note(state: State<'_, AppState>, note: NoteIn, base: Option<i64>) -> Result<Saved, String> {
     let session = state.session.clone();
     let refresh_session = session.clone();
     let note_id = note.id.clone();
     let (saved, before) = tauri::async_runtime::spawn_blocking(move || {
         let guard = session.lock().unwrap();
         let s = guard.as_ref().ok_or_else(no_vault)?;
+        if let Some(base) = base {
+            unchanged_since(&s.conn, &note.id, base)?;
+        }
         let before = crate::deps::touch(&s.conn, &note.id).ok();
         let saved = write_note(&s.conn, &note)?;
         Ok::<_, String>((saved, before))
@@ -463,10 +484,10 @@ pub async fn save_note(state: State<'_, AppState>, note: NoteIn) -> Result<Saved
 }
 
 pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String> {
-    let row = conn.query_row("SELECT title, content, content_type FROM notes WHERE id = ?1", [id], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    let row = conn.query_row("SELECT title, content, content_type, revision FROM notes WHERE id = ?1", [id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
     });
-    let (title, content, content_type) = match row {
+    let (title, content, content_type, revision) = match row {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e.to_string()),
@@ -488,7 +509,7 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
     // the app knows its own system notes: anyone else's claim to be one is dropped
     let fields = fields.into_iter().filter(|f| is_builtin_id(id) || f.name != SYSTEM_FIELD).collect::<Vec<_>>();
     let media = crate::content_type::is_media(&content_type);
-    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields }))
+    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields, revision }))
 }
 
 /// `note.clone`: a new note with the content, type, tags and fields of `src`, every field included, so that a note's
@@ -663,21 +684,42 @@ pub fn list_themes(state: State<AppState>) -> Result<Vec<ThemeRef>, String> {
     list_themes_in(&session.conn)
 }
 
-/// The note `:open` means. Titles are unique and case-sensitive, so an exact
-/// title is one note; failing that, a title prefix (also case-sensitive) that
-/// picks exactly one.
+/// The note with this title, exactly: titles are unique and case-sensitive.
 pub fn find_note_id(conn: &Connection, title: &str) -> Result<String, String> {
+    let wanted = title.trim();
+    if wanted.is_empty() {
+        return Err("no title was given".into());
+    }
+    if let Some(id) = resolve(conn, wanted)? {
+        return Ok(id);
+    }
+    // a title that differs only in case is the likeliest typo: say so
+    let near: Vec<String> = conn
+        .prepare("SELECT title FROM notes WHERE title = ?1 COLLATE NOCASE ORDER BY title LIMIT 3")
+        .map_err(|e| e.to_string())?
+        .query_map([wanted], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    if near.is_empty() {
+        Err(format!("no note titled \"{wanted}\""))
+    } else {
+        let names: Vec<String> = near.iter().map(|t| format!("\"{t}\"")).collect();
+        Err(format!("no note titled \"{wanted}\"; did you mean {}?", names.join(" or ")))
+    }
+}
+
+/// The note a person means by what they typed after `:open`: the one with that title, or else the only one whose title
+/// starts with it (case-sensitive too). Whether a title is taken, or what a link means, is `find_note_id`'s to say.
+pub fn find_note_for_open(conn: &Connection, title: &str) -> Result<String, String> {
     let wanted = title.trim();
     if wanted.is_empty() {
         return Err("say which note: :open title".into());
     }
-    let exact: Option<String> = conn
-        .query_row("SELECT id FROM notes WHERE title = ?1", [wanted], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())?;
-    if let Some(id) = exact {
-        return Ok(id);
-    }
+    let none = match find_note_id(conn, wanted) {
+        Ok(id) => return Ok(id),
+        Err(e) => e,
+    };
     let starts: Vec<(String, String)> = conn
         .prepare("SELECT id, title FROM notes WHERE substr(title, 1, ?2) = ?1 ORDER BY title")
         .map_err(|e| e.to_string())?
@@ -687,22 +729,7 @@ pub fn find_note_id(conn: &Connection, title: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     match starts.len() {
         1 => Ok(starts[0].0.clone()),
-        0 => {
-            // a title that differs only in case is the likeliest typo: say so
-            let near: Vec<String> = conn
-                .prepare("SELECT title FROM notes WHERE title = ?1 COLLATE NOCASE ORDER BY title LIMIT 3")
-                .map_err(|e| e.to_string())?
-                .query_map([wanted], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?
-                .collect::<Result<_, _>>()
-                .map_err(|e| e.to_string())?;
-            if near.is_empty() {
-                Err(format!("no note titled \"{wanted}\""))
-            } else {
-                let names: Vec<String> = near.iter().map(|t| format!("\"{t}\"")).collect();
-                Err(format!("no note titled \"{wanted}\"; did you mean {}?", names.join(" or ")))
-            }
-        }
+        0 => Err(none),
         _ => {
             let names: Vec<&str> = starts.iter().take(5).map(|(_, t)| t.as_str()).collect();
             Err(format!("several notes start with \"{wanted}\": {}", names.join(", ")))
@@ -714,7 +741,7 @@ pub fn find_note_id(conn: &Connection, title: &str) -> Result<String, String> {
 pub fn open_note(state: State<AppState>, title: String) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
-    let id = find_note_id(&session.conn, &title)?;
+    let id = find_note_for_open(&session.conn, &title)?;
     load_note(&session.conn, &id)?.ok_or_else(|| "that note is gone".to_string())
 }
 
@@ -731,6 +758,7 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
         media: false,
         tags: vec![],
         fields: vec![],
+        revision: 0,
     });
     match prop {
         "title" => note.title = value.to_string(),

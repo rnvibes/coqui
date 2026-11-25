@@ -156,7 +156,7 @@ const handlers = {
     M.notes.set(copy.id, copy);
     return copy.id;
   },
-  get_note: ({ id }) => (M.notes.has(id) ? { ...M.notes.get(id) } : null),
+  get_note: ({ id }) => (M.notes.has(id) ? { revision: 1, ...M.notes.get(id) } : null),
   import_image: ({ noteId, at }) => {
     const note = M.notes.get(noteId);
     const m = note && /^<image path=(["'])(.*?)\1/.exec(note.content.slice(at));
@@ -221,7 +221,7 @@ const handlers = {
     const title = `${day[0]}/${day[1]}/${day[2]}`;
     const had = byTitle(title);
     if (had) return { note: { ...had }, saved: true };
-    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [] }, saved: false };
+    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [{ name: 'icon', text: 'icon:notebook', when: null }] }, saved: false };
   },
   log_entry: ({ noteId, text }) => {
     const note = M.notes.get(noteId);
@@ -251,11 +251,12 @@ const handlers = {
     const prefixed = [...M.notes.values()].filter((n) => title && n.title.startsWith(title));
     const one = exact || (prefixed.length === 1 ? prefixed[0] : null);
     if (!one) throw `no note titled "${title}"`;
-    return { ...one };
+    return { revision: 1, ...one };
   },
-  save_note: ({ note }) => {
+  save_note: ({ note, base }) => {
     let title = note.title.trim();
     const old = M.notes.get(note.id);
+    if (old && base != null && base !== (old.revision ?? 1)) throw 'this note was changed since it was opened';
     if (!title) {
       // as the backend does: a titled note cannot be blanked, and one with no title is given `Note`, `Note/1`, ...
       if (old && old.title) throw `a note needs a title: "${old.title}" cannot be left blank (give it another name, or leave it as it is)`;
@@ -266,8 +267,9 @@ const handlers = {
     const clash = [...M.notes.values()].find((n) => n.title && n.title === title && n.id !== note.id);
     if (clash) throw `a note titled "${title}" already exists`;
     const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
-    M.notes.set(note.id, { ...note, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}) });
-    return { revision: 1, modified: 'now', title, content: note.content, fields };
+    const revision = (old?.revision ?? (old ? 1 : 0)) + 1;
+    M.notes.set(note.id, { ...note, revision, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}) });
+    return { revision, modified: 'now', title, content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
   delete_note: ({ noteId }) => {

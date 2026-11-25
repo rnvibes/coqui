@@ -3576,6 +3576,10 @@ impl<'v> Session<'v> {
 
     /// The note's engine, made now if no script has needed it yet.
     fn engine(&mut self) -> Result<Sender<Job>, String> {
+        // the one way to an engine, so in safe mode nothing runs, whoever asks
+        if self.vault.safe_mode() {
+            return Err(SAFE_MODE.into());
+        }
         if let Some(why) = &self.lost {
             return Err(why.clone());
         }
@@ -3812,6 +3816,9 @@ impl Drop for Session<'_> {
         }
     }
 }
+
+/// What anything that would run a script is told in safe mode.
+pub const SAFE_MODE: &str = "scripts are off in safe mode";
 
 /// Run one script on its own, for the note in scope, to show what it gives: it may not act (see `may_act`).
 pub fn eval(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Shown, String> {
