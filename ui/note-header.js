@@ -1,5 +1,5 @@
-// The header of a note being read, and the menu in it. The header is a row of the page that stays at the top of the view: it
-// takes its own room whether or not its bar is shown, so nothing moves.
+// The header of a note being read: a bar with its title and its menu. The header is a row of the page that stays at the top of
+// the view: it takes its own room whether or not its bar is shown, so nothing moves.
 import { el, icon } from './dom.js';
 
 const HOVER_MS = 3000;
@@ -47,9 +47,21 @@ export function createNoteMenu(items) {
   };
 }
 
+const ICON_NAME = /^[a-z0-9-]+$/;
+
+/** The Phosphor icon of a note, chosen as the sidebar chooses it (`list_notes_in`). One whose icon is a picture has the plain one. */
+export function noteIcon({ id, media, fields }) {
+  const field = (name) => fields.find((f) => f.name === name)?.text.trim();
+  if (field('coqui:kind') === 'component') return 'puzzle-piece';
+  const given = (id?.startsWith('builtin:') ? field('coqui:system-icon') : undefined) ?? field('icon') ?? '';
+  const name = given.startsWith('icon:') ? given.slice(5).trim() : '';
+  if (ICON_NAME.test(name)) return name;
+  return media ? 'image' : 'note';
+}
+
 /**
- * The bar in the header `host`: room for what a kind of note puts there (`slot`), the edit button, and the menu. It is shown
- * while the pointer is on the header, or once it has been on the text for a while, until it leaves the note.
+ * The bar in the header `host`: the note's icon and title on its left, room for what a kind of note puts there (`slot`), the
+ * edit button, and the menu. It is shown while the pointer is on the header, or once it has been on the text for a while, until it leaves the note.
  */
 export function createNoteHeader({ host, viewEl, textEl, canEdit, onEdit, menuItems }) {
   const slot = el('div', '', { className: 'note-bar-slot' });
@@ -58,7 +70,8 @@ export function createNoteHeader({ host, viewEl, textEl, canEdit, onEdit, menuIt
   edit.addEventListener('click', () => onEdit());
   const menu = createNoteMenu(menuItems);
   const bar = el('div', '', { className: 'note-bar' });
-  bar.append(slot, edit, menu.el);
+  const title = el('strong', '', { className: 'note-header-title' });
+  bar.append(title, slot, edit, menu.el);
   host.append(bar);
 
   let timer = 0;
@@ -82,6 +95,11 @@ export function createNoteHeader({ host, viewEl, textEl, canEdit, onEdit, menuIt
   let of = null;
   return {
     slot,
+    setTitle(text, iconName) {
+      title.replaceChildren(icon(iconName), ` ${text}`);
+      title.title = text;
+      title.hidden = !text;
+    },
     menuOpen: menu.isOpen,
     closeMenu: menu.close,
     paint(noteId) {

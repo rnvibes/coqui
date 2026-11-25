@@ -48,7 +48,7 @@ import { buildReplComposer } from './repl-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
-import { createNoteHeader } from './note-header.js';
+import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline } from './modeline.js';
 
@@ -380,6 +380,7 @@ export function showNote(root, status, onLock, notice = '') {
         // read again: an answer may have been written meanwhile
         const fresh = await call('get_note', { id });
         if (fresh && note.id === id) applySaved(fresh);
+        paintHeaderTitle();
         void paintChatSide();
       } else if (note.id === id) {
         // it is being edited: the title is all that changed, unless another is being typed
@@ -582,10 +583,9 @@ export function showNote(root, status, onLock, notice = '') {
     b.tabIndex = -1; // the editor is the first stop; the toolbar is for the pointer
     b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
     b.addEventListener('click', () => onClick(item));
-    toolbar.append(b, ' ');
+    toolbar.append(b);
   }
   for (const fmt of INLINE_FORMATS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
-  toolbar.append(el('span', '', { className: 'toolbar-sep' }), ' ');
   for (const fmt of INLINE_WIDGETS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
   for (const w of BLOCK_WIDGETS) toolbarButton(w, widgetTitle(w), applyBlockWidget);
 
@@ -894,11 +894,13 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage,
   });
 
+  const paintHeaderTitle = () => noteHeader.setTitle(note.title.trim(), noteIcon(note));
+
   let paintTicket = 0;
   async function paintView() {
     const ticket = ++paintTicket;
     headerEl.querySelector('.note-open')?.remove();
-    if (note.lock === 'open') headerEl.prepend(buildOpenBar(() => enqueue(lockNow)));
+    if (note.lock === 'open') headerEl.append(buildOpenBar(() => enqueue(lockNow)));
     try {
       if (note.lock === 'locked') bodyEl.replaceChildren(buildUnlock(openLocked));
       else {
@@ -915,6 +917,7 @@ export function showNote(root, status, onLock, notice = '') {
     }
     paintLlmComposer();
     noteHeader.paint(note.id);
+    paintHeaderTitle();
     paintChatHeader();
     void paintChatSide();
     paintReplComposer();

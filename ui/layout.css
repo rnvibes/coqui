@@ -10,6 +10,10 @@
     box-sizing: border-box;
   }
 
+  /* no scrollbars anywhere, whatever a theme says; everything still scrolls. The first layer's !important is the strongest */
+  * { scrollbar-width: none !important; }
+  *::-webkit-scrollbar { display: none !important; }
+
   html {
     margin: 0;
     background: var(--bg-surface);
@@ -1331,13 +1335,14 @@
   #note-edit .note-edit-meta {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; /* labels and keys, controls: equal; then Remove */
-    gap: 0.35rem 0.6rem;
-    align-items: center;
+    gap: 0;
+    align-items: stretch;
     flex: none;
+    border-top: 1px solid var(--border-faint);
   }
 
   #note-edit .note-edit-meta > .meta-control {
-    grid-column: 2; /* title, type, tags, and every field's value share this column, so one width */
+    grid-column: 2 / 4; /* title, type and tags have no button after them */
     min-width: 0;
     box-sizing: border-box;
   }
@@ -1385,6 +1390,93 @@
   #note-edit .note-edit-meta input,
   #note-edit .note-edit-meta select {
     font: inherit;
+  }
+
+  /* flat like the toolbar: cells edge to edge, a line under each row and after each label */
+  #note-edit .note-edit-meta > *,
+  #note-edit .fields-grid > * {
+    min-height: 1.9rem;
+    box-sizing: border-box;
+    border: 0 solid var(--border-faint);
+    border-bottom-width: 1px;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  #note-edit .note-edit-meta > .meta-label,
+  #note-edit .fields-grid > .field-name,
+  #note-edit .fields-grid > .field-key,
+  #note-edit .fields-grid > .field-value {
+    border-right-width: 1px;
+  }
+
+  #note-edit .note-edit-meta > :is(.meta-label, input, select),
+  #note-edit .fields-grid > :is(.field-name, input) {
+    margin: 0;
+    padding: 0.2rem 0.5rem;
+  }
+
+  #note-edit .note-edit-meta > .meta-label,
+  #note-edit .fields-grid > .field-name {
+    display: flex;
+    align-items: center;
+    color: var(--text-muted);
+  }
+
+  #note-edit .note-edit-meta > .meta-label[hidden],
+  #note-edit .note-edit-meta > .meta-control[hidden] { display: none; }
+
+  #note-edit .note-edit-meta > div.meta-control { padding: 0 0.5rem; }
+
+  #note-edit .note-edit-meta > div.meta-control > input {
+    padding: 0.2rem 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+  }
+
+  #note-edit .note-edit-meta :is(input, select):focus-visible,
+  #note-edit .note-edit-meta > div.meta-control:focus-within {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  #note-edit .note-edit-meta > div.meta-control > input:focus-visible { outline: none; }
+
+  /* its own arrow: a flat one */
+  #note-edit .note-edit-meta > select.meta-control {
+    appearance: none;
+    padding-right: 1.6rem;
+    background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(-45deg, transparent 50%, var(--text-muted) 50%);
+    background-size: 0.3rem 0.3rem;
+    background-position: right 0.9rem center, right 0.6rem center;
+    background-repeat: no-repeat;
+    cursor: pointer;
+  }
+
+  #note-edit .note-edit-meta > select.meta-control:disabled { background-image: none; cursor: default; }
+
+  #note-edit .note-edit-meta button {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+  }
+
+  #note-edit .note-edit-meta > div.meta-control > button { padding: 0 0.2rem; }
+
+  #note-edit .fields-grid > .field-actions > button {
+    min-width: 2rem;
+    height: 100%;
+    padding: 0;
+  }
+
+  #note-edit .note-edit-meta button:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
 
   #note-edit .fields-grid {
@@ -1610,6 +1702,22 @@
   .note-bar .side-btn { white-space: nowrap; }
   .note-bar-slot:empty { flex-basis: 0; }
   .note-open { flex: none; margin: 0; }
+
+  /* on one line, with room left for the rest of the bar; all of it is in its tooltip */
+  .note-header-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--accent);
+    user-select: text;
+  }
+
+  .note-header-title > .ph { font-size: 16px; vertical-align: middle; }
 
   .note-menu-list {
     inset: auto;
@@ -2015,18 +2123,36 @@
     position: sticky;
     top: 0;
     z-index: 5;
+    flex-wrap: wrap;
+    overflow: clip; /* the last row's own line, which is under the toolbar's */
     background: var(--bg-surface);
-    padding: 0.25rem 0;
     border-bottom: 1px solid var(--border-faint);
   }
 
-  /* between the inline formats and the block widgets in the editor toolbar */
-  .toolbar-sep {
-    display: inline-block;
-    width: 1px;
-    height: 1em;
-    vertical-align: middle;
-    border-left: 1px solid var(--border-subtle);
+  .note-edit-toolbar:not([hidden]) { display: flex; }
+
+  /* flat, edge to edge, with a line after each and a line between the rows */
+  #note-edit .note-edit-toolbar > button {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 1.9rem;
+    margin: 0 0 -1px;
+    padding: 0;
+    border: 0 solid var(--border-faint);
+    border-width: 0 1px 1px 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+  }
+
+  #note-edit .note-edit-toolbar > button:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  #note-edit .note-edit-toolbar > button:active {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .ui-col {

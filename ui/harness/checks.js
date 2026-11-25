@@ -664,7 +664,7 @@ export async function runChecks() {
   await command('open Bbb');
   await wait(1200);
   M().delay = {};
-  check('B-012 the page shows the note asked for last', title() === 'Bbb' && view() === 'BBBB fast', { title: title(), view: view() });
+  check('B-012 the page shows the note asked for last', title() === 'Bbb' && $('#note-view .note-body').textContent === 'BBBB fast', { title: title(), view: view() });
   const order = calls('open_note', 'render');
   check(
     'B-013 two opens at once run one after the other',
@@ -892,6 +892,16 @@ export async function runChecks() {
     const rect = (q) => $(`#note-view > note > ${q}`).getBoundingClientRect();
     const [h, b, f] = ['header', '.note-body', 'footer'].map(rect);
     check('note: header, text and footer follow each other, each with its own room', h.height > 20 && f.height > 20 && h.bottom <= b.top + 0.5 && b.bottom <= f.top + 0.5, [h.bottom, b.top, b.bottom, f.top]);
+    const titled = $('.note-bar > .note-header-title');
+    const look = getComputedStyle(titled);
+    check('note header: the title is on the left of its bar after the icon of a note, small, strong and monospaced', titled.textContent.trim() === 'Plain one' && !!titled.querySelector('.ph-note') && titled === $('.note-bar').firstElementChild && look.fontWeight === '700' && look.fontSize === '12px' && look.fontFamily.includes('mono'), look.fontFamily);
+    seed('HI', 'With an icon', 'words');
+    M().notes.get('HI').fields = [{ name: 'icon', text: 'icon:book-open' }];
+    await command('open With an icon');
+    await wait(200);
+    check('note header: the icon is the one in the field', !!$('.note-header-title > .ph-book-open'), $('.note-header-title').innerHTML);
+    await command('open Plain one');
+    await wait(200);
     const bar = $('.note-bar');
     bar.style.transition = 'none';
     document.activeElement?.blur();

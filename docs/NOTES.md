@@ -111,6 +111,9 @@ A note is either on show (**View**) or being edited (**Edit**). In View, press `
 editing; the editor uses Vim keys, and you start in insert mode. Press **Esc twice** quickly
 to save and go back to View. If a save fails, you stay in the editor and the reason is shown.
 
+The header stays at the top as the text scrolls, and is empty until you point at it, or rest on the text for 3 seconds. Then it
+shows the note's icon (from its `icon` field, such as `icon:book-open`) and title on the left, and the edit button and menu on the right.
+
 The toolbar above the editor has a button for each inline format: bold, italic, underline,
 strikethrough, monospace, small, highlight, subscript, superscript and inserted. Select some
 text and press a button to wrap it; press it again to take the format off. Point at a button to
