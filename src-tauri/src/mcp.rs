@@ -2,7 +2,7 @@
 //!
 //! Any MCP client can connect and read the notes the user has opted in with the field
 //! `coqui:permissions`, a list of words: `mcp` lets a note be searched and served here
-//! (`chat` is for the LLM, not used yet). Permissions are about what leaves the app;
+//! (`chat` is for the chat, see `LlmVault`). Permissions are about what leaves the app;
 //! inside it, notes are sorted by tags and fields as usual. Nothing else is
 //! reachable: the only way this module reads a note is through `permitted_ids`, which
 //! always adds the scopes asked for, and every other function here takes the `NoteId`
@@ -36,8 +36,8 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::query::{Cond, Query, Sort};
 
-/// The field that says where a note may appear, as words: `mcp`, and `chat`, `embed` and `export`, which are reserved and not used yet.
-/// A note with no field appears nowhere outside the app; `none` is the same, said out loud.
+/// The field that says where a note may appear, as words: `mcp`, `chat`, `export` (`html_export`), and `embed`, which is reserved and not used yet.
+/// A note with no field appears nowhere outside the app (the chat, which is in it, has a rule of its own: `LlmVault`); `none` is the same, said out loud.
 pub const PERMISSIONS_FIELD: &str = "coqui:permissions";
 
 /// Where a note may appear, as a word of the permissions field.
@@ -75,7 +75,7 @@ fn permitted_ids(conn: &Connection, scopes: &[Scope], mut conds: Vec<Cond>, from
     for scope in scopes {
         conds.push(Cond::FieldWord(PERMISSIONS_FIELD.to_string(), scope.word().to_string()));
     }
-    let query = Query { from, conds, sort: Some(Sort::Modified), desc: true, limit: Some(limit) };
+    let query = Query { from, conds, sort: Some(Sort::Modified), desc: true, limit: None };
     let (sql, params) = crate::query::compile(&query);
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let ids = stmt
@@ -83,7 +83,17 @@ fn permitted_ids(conn: &Connection, scopes: &[Scope], mut conds: Vec<Cond>, from
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    Ok(ids.into_iter().map(NoteId).collect())
+    let mut out = Vec::new();
+    for id in ids {
+        if out.len() == limit {
+            break;
+        }
+        // a locked note is for no client, whatever its permissions were
+        if !crate::locked::is_locked(conn, &id)? {
+            out.push(NoteId(id));
+        }
+    }
+    Ok(out)
 }
 
 fn strings(conn: &Connection, sql: &str, id: &NoteId) -> Result<Vec<String>, String> {
@@ -169,13 +179,13 @@ fn mcp_get_note(conn: &Connection, args: &Value) -> Result<(Value, String), Stri
 }
 
 /// The fields of the app's, `coqui:...`: what a note may do is said in them, so a client sets none.
-fn is_app_field(name: &str) -> bool {
+pub(crate) fn is_app_field(name: &str) -> bool {
     name.trim().to_lowercase().starts_with("coqui:")
 }
 
 /// The app's fields that only say where a note came from and where it may appear. Any other may give its note a part in how
 /// the app works (`coqui:global-script-decl`, `coqui:kind`, `coqui:theme`), one added later too.
-fn is_about_the_note(name: &str) -> bool {
+pub(crate) fn is_about_the_note(name: &str) -> bool {
     let name = name.trim().to_lowercase();
     name == PERMISSIONS_FIELD || name == "coqui:origin" || name.starts_with("coqui:captured-")
 }

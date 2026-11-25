@@ -73,6 +73,9 @@ fn show_given(attrs: &[(String, String)], given: &str, vault: &dyn Vault, scope:
     } else {
         (vault.value(&id, &prop), None)
     };
+    if loaded_ct.as_deref() == Some(content_type::ENCRYPTED) {
+        return Some(crate::locked::stand_in());
+    }
     let text = text.filter(|t| !t.is_empty())?;
 
     let digits = attr(attrs, "digits").and_then(|d| d.trim().parse::<usize>().ok());

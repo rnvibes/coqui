@@ -618,7 +618,8 @@ fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes: usize, out
     }
 }
 
-/// Vault view for LLM tools: notes are readable freely unless `coqui:permissions` restricts them.
+/// Vault view for LLM tools: notes are readable freely unless `coqui:permissions` restricts them, or they came from the web
+/// (`coqui:origin`, as a feed's items do): what a stranger wrote is read only if its permissions name the chat.
 struct LlmVault<'a> {
     inner: &'a dyn Vault,
 }
@@ -628,6 +629,9 @@ impl LlmVault<'_> {
         let Some(note) = self.inner.note_data(note_id) else {
             return false;
         };
+        if note.content_type == crate::content_type::ENCRYPTED {
+            return false;
+        }
         let perms: Vec<&str> = note
             .fields
             .iter()
@@ -641,7 +645,7 @@ impl LlmVault<'_> {
             .filter(|w| !w.is_empty())
             .collect();
         if perms.is_empty() {
-            return true;
+            return !note.fields.iter().any(|(k, _)| k.trim().eq_ignore_ascii_case("coqui:origin"));
         }
         perms
             .iter()
@@ -730,7 +734,7 @@ fn materialize_media_note(conn: &Connection, title: &str) -> Result<String, Stri
     let Some((id, ct, data)) = row else {
         return Err(format!("media note not found: {title}"));
     };
-    let Some(bytes) = data.filter(|b| !b.is_empty()) else {
+    let Some(bytes) = data.filter(|b| !b.is_empty() && ct != crate::content_type::ENCRYPTED) else {
         return Err(format!("note \"{title}\" has no media bytes"));
     };
     let dir = std::env::temp_dir().join("coqui-llm-media");
@@ -1044,18 +1048,21 @@ fn format_tool_calls_markdown(records: &[ToolCallRecord]) -> String {
     out
 }
 
-fn request_target_is_chat(conn: &Connection, target: &crate::writes::Target) -> bool {
-    let note_id = match target {
-        crate::writes::Target::Id(id) => id.clone(),
-        crate::writes::Target::Title(title) => match find_note_id(conn, title) {
-            Ok(id) => id,
-            Err(_) => return false,
-        },
+/// Whether a tool of the chat `chat_id` may do this without the user being asked: a change of that chat's own text or of a
+/// field that is not the app's (`coqui:...`, which says among other things who may read it). Any other note is asked about.
+fn needs_no_approval(conn: &Connection, chat_id: &str, req: &crate::writes::Request) -> bool {
+    use crate::writes::{Edit, Target};
+    let own = match &req.target {
+        Target::Id(id) => id == chat_id,
+        Target::Title(title) => find_note_id(conn, title).is_ok_and(|id| id == chat_id),
     };
-    load_note(conn, &note_id)
-        .ok()
-        .flatten()
-        .is_some_and(|n| n.content_type == crate::content_type::LLM)
+    let apps = |field: &str| field.trim().to_lowercase().starts_with("coqui:");
+    own && match &req.edit {
+        Edit::Write(_) | Edit::Append(_) => true,
+        Edit::WriteField { field, .. } => !apps(field),
+        Edit::RenameField { from, to } => !apps(from) && !apps(to),
+        Edit::Create { .. } => false,
+    }
 }
 
 fn describe_edit(req: &crate::writes::Request) -> String {
@@ -1113,15 +1120,15 @@ fn register_vault_tools<R: Runtime>(
                     let llm_vault = LlmVault { inner: &conn_vault };
                     let (output, edits) = crate::script::eval_tool(&call_src, &llm_vault, Some(&chat_id))
                         .map_err(teke::error::ToolError::Failed)?;
-                    let non_chat: Vec<String> = edits
+                    let asked: Vec<String> = edits
                         .iter()
-                        .filter(|r| !request_target_is_chat(&session.conn, &r.target))
+                        .filter(|r| !needs_no_approval(&session.conn, &chat_id, r))
                         .map(describe_edit)
                         .collect();
-                    let summary = if non_chat.is_empty() {
+                    let summary = if asked.is_empty() {
                         None
                     } else {
-                        Some(non_chat.join("; "))
+                        Some(asked.join("; "))
                     };
                     (output, edits, summary)
                 };
@@ -1700,7 +1707,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
         let id = open_chat_in(&conn).unwrap().id;
-        let session = Mutex::new(Some(crate::vault::Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false }));
+        let session = Mutex::new(Some(crate::vault::Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() }));
         let title = || load_note(&session.lock().unwrap().as_ref().unwrap().conn, &id).unwrap().unwrap().title;
         let bind = |prop: &str, text: &str| {
             let guard = session.lock().unwrap();
@@ -2038,6 +2045,40 @@ mod tests {
         assert!(md.contains("**tool call begin**"), "{md}");
         assert!(md.contains("<code>weather(zip=\"04462\") -&gt; {\"zip\":\"04462\"}</code>"), "{md}");
         assert!(md.contains("**tool call end**"), "{md}");
+    }
+
+    #[test]
+    fn a_note_from_the_web_is_read_by_a_chat_only_if_it_says_so() {
+        let conn = crate::db::open_scratch().unwrap();
+        let put = |title: &str, fields: &[(&str, &str)]| {
+            let fields = fields.iter().map(|(n, t)| FieldIn { name: n.to_string(), text: t.to_string() }).collect();
+            write_note(&conn, &NoteIn { id: title.into(), title: title.into(), content: "text".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields }).unwrap();
+        };
+        put("Item", &[("coqui:origin", "\\web:example.org")]);
+        put("Let in", &[("coqui:origin", "\\web:example.org"), ("coqui:permissions", "chat")]);
+        put("Mine", &[]);
+        let vault = ConnVault::new(&conn);
+        let seen = LlmVault { inner: &vault };
+        assert_eq!(["Item", "Let in", "Mine"].map(|t| seen.load(t).is_some()), [false, true, true]);
+    }
+
+    #[test]
+    fn a_tool_changes_only_its_own_chat_without_asking_and_none_of_the_apps_fields() {
+        use crate::writes::{Edit, Request, Target};
+        let conn = crate::db::open_scratch().unwrap();
+        for id in ["Mine", "Other"] {
+            write_note(&conn, &NoteIn { id: id.into(), title: id.into(), content: String::new(), content_type: crate::content_type::LLM.into(), tags: vec![], fields: vec![] }).unwrap();
+        }
+        let free = |target: Target, edit: Edit| needs_no_approval(&conn, "Mine", &Request { target, edit });
+        let field = |name: &str| Edit::WriteField { field: name.into(), value: "x".into() };
+        assert!(free(Target::Title("Mine".into()), Edit::Append("x".into())));
+        assert!(free(Target::Id("Mine".into()), field("mood")));
+        assert!(!free(Target::Title("Other".into()), Edit::Append("x".into())), "another chat");
+        for name in ["coqui:permissions", " Coqui:global-script-decl"] {
+            assert!(!free(Target::Id("Mine".into()), field(name)), "{name}");
+        }
+        let made = Edit::Create { content: String::new(), content_type: None, from: None, tags: vec![], fields: vec![] };
+        assert!(!free(Target::Title("Mine".into()), made));
     }
 
     #[test]

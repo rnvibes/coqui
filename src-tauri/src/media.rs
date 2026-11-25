@@ -14,7 +14,7 @@ const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(
 const CHUNK: u64 = 16 * 1024 * 1024;
 
 /// Where the webview finds a custom scheme: its own on macOS and Linux, a host of http elsewhere.
-const BASE: &str = if cfg!(any(windows, target_os = "android")) { "http://media.localhost" } else { "media://localhost" };
+pub(crate) const BASE: &str = if cfg!(any(windows, target_os = "android")) { "http://media.localhost" } else { "media://localhost" };
 
 /// The address the page loads the file at `path` from.
 pub fn file_url(path: &str) -> String {

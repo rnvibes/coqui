@@ -14,13 +14,15 @@ Say where a note may appear outside the app with the field `coqui:permissions`, 
 | Word | The note may be |
 |---|---|
 | `mcp` | searched and read by MCP clients, and changed by them while writing is on |
-| `chat` | given to the in-app LLM (reserved: nothing uses it yet) |
+| `chat` | read by the in-app chat |
 | `embed` | turned into vector embeddings for semantic search (reserved: nothing uses it yet) |
-| `export` | exported out of the app (reserved: nothing uses it yet) |
+| `export` | ticked at first in *Export as HTML* ([NOTES.md](NOTES.md#exporting-to-html)) |
 
-For example `mcp`, or `mcp chat embed`. Separate the words with spaces, commas or line breaks. A note with no
-`coqui:permissions` field, or with `none`, appears nowhere outside the app: a search never finds it and asking for it by
-id answers "not found", the same as for an id that was never used. The words are checked by Coqui on every request,
+For example `mcp`, or `mcp chat embed`. Separate the words with spaces, commas or line breaks. The in-app chat, whose model
+runs on this computer, also reads a note with no `coqui:permissions` field, unless it came from the web (it has
+`coqui:origin`, as a feed's items do). A note with no `coqui:permissions` field, or with `none` alone, appears nowhere outside the app: a search never finds it and asking for it by
+id answers "not found", the same as for an id that was never used. A note locked with a password is given to no client and no chat, whatever its words are. *Export as HTML*, which you do yourself, also ticks a note with no words; one with other words only is there to tick, and
+one with `none` or `private` is never exported. The words are checked by Coqui on every request,
 never by the client. Permissions are only about what leaves the app; inside it you sort notes by tags, fields and
 queries as usual, and your own notes, lists and scripts are not affected.
 

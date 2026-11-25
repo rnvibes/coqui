@@ -2355,6 +2355,27 @@
     backdrop-filter: blur(14px);
   }
 
+  .note-locked {
+    padding: 1rem 0;
+  }
+
+  .export-list {
+    max-height: 40vh;
+    min-width: min(30rem, 80vw);
+    overflow-y: auto;
+  }
+
+  .export-list > label {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .export-list ~ [role="status"] ul {
+    max-height: 20vh;
+    max-width: 40rem;
+    overflow: auto;
+  }
+
   dialog::backdrop {
     background: color-mix(in srgb, var(--bg-surface) 12%, transparent);
   }

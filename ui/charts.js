@@ -406,3 +406,14 @@ export function renderCharts(root) {
     instances.set(el, { chart, ro });
   }
 }
+
+/** A chart as a picture: SVG text, as `renderCharts` draws it now, that needs nothing to show. Throws what is wrong with it. */
+export function chartPicture(el, width, height) {
+  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height });
+  try {
+    chart.setOption({ ...buildOption(JSON.parse(el.getAttribute('data-chart') || '{}'), themeTokens()), animation: false });
+    return chart.renderToSVGString();
+  } finally {
+    chart.dispose();
+  }
+}

@@ -130,7 +130,7 @@ enum Kept {
 /// The id and title of the oldest copy whose field `name` is `text`.
 fn note_with_field(conn: &Connection, name: &str, text: &str, kind: Kept) -> Result<Option<(String, String)>, String> {
     let copy = match kind {
-        Kept::Image => "n.data IS NOT NULL".to_string(),
+        Kept::Image => "n.data IS NOT NULL AND n.content_type LIKE 'image/%'".to_string(),
         Kept::Text => format!("EXISTS (SELECT 1 FROM note_field s WHERE s.note_id = n.id AND s.name = '{CAPTURED_SHA256}')"),
     };
     conn.query_row(

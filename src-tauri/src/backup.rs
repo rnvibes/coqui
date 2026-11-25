@@ -148,10 +148,15 @@ fn copy_checked(conn: &Connection, to: &Path) -> Result<(), String> {
     let target = to.to_string_lossy();
     conn.execute("VACUUM INTO ?1", [&target]).map_err(err)?;
     conn.execute("ATTACH DATABASE ?1 AS copied", [&target]).map_err(err)?;
-    let checked = conn.query_row("PRAGMA copied.quick_check(1)", [], |r| r.get::<_, String>(0)).map_err(err);
+    // every page is as it was encrypted, and what is in them fits together
+    let sealed = conn.prepare("PRAGMA copied.cipher_integrity_check").and_then(|mut s| s.query_map([], |r| r.get::<_, String>(0))?.next().transpose()).map_err(err);
+    let checked = conn.query_row("PRAGMA copied.integrity_check(1)", [], |r| r.get::<_, String>(0)).map_err(err);
     let detached = conn.execute_batch("DETACH DATABASE copied").map_err(err);
-    let said = checked?;
+    let (sealed, said) = (sealed?, checked?);
     detached?;
+    if let Some(page) = sealed {
+        return Err(format!("the copy did not check out: {page}"));
+    }
     if said != "ok" {
         return Err(format!("the copy did not check out: {said}"));
     }

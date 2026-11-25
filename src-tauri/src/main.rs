@@ -24,6 +24,7 @@ mod files;
 mod feed;
 mod fonts;
 mod html;
+mod html_export;
 mod htmlview;
 mod image_meta;
 mod import;
@@ -31,6 +32,7 @@ mod journal;
 mod links;
 mod scheme_refs;
 mod llm;
+mod locked;
 mod template;
 mod thumbnail;
 mod component;
@@ -81,6 +83,11 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     let remove_thought_blocks = MenuItem::with_id(app, "remove-thought-blocks", "Remove Thought Blocks", true, None::<&str>)?;
     let extract_transclude = MenuItem::with_id(app, "extract-transclude", "Extract Transclude...", true, None::<&str>)?;
     let extract_link = MenuItem::with_id(app, "extract-link", "Extract Link...", true, None::<&str>)?;
+    let export_html = MenuItem::with_id(app, "export-html", "Export as HTML…", true, None::<&str>)?;
+    let lock_note = MenuItem::with_id(app, "lock-note", "Lock Note…", true, None::<&str>)?;
+    let note_password = MenuItem::with_id(app, "note-password", "Change Note Password…", true, None::<&str>)?;
+    let remove_lock = MenuItem::with_id(app, "remove-lock", "Remove Note Lock…", true, None::<&str>)?;
+    let lock_separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     // Put them at the top of the default File menu, or make a File menu if there is none.
     let mut placed = false;
@@ -94,9 +101,14 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                 sub.insert(&save_note, 4)?;
                 sub.insert(&save_note_as, 5)?;
                 sub.insert(&clone, 6)?;
-                sub.insert(&separator, 7)?;
-                sub.insert(&delete_note, 8)?;
-                sub.insert(&delete_vault, 9)?;
+                sub.insert(&export_html, 7)?;
+                sub.insert(&lock_separator, 8)?;
+                sub.insert(&lock_note, 9)?;
+                sub.insert(&note_password, 10)?;
+                sub.insert(&remove_lock, 11)?;
+                sub.insert(&separator, 12)?;
+                sub.insert(&delete_note, 13)?;
+                sub.insert(&delete_vault, 14)?;
                 placed = true;
             } else if sub.text()? == "Edit" {
                 sub.append(&paste_image)?;
@@ -109,7 +121,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
         }
     }
     if !placed {
-        let file = Submenu::with_items(app, "File", true, &[&new_note, &new_chat, &new_repl, &save, &save_note, &save_note_as, &clone, &separator, &delete_note, &delete_vault])?;
+        let file = Submenu::with_items(app, "File", true, &[&new_note, &new_chat, &new_repl, &save, &save_note, &save_note_as, &clone, &export_html, &lock_separator, &lock_note, &note_password, &remove_lock, &separator, &delete_note, &delete_vault])?;
         menu.insert(&file, 1)?;
     }
     Ok(menu)
@@ -199,7 +211,17 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             backup::list_backups,
             backup::restore_backup,
             backup::delete_backups,
+            html_export::export_list,
+            html_export::export_pages,
+            html_export::export_html,
             note::save_note,
+            locked::lock_note,
+            locked::lock_open,
+            locked::lock_close,
+            locked::lock_change,
+            locked::lock_remove,
+            locked::lock_draw,
+            locked::lock_keep_page,
             builtin::restore_initial_notes,
             builtin::restore_initial_note,
             builtin::list_font_settings,
@@ -243,7 +265,7 @@ fn main() {
         .menu(build_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link") {
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "export-html" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "lock-note" | "note-password" | "remove-lock" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link") {
                 let _ = app.emit(id, ());
             }
         })

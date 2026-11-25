@@ -883,6 +883,7 @@ dependencies = [
  "pulldown-cmark",
  "quick-xml",
  "rana",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
@@ -904,6 +905,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "zeroize",
  "zip",
 ]
 

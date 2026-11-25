@@ -35,5 +35,7 @@ jobs:
         run: pnpm build
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: every vault ever made still comes out without the app
+        run: cargo test --manifest-path export/Cargo.toml
       - name: JS tests
         run: node --test ui/test/

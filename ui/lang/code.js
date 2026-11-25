@@ -102,3 +102,19 @@ export function highlightBlocks(root) {
       );
   }
 }
+
+/** As `highlightBlocks`, done when it is: for a page that is kept and not shown. */
+export async function paintBlocks(root) {
+  for (const el of root.querySelectorAll('code[class*="language-"]')) {
+    const language = languageOf(el.className);
+    if (!language || el.childElementCount || el.textContent.length > MAX_CODE) continue;
+    try {
+      paint(el, await parserOf(language));
+    } catch (e) {
+      console.error(`code: ${el.className}`, e); // it stays plain
+    }
+  }
+}
+
+/** The colours of code, as a style sheet. */
+export const codeStyle = () => coquiHighlight.module.getRules();

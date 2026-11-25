@@ -9,7 +9,7 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-/// The app's own bookkeeping about the vault: `schema_version`, `edges_indexed`, `time_zone`.
+/// The app's own bookkeeping about the vault: `format`, `edges_indexed`, `time_zone`.
 pub const VAULT: &str = "vault";
 /// Which shipped notes the user deleted, so they are not put back (`deleted:<note id>`).
 pub const BUILTIN: &str = "builtin";
@@ -70,7 +70,7 @@ mod tests {
         assert_eq!(list(&conn, "x").unwrap(), [("a".to_string(), "4".to_string()), ("k".to_string(), "3".to_string())]);
         delete(&conn, "x", "k").unwrap();
         assert_eq!(get(&conn, "x", "k").unwrap(), None);
-        assert_eq!(get(&conn, VAULT, "schema_version").unwrap().as_deref(), Some("1"), "the app's own bookkeeping is here");
+        assert_eq!(get(&conn, VAULT, "format").unwrap().as_deref(), Some("1"), "the app's own bookkeeping is here");
     }
 
     #[test]

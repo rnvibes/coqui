@@ -14,6 +14,8 @@ pub const SYSTEM: &str = "vnd.note-system";
 pub const CSS: &str = "text/css";
 pub const PLAIN: &str = "text/plain";
 pub const MARKDOWN: &str = "text/markdown";
+/// A note locked with a password (see `locked.rs`): it is made by locking one, so it is not a type one chooses.
+pub const ENCRYPTED: &str = "vnd.note-encrypted";
 
 /// The types a note can have, with the name the editor shows for each.
 pub const ALL: &[(&str, &str)] = &[
@@ -46,6 +48,9 @@ pub fn content_types() -> Types {
 /// `image` / `media` for every image kept in the vault (a trailing `/` makes the family). The error lists what is known.
 pub fn by_name(name: &str) -> Result<String, String> {
     let n = name.trim().to_lowercase();
+    if n == "encrypted" || n == ENCRYPTED {
+        return Ok(ENCRYPTED.to_string());
+    }
     if n == "image" || n == "images" || n == "media" {
         return Ok("image/".to_string());
     }
@@ -110,7 +115,9 @@ pub fn page(content: &str, t: &str) -> Node {
 
 /// Like `page`, passing known global `:inline #t` custom tag names so they flow inline.
 pub fn page_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
-    if is_calendar(t) {
+    if t == ENCRYPTED {
+        crate::locked::stand_in()
+    } else if is_calendar(t) {
         let prose = crate::markup::parse_with_inline(content, global_inline);
         Node::Fragment(vec![prose, Node::el("note-calendar", vec![])])
     } else if is_template(t) {
@@ -133,7 +140,9 @@ pub fn tree(content: &str, t: &str) -> Node {
 
 /// Like `tree`, passing known global `:inline #t` custom tag names.
 pub fn tree_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
-    if is_calendar(t) {
+    if t == ENCRYPTED {
+        crate::locked::stand_in()
+    } else if is_calendar(t) {
         let prose = crate::markup::parse_full_with_inline(content, global_inline).tree;
         Node::Fragment(vec![prose, Node::el("note-calendar", vec![])])
     } else if is_markup(t) {

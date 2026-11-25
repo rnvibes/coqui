@@ -13,7 +13,8 @@ use crate::script::{NoteData, Val};
 
 /// Whether a note's permissions field names `word` (a list of words, split on commas and spaces).
 pub fn permits(note: &NoteData, word: &str) -> bool {
-    note.fields
+    // a locked note is for no one else, whatever its permissions were
+    note.content_type != crate::content_type::ENCRYPTED && note.fields
         .iter()
         .filter(|(name, _)| name == crate::writes::PERMISSIONS_FIELD)
         .flat_map(|(_, values)| values)

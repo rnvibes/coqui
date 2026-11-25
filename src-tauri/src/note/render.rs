@@ -14,15 +14,17 @@ pub struct ConnVault<'a> {
     global: std::cell::OnceCell<std::sync::Arc<crate::script::GlobalScripts>>,
     /// When true, scripts do not run.
     safe_mode: bool,
+    /// The locked note whose own page this is, open. No other page has it, and what is drawn with it is not kept.
+    opened: Option<super::NoteOut>,
 }
 
 impl<'a> ConnVault<'a> {
     pub fn new(conn: &'a Connection) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new(), safe_mode: crate::db::safe_mode(conn) }
+        ConnVault { conn, deps: Default::default(), pages: None, global: std::cell::OnceCell::new(), safe_mode: crate::db::safe_mode(conn), opened: None }
     }
 
     pub fn with_pages(conn: &'a Connection, pages: &'a crate::pages::PageCache) -> Self {
-        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new(), safe_mode: crate::db::safe_mode(conn) }
+        ConnVault { conn, deps: Default::default(), pages: Some(pages), global: std::cell::OnceCell::new(), safe_mode: crate::db::safe_mode(conn), opened: None }
     }
 
     pub fn with_safe_mode(mut self, safe_mode: bool) -> Self {
@@ -42,7 +44,13 @@ impl crate::markup::Vault for ConnVault<'_> {
     }
 
     fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {
-        self.notes_by_id(&[id.to_string()]).ok()?.pop()
+        let mut data = self.notes_by_id(&[id.to_string()]).ok()?.pop()?;
+        if let Some(open) = self.opened.as_ref().filter(|n| n.id == id) {
+            data.content = open.content.clone();
+            data.content_type = open.content_type.clone();
+            data.fields = open.fields.iter().map(|f| (f.name.clone(), vec![field_val(&f.text)])).collect();
+        }
+        Some(data)
     }
 
     fn kept_page(&self, key: &str, content: &str) -> Option<crate::node::Node> {
@@ -137,6 +145,17 @@ impl crate::markup::Vault for ConnVault<'_> {
     }
 
     fn value(&self, note_id: &str, prop: &str) -> Option<String> {
+        if let Some(open) = self.opened.as_ref().filter(|n| n.id == note_id) {
+            match prop {
+                "content" => return Some(open.content.clone()),
+                "content_type" => return Some(open.content_type.clone()),
+                _ => {
+                    if let Some(name) = prop.strip_prefix("fields.") {
+                        return open.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
+                    }
+                }
+            }
+        }
         match prop {
             "title" | "content" | "created" | "modified" | "id" | "content_type" => self
                 .conn
@@ -171,6 +190,16 @@ impl crate::markup::Vault for ConnVault<'_> {
             bytes,
             crate::import::MAX_IMAGE_BYTES,
         )
+    }
+}
+
+fn field_val(text: &str) -> crate::script::Val {
+    use crate::script::Val;
+    match super::infer(text) {
+        super::FieldValue::Number(n) => Val::Number(n),
+        super::FieldValue::Boolean(b) => Val::Bool(b),
+        super::FieldValue::Time { start, end, .. } => Val::Time { start, end },
+        super::FieldValue::Text(t) => Val::Text(t),
     }
 }
 
@@ -277,6 +306,9 @@ pub async fn render(state: State<'_, AppState>, content: String, content_type: O
     tauri::async_runtime::spawn_blocking(move || {
         let guard = session.lock().unwrap();
         let safe_mode = guard.as_ref().is_some_and(|s| s.safe_mode);
+        if let Some((s, open)) = guard.as_ref().and_then(|s| Some((s, s.open_note(note_id.as_deref()?)?))) {
+            return open_page(&s.conn, open, &content, content_type.as_deref().unwrap_or(crate::content_type::NOTE), safe_mode);
+        }
         render_page_with_safe(
             guard.as_ref().map(|s| (&s.conn, &s.pages)),
             &content,
@@ -287,6 +319,31 @@ pub async fn render(state: State<'_, AppState>, content: String, content_type: O
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// The page of a locked note that is open. Nothing of it is kept.
+fn open_page(conn: &Connection, note: super::NoteOut, content: &str, content_type: &str, safe_mode: bool) -> String {
+    use crate::markup::Vault;
+    let id = note.id.clone();
+    let vault = ConnVault { opened: Some(note), ..ConnVault::new(conn).with_safe_mode(safe_mode) };
+    let global = vault.global_scripts();
+    let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);
+    let mut stack = crate::markup::root_stack(Some(&id));
+    crate::markup::resolve(&mut tree, &vault, Some(&id), &mut stack);
+    crate::markup::mark_links(&mut tree, &|t| matches!(super::resolve(conn, t), Ok(Some(_))));
+    crate::node::to_html(&tree)
+}
+
+/// The page of a note with the global scripts it is given and not the vault's own, and the titles drawing it looked up.
+pub fn page_and_titles(conn: &Connection, global: &std::sync::Arc<crate::script::GlobalScripts>, content: &str, content_type: &str, note_id: &str) -> (String, std::collections::BTreeSet<String>) {
+    let vault = ConnVault::new(conn);
+    let _ = vault.global.set(std::sync::Arc::clone(global));
+    let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);
+    let mut stack = crate::markup::root_stack(Some(note_id));
+    crate::markup::resolve(&mut tree, &vault, Some(note_id), &mut stack);
+    crate::markup::mark_links(&mut tree, &|t| matches!(super::resolve(conn, t), Ok(Some(_))));
+    let titles = std::mem::take(&mut vault.deps.borrow_mut().titles);
+    (crate::node::to_html(&tree), titles)
 }
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.

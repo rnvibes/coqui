@@ -29,6 +29,11 @@ A **vault** is where your notes live: one encrypted file, opened with a passphra
   `~/Library/Application Support/app.coqui/backups`), so they do not help if the disk itself is
   lost: copy that folder or the vault elsewhere for that. If a copy cannot be made, a message says so,
   and every earlier one is kept.
+- **Updates.** A vault from an older Coqui is brought up to date when it is opened, all at once or not at all, and only if
+  it could be backed up first. One from a newer Coqui is not opened, and is left as it is. (Apps from before this rule
+  do not check: do not open one vault with two versions of Coqui.)
+- **Without Coqui.** `coqui-export VAULT FOLDER` takes every note out of a vault with its passphrase alone, as plain files.
+  It is a program of its own, in [`export/`](../export/README.md).
 
 There is no account and no sync, and your notes stay on your computer, unless you share some with a program
 that sends them on: an AI client you connect may use a model in the cloud (see [MCP.md](MCP.md)).
@@ -408,6 +413,52 @@ complaint as its hover text, instead of an error. Other mistakes are listed as e
 reading the template each time it is shown; nothing about them is stored.
 
 If a template is deleted or damaged (a journal without its `<interstitial-log/>`, a reference without its `bibtex` tag) the app makes the note as it always did. `:restore-initial-notes` brings the shipped ones back.
+
+## Locking a note
+
+Any Rana, Markdown or plain text note of yours can have a password of its own, besides the vault's. **File ▸ Lock Note…** (or
+`:lock-note`) asks for one, and the note becomes an encrypted one (its type is `vnd.note-encrypted`).
+
+- **What is locked** is its text, its type and its fields. Its title, tags and `coqui:` fields stay readable. An image it shows
+  is a note of its own, and is not locked.
+- **The password is not kept anywhere.** If you forget it, the note is lost, even with the vault open.
+- **Unlocking** a note opens that one, to read and edit as ever; each save is encrypted. It is locked again by **Lock now**
+  (`:lock-now`), after ten minutes with nothing done, or when the vault is closed.
+- **Nothing else reads it**, locked or open: searches, queries and other notes' scripts find no text, a note that shows it says
+  *Locked note*, its links make no backlinks, and MCP clients and chats are not given it, whatever its permissions. A rename of
+  another note is not followed inside it.
+- **`:note-password`** changes its password, and **`:remove-lock`** makes it an ordinary note. Both ask for the password.
+- **It does not reach back.** Backups and exports from before have the note as it was, and those from before a change of
+  password open with the old one. Text you copied elsewhere is not locked.
+- **Exported**, it stays locked with the same password: see below. `coqui-export` writes it out still encrypted.
+
+The vault's own encryption covers a locked note too. What the lock adds is for when the vault is open, or the note is in a file
+you gave away; there anyone can guess at it for as long as they like, so use a few unrelated words. Text that was open may stay in
+this computer's memory until Coqui is closed.
+
+The block is in the note's row, and needs no Coqui to read: PBKDF2-HMAC-SHA-256 (600,000 rounds) of the password and `salt`
+makes a key for AES-256-GCM, which opens `source` and `page` with `coqui-note/1/<part>/<salt>` as the associated data.
+
+## Exporting to HTML
+
+**File ▸ Export as HTML…** (or `:export`) makes one file of your notes that opens in any browser, with no Coqui and no
+network: a list with search and tags on one side, the open note on the other.
+
+- **What is in it.** The notes ticked. Your own are, to begin with; what came from the web, chats, REPL logs and Scheme and
+  CSS notes are there to tick. Settings, templates and the app's own notes are never in it, nor is a note whose
+  `coqui:permissions` has `none` or `private`.
+- **Only those.** Notes are drawn as if no other existed, so a query, a transclusion or a script shows nothing of a note left
+  out. (What you typed in an exported note is there, even if it quotes another.)
+- **Locked notes** are there to tick. One goes as it is encrypted in the vault, and the file asks for its password; a password
+  opens every note in the file that has it. The title, tags and dates can be read without. What is shown is the note drawn by
+  itself, so nothing of other notes is in it, and images it shows are encrypted with it.
+- **As they are now.** What scripts made is kept and no script runs; math, code and charts are drawn. Boxes cannot be ticked.
+- **Images** kept in the vault are inside the file. Audio, video, pictures on the web and files on this computer are left out.
+- **Read before writing.** If something was left out, went wrong, or names a place on this computer, it is listed first.
+- **The source** of each note is included only if you ask: it has comments and scripts too.
+
+The file is **not encrypted** but for its locked notes: whoever has it can read all the rest. To share less, export less. It is for reading, and cannot be
+brought back into a vault.
 
 ## What to read next
 

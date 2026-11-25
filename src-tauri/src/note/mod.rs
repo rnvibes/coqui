@@ -49,6 +49,8 @@ pub struct NoteOut {
     pub fields: Vec<FieldOut>,
     /// Which save this is, so that one made from it can tell whether the note has changed since (0: not in the vault).
     pub revision: i64,
+    /// For a note locked with a password, `locked` or `open`.
+    pub lock: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -200,6 +202,11 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
     if crate::content_type::is_media(&note.content_type) {
         if !has_data || stored.as_ref().is_some_and(|(t, _)| *t != note.content_type) {
             return Err("an image note's type can't be set or changed by saving".into());
+        }
+    } else if note.content_type == crate::content_type::ENCRYPTED || stored.as_ref().is_some_and(|(t, _)| t == crate::content_type::ENCRYPTED) {
+        // a locked note has no text, and only `locked.rs` makes one or an ordinary note of one
+        if !stored.as_ref().is_some_and(|(t, d)| *d && *t == note.content_type) || !note.content.is_empty() {
+            return Err(crate::locked::LOCKED.into());
         }
     } else if has_data {
         return Err("an image note can't be turned into text".into());
@@ -465,7 +472,7 @@ pub async fn save_note(state: State<'_, AppState>, note: NoteIn, base: Option<i6
             unchanged_since(&s.conn, &note.id, base)?;
         }
         let before = crate::deps::touch(&s.conn, &note.id).ok();
-        let saved = write_note(&s.conn, &note)?;
+        let saved = s.save(&note)?;
         Ok::<_, String>((saved, before))
     })
     .await
@@ -509,7 +516,8 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
     // the app knows its own system notes: anyone else's claim to be one is dropped
     let fields = fields.into_iter().filter(|f| is_builtin_id(id) || f.name != SYSTEM_FIELD).collect::<Vec<_>>();
     let media = crate::content_type::is_media(&content_type);
-    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields, revision }))
+    let lock = (content_type == crate::content_type::ENCRYPTED).then_some("locked");
+    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields, revision, lock }))
 }
 
 /// `note.clone`: a new note with the content, type, tags and fields of `src`, every field included, so that a note's
@@ -519,6 +527,9 @@ pub fn clone_note(conn: &Connection, src: &str, title: &str) -> Result<String, S
     let from = load_note(conn, src)?.ok_or_else(|| "there is no note to clone".to_string())?;
     if from.media {
         return Err("an image note cannot be cloned".into());
+    }
+    if from.lock.is_some() {
+        return Err("a locked note cannot be cloned".into());
     }
     if title.trim().is_empty() {
         return Err("a clone needs a title".into());
@@ -547,7 +558,7 @@ pub fn clone_note_command(state: State<AppState>, id: String, title: String) -> 
 pub fn get_note(state: State<AppState>, id: String) -> Result<Option<NoteOut>, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
-    load_note(&session.conn, &id)
+    session.note(&id)
 }
 
 #[derive(Debug, Serialize)]
@@ -742,15 +753,20 @@ pub fn open_note(state: State<AppState>, title: String) -> Result<NoteOut, Strin
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
     let id = find_note_for_open(&session.conn, &title)?;
-    load_note(&session.conn, &id)?.ok_or_else(|| "that note is gone".to_string())
+    session.note(&id)?.ok_or_else(|| "that note is gone".to_string())
 }
-
 
 /// Change one property of a note from a bound input: `title`, `content`, or
 /// `fields.NAME`. A note that has not been saved yet is created. A field that
 /// already holds a kind of value keeps it: a number field takes only numbers.
 pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Result<NoteOut, String> {
-    let mut note = load_note(conn, note_id)?.unwrap_or_else(|| NoteOut {
+    let note = bound(load_note(conn, note_id)?, note_id, prop, value)?;
+    write_note_refreshing(conn, &note)?;
+    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+fn bound(note: Option<NoteOut>, note_id: &str, prop: &str, value: &str) -> Result<NoteIn, String> {
+    let mut note = note.unwrap_or_else(|| NoteOut {
         id: note_id.to_string(),
         title: String::new(),
         content: String::new(),
@@ -759,6 +775,7 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
         tags: vec![],
         fields: vec![],
         revision: 0,
+        lock: None,
     });
     match prop {
         "title" => note.title = value.to_string(),
@@ -800,18 +817,14 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
             }
         }
     }
-    write_note_refreshing(
-        conn,
-        &NoteIn {
-            id: note.id.clone(),
-            title: note.title.clone(),
-            content: note.content.clone(),
-            content_type: note.content_type.clone(),
-            tags: note.tags.clone(),
-            fields: note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
-        },
-    )?;
-    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+    Ok(NoteIn {
+        id: note.id,
+        title: note.title,
+        content: note.content,
+        content_type: note.content_type,
+        tags: note.tags,
+        fields: note.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect(),
+    })
 }
 
 /// Tick or untick a task box in a note's text: change its `[ ]` to `[x]` or back, and
@@ -820,6 +833,14 @@ pub fn bind_set(conn: &Connection, note_id: &str, prop: &str, value: &str) -> Re
 /// note changed since and nothing is written.
 pub fn toggle_task(conn: &Connection, note_id: &str, at: usize, done: bool) -> Result<NoteOut, String> {
     let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    if let Some(note) = toggled(&note, at, done)? {
+        write_note_refreshing(conn, &note)?;
+    }
+    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+}
+
+/// The note with the box ticked or not, if it is not so already.
+fn toggled(note: &NoteOut, at: usize, done: bool) -> Result<Option<NoteIn>, String> {
     if !crate::content_type::is_markup(&note.content_type) {
         return Err("this note has no task boxes".into());
     }
@@ -828,22 +849,18 @@ pub fn toggle_task(conn: &Connection, note_id: &str, at: usize, done: bool) -> R
         return Err("that box is no longer there: the note has changed since it was shown".into());
     };
     if mark.done == done {
-        return Ok(note);
+        return Ok(None);
     }
     let mut content = note.content.clone();
     content.replace_range(at..at + 3, if done { "[x]" } else { "[ ]" });
-    write_note_refreshing(
-        conn,
-        &NoteIn {
-            id: note.id.clone(),
-            title: note.title.clone(),
-            content,
-            content_type: note.content_type.clone(),
-            tags: note.tags.clone(),
-            fields: note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
-        },
-    )?;
-    load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())
+    Ok(Some(NoteIn {
+        id: note.id.clone(),
+        title: note.title.clone(),
+        content,
+        content_type: note.content_type.clone(),
+        tags: note.tags.clone(),
+        fields: note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
+    }))
 }
 
 /// Delete a note. Its tags, fields, links and dependency rows go with it; links to it from
@@ -878,6 +895,12 @@ pub fn delete_note(state: State<AppState>, note_id: String) -> Result<(), String
 pub fn set_task(state: State<AppState>, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    if let Some(note) = session.open_note(&note_id) {
+        if let Some(note) = toggled(&note, at, done)? {
+            session.save(&note)?;
+        }
+        return session.note(&note_id)?.ok_or_else(|| "that note is gone".to_string());
+    }
     toggle_task(&session.conn, &note_id, at, done)
 }
 
@@ -906,6 +929,10 @@ fn control_text(c: &Control) -> String {
 pub fn set_bound(state: State<AppState>, note_id: String, prop: String, control: Control) -> Result<NoteOut, String> {
     let guard = state.session.lock().unwrap();
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    if let Some(note) = session.open_note(&note_id) {
+        session.save(&bound(Some(note), &note_id, &prop, &control_text(&control))?)?;
+        return session.note(&note_id)?.ok_or_else(|| "that note is gone".to_string());
+    }
     bind_set(&session.conn, &note_id, &prop, &control_text(&control))
 }
 

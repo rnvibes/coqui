@@ -13,6 +13,14 @@ const keptOf = (path) => {
   const note = [...M.notes.values()].find((n) => n.fromFile && n.fields.some((f) => f.name === 'coqui:captured-path' && f.text === path));
   return note ? { id: note.id, title: note.title, same: !(M.changed || []).includes(path) } : null;
 };
+/** A note as the backend gives it to the page. */
+const seen = (id) => {
+  const n = M.notes.get(id);
+  if (!n) return null;
+  if (!n.sealed) return { revision: 1, ...n };
+  const { sealed, ...rest } = n;
+  return sealed.open ? { revision: 1, ...rest, lock: 'open' } : { revision: 1, ...rest, content: '', content_type: 'vnd.note-encrypted', lock: 'locked' };
+};
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /**
@@ -71,7 +79,44 @@ const handlers = {
   list_vaults: () => [],
   list_backups: () => [{ vault: '/v/My notes.vault.db', folder: '/b', backups: [{ file: '/b/1', made: '2026-11-24T14:30:05Z', bytes: 3400000 }, { file: '/b/2', made: '2026-11-23T09:00:00Z', bytes: 900 }] }],
   restore_backup: () => null,
+  // a locked note is `sealed: { password }` here; its text is kept as it is, and shown to the page only while it is `open`
+  lock_note: ({ noteId, password }) => {
+    if ([...password].length < 8) throw 'a password needs at least 8 characters';
+    Object.assign(M.notes.get(noteId), { sealed: { password, open: true } });
+    return seen(noteId);
+  },
+  lock_open: ({ noteId, password }) => {
+    const n = M.notes.get(noteId);
+    if (n.sealed.password !== password) throw 'that is not the password of this note';
+    n.sealed.open = true;
+    return seen(noteId);
+  },
+  lock_close: ({ noteId }) => {
+    for (const n of M.notes.values()) if (n.sealed && (!noteId || n.id === noteId)) n.sealed.open = false;
+    return null;
+  },
+  lock_change: ({ noteId, password, newPassword }) => {
+    const n = M.notes.get(noteId);
+    if (n.sealed.password !== password) throw 'that is not the password of this note';
+    n.sealed = { password: newPassword, open: true };
+    return seen(noteId);
+  },
+  lock_remove: ({ noteId, password }) => {
+    const n = M.notes.get(noteId);
+    if (n.sealed.password !== password) throw 'that is not the password of this note';
+    delete n.sealed;
+    return seen(noteId);
+  },
+  lock_draw: ({ noteId }) => ({ html: `<p onclick="x()">${esc(M.notes.get(noteId).content)} <a data-target="Elsewhere" data-id="q">e</a></p><script>x()</script>`, revision: 1 }),
+  lock_keep_page: () => true,
   delete_backups: () => null,
+  export_list: () => [
+    { id: 'x1', title: 'First', group: 'notes', tags: ['a'], ticked: true },
+    { id: 'x2', title: 'Second', group: 'notes', tags: [], ticked: true },
+    { id: 'x3', title: 'A chat', group: 'chats', tags: [], ticked: false },
+  ],
+  export_pages: ({ ids }) => ids.map((id) => ({ id, title: { x1: 'First', x2: 'Second', x3: 'A chat' }[id], html: M.exported?.[id] ?? '<p>plain</p>' })),
+  export_html: () => (M.exportTo === null ? null : { path: '/tmp/First.html', bytes: 2048 }),
   status: () => ({ mode: M.vaultGone ? 'none' : 'scratch', path: null }),
   new_scratch: () => {
     M.notes.clear();
@@ -156,7 +201,7 @@ const handlers = {
     M.notes.set(copy.id, copy);
     return copy.id;
   },
-  get_note: ({ id }) => (M.notes.has(id) ? { revision: 1, ...M.notes.get(id) } : null),
+  get_note: ({ id }) => seen(id),
   import_image: ({ noteId, at }) => {
     const note = M.notes.get(noteId);
     const m = note && /^<image path=(["'])(.*?)\1/.exec(note.content.slice(at));
@@ -251,11 +296,12 @@ const handlers = {
     const prefixed = [...M.notes.values()].filter((n) => title && n.title.startsWith(title));
     const one = exact || (prefixed.length === 1 ? prefixed[0] : null);
     if (!one) throw `no note titled "${title}"`;
-    return { revision: 1, ...one };
+    return seen(one.id);
   },
   save_note: ({ note, base }) => {
     let title = note.title.trim();
     const old = M.notes.get(note.id);
+    if (old?.sealed && !old.sealed.open) throw 'this note is locked: unlock it first';
     if (old && base != null && base !== (old.revision ?? 1)) throw 'this note was changed since it was opened';
     if (!title) {
       // as the backend does: a titled note cannot be blanked, and one with no title is given `Note`, `Note/1`, ...
@@ -268,7 +314,7 @@ const handlers = {
     if (clash) throw `a note titled "${title}" already exists`;
     const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
     const revision = (old?.revision ?? (old ? 1 : 0)) + 1;
-    M.notes.set(note.id, { ...note, revision, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}) });
+    M.notes.set(note.id, { ...note, revision, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}), ...(old && old.sealed ? { sealed: old.sealed } : {}) });
     return { revision, modified: 'now', title, content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),

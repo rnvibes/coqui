@@ -84,15 +84,78 @@ DROP TABLE IF EXISTS event_log;
 DROP TABLE IF EXISTS event_batch;
 "#;
 
+/// The format of the vaults this app writes: one more each time what is in them is changed by a step of its own (`init`).
+const FORMAT: i64 = 1;
+/// Where a vault says its format. A vault from before formats (they all said `schema_version` 1) has none.
+const FORMAT_KEY: &str = "format";
+
+/// The format of a vault, if it says one. Reads only, and a vault of any age.
+fn format(conn: &Connection) -> Result<Option<i64>, String> {
+    let has: bool = conn
+        .query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'app_data'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if !has {
+        return Ok(None);
+    }
+    match crate::app_data::get(conn, crate::app_data::VAULT, FORMAT_KEY)? {
+        None => Ok(None),
+        Some(text) => text.parse().map(Some).map_err(|_| format!("this vault says its format is \"{text}\", which this Coqui does not know; nothing in it was changed")),
+    }
+}
+
+/// Whether opening this vault changes what is in it to what this app writes.
+pub fn needs_upgrade(conn: &Connection) -> Result<bool, String> {
+    Ok(format(conn)? != Some(FORMAT))
+}
+
+/// A vault from a newer app is not opened: this one would not know what it was writing over.
+fn refuse_newer(conn: &Connection) -> Result<(), String> {
+    match format(conn)? {
+        Some(n) if n > FORMAT => Err(format!("this vault was made by a newer Coqui (its format is {n}, and this one knows up to {FORMAT}); nothing in it was changed")),
+        _ => Ok(()),
+    }
+}
+
+/// Bring a vault up to date, all of it or none. What is done to a vault once is done only to one that has not had it.
 pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
+    register_functions(conn)?;
+    refuse_newer(conn)?;
+    let scope = crate::note::Scope::begin(conn)?;
     conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    let from = format(conn)?;
     crate::app_data::migrate_meta(conn)?;
     // an image kept in the vault is a note whose bytes are in `data` (and its text empty); the hash finds the same bytes again
     add_column(conn, "notes", "data", "BLOB")?;
     add_column(conn, "notes", "data_hash", "TEXT")?;
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_data_hash ON notes(data_hash) WHERE data_hash IS NOT NULL", [])
         .map_err(|e| e.to_string())?;
+    // a time field keeps what was written (its wall-clock span, and the zone if it named one);
+    // the UTC columns are what queries compare
+    add_column(conn, "note_field", "value_zone", "TEXT")?;
+    add_column(conn, "note_field", "value_wall_start", "TEXT")?;
+    add_column(conn, "note_field", "value_wall_end", "TEXT")?;
+    settle_times(conn)?;
+    if from.is_none() {
+        before_formats(conn)?;
+    }
+    // notes written before edges existed get their edges once
+    if crate::app_data::get(conn, crate::app_data::VAULT, "edges_indexed")?.is_none() {
+        crate::note::reindex_all(conn)?;
+        crate::app_data::set(conn, crate::app_data::VAULT, "edges_indexed", "1")?;
+    }
+    if from != Some(FORMAT) {
+        crate::app_data::set(conn, crate::app_data::VAULT, FORMAT_KEY, &FORMAT.to_string())?;
+    }
+    scope.commit()
+}
+
+/// What was done to a vault each time it was opened, before vaults said their format; now once. A vault opened by an app of
+/// 24 November 2026 or later has had it, and is let be: a note that only quotes one of these old tags keeps its text.
+fn before_formats(conn: &Connection) -> Result<(), String> {
+    if crate::model_note::template_migrated(conn)? {
+        return Ok(());
+    }
     // the journal's log was called `event-log` until it was named for what it is, an interstitial log: a note written then
     // is moved to the new tag (and a vault that has none is left as it is)
     conn.execute("UPDATE notes SET content = replace(content, '<event-log', '<interstitial-log') WHERE content LIKE '%<event-log%'", [])
@@ -108,22 +171,9 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
         [],
     )
     .map_err(|e| e.to_string())?;
-    // a time field keeps what was written (its wall-clock span, and the zone if it named one);
-    // the UTC columns are what queries compare
-    add_column(conn, "note_field", "value_zone", "TEXT")?;
-    add_column(conn, "note_field", "value_wall_start", "TEXT")?;
-    add_column(conn, "note_field", "value_wall_end", "TEXT")?;
-    settle_times(conn)?;
-    crate::app_data::set(conn, crate::app_data::VAULT, "schema_version", "1")?;
-    register_functions(conn)?;
     // the types this app used before it settled on text/vnd.coqui
     conn.execute("UPDATE notes SET content_type = 'text/vnd.coqui' WHERE content_type IN ('text/x-creole', 'text/x-coqui')", [])
         .map_err(|e| e.to_string())?;
-    // notes written before edges existed get their edges once
-    if crate::app_data::get(conn, crate::app_data::VAULT, "edges_indexed")?.is_none() {
-        crate::note::reindex_all(conn)?;
-        crate::app_data::set(conn, crate::app_data::VAULT, "edges_indexed", "1")?;
-    }
     Ok(())
 }
 
@@ -224,16 +274,51 @@ pub fn open_vault(path: &Path, passphrase: &str) -> Result<Connection, String> {
     Ok(conn)
 }
 
-/// A vault file opened but not yet brought up to date (`init`): what it holds is as it was left.
+/// How a vault is encrypted: SQLCipher 4's own settings, said here so that a version of it with others still opens every
+/// vault. They are not in the file. `export/` has them too. Change them only with a new format, keeping these to read with.
+const CIPHER: &[(&str, &str)] = &[
+    ("cipher_page_size", "4096"),
+    ("kdf_iter", "256000"),
+    ("cipher_hmac_algorithm", "HMAC_SHA512"),
+    ("cipher_kdf_algorithm", "PBKDF2_HMAC_SHA512"),
+    ("cipher_use_hmac", "ON"),
+    ("cipher_plaintext_header_size", "0"),
+];
+
+/// Say how `schema` is encrypted. After its key is given, and before anything is read from it.
+fn pin_cipher(conn: &Connection, schema: &str) -> rusqlite::Result<()> {
+    for (name, value) in CIPHER {
+        // some of these answer with a row and some do not
+        let mut stmt = conn.prepare(&format!("PRAGMA {schema}.{name} = {value}"))?;
+        let mut rows = stmt.query([])?;
+        while rows.next()?.is_some() {}
+    }
+    Ok(())
+}
+
+/// A vault file opened but not yet brought up to date (`init`): what it holds is as it was left. A file that is not there is
+/// never made: an empty vault in its place would look like one that lost its notes.
 pub fn open_keyed(path: &Path, passphrase: &str) -> Result<Connection, String> {
+    use rusqlite::OpenFlags;
     const FAILED: &str = "could not unlock";
-    let conn = Connection::open(path).map_err(|_| FAILED.to_string())?;
+    if !path.is_file() {
+        return Err(format!("there is no file at {}", path.display()));
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_| FAILED.to_string())?;
     conn.pragma_update(None, "key", passphrase).map_err(|_| FAILED.to_string())?;
+    pin_cipher(&conn, "main").map_err(|_| FAILED.to_string())?;
     let _ = conn.pragma_update(None, "cipher_memory_security", "ON");
     conn.pragma_update(None, "temp_store", "MEMORY").map_err(|_| FAILED.to_string())?;
-    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+    let notes: bool = conn
+        .query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'notes'", [], |r| r.get(0))
         .map_err(|_| FAILED.to_string())?;
+    if !notes {
+        return Err(FAILED.into()); // an empty file opens with any key
+    }
+    refuse_newer(&conn)?;
     conn.pragma_update(None, "journal_mode", "WAL").map_err(|_| FAILED.to_string())?;
+    // a save is on the disk when it is said to be: on a Mac a plain sync leaves it in the drive's own cache
+    conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON; PRAGMA foreign_keys = ON").map_err(|_| FAILED.to_string())?;
     Ok(conn)
 }
 
@@ -256,19 +341,26 @@ pub fn export_encrypted(conn: &Connection, path: &Path, passphrase: &str) -> Res
     let target = path.to_string_lossy().to_string();
     let result = (|| -> rusqlite::Result<()> {
         conn.execute("ATTACH DATABASE ?1 AS enc KEY ?2", [&target, passphrase])?;
+        pin_cipher(conn, "enc")?;
         let exported = conn.query_row("SELECT sqlcipher_export('enc')", [], |_| Ok(()));
         conn.execute_batch("DETACH DATABASE enc")?;
         exported
     })();
+    let result = result.map_err(|e| e.to_string()).and_then(|_| std::fs::File::open(path).and_then(|f| f.sync_all()).map_err(|e| e.to_string()));
     if result.is_err() {
         let _ = std::fs::remove_file(path);
     }
-    result.map_err(|e| e.to_string())
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As a vault from before vaults said their format.
+    fn forget_format(conn: &Connection) {
+        crate::app_data::delete(conn, crate::app_data::VAULT, FORMAT_KEY).unwrap();
+    }
 
     #[test]
     fn a_note_written_with_the_old_name_of_the_journal_log_is_moved_to_its_new_one() {
@@ -279,6 +371,7 @@ mod tests {
             [],
         )
         .unwrap();
+        forget_format(&conn);
         init(&conn).unwrap();
         let text: String = conn.query_row("SELECT content FROM notes WHERE id = 'j'", [], |r| r.get(0)).unwrap();
         assert_eq!(text, "# Day\n\n<interstitial-log date=\"2026-11-18\"/>\n");
@@ -380,6 +473,128 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert!(!bytes.windows(4).any(|w| w == b"body"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_vault_that_is_not_there_is_never_made() {
+        let path = temp_vault("missing");
+        assert!(open_vault(&path, "pw").unwrap_err().contains("no file"));
+        assert!(!path.exists());
+        // nor is one made of an empty file, which any key opens
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(open_vault(&path, "pw").err().as_deref(), Some("could not unlock"));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_newer_vault_is_refused_and_left_as_it_is() {
+        let path = temp_vault("newer");
+        let scratch = open_scratch().unwrap();
+        crate::app_data::set(&scratch, crate::app_data::VAULT, FORMAT_KEY, &(FORMAT + 1).to_string()).unwrap();
+        export_encrypted(&scratch, &path, "pw").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(open_vault(&path, "pw").unwrap_err().contains("newer Coqui"));
+        assert!(init(&scratch).is_err());
+        crate::app_data::set(&scratch, crate::app_data::VAULT, FORMAT_KEY, "what").unwrap();
+        assert!(init(&scratch).is_err());
+        assert!(std::fs::read(&path).unwrap() == before);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn text_that_quotes_an_old_tag_is_not_changed_by_opening() {
+        const QUOTE: &str = "`<transclude note=\"A\"/>` and `<event-log/>`";
+        let conn = open_scratch().unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, created, modified) VALUES ('q', 'Q', ?1, '', '')", [QUOTE]).unwrap();
+        let text = || conn.query_row("SELECT content FROM notes WHERE id = 'q'", [], |r| r.get::<_, String>(0)).unwrap();
+        init(&conn).unwrap();
+        assert_eq!(text(), QUOTE);
+        // a vault from before formats, that an app which did this has already opened
+        forget_format(&conn);
+        crate::app_data::set(&conn, crate::app_data::BUILTIN, crate::model_note::TEMPLATE_MIGRATED, "1").unwrap();
+        init(&conn).unwrap();
+        assert_eq!(text(), QUOTE);
+        assert!(!needs_upgrade(&conn).unwrap());
+    }
+
+    #[test]
+    fn a_vault_is_brought_up_to_date_all_at_once_or_not_at_all() {
+        let conn = open_scratch().unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, created, modified) VALUES ('o', 'O', '<transclude/>', '', '')", []).unwrap();
+        forget_format(&conn);
+        crate::app_data::delete(&conn, crate::app_data::VAULT, "edges_indexed").unwrap();
+        // the last step fails
+        conn.execute_batch("CREATE TRIGGER no BEFORE INSERT ON app_data WHEN new.key = 'format' BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+        assert!(init(&conn).is_err());
+        assert_eq!(conn.query_row("SELECT content FROM notes WHERE id = 'o'", [], |r| r.get::<_, String>(0)).unwrap(), "<transclude/>");
+        assert!(needs_upgrade(&conn).unwrap());
+        conn.execute_batch("DROP TRIGGER no").unwrap();
+        init(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT content FROM notes WHERE id = 'o'", [], |r| r.get::<_, String>(0)).unwrap(), "<view/>");
+    }
+
+    #[test]
+    fn a_vault_is_encrypted_as_said_and_its_saves_reach_the_disk() {
+        let path = temp_vault("pinned");
+        export_encrypted(&open_scratch().unwrap(), &path, "pw").unwrap();
+        let conn = open_vault(&path, "pw").unwrap();
+        for (name, value) in CIPHER {
+            let is: String = conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0)).unwrap();
+            assert!(is == *value || (*value == "ON" && is == "1"), "{name}: {is}");
+        }
+        for (name, value) in [("synchronous", 2), ("fullfsync", 1), ("checkpoint_fullfsync", 1)] {
+            assert_eq!(conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).unwrap(), value, "{name}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Makes the vaults of `export/fixtures` again: `cargo test make_the_fixtures -- --ignored`. One has the tables of the
+    /// first commit, the other those of the last app before vaults said their format; neither says how it is encrypted.
+    #[test]
+    #[ignore]
+    fn make_the_fixtures() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../export/fixtures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = Connection::open_in_memory().unwrap();
+        first.execute_batch(include_str!("../../export/fixtures/first.sql")).unwrap();
+        let last = open_scratch().unwrap();
+        forget_format(&last);
+        crate::app_data::set(&last, crate::app_data::VAULT, "schema_version", "1").unwrap();
+        for (conn, name) in [(first, "first"), (last, "before-formats")] {
+            conn.execute_batch(
+                "INSERT INTO notes (id, title, content, created, modified) VALUES ('soup', 'Soup / crème', 'Serves **2**. é 漢' || char(10), '2026-11-10T00:00:00Z', '2026-11-10T00:00:00Z');
+                 INSERT INTO note_tag VALUES ('soup', 'food');
+                 INSERT INTO note_field (note_id, name, ord, value_type, value_text, value_num) VALUES ('soup', 'minutes', 0, 'number', '20', 20);",
+            )
+            .unwrap();
+            if name != "first" {
+                conn.execute("INSERT INTO notes (id, title, content_type, created, modified, data) VALUES ('pic', 'Pic', 'image/png', '', '', x'89504e470001ff')", []).unwrap();
+            }
+            let file = dir.join(format!("{name}.vault.db"));
+            let _ = std::fs::remove_file(&file);
+            conn.execute("ATTACH DATABASE ?1 AS enc KEY ?2", [file.to_str().unwrap(), "fixture passphrase é"]).unwrap();
+            conn.query_row("SELECT sqlcipher_export('enc')", [], |_| Ok(())).unwrap();
+            conn.execute_batch("DETACH DATABASE enc").unwrap();
+        }
+    }
+
+    /// Vaults as earlier apps made them (`export/fixtures`), which must open for good.
+    #[test]
+    fn the_vaults_of_earlier_apps_still_open() {
+        for name in ["first", "before-formats"] {
+            let path = temp_vault(name);
+            let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../export/fixtures/{name}.vault.db"));
+            std::fs::copy(kept, &path).unwrap();
+            let conn = open_vault(&path, "fixture passphrase é").unwrap();
+            assert!(!needs_upgrade(&conn).unwrap());
+            let note = crate::note::load_note(&conn, "soup").unwrap().unwrap();
+            assert_eq!((note.title.as_str(), note.content.as_str()), ("Soup / crème", "Serves **2**. é 漢\n"), "{name}");
+            assert_eq!(note.tags, ["food"]);
+            assert!(note.fields.iter().any(|f| f.name == "minutes" && f.text == "20"));
+            assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 
     #[test]

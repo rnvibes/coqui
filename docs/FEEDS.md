@@ -33,8 +33,9 @@ and an MCP client cannot fetch anything, and nothing fetches by itself.
 - **An item is plain text.** Its type is *plain text*, so nothing in it is a mark, a tag, a link or a script, whatever the
   feed sent; its HTML is reduced to its text. Control characters and the ones that reorder text are dropped. Only a link that
   is a web address is kept, as a field.
-- **No model sees an item unless you say so.** An item has no `coqui:permissions`, so no chat and no MCP client is given it;
-  its `coqui:origin` field says where it came from.
+- **No model sees an item unless you say so.** An item has no `coqui:permissions`, and its `coqui:origin` field
+  says where on the web it came from, so no chat and no MCP client is given it. To let one in, add `chat` or `mcp` to its
+  `coqui:permissions`.
 
 ## Not yet
 

@@ -1,0 +1,13 @@
+[package]
+name = "coqui-export"
+version = "0.1.0"
+edition = "2021"
+description = "Takes every note out of a Coqui vault, without Coqui"
+license = "AGPL-3.0-or-later"
+
+# on purpose only what reads the file: nothing of the app's
+[dependencies]
+rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde_json = "1"
+
+[workspace]

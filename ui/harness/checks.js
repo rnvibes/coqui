@@ -819,6 +819,101 @@ export async function runChecks() {
   await wait(200);
   check('backups: restoring says where', !$('dialog').open && message().startsWith('Restored as /tmp/mock.vault.db') && dropped() === 0, message());
 
+  // a note locked with a password: the dialog, the box in its place, its page, and nothing of it left behind
+  {
+    seed('L', 'Diary', 'my secret words');
+    await command('open Diary');
+    await wait(200);
+    await command('lock-note');
+    await wait(100);
+    const boxes = () => $$('dialog input[type=password]');
+    const fill = (...values) => values.forEach((v, i) => (boxes()[i].value = v));
+    const press = async (label, ms = 300) => {
+      button(label).click();
+      await wait(ms);
+    };
+    check('locked: asks for a password twice', boxes().length === 2 && $('dialog').textContent.includes('cannot be recovered'), $('dialog').textContent);
+    fill('long enough', 'long enougf');
+    await press('Lock note');
+    check('locked: the two must be the same', $('dialog').open && $('dialog').textContent.includes('not the same') && !M().notes.get('L').sealed, $('dialog').textContent);
+    fill('short', 'short');
+    await press('Lock note');
+    check('locked: what the backend says is said, and the boxes are emptied', $('dialog').textContent.includes('at least 8') && boxes().every((b) => b.value === ''), $('dialog').textContent);
+    fill('café password', 'café password');
+    await press('Lock note', 1200);
+    check('locked: the same password however its letters are made', M().notes.get('L').sealed?.password === 'café password' && !$('dialog').open, M().notes.get('L').sealed);
+    check('locked: it stays open, and says so', view().includes('my secret words') && !!button('Lock now'), view());
+    const kept = () => M().calls.filter(([c]) => c === 'lock_keep_page').at(-1)?.[1];
+    check('locked: its page is drawn to be kept, links by title and nothing that runs', kept()?.html.includes('<a data-target="Elsewhere">e</a>') && !/onclick|<script|data-id/.test(kept().html), kept());
+    await press('Lock now');
+    check('locked: nothing of it is on the page or in the editor', !document.body.textContent.includes('my secret words') && view().includes('This note is locked') && !editor().state.doc.toString().includes('secret'), view());
+    undo(editor());
+    check('locked: and undo does not bring it back', !editor().state.doc.toString().includes('secret'), editor().state.doc.toString());
+    key(document.body, 'i');
+    await wait(100);
+    check('locked: it cannot be edited', !editing());
+    const saves = () => M().calls.filter(([c]) => c === 'save_note').length;
+    const savesBefore = saves();
+    await command('write');
+    await wait(200);
+    check('locked: nor saved over', saves() === savesBefore && M().notes.get('L').content === 'my secret words', M().notes.get('L'));
+    $('.note-locked input').value = 'wrong password';
+    await press('Unlock');
+    check('locked: a wrong password is refused', view().includes('not the password') && !view().includes('secret'), view());
+    $('.note-locked input').value = 'café password';
+    await press('Unlock', 600);
+    check('locked: its own opens it', view().includes('my secret words') && !$('.note-locked'), view());
+    key(document.body, 'i');
+    await wait(200);
+    setDoc('changed words');
+    const keptBefore = M().calls.filter(([c]) => c === 'lock_keep_page').length;
+    await escEsc();
+    await wait(600);
+    check('locked: an edit is saved as its own type, and drawn again', M().notes.get('L').content === 'changed words' && $('select[name=content_type]').disabled && M().calls.filter(([c]) => c === 'lock_keep_page').length > keptBefore, M().notes.get('L'));
+    await command('note-password');
+    await wait(100);
+    fill('café password', 'another one', 'another one');
+    await press('Change password');
+    check('locked: its password can be changed', M().notes.get('L').sealed.password === 'another one' && !$('dialog').open, M().notes.get('L').sealed);
+    await command('remove-lock');
+    await wait(100);
+    fill('another one');
+    await press('Remove lock');
+    check('locked: and taken off', !M().notes.get('L').sealed && view().includes('changed words') && !button('Lock now'), view());
+    await command('open Changed');
+    await wait(200);
+  }
+
+  // :export draws the notes ticked, says what there is to read before it writes, and writes on the second press
+  M().exported = {
+    x1: '<p data-note-id="n" onclick="x()">See <a data-target="Second" href="#">it</a>, <a data-target="Gone" class="missing" title="no note titled &quot;Gone&quot; yet">gone</a> <a href="javascript:x()">js</a></p><span class="math" data-math="E = mc^2">E</span><pre><code class="language-rust">fn x() {}</code></pre><div class="ui-chart" data-chart="{&quot;type&quot;:&quot;bar&quot;,&quot;x&quot;:[&quot;p&quot;],&quot;series&quot;:[{&quot;data&quot;:[3]}]}" style="height: 200px"></div><img data-image="pic" alt="P"><img data-file="z.png"><audio data-file="s.mp3"></audio><script>x()</script><input type="checkbox" data-task-at="3" checked=""><div class="error">line 1: bad</div>',
+  };
+  await command('export');
+  await wait(200);
+  check('export: the notes, ticked as the backend says', $('dialog').open && $$('.export-list input').map((b) => b.checked).join() === 'true,true,false' && !!button('Export 2 notes…'), $('dialog').textContent);
+  button('Export 2 notes…').click();
+  await wait(1500);
+  const exportSent = () => M().calls.filter(([cmd]) => cmd === 'export_html').at(-1)?.[1];
+  check('export: what is wrong is read first', !exportSent() && $('dialog').textContent.includes('line 1: bad') && $('dialog').textContent.includes('z.png') && $('dialog').textContent.includes('s.mp3'), $('dialog').textContent);
+  button('Export anyway…').click();
+  await wait(500);
+  const exportMade = exportSent()?.pages.find((p) => p.id === 'x1');
+  check('export: links, math, code and charts are made to stand alone', exportMade?.html.includes('<a href="#/x2">it</a>') && exportMade.html.includes('<math') && exportMade.html.includes('<svg') && /<code class="language-rust"><span class/.test(exportMade.html) && exportMade.images.join() === 'pic' && exportMade.html.includes('data-image="pic"'), exportMade);
+  check('export: nothing of the app or of a script is left', exportMade && !/onclick|javascript:|<script|data-note|data-chart|data-math|data-task-at|data-target|no note titled|<audio/.test(exportMade.html) && exportMade.html.includes('disabled'), exportMade?.html);
+  check('export: says where', !$('dialog').open && message().startsWith('Exported to /tmp/First.html') && message().includes('not encrypted') && exportSent().codeStyle.includes('{'), message());
+  M().exportTo = null;
+  M().exported = {};
+  await command('export');
+  await wait(200);
+  button('Untick these').click();
+  check('export: nothing ticked, nothing to do', $$('dialog button').find((b) => b.type === 'submit')?.disabled);
+  button('Tick these').click();
+  button('Export 3 notes…').click();
+  await wait(800);
+  check('export: no place picked, the dialog stays', $('dialog').open && !!button('Export 3 notes…'), $('dialog').textContent);
+  button('Cancel').click();
+  await wait(100);
+
   // B-015: Delete Vault fails and the vault is still open: stay, with the error
   M().fail = { delete_vault: 'cannot remove the file' };
   await emit('delete-vault');

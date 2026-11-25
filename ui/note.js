@@ -1,4 +1,6 @@
 import { showBackups } from './backups.js';
+import { showExport } from './html-export.js';
+import { askChange, askLock, askRemove, buildOpenBar, buildUnlock, keepDrawn } from './locked.js';
 import { isBlankDraft } from './draft.js';
 import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
@@ -236,6 +238,7 @@ export function showNote(root, status, onLock, notice = '') {
   function applySaved(saved) {
     putOnPage(saved, { saved: true, keepCursor: true });
     appliedSetting(saved);
+    if (note.lock === 'open') draw(note.id);
   }
 
   /**
@@ -259,7 +262,8 @@ export function showNote(root, status, onLock, notice = '') {
    * has it; `promised` the title of the missing link it was started from; `prefab` a day's journal as it was made.
    */
   function putOnPage(n, { saved, promised = null, prefab: made = null, keepCursor = false }) {
-    const fresh = note.id !== n.id;
+    const fresh = note.id !== n.id || (note.lock ?? null) !== (n.lock ?? null); // what was open is not to be undone back to
+    note.lock = n.lock ?? null;
     note.id = n.id;
     note.title = n.title ?? '';
     note.content_type = n.content_type || noteType();
@@ -268,6 +272,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.tags = n.tags ?? [];
     note.fields = (n.fields ?? []).map(fieldShape);
     everSaved = saved;
+    if (note.lock === 'open') openIds.add(note.id);
     base = saved ? snapshot(n.revision) : null;
     promise = promised;
     prefab = made;
@@ -582,6 +587,7 @@ export function showNote(root, status, onLock, notice = '') {
     if (!view || dialogEl.open) return;
     const { from, to } = view.state.selection.main;
     const text = view.state.sliceDoc(from, to);
+    if (note.lock) return void paintModeline.toast('What is extracted would not be locked.');
     if (!text.trim()) return void paintModeline.toast('Select some text to extract.');
     syncFromEditor();
     let source;
@@ -639,10 +645,14 @@ export function showNote(root, status, onLock, notice = '') {
     const id = note.id;
     const theirs = await call('get_note', { id });
     if (!theirs || note.id !== id) return null;
+    if ((theirs.lock ?? null) !== note.lock) {
+      setMessage('Not saved: this note was locked or unlocked elsewhere since it was opened.');
+      return null;
+    }
     syncFromEditor();
     const { note: merged, conflicts } = mergeNotes(base, snapshot(), theirs);
     if (conflicts.length) {
-      const answer = dialogEl.open ? null : await conflictDialog(conflicts);
+      const answer = dialogEl.open ? null : await conflictDialog(conflicts, !note.lock); // a copy would not be locked
       if (!answer) {
         setMessage('Not saved: this note was changed elsewhere since it was opened.');
         return null;
@@ -725,6 +735,7 @@ export function showNote(root, status, onLock, notice = '') {
         setEditorText(note.content, { keepCursor: true });
       }
       appliedSetting(note);
+      if (note.lock === 'open') draw(note.id);
       return true;
     } catch (e) {
       setMessage(String(e));
@@ -878,11 +889,16 @@ export function showNote(root, status, onLock, notice = '') {
   let paintTicket = 0;
   async function paintView() {
     const ticket = ++paintTicket;
+    headerEl.querySelector('.note-open')?.remove();
+    if (note.lock === 'open') headerEl.prepend(buildOpenBar(() => enqueue(lockNow)));
     try {
-      const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
-      if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
-      bodyEl.innerHTML = html;
-      decorate(bodyEl);
+      if (note.lock === 'locked') bodyEl.replaceChildren(buildUnlock(openLocked));
+      else {
+        const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+        if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
+        bodyEl.innerHTML = html;
+        decorate(bodyEl);
+      }
       if (turnHere()) bodyEl.append(...(note.content === llmTurn.before ? llmTurn.boxes : llmTurn.boxes.slice(1)));
     } catch (e) {
       if (ticket !== paintTicket) return;
@@ -1540,6 +1556,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   function enterEdit(focusTitle = false) {
+    if (note.lock === 'locked') return void viewEl.querySelector('.note-locked input')?.focus();
     if (turnHere()) return setMessage('This chat is being answered. Stop it to edit it.');
     if (mode === 'edit') return;
     mode = 'edit';
@@ -1550,6 +1567,7 @@ export function showNote(root, status, onLock, notice = '') {
     // an image kept in the vault has no text: its title, tags and fields are all there is to edit
     typeLabel.hidden = typeSelect.hidden = note.media;
     editorHost.hidden = note.media;
+    typeSelect.disabled = Boolean(note.lock); // its type is locked with it
     if (!note.media) typeSelect.value = note.content_type;
     toolbar.hidden = note.media || !isMarkupType(note.content_type);
     tags.paint();
@@ -1585,6 +1603,113 @@ export function showNote(root, status, onLock, notice = '') {
     if (!(await save())) return; // stay in the editor if it could not be saved
     setCalendarState(note.id, null);
     await showInView({ sidebar: false }); // saving has already refreshed the list
+  }
+
+  // ---- notes locked with a password ----------------------------------------
+  // Opened one by one, and locked again by hand, after a while with nothing done, or with the vault.
+  const IDLE = 10 * 60 * 1000;
+  const openIds = new Set();
+  let lastUsed = Date.now();
+  const onUse = () => {
+    lastUsed = Date.now();
+  };
+  const USES = ['keydown', 'pointerdown', 'wheel'];
+  for (const name of USES) document.addEventListener(name, onUse, { capture: true, passive: true });
+  const idleTimer = setInterval(() => {
+    if (openIds.size && Date.now() - lastUsed > IDLE) {
+      onUse(); // asked for once
+      enqueue(lockAll);
+    }
+  }, 15000);
+
+  let drawing = Promise.resolve();
+  /** Keep the drawn page of an open note with it, for exports. Not waited for by a save; locking waits for it. */
+  function draw(id) {
+    drawing = drawing
+      .then(() => keepDrawn(call, id))
+      .catch((e) => {
+        console.error('a locked note could not be drawn', e); // its export says it has not been
+      });
+    return drawing;
+  }
+
+  /** Show the note again as the vault now has it, with nothing of what it was left in the page. */
+  async function showLock(n) {
+    if (n.lock === 'open') openIds.add(n.id);
+    else openIds.delete(n.id);
+    paintTicket++;
+    bodyEl.replaceChildren();
+    putOnPage(n, { saved: true });
+    await showInView();
+  }
+
+  async function openLocked(password) {
+    const n = await call('lock_open', { noteId: note.id, password });
+    if (n.id !== note.id) return void openIds.add(n.id); // another note was gone to meanwhile
+    await showLock(n);
+    draw(n.id);
+  }
+
+  /** `:lock-now`: lock the note on the page again. */
+  async function lockNow() {
+    if (note.lock !== 'open') return setMessage('This note is not an unlocked one.');
+    if (!(await save())) return;
+    await drawing;
+    await call('lock_close', { noteId: note.id });
+    await showLock(await call('get_note', { id: note.id }));
+  }
+
+  async function lockAll() {
+    if (note.lock === 'open' && !(await save())) return; // it cannot be saved: what was written is not thrown away
+    await drawing;
+    await call('lock_close', { noteId: null });
+    openIds.clear();
+    if (dialogEl.open) dialogEl.close();
+    if (note.lock === 'open') {
+      await showLock(await call('get_note', { id: note.id }));
+      setMessage('Locked: nothing was done for a while.');
+    }
+  }
+
+  /** `:lock-note`, File ▸ Lock Note: lock it with a new password, or an unlocked one again. */
+  async function lockNote() {
+    if (dialogEl.open) return;
+    if (note.lock === 'open') return lockNow();
+    if (note.lock === 'locked') return setMessage('This note is locked.');
+    syncFromEditor();
+    if (!(await save())) return;
+    if (!everSaved) return setMessage('There is nothing to lock.');
+    const { id } = note;
+    const made = await askLock(dialogEl, note.title, ({ password }) => call('lock_note', { noteId: id, base: base.revision, password }));
+    if (!made) return;
+    await showLock(made.done);
+    await draw(id);
+    void refreshSidebar();
+    setMessage('Locked. It is open until you lock it, or for ten minutes with nothing done.');
+  }
+
+  async function changeNotePassword() {
+    if (dialogEl.open) return;
+    if (!note.lock) return setMessage('This note has no password.');
+    if (note.lock === 'open' && !(await save())) return;
+    await drawing;
+    const { id } = note;
+    const made = await askChange(dialogEl, note.title, ({ password, newPassword }) => call('lock_change', { noteId: id, password, newPassword }));
+    if (!made) return;
+    await showLock(made.done);
+    setMessage('The password was changed.');
+  }
+
+  async function removeLock() {
+    if (dialogEl.open) return;
+    if (!note.lock) return setMessage('This note is not locked.');
+    if (note.lock === 'open' && !(await save())) return;
+    await drawing;
+    const { id } = note;
+    const made = await askRemove(dialogEl, note.title, ({ password }) => call('lock_remove', { noteId: id, password }));
+    if (!made) return;
+    await showLock(made.done);
+    setMessage('The lock was taken off.');
   }
 
   // ---- commands: :w, :saveas, :lock ---------------------------------------
@@ -1675,6 +1800,7 @@ export function showNote(root, status, onLock, notice = '') {
       return;
     }
     if (!(await save())) return;
+    await drawing;
     const closed = await invoke('lock');
     onLock(closed?.warning ?? '');
   }
@@ -1708,7 +1834,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   /** What to do about parts of a note changed both here and elsewhere: 'mine', 'copy', or null to leave it unsaved. */
-  function conflictDialog(names) {
+  function conflictDialog(names, mayCopy = true) {
     return new Promise((resolve) => {
       const form = el('form', '', { method: 'dialog' });
       const copy = el('button', 'Keep both', { type: 'button', title: 'Save yours as a note of its own, and keep this one as it is in the vault' });
@@ -1721,11 +1847,12 @@ export function showNote(root, status, onLock, notice = '') {
       copy.addEventListener('click', () => finish('copy'));
       mine.addEventListener('click', () => finish('mine'));
       no.addEventListener('click', () => finish(null));
+      copy.hidden = !mayCopy;
       form.append(el('h2', 'This note was changed elsewhere'), el('p', `Both changed: ${names.join(', ')}.`), copy, ' ', mine, ' ', no);
       dialogEl.addEventListener('close', () => finish(null), { once: true });
       dialogEl.replaceChildren(form);
       dialogEl.showModal();
-      copy.focus();
+      (mayCopy ? copy : mine).focus();
     });
   }
 
@@ -1759,6 +1886,19 @@ export function showNote(root, status, onLock, notice = '') {
   function openBackups() {
     if (dialogEl.open) return;
     return showBackups(dialogEl, (path) => setMessage(`Restored as ${path}. It is on the list of vaults (:lock).`));
+  }
+
+  /** `:export`, File ▸ Export as HTML: what is being written is saved first, so that it is in the file. */
+  async function exportHtml() {
+    if (dialogEl.open) return;
+    if (mode === 'edit' && !(await save())) return;
+    await drawing;
+    const name = scratch ? 'Notes' : vaultPath.split(/[\\/]/).pop().split('.')[0] || 'Notes';
+    try {
+      await showExport(dialogEl, call, name, setMessage);
+    } catch (e) {
+      setMessage(String(e));
+    }
   }
 
   /** File ▸ Delete Vault: after asking, delete the open vault and return to the start. */
@@ -2003,7 +2143,12 @@ export function showNote(root, status, onLock, notice = '') {
     { name: 'close', short: 'c', run: () => closeNote() },
     { name: 'saveas', short: 'sav', run: () => openSaveAs() },
     { name: 'lock', short: 'lock', run: () => lockVault() },
+    { name: 'lock-note', short: 'lock-note', run: () => lockNote() },
+    { name: 'lock-now', short: 'lock-now', run: () => lockNow() },
+    { name: 'note-password', short: 'note-password', run: () => changeNotePassword() },
+    { name: 'remove-lock', short: 'remove-lock', run: () => removeLock() },
     { name: 'backups', short: 'backups', run: () => openBackups() },
+    { name: 'export', short: 'export', run: () => exportHtml() },
     { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
     { name: 'restore', short: 'restore', run: (args) => restoreInitialNote(args.join(' ')) },
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
@@ -2181,12 +2326,16 @@ export function showNote(root, status, onLock, notice = '') {
     ['save-note', fromMenu(saveNote)],
     ['save-note-as', fromMenu(async () => saveNoteAs())],
     ['clone', fromMenu(cloneNote)],
+    ['lock-note', fromMenu(lockNote)],
+    ['note-password', fromMenu(changeNotePassword)],
+    ['remove-lock', fromMenu(removeLock)],
     ['edit-note', fromMenu(async () => editNote())],
     ['copy-note', fromMenu(copyNote)],
     ['extract-transclude', fromMenu(async () => !editEl.hidden && extract('transclude'))],
     ['extract-link', fromMenu(async () => !editEl.hidden && extract('link'))],
     // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
     ['save', fromMenu(async () => (scratch ? openSaveAs() : save()))],
+    ['export-html', fromMenu(exportHtml)],
     ['delete-note', fromMenu(deleteNote)],
     ['delete-vault', fromMenu(deleteVault)],
     ['paste-image', fromMenu(async () => {
@@ -2203,6 +2352,8 @@ export function showNote(root, status, onLock, notice = '') {
   teardown = () => {
     for (const off of listening) off.then((f) => f());
     events.dispose();
+    clearInterval(idleTimer);
+    for (const name of USES) document.removeEventListener(name, onUse, { capture: true });
     endChat();
     dropLlmComposer();
     activeReplComposer?.destroy();
@@ -2217,6 +2368,7 @@ export function showNote(root, status, onLock, notice = '') {
     teardown = null;
   };
 
+  void call('lock_close', { noteId: null }).catch(() => {}); // a page that starts again has no note open
   paintView().then(paintModeline);
   refreshSidebar();
   void loadSettings();

@@ -798,6 +798,7 @@ fn plain_text_renders_as_typed_and_is_included_as_typed() {
 fn notes_from_before_the_type_was_settled_are_migrated() {
     let conn = crate::db::open_scratch().unwrap();
     conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('o', 'O', 'x', 'text/x-creole', 'x', 'x')", []).unwrap();
+    crate::app_data::delete(&conn, crate::app_data::VAULT, "format").unwrap();
     crate::db::init(&conn).unwrap();
     assert_eq!(load_note(&conn, "o").unwrap().unwrap().content_type, "text/vnd.coqui");
 }
@@ -815,6 +816,7 @@ fn notes_and_fields_with_transclude_are_migrated_to_view() {
         [],
     )
     .unwrap();
+    crate::app_data::delete(&conn, crate::app_data::VAULT, "format").unwrap();
     crate::db::init(&conn).unwrap();
     let note = load_note(&conn, "a").unwrap().unwrap();
     assert_eq!(note.content, "<view note=\"B\"/> and <view note=\"C\"></view>");

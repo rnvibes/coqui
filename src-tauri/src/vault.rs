@@ -31,6 +31,8 @@ pub struct Session {
     pub last_viewed_file: Option<LastViewedFile>,
     /// When true, the vault was opened in safe mode: no scripts run, the sidebar's lists included.
     pub safe_mode: bool,
+    /// The locked notes that are open. They are locked again when the vault is closed.
+    pub open: crate::locked::Open,
 }
 
 #[derive(Default)]
@@ -174,8 +176,28 @@ pub fn new_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Res
     crate::builtin::seed(&conn)?;
     let mut session = state.session.lock().unwrap();
     let warning = back_up_open(&app, &session);
-    switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false }));
+    switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() }));
     Ok(Status { warning, ..status_of(&session) })
+}
+
+/// Bring a vault that was opened up to what this app writes, all of it or none. A vault this changes must have been backed
+/// up (`no_backup` is what went wrong if it was not).
+fn bring_up_to_date(conn: &Connection, no_backup: Option<&str>) -> Result<(), String> {
+    let upgrade = db::needs_upgrade(conn)?;
+    if let (true, Some(why)) = (upgrade, no_backup) {
+        return Err(format!("this vault must be brought up to date, which is not done without a backup of it: {why}. Nothing in it was changed"));
+    }
+    let scope = crate::note::Scope::begin(conn)?;
+    let cited = crate::model_note::template_migrated(conn)?;
+    db::init(conn)?;
+    crate::builtin::seed(conn)?;
+    if upgrade && !cited {
+        // references from before they kept BibTeX's own field names are brought up to them, once
+        crate::citation::migrate(conn)?;
+    }
+    // and the chat template, to saying its model in `model`, once
+    crate::model_note::migrate_template(conn)?;
+    scope.commit()
 }
 
 #[tauri::command]
@@ -189,13 +211,8 @@ pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     }
     // as it was left, before anything below changes it
     let opening = back_up(&app, &conn, &p);
-    db::init(&conn)?;
-    crate::builtin::seed(&conn)?;
-    // references from before they kept BibTeX's own field names are brought up to them, once
-    crate::citation::migrate(&conn)?;
-    // and the chat template, to saying its model in `model`, once
-    crate::model_note::migrate_template(&conn)?;
-    switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false) }));
+    bring_up_to_date(&conn, opening.as_deref())?;
+    switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false), open: Default::default() }));
     Ok(Status { warning: opening.or(closing), ..status_of(&session) })
 }
 
@@ -213,7 +230,7 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     }
     let conn = db::open_vault(&p, &passphrase)?;
     let last_viewed_file = session.as_mut().and_then(|s| s.last_viewed_file.take());
-    switch(&mut session, Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false }));
+    switch(&mut session, Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false, open: Default::default() }));
     remember(&app, &p)?;
     Ok(status_of(&session))
 }
@@ -278,7 +295,7 @@ mod tests {
 
     #[test]
     fn opening_or_closing_a_vault_lets_go_of_its_script_engines() {
-        let scratch = || Session { conn: db::open_scratch().unwrap(), path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false };
+        let scratch = || Session { conn: db::open_scratch().unwrap(), path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() };
         let mut open = None;
         for to in [Some(scratch()), Some(scratch()), None] {
             let models = || crate::model_note::FORGOTTEN.load(std::sync::atomic::Ordering::SeqCst);
@@ -289,6 +306,18 @@ mod tests {
             assert!(crate::script::vaults_forgotten() > before);
             assert!(models() > models_before, "and of its models");
         }
+    }
+
+    #[test]
+    fn a_vault_is_not_brought_up_to_date_without_a_backup() {
+        let conn = db::open_scratch().unwrap();
+        bring_up_to_date(&conn, Some("disk full")).unwrap(); // nothing to do to it
+        crate::app_data::delete(&conn, crate::app_data::VAULT, "format").unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('o', 'O', '', 'text/x-creole', '', '')", []).unwrap();
+        assert!(bring_up_to_date(&conn, Some("disk full")).unwrap_err().contains("disk full"));
+        assert!(db::needs_upgrade(&conn).unwrap());
+        bring_up_to_date(&conn, None).unwrap();
+        assert!(!db::needs_upgrade(&conn).unwrap());
     }
 
     #[test]

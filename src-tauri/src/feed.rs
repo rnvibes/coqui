@@ -7,7 +7,7 @@
 //!   is reduced to its text;
 //! - it is tagged `feed-item`, and has the fields `feed` (the feed's title), `link`, `published` and `guid`, and `coqui:origin`,
 //!   which says it came from the web;
-//! - it has no `coqui:permissions`, so no chat and no MCP client sees it unless the user says so: what a stranger wrote is
+//! - it has no `coqui:permissions`, so (with `coqui:origin`) no chat and no MCP client sees it unless the user says so: what a stranger wrote is
 //!   not given to a model on the user's behalf.
 //!
 //! The feed's own XML is read as hostile: a DOCTYPE or an entity of its own is an error, the nesting is limited, and so is

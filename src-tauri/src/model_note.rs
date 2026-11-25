@@ -201,7 +201,7 @@ pub fn with_settings(conn: &Connection, note: &NoteOut) -> Result<NoteOut, Strin
             None => fields.push(crate::note::FieldOut::new(name.to_string(), text)),
         }
     }
-    Ok(NoteOut { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), media: note.media, tags: note.tags.clone(), fields, revision: note.revision })
+    Ok(NoteOut { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), media: note.media, tags: note.tags.clone(), fields, revision: note.revision, lock: note.lock })
 }
 
 // ---- which model ----
@@ -367,12 +367,23 @@ const READ_TEMPLATE: [(&str, &str); 8] = [
     ("repeat-penalty", "@(or (note:read (note:read :model) :repeat-penalty) \"\")"),
 ];
 
+/// The mark that a vault's chat template was brought up to date.
+pub(crate) const TEMPLATE_MIGRATED: &str = "migrated:chat-settings";
+
+pub fn template_migrated(conn: &Connection) -> Result<bool, String> {
+    // a vault older than `app_data` has had nothing of the kind
+    let kept: bool = conn
+        .query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'app_data'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    Ok(kept && crate::app_data::get(conn, crate::app_data::BUILTIN, TEMPLATE_MIGRATED)?.is_some())
+}
+
 /// Bring the chat template of an older vault to what a new chat has now: a `model`, and the rest the model's own. Only what
 /// is still as it was shipped is taken out: a value someone chose stays. Chats are left alone. Done once to a vault, so what
 /// is changed after is not put back.
 pub fn migrate_template(conn: &Connection) -> Result<bool, String> {
     const FIRST: &str = "migrated:chat-model";
-    const DONE: &str = "migrated:chat-settings";
+    const DONE: &str = TEMPLATE_MIGRATED;
     let marked = |key: &str| crate::app_data::get(conn, crate::app_data::BUILTIN, key).map(|v| v.is_some());
     if marked(DONE)? {
         return Ok(false);

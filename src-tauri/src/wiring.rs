@@ -135,6 +135,49 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
     assert_eq!(call(&window, "list_notes", json!({})).unwrap_err(), json!("no vault is open"));
 }
 
+/// A note locked with a password, as the page does it.
+#[test]
+fn a_note_is_locked_opened_saved_and_let_go_through_the_real_commands() {
+    let (app, window) = app();
+    let ok = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    let why = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_err().as_str().unwrap().to_string();
+    ok("new_scratch", json!({}));
+    let note = |content: &str| json!({ "id": "d", "title": "Diary", "content": content, "content_type": "text/vnd.coqui", "tags": [], "fields": [{ "name": "mood", "text": "fine" }] });
+    let saved = ok("save_note", json!({ "note": note("secret\n\n* [ ] box"), "base": null }));
+    assert!(why("lock_note", json!({ "noteId": "d", "base": saved["revision"], "password": "short" })).contains("at least 8"));
+    let open = ok("lock_note", json!({ "noteId": "d", "base": saved["revision"], "password": "long enough" }));
+    assert_eq!((open["lock"].clone(), open["content_type"].clone()), (json!("open"), json!("text/vnd.coqui")));
+    let again = ok("save_note", json!({ "note": note("secret two\n\n* [ ] box"), "base": open["revision"] }));
+    let drawn = ok("lock_draw", json!({ "noteId": "d" }));
+    assert!(drawn["html"].as_str().unwrap().contains("secret two") && drawn["revision"] == again["revision"], "{drawn}");
+    assert_eq!(ok("lock_keep_page", json!({ "noteId": "d", "revision": drawn["revision"], "html": "<p>x</p>", "text": "x", "images": [] })), json!(true));
+    // a box ticked, and a field set, in the page of an open note
+    assert!(ok("set_task", json!({ "noteId": "d", "at": 14, "done": true }))["content"].as_str().unwrap().contains("[x]"));
+    let set = ok("set_bound", json!({ "noteId": "d", "prop": "fields.mood", "control": { "type": "text", "value": "better" } }));
+    assert_eq!((set["fields"][0]["text"].clone(), set["lock"].clone()), (json!("better"), json!("open")));
+
+    ok("lock_close", json!({ "noteId": "d" }));
+    let shut = ok("get_note", json!({ "id": "d" }));
+    assert_eq!((shut["lock"].clone(), shut["content"].clone(), shut["content_type"].clone()), (json!("locked"), json!(""), json!("vnd.note-encrypted")));
+    assert!(shut["fields"].as_array().unwrap().is_empty());
+    assert_eq!(why("save_note", json!({ "note": note("over"), "base": null })), crate::locked::LOCKED);
+    assert!(call(&window, "lock_draw", json!({ "noteId": "d" })).is_err());
+    assert_eq!(why("lock_open", json!({ "noteId": "d", "password": "wrong one" })), crate::locked::WRONG);
+    let open = ok("lock_open", json!({ "noteId": "d", "password": "long enough" }));
+    assert!(open["content"].as_str().unwrap().starts_with("secret two"));
+
+    assert_eq!(why("lock_change", json!({ "noteId": "d", "password": "wrong one", "newPassword": "another one" })), crate::locked::WRONG);
+    ok("lock_change", json!({ "noteId": "d", "password": "long enough", "newPassword": "another one" }));
+    ok("lock_close", json!({ "noteId": null }));
+    assert_eq!(why("lock_open", json!({ "noteId": "d", "password": "long enough" })), crate::locked::WRONG);
+    let plain = ok("lock_remove", json!({ "noteId": "d", "password": "another one" }));
+    assert_eq!((plain["lock"].clone(), plain["fields"][0]["text"].clone()), (Value::Null, json!("better")));
+    // what is open goes with the vault
+    ok("lock_note", json!({ "noteId": "d", "base": plain["revision"], "password": "long enough" }));
+    ok("lock", json!({}));
+    assert!(app.state::<crate::vault::AppState>().session.lock().unwrap().is_none());
+}
+
 /// A REPL, as the page drives it: made from its template, run with inputs, drawn by the real renderer, and asked for a chat
 /// whose model is not there (so no model is loaded): the job runs for real up to the missing file, tells the page, and
 /// `get` and `why` say so.
@@ -239,6 +282,7 @@ fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real
         )
         .unwrap();
         crate::model_note::tests::make_older(&conn, &[]);
+        crate::app_data::delete(&conn, crate::app_data::VAULT, "format").unwrap();
         crate::db::export_encrypted(&conn, &vault, "pass phrase").unwrap();
     }
 
