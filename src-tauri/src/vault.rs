@@ -113,6 +113,11 @@ pub fn list_vaults<R: Runtime>(app: AppHandle<R>) -> Result<Vec<VaultEntry>, Str
         .collect())
 }
 
+/// Every vault Coqui knows of, open or not: what a chat's commands may not read (`shell.rs`).
+pub(crate) fn known_vault_paths<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
+    read_registry(app).map(|r| r.vaults.into_iter().map(PathBuf::from).collect()).unwrap_or_default()
+}
+
 /// Add an existing vault file to the list ("Open file...").
 #[tauri::command]
 pub fn add_vault<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {

@@ -332,6 +332,56 @@ One model is in memory at a time: another is loaded once the first is done answe
 | `(model:loaded? "Title")` | whether it is in memory |
 | `(model:load! "Title")`, `(model:unload! "Title")` | ask for it, without waiting. In a REPL, a chat or a tool; not in a page being drawn |
 
+## Letting a chat look around this Mac
+
+Give a chat the field `coqui:shell: on`, and its model has a `run` tool: one command at a time, from a short list, that
+reads and changes nothing. Ask it what is in `~/Downloads`, how big a folder is, or which line of a log says "error".
+
+- **The programs:** `cat`, `cmp`, `date`, `df`, `diff`, `du`, `file`, `find`, `grep`, `head`, `ls`, `md5`, `pwd`, `stat`,
+  `sw_vers`, `tail`, `uname`, `wc`, `which` and `whoami`. `find` may not be given `-exec`, `-delete` or the like.
+- **There is no shell.** A command with a pipe, `>`, `;`, `&&`, `$VAR` or an unquoted `*` is not run, and the model is told
+  why. Quotes group words, `~` is your home folder, and `which` finds what Homebrew installed (Coqui answers it, from the folders programs are in).
+- **It reads anywhere you can, but for** your keys and tokens (`~/.ssh`, `~/.gnupg`, `~/.aws` and the like), your keychains,
+  what browsers, Mail and Messages keep, `.env` files, and Coqui's own folder and vaults.
+- **It cannot write, reach the network, or start any other program.** That is held by macOS's sandbox, not by the list: a
+  command the list let through by mistake is stopped all the same.
+- **Each command** runs for at most 15 seconds, and the model is given at most 8 KB of what it says. What it ran and what
+  came of it is in the reply, as any tool's call is. A command the same as the one just before is not run again.
+- **macOS may ask** whether Coqui may open Desktop, Documents, Downloads or another guarded place, the first time a command
+  goes there.
+
+### Letting it write, in folders you mark
+
+`coqui:shell: write` gives the model `run` as above, and also `cp`, `mkdir`, `mv`, `rmdir`, `touch` and `trash`, and a
+`write_file` tool that writes a file's text (or adds to its end). These run as the `llm` user, never as you, and only in
+folders you marked for it:
+
+- **Marking a folder** is giving it the `llm` group, letting the group write, and letting you change what `llm` makes in it:
+
+  ```bash
+  chgrp llm ~/Projects/scratch && chmod g+w ~/Projects/scratch
+  ```
+
+  ```bash
+  chmod +a "user:$(id -un) allow list,add_file,search,add_subdirectory,delete_child,read,write,append,readattr,writeattr,readextattr,writeextattr,readsecurity,delete,file_inherit,directory_inherit" ~/Projects/scratch
+  ```
+
+  A folder in your home folder also needs `llm` let through the home folder itself (it can pass, not look):
+  `chmod +a "user:llm allow search" ~`. Folders inside a marked one are marked too, when they keep its group.
+- **Every path is a full one** (`~/Projects/scratch/a.txt`), and each must be in a marked folder after links are followed;
+  else the command is not run. Your home folder and `/` are never marked, however their group is set.
+- **Two walls.** `llm` may write only where its group may, and the sandbox lets the command write only inside the marked
+  folders the paths are in, and start only that one program. The refused places stay refused.
+- **There is no `rm`.** `trash` moves things into the marked folder's `.coqui-trash`, named by when, so you can get them
+  back; empty it yourself.
+- **What it makes is `llm`'s,** in the folder's group; the ACL lets you change and delete it as your own.
+- **Setting up `llm`** is once per Mac: the user and group (uid and gid 350, no password, shell or home), and one sudoers rule
+  that lets Coqui run `sandbox-exec` as `llm` and nothing else. `llm` cannot use `sudo`.
+
+`coqui:tool-rounds` is how many rounds of tool calls one reply may make, these and the vault's: 8 when it is empty, `0` for
+no tools at all, `none` for no limit. Both are `coqui:` fields, so a chat's tools cannot change them without asking. What is
+to come is in [SHELL.design.md](SHELL.design.md).
+
 ## The journal
 
 `:journal` opens today's journal, and `:journal 2026-11-13` opens that day's. A day is a note of its own, titled

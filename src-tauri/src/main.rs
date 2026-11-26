@@ -49,6 +49,7 @@ use rana::node;
 mod ooxml;
 mod org;
 mod script;
+mod shell;
 mod note;
 mod pages;
 mod pdf;

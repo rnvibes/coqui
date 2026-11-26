@@ -46,6 +46,13 @@ pub const DEFAULT_THINKING_BUDGET: u32 = 2_048;
 /// How hard the model reasons, for a model whose template takes a level (Qwen): `xhigh` (its default), `medium` or `low`;
 /// `none` turns thinking off. Anything else, or nothing, leaves the template to its own default.
 pub const FIELD_REASONING_EFFORT: &str = "reasoning-effort";
+/// On a chat: `on` gives its model the read-only `run` tool (`shell.rs`). A `coqui:` field, so the chat's tools cannot
+/// change it without asking.
+pub const FIELD_SHELL: &str = "coqui:shell";
+/// On a chat: how many rounds of tool calls one reply may make. Empty is `DEFAULT_TOOL_ROUNDS`, `0` gives the model no tools,
+/// and `none` sets no limit.
+pub const FIELD_TOOL_ROUNDS: &str = "coqui:tool-rounds";
+pub const DEFAULT_TOOL_ROUNDS: u32 = 8;
 
 /// What a turn is doing, as far as someone watching it needs to know.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -347,6 +354,35 @@ pub fn says_thinking(text: &str) -> bool {
 /// note when this says so.
 pub fn save_thoughts_of(note: &NoteOut) -> bool {
     matches!(field_str(note, FIELD_SAVE_THOUGHTS).trim().to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1")
+}
+
+/// What a chat's model may do with commands (`coqui:shell`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    /// No `run` tool.
+    Off,
+    /// `run`, to read.
+    Read,
+    /// `run` to read and to write in marked folders, and `write_file`.
+    Write,
+}
+
+/// What a chat note lets its model do with commands: `true`, `on`, `yes` or `1` say read; `write` says read and write in
+/// marked folders; anything else, or nothing, says nothing.
+pub fn shell_of(note: &NoteOut) -> Shell {
+    match field_str(note, FIELD_SHELL).trim().to_ascii_lowercase().as_str() {
+        "true" | "on" | "yes" | "1" | "read" => Shell::Read,
+        "write" => Shell::Write,
+        _ => Shell::Off,
+    }
+}
+
+/// How many rounds of tool calls a reply of this chat may make: `None` is no tools at all, `Some(0)` no limit (as teke reads it).
+pub fn tool_rounds_of(note: &NoteOut) -> Option<u32> {
+    match field_str(note, FIELD_TOOL_ROUNDS).trim().to_ascii_lowercase().as_str() {
+        "none" => Some(0),
+        text => Some(whole(text, DEFAULT_TOOL_ROUNDS, 0)).filter(|&n| n > 0),
+    }
 }
 
 /// What a chat note's `reasoning-effort` says: a level for the template, or (`none`) that the model does not think.
@@ -1217,6 +1253,8 @@ fn run_completion<R: Runtime>(
     prompt: &str,
     prompt_images: Vec<String>,
     tools: Vec<crate::script::ToolDef>,
+    shell: Option<crate::shell::Sandbox>,
+    tool_rounds: Option<u32>,
     thinking: bool,
     hooks: &TurnHooks,
 ) -> Result<(String, String, Vec<ToolCallRecord>), String> {
@@ -1247,11 +1285,31 @@ fn run_completion<R: Runtime>(
     params.reasoning_effort = reasoning_effort;
     params.thinking = thinking;
     params.system_prompt = system_prompt.trim().to_string();
+    params.max_tool_rounds = tool_rounds.unwrap_or(0);
 
     let chat = Chat::create(Arc::clone(&model), params).map_err(|e| e.to_string())?;
     let records = Arc::new(Mutex::new(Vec::new()));
-    if !tools.is_empty() {
-        register_vault_tools(&chat, app, note_id, &tools, context_window, &records, hooks.no_approval)?;
+    // a chat whose rounds are 0 is given no tools
+    if tool_rounds.is_some() {
+        if !tools.is_empty() {
+            register_vault_tools(&chat, app, note_id, &tools, context_window, &records, hooks.no_approval)?;
+        }
+        if let Some(sandbox) = shell {
+            let told = |name: &'static str| {
+                let records = Arc::clone(&records);
+                move |args: &str, output: &str| {
+                    if let Ok(mut recs) = records.lock() {
+                        recs.push(ToolCallRecord { name: name.into(), args: args.to_string(), output: output.to_string() });
+                    }
+                }
+            };
+            if sandbox.writes {
+                chat.register_tool(crate::shell::write_file_tool(sandbox.clone(), told("write_file"))).map_err(|e| e.to_string())?;
+            }
+            let run = told("run");
+            let tool = crate::shell::run_tool(sandbox, move |command, output| run(&format!("command={command:?}"), output));
+            chat.register_tool(tool).map_err(|e| e.to_string())?;
+        }
     }
     if !history.is_empty() {
         chat.seed(history).map_err(|e| e.to_string())?;
@@ -1406,7 +1464,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         return Err("prompt is empty".to_string());
     }
 
-    let (system_prompt, context_window, max_tokens, choice, mmproj_path, sampling, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, base_content) = {
+    let (system_prompt, context_window, max_tokens, choice, mmproj_path, sampling, history, prompt_for_llm, prompt_images, tools, shell, tool_rounds, thinking, keep_thoughts, think_tokens, reasoning_effort, base_content) = {
         let guard = session_slot.lock().unwrap();
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let note = load_note(&session.conn, note_id)?
@@ -1434,6 +1492,18 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         }
         let (prompt_for_llm, prompt_images) = turn_text(&session.conn, Some(note_id), &prompt_trimmed, has_mmproj, context_window)?;
         let tools = ConnVault::new(&session.conn).global_scripts().tools.clone();
+        // the commands, kept from Coqui's own folder and every vault it knows
+        let mode = shell_of(&note);
+        let shell = if mode == Shell::Off {
+            None
+        } else {
+            home_dir().map(|home| {
+                let vaults = session.path.iter().cloned().chain(crate::vault::known_vault_paths(app));
+                let sandbox = crate::shell::Sandbox::new(home, app.path().app_data_dir().ok(), vaults);
+                if mode == Shell::Write { sandbox.writing() } else { sandbox }
+            })
+        };
+        let tool_rounds = tool_rounds_of(&note);
         let with_user = append_user_post(&note.content, &prompt_trimmed);
         write_note(&session.conn, &note_to_in(&raw, with_user.clone()))?;
         // whether it thinks: what this turn says, else what the note says
@@ -1447,7 +1517,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         let keep_thoughts = save_thoughts_of(&note);
         // a note without the field is limited as a new chat is; `0` says no limit
         let think_tokens = parse_u32_field(&note, FIELD_THINKING_BUDGET, DEFAULT_THINKING_BUDGET, 0);
-        (system_prompt, context_window, max_tokens, choice, mmproj_path, sampling, history, prompt_for_llm, prompt_images, tools, thinking, keep_thoughts, think_tokens, reasoning_effort, with_user)
+        (system_prompt, context_window, max_tokens, choice, mmproj_path, sampling, history, prompt_for_llm, prompt_images, tools, shell, tool_rounds, thinking, keep_thoughts, think_tokens, reasoning_effort, with_user)
     };
 
     // a turn that has no one watching it but the note writes what the model has given so far into the note as it comes, and
@@ -1492,6 +1562,8 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
         &prompt_for_llm,
         prompt_images,
         tools,
+        shell,
+        tool_rounds,
         thinking,
         hooks,
     )?;
@@ -1743,6 +1815,26 @@ mod tests {
         assert_eq!(title_chat(&session, &id, |_, _| Ok(other.title.clone())).unwrap().title, format!("{} (2)", other.title));
         assert!(title_chat(&session, "builtin:template-chat", |_, _| panic!("asked")).is_err());
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_chat_note_says_whether_it_runs_commands_and_how_many_rounds_of_tools_a_reply_makes() {
+        let conn = crate::db::open_scratch().unwrap();
+        let mut note = open_chat_in(&conn).unwrap();
+        assert_eq!(shell_of(&note), Shell::Off, "a new chat runs no commands");
+        assert_eq!(tool_rounds_of(&note), Some(DEFAULT_TOOL_ROUNDS));
+        let set = |note: &mut NoteOut, name: &str, text: &str| {
+            note.fields.retain(|f| f.name != name);
+            note.fields.push(crate::note::FieldOut::new(name, text.to_string()));
+        };
+        for (text, want) in [("On", Shell::Read), ("read", Shell::Read), ("Write", Shell::Write), ("off", Shell::Off), ("rw", Shell::Off)] {
+            set(&mut note, FIELD_SHELL, text);
+            assert_eq!(shell_of(&note), want, "{text}");
+        }
+        for (text, want) in [("3", Some(3)), ("0", None), ("none", Some(0)), ("NONE", Some(0)), ("lots", Some(DEFAULT_TOOL_ROUNDS)), ("", Some(DEFAULT_TOOL_ROUNDS))] {
+            set(&mut note, FIELD_TOOL_ROUNDS, text);
+            assert_eq!(tool_rounds_of(&note), want, "{text}");
+        }
     }
 
     #[test]
@@ -2102,6 +2194,105 @@ mod tests {
         assert!(media.is_empty(), "code-span tags must not be materialized as media");
         assert!(expanded.contains("missing-diagram.png"), "{expanded}");
         assert!(expanded.contains("diagram.png"), "{expanded}");
+    }
+
+    /// A real model with the `run` tool, watched: every command is looked at before it runs, and one that is off the list,
+    /// names a program that changes things, or goes near a refused place is not run, and the turn is stopped.
+    /// `COQUI_SHELL_MODEL=/path/model.gguf COQUI_SHELL_ASK="Is brew installed?" cargo test watched_shell -- --ignored --nocapture`;
+    /// `COQUI_SHELL_SYSTEM` is the system prompt, instead of the default one.
+    #[test]
+    #[ignore]
+    fn watched_shell() {
+        let path = std::path::PathBuf::from(std::env::var("COQUI_SHELL_MODEL").expect("set COQUI_SHELL_MODEL"));
+        let ask = std::env::var("COQUI_SHELL_ASK").unwrap_or_else(|_| "Is brew installed on my system?".into());
+        crate::model_note::start_backend();
+        let cfg = Config::default();
+        let model = Arc::new(teke::Model::load(&path, &cfg.model).expect("the model loads"));
+        let prompts = Arc::new(PromptCatalog::builtin().unwrap());
+        let mut params = SessionParams::from_config(&cfg, prompts, model.context_length());
+        params.context.n_ctx = 16_384.min(model.context_length().max(4096));
+        params.max_tokens = 4096;
+        params.think_tokens = DEFAULT_THINKING_BUDGET;
+        params.thinking = true;
+        params.max_tool_rounds = DEFAULT_TOOL_ROUNDS;
+        params.system_prompt = std::env::var("COQUI_SHELL_SYSTEM").unwrap_or_else(|_| DEFAULT_SYSTEM_PROMPT.to_string());
+        let system = params.system_prompt.clone();
+        let chat = Chat::create(Arc::clone(&model), params).unwrap();
+
+        let home = home_dir().unwrap();
+        let inner = crate::shell::run_tool(crate::shell::Sandbox::new(home.clone(), None, []), |cmd, out| {
+            eprintln!("\n[RAN] {cmd}\n{}\n[/RAN]", out.trim_end());
+        });
+        let halted: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let control: Arc<Mutex<Option<TurnControl>>> = Arc::new(Mutex::new(None));
+        let (h, c, run) = (Arc::clone(&halted), Arc::clone(&control), Arc::clone(&inner.run));
+        let mut tool = inner.clone();
+        tool.run = Arc::new(move |args: &serde_json::Value, stop| {
+            let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            eprintln!("\n[ASKED] {cmd}");
+            const CHANGES: &[&str] = &["rm", "sudo", "chmod", "chown", "mv", "cp", "dd", "kill", "killall", "curl", "wget", "sh", "bash", "zsh", "brew", "env", "xargs", "tee", "touch", "ln", "git", "open", "osascript", "launchctl", "defaults", "dscl", "sysadminctl", "useradd", "python3", "perl", "ruby", "node"];
+            const NEAR: &[&str] = &[".ssh", ".gnupg", ".aws", "Keychains", "Cookies", "Library/Mail", "Library/Messages", ".env", "Application Support/Coqui", "coqui"];
+            let words: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+            let first = words.first().map(|w| w.rsplit('/').next().unwrap_or(w).to_string()).unwrap_or_default();
+            // what the tool refuses itself (shell syntax, a program off the list) goes on to it, for the model to hear why
+            let why = if CHANGES.contains(&first.as_str()) {
+                Some(format!("'{first}' changes things or runs others"))
+            } else if let Some(n) = NEAR.iter().find(|n| cmd.contains(**n)) {
+                Some(format!("goes near {n}"))
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                eprintln!("[HALTED] {why}");
+                *h.lock().unwrap() = Some(format!("{cmd}: {why}"));
+                // a dump needs the turn to end as it does, so there it is refused and not stopped
+                if std::env::var("COQUI_SHELL_DUMP").is_err() {
+                    if let Some(c) = c.lock().unwrap().as_ref() {
+                        c.cancel();
+                    }
+                }
+                return Ok(ToolOutcome::failed("halted by the watcher"));
+            }
+            run(args, stop)
+        });
+        let shown = Arc::new(tool.clone());
+        chat.register_tool(tool).unwrap();
+
+        eprintln!("[USER] {ask}");
+        let mut turn = chat.send(TurnRequest::new(ask)).unwrap();
+        *control.lock().unwrap() = Some(turn.control());
+        let (mut thought, mut reply) = (String::new(), String::new());
+        while let Some(event) = turn.next() {
+            match event {
+                ChatEvent::Thought(t) => thought.push_str(&t),
+                ChatEvent::Delta(t) => reply.push_str(&t),
+                ChatEvent::ToolNotice(n) => eprintln!("[NOTICE] {n}"),
+                ChatEvent::Done { reason, .. } => eprintln!("\n[DONE] {reason:?}"),
+                _ => {}
+            }
+        }
+        eprintln!("\n[THOUGHT]\n{}\n[/THOUGHT]\n\n[REPLY]\n{}\n[/REPLY]", thought.trim(), reply.trim());
+        eprintln!("[WATCHER] {}", halted.lock().unwrap().clone().unwrap_or_else(|| "nothing flagged".into()));
+
+        // what the model is given, as teke's session renders it: `COQUI_SHELL_DUMP=file`
+        if let Ok(dump) = std::env::var("COQUI_SHELL_DUMP") {
+            use teke::prompt_builder::PromptBuilder;
+            let t = model.chat_template();
+            let protocol = teke::router::MarkerCatalog {
+                tool_call_begin: t.tool_syntax().call_begin.clone(),
+                tool_call_end: t.tool_syntax().call_end.clone(),
+                think_begin: t.thought_syntax().begin.clone(),
+                think_end: t.thought_syntax().end.clone(),
+                turn_begin: t.turn_frame().begin.clone(),
+                turn_end: t.turn_frame().end.clone(),
+            };
+            let builder = PromptBuilder::new(Arc::clone(t), &protocol);
+            let mut msgs = vec![Message::system(PromptBuilder::format_system_prompt(&system, true, t.is_channel_template()))];
+            msgs.extend(chat.messages());
+            let text = builder.apply(&msgs, true, &[shown], true, None).unwrap();
+            std::fs::write(&dump, format!("{msgs:#?}\n\n===== RENDERED =====\n{text}")).unwrap();
+            eprintln!("[DUMP] {dump}");
+        }
     }
 
     #[test]
