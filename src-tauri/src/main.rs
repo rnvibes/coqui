@@ -88,6 +88,14 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     let lock_note = MenuItem::with_id(app, "lock-note", "Lock Note…", true, None::<&str>)?;
     let note_password = MenuItem::with_id(app, "note-password", "Change Note Password…", true, None::<&str>)?;
     let remove_lock = MenuItem::with_id(app, "remove-lock", "Remove Note Lock…", true, None::<&str>)?;
+    // Edit ▸ Find, as a Mac lays it out: the note's editor searches, and replaces
+    let find = MenuItem::with_id(app, "find", "Find…", true, Some("CmdOrCtrl+F"))?;
+    let find_replace = MenuItem::with_id(app, "find-replace", "Find and Replace…", true, Some("CmdOrCtrl+Alt+F"))?;
+    let find_next = MenuItem::with_id(app, "find-next", "Find Next", true, Some("CmdOrCtrl+G"))?;
+    let find_previous = MenuItem::with_id(app, "find-previous", "Find Previous", true, Some("CmdOrCtrl+Shift+G"))?;
+    let find_selection = MenuItem::with_id(app, "find-selection", "Use Selection for Find", true, Some("CmdOrCtrl+E"))?;
+    let find_menu = Submenu::with_items(app, "Find", true, &[&find, &find_replace, &find_next, &find_previous, &find_selection])?;
+    let find_separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     let lock_separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     // Put them at the top of the default File menu, or make a File menu if there is none.
@@ -112,6 +120,8 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                 sub.insert(&delete_vault, 14)?;
                 placed = true;
             } else if sub.text()? == "Edit" {
+                sub.append(&find_separator)?;
+                sub.append(&find_menu)?;
                 sub.append(&paste_image)?;
                 sub.append(&edit_note)?;
                 sub.append(&copy_note)?;
@@ -269,7 +279,7 @@ fn main() {
         .menu(build_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "export-html" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "lock-note" | "note-password" | "remove-lock" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link") {
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "export-html" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "lock-note" | "note-password" | "remove-lock" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link" | "find" | "find-replace" | "find-next" | "find-previous" | "find-selection") {
                 let _ = app.emit(id, ());
             }
         })

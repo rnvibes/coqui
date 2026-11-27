@@ -68,7 +68,8 @@ pub(super) fn needs_no_approval(conn: &Connection, chat_id: &str, req: &crate::w
         Edit::Write(_) | Edit::Append(_) => true,
         Edit::WriteField { field, .. } => !apps(field),
         Edit::RenameField { from, to } => !apps(from) && !apps(to),
-        Edit::Create { .. } => false,
+        // a chat's scripts make none of these; were one to, it is asked about
+        Edit::Create { .. } | Edit::Retitle(_) | Edit::SetTags(_) | Edit::RemoveField(_) | Edit::Delete => false,
     }
 }
 

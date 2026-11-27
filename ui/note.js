@@ -55,6 +55,7 @@ import { createSidebar } from './sidebar.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline } from './modeline.js';
+import { findAgain, openFind, selectedText } from './editor-find.js';
 
 let teardown = null;
 
@@ -936,6 +937,31 @@ export function showNote(root, status, onLock, notice = '') {
     if (mode !== 'edit' && !isReplNote()) enterEdit();
   }
 
+  /** What is selected in the note being read, if it is on one line. */
+  function readSelection() {
+    const sel = document.getSelection();
+    const text = sel && viewEl.contains(sel.anchorNode) ? sel.toString().trim() : '';
+    return text.includes('\n') ? '' : text;
+  }
+
+  /**
+   * Edit ▸ Find: the editor's search panel, on the replace field when `replace`, looking for the selection when
+   * `fromSelection`. A note being read is opened to edit first; a file being viewed is not searched.
+   */
+  function find({ replace = false, fromSelection = false } = {}) {
+    if (stage.current) return;
+    const search = fromSelection ? (mode === 'edit' && view ? selectedText(view) : readSelection()) : '';
+    editNote();
+    if (mode !== 'edit' || !view || note.media) return;
+    openFind(view, { replace, search });
+  }
+
+  /** Edit ▸ Find Next and Find Previous: in the editor; a note being read is opened to edit and asks what to find. */
+  function findOnward(backwards) {
+    if (mode === 'edit' && view && !note.media && !stage.current) findAgain(view, backwards);
+    else find();
+  }
+
   /** Edit ▸ Copy Note: the note's text, on the clipboard. */
   async function copyNote() {
     syncFromEditor();
@@ -992,7 +1018,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   async function insertClipboardImage(targetView, file = null) {
-    if (!targetView || mode !== 'edit' || vimMode !== 'insert') return;
+    if (!targetView || mode !== 'edit') return;
     const targetNoteId = note.id;
     const from = targetView.state.selection.main.from;
     const to = targetView.state.selection.main.to;
@@ -1019,14 +1045,20 @@ export function showNote(root, status, onLock, notice = '') {
 
   function makeEditor() {
     const blockNonInsert = (e) => {
+      // Undo and Redo from the menu are asked for by name, not typed: they are the editor's in any Vim mode
+      if (mode === 'edit' && (e.inputType === 'historyUndo' || e.inputType === 'historyRedo')) return false;
       if (mode !== 'edit' || vimMode !== 'insert') {
         e.preventDefault();
         return true;
       }
       return false;
     };
+    // a paste (Cmd-V, Edit ▸ Paste) is asked for by name too: it goes in at the cursor in any Vim mode
     const onPaste = (e, targetView) => {
-      if (blockNonInsert(e)) return true;
+      if (mode !== 'edit') {
+        e.preventDefault();
+        return true;
+      }
       const items = [...(e.clipboardData?.items || [])];
       const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
       const file = imgItem?.getAsFile() || [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
@@ -1519,7 +1551,13 @@ export function showNote(root, status, onLock, notice = '') {
   async function reloadIfTouched(notes) {
     if (mode !== 'view' || stage.current || !notes.some((n) => n.id === note.id)) return false;
     const fresh = await call('get_note', { id: note.id });
-    if (!fresh) return false;
+    if (!fresh) {
+      // deleted from outside the page (an MCP client): not left on show as if it were there
+      const name = note.title ? `“${note.title}”` : 'This note';
+      await showBlank();
+      setMessage(`${name} was deleted.`);
+      return true;
+    }
     await showLoaded(fresh);
     return true;
   }
@@ -1706,6 +1744,11 @@ export function showNote(root, status, onLock, notice = '') {
     ['remove-lock', fromMenu(removeLock)],
     ['edit-note', fromMenu(async () => editNote())],
     ['copy-note', fromMenu(copyNote)],
+    ['find', fromMenu(async () => find())],
+    ['find-replace', fromMenu(async () => find({ replace: true }))],
+    ['find-next', fromMenu(async () => findOnward(false))],
+    ['find-previous', fromMenu(async () => findOnward(true))],
+    ['find-selection', fromMenu(async () => find({ fromSelection: true }))],
     ['extract-transclude', fromMenu(async () => !editEl.hidden && extract('transclude'))],
     ['extract-link', fromMenu(async () => !editEl.hidden && extract('link'))],
     // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
@@ -1714,7 +1757,7 @@ export function showNote(root, status, onLock, notice = '') {
     ['delete-note', fromMenu(deleteNote)],
     ['delete-vault', fromMenu(deleteVault)],
     ['paste-image', fromMenu(async () => {
-      if (mode === 'edit' && vimMode === 'insert' && view) await insertClipboardImage(view, null);
+      if (mode === 'edit' && view) await insertClipboardImage(view, null);
     })],
     // what goes on in the vault
     ['repl:chat', ({ payload }) => enqueue(() => repl.onReplChat(payload))],

@@ -867,8 +867,9 @@ fn toggled(note: &NoteOut, at: usize, done: bool) -> Result<Option<NoteIn>, Stri
 /// other notes stay as written and dangle, and settle again if a note takes its title. The
 /// pages whose scripts looked it up or queried for it are brought up to date. A built-in
 /// note that is deleted is not brought back.
-pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
-    let before = crate::deps::touch(conn, id).ok();
+/// Delete the note's row, and with it its tags, fields and links; a shipped note is remembered as deleted, so it is not put
+/// back. What depends on it is not refreshed here: see `remove_note`, and `writes::apply`, which deletes in its transaction.
+pub fn delete_row(conn: &Connection, id: &str) -> Result<(), String> {
     let removed = conn.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
     if removed == 0 {
         return Err("that note is gone".into());
@@ -876,6 +877,12 @@ pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
     if crate::builtin::BUILTINS.iter().any(|b| b.id == id) {
         crate::app_data::set(conn, crate::app_data::BUILTIN, &crate::builtin::deleted_key(id), "1")?;
     }
+    Ok(())
+}
+
+pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
+    let before = crate::deps::touch(conn, id).ok();
+    delete_row(conn, id)?;
     if let Some(before) = before {
         if let Err(e) = crate::deps::refresh_after_write(conn, id, before) {
             eprintln!("could not refresh what depends on a note: {e}");

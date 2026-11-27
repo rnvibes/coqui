@@ -120,6 +120,11 @@ text and press a button to wrap it; press it again to take the format off. Point
 see what it writes. Cmd+B, Cmd+I and Cmd+U do the first three from the keyboard. Cmd+N starts a
 new note, and Cmd+S saves. The toolbar is there for notes written in Rana only.
 
+**Edit ▸ Find** searches the note's text in the editor: **Find…** (Cmd+F) opens the search bar under it, **Find and
+Replace…** (Cmd+Option+F) opens it at the replace field, **Find Next** and **Find Previous** (Cmd+G, Cmd+Shift+G) go to the
+next match and the one before, and **Use Selection for Find** (Cmd+E) looks for what is selected. A note being read is
+opened to edit first. Paste (Cmd+V), Undo and Redo work in any Vim mode, not only in insert mode.
+
 The **Extract** button at the end of the toolbar moves the selected text into a note of its own.
 A window called EXTRACT-TRANSCLUSION opens with the text, an empty title and a tag naming the
 note it came from. Give it a title and press **Extract**: the new note is saved, and the

@@ -8,7 +8,7 @@
 //! - A field the app relies on (`coqui:`) or a built-in property cannot be renamed, and an image note cannot be written.
 //! - The requests are bounded in number and in the text they carry.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -38,12 +38,20 @@ pub enum Edit {
     /// Make a note: `Request::target` is its title. Fields are as `WriteField` takes them. `from` is a template to clone
     /// (its text, tags and fields come first, and what is given here goes over them), and `content_type` a type by name.
     Create { content: String, content_type: Option<String>, from: Option<String>, tags: Vec<String>, fields: Vec<(String, String)> },
+    /// Give the note another title. The links to it in other notes follow, as they do when it is renamed in the app.
+    Retitle(String),
+    /// Replace the note's tags with these.
+    SetTags(Vec<String>),
+    /// Take a field off the note, if it has one of that name.
+    RemoveField(String),
+    /// Delete the note, for good: no later request of the same input may name it.
+    Delete,
 }
 
 impl Edit {
     fn field(&self) -> Option<&str> {
         match self {
-            Edit::WriteField { field, .. } | Edit::RenameField { from: field, .. } => Some(field),
+            Edit::WriteField { field, .. } | Edit::RenameField { from: field, .. } | Edit::RemoveField(field) => Some(field),
             _ => None,
         }
     }
@@ -55,11 +63,20 @@ impl Edit {
             Edit::WriteField { field, value } => field.len() + value.len(),
             Edit::RenameField { from, to } => from.len() + to.len(),
             Edit::Create { content, tags, fields, .. } => content.len() + tags.iter().map(|t| t.len()).sum::<usize>() + fields.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>(),
+            Edit::Retitle(t) | Edit::RemoveField(t) => t.len(),
+            Edit::SetTags(tags) => tags.iter().map(|t| t.len()).sum(),
+            Edit::Delete => 0,
         }
     }
 
     /// Whether it can be done to the note as it is now.
     fn check(&self, work: &NoteIn) -> Result<(), String> {
+        if let Edit::SetTags(tags) = self {
+            return match tags.iter().any(|t| t.trim().is_empty()) {
+                true => Err("a tag needs a name".into()),
+                false => Ok(()),
+            };
+        }
         let Edit::RenameField { from, to } = self else { return Ok(()) };
         let user_field = |n: &str| !n.trim().is_empty() && !RESERVED.contains(&n.trim()) && !n.trim().starts_with("coqui:");
         if !user_field(from) || !user_field(to) {
@@ -88,7 +105,17 @@ impl Edit {
                     f.name = to.clone();
                 }
             }
-            Edit::Create { .. } => {} // a note is made, not changed: see `create`
+            Edit::Retitle(t) => work.title = t.trim().to_string(),
+            Edit::SetTags(tags) => {
+                work.tags.clear();
+                for t in tags.iter().map(|t| t.trim()) {
+                    if !work.tags.iter().any(|x| x == t) {
+                        work.tags.push(t.to_string());
+                    }
+                }
+            }
+            Edit::RemoveField(name) => work.fields.retain(|f| f.name.trim() != name.trim()),
+            Edit::Create { .. } | Edit::Delete => {} // a note is made or deleted, not changed: see `apply`
         }
     }
 }
@@ -200,7 +227,7 @@ fn create(conn: &Connection, title: &str, edit: &Edit) -> Result<NoteIn, String>
 }
 
 /// Check every request and apply them all in one transaction. Nothing is applied if any one is wrong or a note cannot be
-/// saved. Gives how many notes were written.
+/// saved. Gives how many notes were written or deleted.
 pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String> {
     if requests.len() > MAX_EVENTS {
         return Err(format!("too many writes in one input (at most {MAX_EVENTS})"));
@@ -208,6 +235,8 @@ pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String>
     let mut drafts: HashMap<String, NoteIn> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut made: HashMap<String, String> = HashMap::new(); // title -> id, of the notes this input makes
+    let mut deleted: HashSet<String> = HashSet::new(); // the notes this input deletes
+    let mut gone: Vec<String> = Vec::new(); // ...of them, the ones in the vault before it
     let mut bytes = 0usize;
     for Request { target, edit } in requests {
         if let Edit::Create { .. } = &edit {
@@ -238,6 +267,33 @@ pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String>
             Target::Title(t) if made.contains_key(t.as_str()) => made[t.as_str()].clone(),
             _ => resolve(conn, target)?,
         };
+        if deleted.contains(&id) {
+            return Err("that note is deleted by an earlier write of the same input".into());
+        }
+        if let Edit::Delete = edit {
+            // what was asked of it before is dropped with it; a note this input made is simply not made
+            drafts.remove(&id);
+            order.retain(|o| o != &id);
+            made.retain(|_, m| m != &id);
+            if load_note(conn, &id)?.is_some() {
+                gone.push(id.clone());
+            }
+            deleted.insert(id);
+            continue;
+        }
+        if let Edit::Retitle(t) = &edit {
+            let t = t.trim();
+            if t.is_empty() {
+                return Err("a note needs a title".into());
+            }
+            if let Some(problem) = crate::links::title_problem(t) {
+                return Err(problem);
+            }
+            let other = conn.query_row("SELECT id FROM notes WHERE title = ?1", [t], |r| r.get::<_, String>(0)).optional().map_err(err)?;
+            if other.is_some_and(|o| o != id) || made.get(t).is_some_and(|m| m != &id) {
+                return Err(format!("a note titled \"{t}\" already exists"));
+            }
+        }
         if let Some(field) = edit.field() {
             let name = field.trim();
             if name.is_empty() {
@@ -273,16 +329,19 @@ pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String>
         edit.check(draft)?;
         edit.apply(draft);
     }
-    if order.is_empty() {
+    if order.is_empty() && gone.is_empty() {
         return Ok(0);
     }
     let tx = Tx::begin(conn)?;
     let mut touches = Vec::new();
-    for id in &order {
+    for id in order.iter().chain(&gone) {
         touches.push((id.clone(), crate::deps::touch(conn, id).ok()));
     }
     for id in &order {
         write_note(conn, &drafts[id])?;
+    }
+    for id in &gone {
+        crate::note::delete_row(conn, id)?;
     }
     tx.commit()?;
     for (id, touch) in touches {
@@ -292,7 +351,7 @@ pub fn apply(conn: &Connection, requests: Vec<Request>) -> Result<usize, String>
             }
         }
     }
-    Ok(order.len())
+    Ok(order.len() + gone.len())
 }
 
 #[cfg(test)]
@@ -421,5 +480,45 @@ mod tests {
         let big = "x".repeat(MAX_BYTES / 2 + 1);
         assert!(apply(&conn, vec![req("A", a(&big)), req("A", a(&big))]).unwrap_err().contains("too much text"));
         assert_eq!(body(&conn, "a"), "");
+    }
+
+    #[test]
+    fn a_delete_goes_with_the_other_writes_and_nothing_names_the_note_after_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        note(&conn, "a", "A", "a", &[]);
+        note(&conn, "b", "B", "b", &[]);
+        // a merge: one note takes the other's text, and the other is deleted, together
+        assert_eq!(apply(&conn, vec![req("A", a(" and b")), req("B", Edit::Delete)]).unwrap(), 2);
+        assert_eq!(body(&conn, "a"), "a and b");
+        assert!(load_note(&conn, "b").unwrap().is_none());
+        // a delete that cannot be done with the rest is not done either
+        note(&conn, "c", "C", "c", &[]);
+        assert!(apply(&conn, vec![req("C", Edit::Delete), req("Nowhere", w("x"))]).is_err());
+        assert!(load_note(&conn, "c").unwrap().is_some());
+        let e = apply(&conn, vec![req("C", Edit::Delete), req("C", w("x"))]).unwrap_err();
+        assert!(e.contains("deleted"), "{e}");
+        assert!(load_note(&conn, "c").unwrap().is_some());
+        // a note made and deleted by one input is not made
+        let make = Edit::Create { content: String::new(), content_type: None, from: None, tags: vec![], fields: vec![] };
+        assert_eq!(apply(&conn, vec![req("D", make), req("D", Edit::Delete)]).unwrap(), 0);
+        assert!(crate::note::find_note_id(&conn, "D").is_err());
+    }
+
+    #[test]
+    fn a_note_is_retitled_to_a_free_title_and_its_tags_and_fields_are_set() {
+        let conn = crate::db::open_scratch().unwrap();
+        note(&conn, "a", "A", "", &[("dose", "5"), ("mg", "6")]);
+        note(&conn, "b", "B", "see [[A]]", &[]);
+        let e = apply(&conn, vec![req("A", Edit::Retitle("B".into()))]).unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        assert!(apply(&conn, vec![req("A", Edit::Retitle("  ".into()))]).is_err());
+        let on_a = |edit| Request { target: Target::Id("a".into()), edit };
+        apply(&conn, vec![on_a(Edit::Retitle("Aleph".into())), on_a(Edit::SetTags(vec!["x".into(), " x ".into(), "y".into()])), on_a(Edit::RemoveField("dose".into()))]).unwrap();
+        let n = load_note(&conn, "a").unwrap().unwrap();
+        assert_eq!((n.title.as_str(), n.tags.clone()), ("Aleph", vec!["x".to_string(), "y".to_string()]));
+        assert_eq!(fields(&conn, "a"), vec![("mg".to_string(), "6".to_string())]);
+        assert_eq!(body(&conn, "b"), "see [[Aleph]]", "the link followed the rename");
+        assert!(apply(&conn, vec![req("Aleph", Edit::SetTags(vec!["".into()]))]).is_err());
+        assert!(apply(&conn, vec![req("Aleph", Edit::RemoveField("title".into()))]).is_err());
     }
 }
