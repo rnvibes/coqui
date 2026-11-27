@@ -907,7 +907,7 @@ pub async fn render_calendar(
 ) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let Some(s) = guard.as_ref() else {
             return Err(no_vault());
         };
@@ -964,9 +964,9 @@ pub fn open_calendar_in(conn: &Connection, title: Option<&str>) -> Result<NoteOu
     load_note(conn, &id)?.ok_or_else(|| "calendar note is gone".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_calendar(state: State<'_, AppState>, title: Option<String>) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let s = guard.as_ref().ok_or_else(no_vault)?;
     open_calendar_in(&s.conn, title.as_deref())
 }

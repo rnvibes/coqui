@@ -7,6 +7,7 @@
 import { fileExplorer } from './aside.js';
 import { openCreateEventModal } from './calendar.js';
 import { handleChromiumClick, mountChromiumSelect } from './chromium.js';
+import { libraryAdd } from './library-add.js';
 
 const STATE_KEY = 'coqui.sidebar';
 const RAIL = 'sidebar.collapsed';
@@ -72,6 +73,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
   const calendar = { focus: null, view: 'month' };
   let files = null;
+  let library = null;
   let ticket = 0;
 
   const paintRail = () => {
@@ -102,6 +104,11 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     if (mount) {
       files ??= fileExplorer(onFile);
       mount.append(files.root);
+    }
+    const libraryMount = panel.querySelector('[data-mount="library-add"]');
+    if (libraryMount) {
+      library ??= libraryAdd({ call, onOpen, refresh });
+      libraryMount.append(library.root);
     }
     const chromiumSelectMount = panel.querySelector('[data-mount="chromium-select"]');
     if (chromiumSelectMount) {

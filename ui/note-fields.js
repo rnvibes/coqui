@@ -1,0 +1,129 @@
+// The fields of the note being edited: one row each, with its value to change and a button to remove it, and a row to add
+// one. A blank setting of a chat shows in grey what it comes to.
+
+import { invoke } from '@tauri-apps/api/core';
+import { el, icon } from './dom.js';
+import { straightQuotes } from './quotes.js';
+
+// a field as the page keeps it: `when` is what the backend says of a time of day, `floating` or its zone
+export const fieldShape = (f) => ({ name: f.name, text: f.text, when: f.when ?? null });
+
+/** The fields of `note`, edited in `el`; what is being typed is said by `toast` (and taken back by `clearToast`). */
+export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
+
+  // What is not built yet, said in red where it would be, with the decision it waits for.
+  const FLOATING_TODO =
+    'not implemented: the zone button (it shows after hovering 3 seconds) and its zone picker. ' +
+    'Decision required: adding a zone keeps the reading (15:00 here becomes 15:00 there) rather than converting the moment (15:00 here becomes 18:00 there). ' +
+    "Also not implemented: a change of this computer's zone while the app is open is noticed only when the vault is next opened.";
+  const ZONED_TODO =
+    'not implemented: decision required: a date-time control cannot show this time in your own zone; it edits the reading in the time’s zone and keeps the zone.';
+
+  // The (:key value) of the field being edited, in the modeline's toast while its inputs have focus.
+  let fieldToast = null;
+  function sayField(key, value) {
+    fieldToast = key ? toast(`(:${key}${value ? ` ${value}` : ''})`, { sticky: true }) : (clearToast(fieldToast), null);
+  }
+  function unsayField() {
+    clearToast(fieldToast);
+    fieldToast = null;
+  }
+  // an expression's quotes are straight, whatever macOS made of them; the caret stays where it is
+  fieldsEl.addEventListener('input', (e) => {
+    const box = e.target;
+    if (!box.classList?.contains('field-value')) return;
+    const plain = straightQuotes(box.value);
+    if (plain === box.value) return;
+    const { selectionStart, selectionEnd } = box;
+    box.value = plain;
+    box.setSelectionRange(selectionStart, selectionEnd);
+  }, true);
+
+  /** What each blank setting of a chat (or the chat template) comes to, as the note was last saved: shown in grey. */
+  let inherited = {};
+  function paintInherited() {
+    for (const input of fieldsEl.querySelectorAll('input.field-value[data-field]')) {
+      input.placeholder = inherited[input.dataset.field] ?? '';
+    }
+  }
+  function loadInherited() {
+    if (note.content_type !== 'vnd.note-chat' && note.title !== '@:/template/chat') return;
+    invoke('chat_inherited_settings', { noteId: note.id }).then((pairs) => {
+      inherited = Object.fromEntries(pairs);
+      paintInherited();
+    }, () => {});
+  }
+
+  function paintFields() {
+    fieldsEl.replaceChildren();
+    loadInherited();
+    note.fields.forEach((f, index) => {
+      const input = el('input', '', { type: 'text', value: f.text, className: 'field-value', autocomplete: 'off' });
+      input.dataset.field = f.name;
+      input.placeholder = inherited[f.name] ?? '';
+      input.addEventListener('input', () => {
+        f.text = input.value;
+        sayField(f.name, f.text);
+      });
+      input.addEventListener('focus', () => sayField(f.name, f.text));
+      input.addEventListener('blur', unsayField);
+      const label = el('span', `${f.name}:`, { className: 'field-name' });
+      const remove = el('button', '', { type: 'button', title: 'Remove field', ariaLabel: 'Remove field' });
+      remove.append(icon('trash-simple'));
+      remove.addEventListener('click', () => {
+        note.fields.splice(index, 1);
+        paintFields();
+      });
+      const actions = el('span', '', { className: 'field-actions' });
+      actions.append(remove);
+      if (f.when) {
+        actions.append(' ', el('span', f.when, { className: 'field-when' }));
+      }
+      fieldsEl.append(label, input, actions);
+      if (f.when) {
+        fieldsEl.append(el('div', f.when === 'floating' ? FLOATING_TODO : ZONED_TODO, { className: 'not-implemented' }));
+      }
+    });
+
+    const nameIn = el('input', '', { type: 'text', placeholder: 'Key', className: 'field-key', autocomplete: 'off' });
+    const valueIn = el('input', '', { type: 'text', placeholder: 'Value', className: 'field-value', autocomplete: 'off' });
+    const add = el('button', '', { type: 'button', title: 'New field', ariaLabel: 'New field' });
+    add.append(icon('plus'));
+    const doAdd = () => {
+      const name = nameIn.value.trim();
+      if (!name) return;
+      const existing = note.fields.find((f) => f.name === name);
+      if (existing) existing.text = valueIn.value;
+      else note.fields.push({ name, text: valueIn.value });
+      paintFields();
+      fieldsEl.querySelector('input[placeholder="Key"]').focus();
+    };
+    add.addEventListener('click', doAdd);
+    nameIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        valueIn.focus();
+      }
+    });
+    valueIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doAdd();
+      }
+    });
+    const addActions = el('span', '', { className: 'field-actions' }); // the same cell as a field's trash button
+    addActions.append(add);
+    const sayAdd = () => {
+      const k = nameIn.value.trim();
+      sayField(k, valueIn.value);
+    };
+    nameIn.addEventListener('input', sayAdd);
+    valueIn.addEventListener('input', sayAdd);
+    for (const input of [nameIn, valueIn]) {
+      input.addEventListener('focus', sayAdd);
+      input.addEventListener('blur', unsayField);
+    }
+    fieldsEl.append(nameIn, valueIn, addActions);
+  }
+  return { paint: paintFields };
+}

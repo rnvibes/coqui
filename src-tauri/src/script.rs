@@ -4149,55 +4149,6 @@ pub fn eval_tool(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result
     Ok((output, std::mem::take(&mut session.edits)))
 }
 
-/// Parse `zip=04462, city="New York"` into `[("zip", "04462"), ("city", "New York")]`.
-pub fn parse_tool_call_args(raw: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let mut rest = raw.trim();
-    while !rest.is_empty() {
-        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
-        if rest.is_empty() {
-            break;
-        }
-        let Some(eq) = rest.find('=') else {
-            break;
-        };
-        let key = rest[..eq].trim();
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            break;
-        }
-        let after_eq = rest[eq + 1..].trim_start();
-        let (val, next) = if let Some(quote) = after_eq.chars().next().filter(|&c| c == '"' || c == '\'') {
-            let mut end = None;
-            let mut escaped = false;
-            for (idx, ch) in after_eq[1..].char_indices() {
-                if escaped {
-                    escaped = false;
-                    continue;
-                }
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == quote {
-                    end = Some(1 + idx);
-                    break;
-                }
-            }
-            if let Some(e) = end {
-                (after_eq[1..e].replace("\\\"", "\"").replace("\\\\", "\\"), &after_eq[e + 1..])
-            } else {
-                (after_eq[1..].to_string(), "")
-            }
-        } else {
-            let end = after_eq
-                .find(|c: char| c.is_whitespace() || c == ',')
-                .unwrap_or(after_eq.len());
-            (after_eq[..end].to_string(), &after_eq[end..])
-        };
-        out.push((key.to_string(), val));
-        rest = next;
-    }
-    out
-}
-
 fn scheme_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -4220,23 +4171,6 @@ pub fn build_scheme_tool_call(fn_name: &str, args: &[(String, String)]) -> Strin
         parts.push(scheme_quote(v));
     }
     format!("({})", parts.join(" "))
-}
-
-/// Invoke a globally declared `def-tool` by name with string `key=val` arguments.
-pub fn run_tool_call(
-    tool_name: &str,
-    args: &[(String, String)],
-    vault: &dyn Vault,
-    scope: Option<&str>,
-) -> Result<(String, Vec<crate::writes::Request>), String> {
-    let global = vault.global_scripts();
-    let tool = global
-        .tools
-        .iter()
-        .find(|t| t.name == tool_name)
-        .ok_or_else(|| format!("unknown tool `{tool_name}`"))?;
-    let call_src = build_scheme_tool_call(&tool.fn_name, args);
-    eval_tool(&call_src, vault, scope)
 }
 
 /// How a result reads on the page: nodes as a page, a string as itself, anything else as Scheme writes it.

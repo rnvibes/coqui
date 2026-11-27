@@ -216,7 +216,7 @@ fn its_own_page_shows_it_while_it_is_open() {
     let (mut s, key) = locked("text <view field=\"mood\"/>");
     s.open.add("Diary", key);
     let state = AppState::default();
-    *state.session.lock().unwrap() = Some(s);
+    *crate::vault::hold(&state.session) = Some(s);
     let app = tauri::test::mock_builder().manage(state).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
     let draw = || tauri::async_runtime::block_on(crate::note::render(tauri::Manager::state(&app), "text <view field=\"mood\"/>".into(), Some(types::NOTE.into()), Some("Diary".into()))).unwrap();
     assert!(draw().contains(CANARY));

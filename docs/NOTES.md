@@ -320,7 +320,9 @@ A model's note is one with a `model-file` field:
 
 The bar on the right of a chat is what that chat is set to; the gear at the end of the modeline shows it and puts it away. **Chat** is its title, which is changed there: links to the chat follow. The sparkle beside it has the chat's model title it from what was said; a chat with nothing in it keeps its title, and the model is not asked. **Thinking** is whether the model thinks before it answers, and **Reasoning effort**, which is there when it does, how hard: a model whose template takes no level pays it no mind. Max tokens and context window, left empty, are the model's own, shown in grey. **System prompt** is the chat's `system-prompt` as it is written: text, or calls such as `@(note "Some prompt")`, which are run each time the model is asked.
 
-A chat's header is a row at the top of its note, which stays there as the text scrolls. Rest the pointer on the text for 3 seconds and it shows: how many tokens the chat and its thinking are, about, then **Set Up…** and **Set Model** (or **Change Model**), which takes a `.gguf` file, makes its note if it has none, and sets this chat; its tooltip says which model it is. **Set Up…** sets this chat and new ones. For what new chats begin with, open `@:/template/chat`: it has the same bar and header. Or put the model's title in that chat's `model` field. `model` can also be the full path of a file. Any other setting a chat leaves blank, or does not have, is its model's own, and then the default. Give the chat the field to set that chat alone; `mmproj-model: none` is a chat that takes no pictures.
+A chat note keeps more than the conversation: what the model thought, in a `<thought>` block (when `save-thoughts` says so), and each tool call it made with what came back, in a `<tool name="...">` block, both above the answer. They are the log of how it got there, and they stay in the note, but the model is not given them again: on the next question it is given only the questions and the answers (an answer that was all tool calls is given as `(no reply)`), and so is the model that titles the chat. Tool calls kept before the `<tool>` block, between `**tool call begin**` and `**tool call end**`, are left out the same way.
+
+A chat's header is a row at the top of its note, which stays there as the text scrolls. Rest the pointer on the text for 3 seconds and it shows: how many tokens the chat and its thinking are, about, then **Set Up…** and **Set Model** (or **Change Model**), which takes a `.gguf` file, makes its note if it has none, and sets this chat; its tooltip says which model it is. **Set Up…** sets this chat and new ones. For what new chats begin with, open `@:/template/chat`: it has the same bar and header, and every field a chat reads, so you can see what there is to set. Those with a value are the chat's own (`system-prompt`, `thinking: on`, `coqui:shell: off`, `coqui:tool-rounds: 8`); the rest are blank, and so the model's own, and each shows in grey what it comes to (the projector the setup chose is the model's, so its path shows under `mmproj-model`): `reasoning-effort` (the model's template's, xhigh for Qwen), `thinking-budget` (4096), `save-thoughts` (false), `mmproj-model`, `context-window` (32768), `max-tokens` (8192), and the sampling ones, `temperature`, `top-p`, `top-k`, `min-p`, `repeat-penalty`, `frequency-penalty`, `presence-penalty`, `typical-p` and `seed` (llama.cpp's). A vault from before is given the fields its template lacks, once, keeping what it says. Or put the model's title in that chat's `model` field. `model` can also be the full path of a file. Any other setting a chat leaves blank, or does not have, is its model's own, and then the default. Give the chat the field to set that chat alone; `mmproj-model: none` is a chat that takes no pictures.
 
 A setting can be a field of another note, `{{My projector::path}}`, or of the note it is in, `{{::path}}`, or one `@(...)`, which can read notes and cannot act. `frequency-penalty`, `presence-penalty`, `typical-p` and `seed` are read too.
 
@@ -332,51 +334,24 @@ One model is in memory at a time: another is loaded once the first is done answe
 | `(model:loaded? "Title")` | whether it is in memory |
 | `(model:load! "Title")`, `(model:unload! "Title")` | ask for it, without waiting. In a REPL, a chat or a tool; not in a page being drawn |
 
-## Letting a chat look around this Mac
+## Letting a chat run commands on this Mac
 
-Give a chat the field `coqui:shell: on`, and its model has a `run` tool: one command at a time, from a short list, that
-reads and changes nothing. Ask it what is in `~/Downloads`, how big a folder is, or which line of a log says "error".
+Give a chat the field `coqui:shell: on`, and its model has two tools. Each takes a command line and runs it in `zsh`, so
+pipes, `&&`, globs and `$VARS` work, starting in your home folder.
 
-- **The programs:** `cat`, `cmp`, `date`, `df`, `diff`, `du`, `file`, `find`, `grep`, `head`, `ls`, `md5`, `pwd`, `stat`,
-  `sw_vers`, `tail`, `uname`, `wc`, `which` and `whoami`. `find` may not be given `-exec`, `-delete` or the like.
-- **There is no shell.** A command with a pipe, `>`, `;`, `&&`, `$VAR` or an unquoted `*` is not run, and the model is told
-  why. Quotes group words, `~` is your home folder, and `which` finds what Homebrew installed (Coqui answers it, from the folders programs are in).
-- **It reads anywhere you can, but for** your keys and tokens (`~/.ssh`, `~/.gnupg`, `~/.aws` and the like), your keychains,
-  what browsers, Mail and Messages keep, `.env` files, and Coqui's own folder and vaults.
-- **It cannot write, reach the network, or start any other program.** That is held by macOS's sandbox, not by the list: a
-  command the list let through by mistake is stopped all the same.
-- **Each command** runs for at most 15 seconds, and the model is given at most 8 KB of what it says. What it ran and what
-  came of it is in the reply, as any tool's call is. A command the same as the one just before is not run again.
+- **`run`** runs without asking, in macOS's sandbox. It reads anywhere you can, but for your keys and tokens (`~/.ssh`,
+  `~/.gnupg`, `~/.aws` and the like), your keychains, what browsers, Mail and Messages keep, `.env` files, and Coqui's own
+  folder and vaults. It writes nothing (but a temporary folder of its own, gone when it ends) and reaches no network. It
+  runs for at most 15 seconds. Ask it what is in `~/Downloads`, how big a folder is, or what `brew outdated` says.
+- **`run_as_me`** runs as you, with all your rights, for what `run` cannot do: `brew upgrade`, changing a file. Coqui asks
+  first, showing the command, with **No** chosen; no answer in two minutes is a no. It has no time limit: the stop button
+  ends it. A chat started from a REPL, where no one can answer, never runs it.
+- **Never `sudo`.** A command with `sudo` in it is not run, by either; when something needs an administrator, the model
+  says what to run, and you run it.
+- **Each call** is kept in the chat as a `<tool>` block, the model is given at most 8 KB of what a command says, and the
+  same command twice in a row is not run again.
 - **macOS may ask** whether Coqui may open Desktop, Documents, Downloads or another guarded place, the first time a command
   goes there.
-
-### Letting it write, in folders you mark
-
-`coqui:shell: write` gives the model `run` as above, and also `cp`, `mkdir`, `mv`, `rmdir`, `touch` and `trash`, and a
-`write_file` tool that writes a file's text (or adds to its end). These run as the `llm` user, never as you, and only in
-folders you marked for it:
-
-- **Marking a folder** is giving it the `llm` group, letting the group write, and letting you change what `llm` makes in it:
-
-  ```bash
-  chgrp llm ~/Projects/scratch && chmod g+w ~/Projects/scratch
-  ```
-
-  ```bash
-  chmod +a "user:$(id -un) allow list,add_file,search,add_subdirectory,delete_child,read,write,append,readattr,writeattr,readextattr,writeextattr,readsecurity,delete,file_inherit,directory_inherit" ~/Projects/scratch
-  ```
-
-  A folder in your home folder also needs `llm` let through the home folder itself (it can pass, not look):
-  `chmod +a "user:llm allow search" ~`. Folders inside a marked one are marked too, when they keep its group.
-- **Every path is a full one** (`~/Projects/scratch/a.txt`), and each must be in a marked folder after links are followed;
-  else the command is not run. Your home folder and `/` are never marked, however their group is set.
-- **Two walls.** `llm` may write only where its group may, and the sandbox lets the command write only inside the marked
-  folders the paths are in, and start only that one program. The refused places stay refused.
-- **There is no `rm`.** `trash` moves things into the marked folder's `.coqui-trash`, named by when, so you can get them
-  back; empty it yourself.
-- **What it makes is `llm`'s,** in the folder's group; the ACL lets you change and delete it as your own.
-- **Setting up `llm`** is once per Mac: the user and group (uid and gid 350, no password, shell or home), and one sudoers rule
-  that lets Coqui run `sandbox-exec` as `llm` and nothing else. `llm` cannot use `sudo`.
 
 `coqui:tool-rounds` is how many rounds of tool calls one reply may make, these and the vault's: 8 when it is empty, `0` for
 no tools at all, `none` for no limit. Both are `coqui:` fields, so a chat's tools cannot change them without asking. What is

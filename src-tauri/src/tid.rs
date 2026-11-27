@@ -163,6 +163,7 @@ pub fn plan_body(body: &str, base_offset: usize, piece: usize) -> Vec<usize> {
     cuts.into_iter().map(|c| base_offset + c).collect()
 }
 
+#[cfg(test)]
 pub fn to_node(src: &str, base: Option<&Path>) -> Node {
     let (meta, body) = parse_tid(src);
     let mut kids = Vec::new();

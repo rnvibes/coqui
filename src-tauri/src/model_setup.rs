@@ -54,9 +54,9 @@ pub fn needed(conn: &Connection) -> Result<bool, String> {
     Ok(load_note(conn, &id)?.is_some_and(|t| model_note::spec_of(&t).is_empty()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn setup_needed(state: State<AppState>) -> Result<bool, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     needed(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn)
 }
 
@@ -176,7 +176,7 @@ pub fn look(conn: &Connection, path: &str) -> Result<Look, String> {
 
 #[tauri::command(async)]
 pub fn setup_look(state: State<AppState>, path: String) -> Result<Look, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     look(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn, &path)
 }
 
@@ -257,7 +257,7 @@ pub fn save(conn: &Connection, path: &str, title: Option<&str>, mmproj: Option<&
 pub fn setup_save(state: State<AppState>, path: String, mmproj: Option<String>, settings: Vec<(String, String)>) -> Result<NoteOut, String> {
     let download = SELECTOR.status();
     let downloaded = download.path.as_deref() == Some(Path::new(&path));
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let conn = &guard.as_ref().ok_or_else(crate::note::no_vault)?.conn;
     let saved = save(conn, &path, downloaded.then_some(download.title.as_str()), mmproj.as_deref(), &settings)?;
     // a download that has been put to use is not offered again
@@ -325,6 +325,17 @@ mod tests {
         let chat = model_note::with_settings(&conn, &chat).unwrap();
         assert_eq!(model_note::choose(&conn, &chat).unwrap().path, model);
         assert_eq!(model_note::mmproj_of(&chat).unwrap(), eye);
+        // the template and a new chat leave the projector blank, and show what it comes to: the model's
+        for blank in [load_note(&conn, "builtin:template-chat").unwrap().unwrap(), crate::llm::open_chat_in(&conn).unwrap()] {
+            assert_eq!(plain(&blank, "mmproj-model"), "", "{}", blank.title);
+            let shown = model_note::inherited_settings(&conn, &blank).unwrap();
+            let of = |name: &str| shown.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone());
+            assert_eq!(of("mmproj-model").as_deref(), Some(eye.as_str()), "{}", blank.title);
+            assert_eq!(of("temperature").as_deref(), Some("0.3"));
+            assert_eq!(of("top-p").as_deref(), Some("llama.cpp's default"));
+            assert_eq!((of("context-window").as_deref(), of("thinking-budget").as_deref()), (Some("32768"), Some("4096")));
+            assert_eq!((of("model"), of("thinking")), (None, None), "what it says itself is not shown again");
+        }
         // again is the same notes, and what it has is what is offered
         assert_eq!(look(&conn, &model).unwrap().settings.iter().find(|(n, _)| n == "temperature").unwrap().1, "0.3");
         assert_eq!(save(&conn, &model, None, None, &[]).unwrap().id, note.id);

@@ -1,6 +1,7 @@
 import { showBackups } from './backups.js';
 import { showExport } from './html-export.js';
-import { askChange, askLock, askRemove, buildOpenBar, buildUnlock, keepDrawn } from './locked.js';
+import { buildOpenBar, buildUnlock } from './locked.js';
+import { createNoteLocks } from './note-locks.js';
 import { isBlankDraft } from './draft.js';
 import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
@@ -27,7 +28,6 @@ import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
 import { buildFeedBar, isFeed } from './feed-bar.js';
 import { buildModelBar, isModel } from './model-bar.js';
-import { straightQuotes } from './quotes.js';
 import { addLogInputs } from './log-input.js';
 import { pathCompletion } from './path-complete.js';
 import { acceptCompletion } from '@codemirror/autocomplete';
@@ -39,21 +39,22 @@ import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
 import { thumbnailPreviews } from './lang/thumbnails.js';
-import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, toggleInline, widgetTitle } from './inline-format.js';
-import { buildChatComposer } from './chat-composer.js';
-import { createChatStream } from './chat-stream.js';
+import { INLINE_FORMATS } from './inline-format.js';
+import { buildEditToolbar } from './edit-toolbar.js';
+import { createFieldsEditor, fieldShape } from './note-fields.js';
+import { askConfirm, askConflict } from './dialogs.js';
+import { createVimScroll } from './vim-scroll.js';
+import { wireUiWidgets } from './ui-widgets.js';
 import { createEvents } from './events.js';
 import { wireDisplay } from './display.js';
-import { buildReplComposer } from './repl-composer.js';
+import { createNoteRepl } from './note-repl.js';
+import { createNoteChat } from './note-chat.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline } from './modeline.js';
-
-const LOCKABLE = ['text/vnd.coqui', 'text/markdown', 'text/plain']; // as locked.rs has them, which has the last word
-const CHAT_TEMPLATE = '@:/template/chat';
 
 let teardown = null;
 
@@ -148,7 +149,7 @@ export function showNote(root, status, onLock, notice = '') {
     textEl: bodyEl,
     canEdit: () => !isReplNote() && note.lock !== 'locked',
     onEdit: () => enqueue(async () => editNote()),
-    menuItems: noteMenuItems,
+    menuItems: () => locks.noteMenuItems(),
   });
   const chatHeader = createChatHeader({
     host: noteHeader.slot,
@@ -280,7 +281,7 @@ export function showNote(root, status, onLock, notice = '') {
     note.tags = n.tags ?? [];
     note.fields = (n.fields ?? []).map(fieldShape);
     everSaved = saved;
-    if (note.lock === 'open') openIds.add(note.id);
+    if (note.lock === 'open') locks.opened(note.id);
     base = saved ? snapshot(n.revision) : null;
     promise = promised;
     prefab = made;
@@ -460,134 +461,16 @@ export function showNote(root, status, onLock, notice = '') {
   });
 
   // ---- fields -------------------------------------------------------------
-  // a field as the page keeps it: `when` is what the backend says of a time of day, `floating` or its zone
-  const fieldShape = (f) => ({ name: f.name, text: f.text, when: f.when ?? null });
-
-  // What is not built yet, said in red where it would be, with the decision it waits for.
-  const FLOATING_TODO =
-    'not implemented: the zone button (it shows after hovering 3 seconds) and its zone picker. ' +
-    'Decision required: adding a zone keeps the reading (15:00 here becomes 15:00 there) rather than converting the moment (15:00 here becomes 18:00 there). ' +
-    "Also not implemented: a change of this computer's zone while the app is open is noticed only when the vault is next opened.";
-  const ZONED_TODO =
-    'not implemented: decision required: a date-time control cannot show this time in your own zone; it edits the reading in the time’s zone and keeps the zone.';
-
-  // The (:key value) of the field being edited, in the modeline's toast while its inputs have focus.
-  let fieldToast = null;
-  function sayField(key, value) {
-    fieldToast = key ? paintModeline.toast(`(:${key}${value ? ` ${value}` : ''})`, { sticky: true }) : (paintModeline.clearToast(fieldToast), null);
-  }
-  function unsayField() {
-    paintModeline.clearToast(fieldToast);
-    fieldToast = null;
-  }
-  // an expression's quotes are straight, whatever macOS made of them; the caret stays where it is
-  fieldsEl.addEventListener('input', (e) => {
-    const box = e.target;
-    if (!box.classList?.contains('field-value')) return;
-    const plain = straightQuotes(box.value);
-    if (plain === box.value) return;
-    const { selectionStart, selectionEnd } = box;
-    box.value = plain;
-    box.setSelectionRange(selectionStart, selectionEnd);
-  }, true);
-
-  function paintFields() {
-    fieldsEl.replaceChildren();
-    note.fields.forEach((f, index) => {
-      const input = el('input', '', { type: 'text', value: f.text, className: 'field-value', autocomplete: 'off' });
-      input.addEventListener('input', () => {
-        f.text = input.value;
-        sayField(f.name, f.text);
-      });
-      input.addEventListener('focus', () => sayField(f.name, f.text));
-      input.addEventListener('blur', unsayField);
-      const label = el('span', `${f.name}:`, { className: 'field-name' });
-      const remove = el('button', '', { type: 'button', title: 'Remove field', ariaLabel: 'Remove field' });
-      remove.append(icon('trash-simple'));
-      remove.addEventListener('click', () => {
-        note.fields.splice(index, 1);
-        paintFields();
-      });
-      const actions = el('span', '', { className: 'field-actions' });
-      actions.append(remove);
-      if (f.when) {
-        actions.append(' ', el('span', f.when, { className: 'field-when' }));
-      }
-      fieldsEl.append(label, input, actions);
-      if (f.when) {
-        fieldsEl.append(el('div', f.when === 'floating' ? FLOATING_TODO : ZONED_TODO, { className: 'not-implemented' }));
-      }
-    });
-
-    const nameIn = el('input', '', { type: 'text', placeholder: 'Key', className: 'field-key', autocomplete: 'off' });
-    const valueIn = el('input', '', { type: 'text', placeholder: 'Value', className: 'field-value', autocomplete: 'off' });
-    const add = el('button', '', { type: 'button', title: 'New field', ariaLabel: 'New field' });
-    add.append(icon('plus'));
-    const doAdd = () => {
-      const name = nameIn.value.trim();
-      if (!name) return;
-      const existing = note.fields.find((f) => f.name === name);
-      if (existing) existing.text = valueIn.value;
-      else note.fields.push({ name, text: valueIn.value });
-      paintFields();
-      fieldsEl.querySelector('input[placeholder="Key"]').focus();
-    };
-    add.addEventListener('click', doAdd);
-    nameIn.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        valueIn.focus();
-      }
-    });
-    valueIn.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        doAdd();
-      }
-    });
-    const addActions = el('span', '', { className: 'field-actions' }); // the same cell as a field's trash button
-    addActions.append(add);
-    const sayAdd = () => {
-      const k = nameIn.value.trim();
-      sayField(k, valueIn.value);
-    };
-    nameIn.addEventListener('input', sayAdd);
-    valueIn.addEventListener('input', sayAdd);
-    for (const input of [nameIn, valueIn]) {
-      input.addEventListener('focus', sayAdd);
-      input.addEventListener('blur', unsayField);
-    }
-    fieldsEl.append(nameIn, valueIn, addActions);
-  }
+  const fieldsEditor = createFieldsEditor({
+    el: fieldsEl,
+    note,
+    toast: (text, opts) => paintModeline.toast(text, opts),
+    clearToast: (t) => paintModeline.clearToast(t),
+  });
+  const paintFields = () => fieldsEditor.paint();
 
   // ---- toolbar ------------------------------------------------------------
-  function applyFormat(fmt) {
-    if (!view) return;
-    const { from, to } = view.state.selection.main;
-    const change = toggleInline(view.state.doc.toString(), from, to, fmt);
-    view.dispatch({ changes: change.changes, selection: change.selection });
-    view.focus();
-  }
-  function applyBlockWidget(w) {
-    if (!view) return;
-    const { from, to } = view.state.selection.main;
-    const change = applyWidget(view.state.doc.toString(), from, to, w);
-    view.dispatch({ changes: change.changes, selection: change.selection });
-    view.focus();
-  }
-  /** A toolbar button: an icon, a tooltip, and what it does to the editor's selection, which pressing it keeps. */
-  function toolbarButton(item, title, onClick) {
-    const b = el('button', '', { type: 'button', title });
-    b.setAttribute('aria-label', item.title);
-    b.append(el('i', '', { className: `ph ${item.icon}` }));
-    b.tabIndex = -1; // the editor is the first stop; the toolbar is for the pointer
-    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
-    b.addEventListener('click', () => onClick(item));
-    toolbar.append(b);
-  }
-  for (const fmt of INLINE_FORMATS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
-  for (const fmt of INLINE_WIDGETS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
-  for (const w of BLOCK_WIDGETS) toolbarButton(w, widgetTitle(w), applyBlockWidget);
+  const { applyFormat } = buildEditToolbar(toolbar, () => view);
 
   // Extract: the selection becomes a note of its own (in a modal, tagged with this note), and is replaced here
   // by a transclusion of it. Only the new note is saved; this one is saved as it always is.
@@ -773,53 +656,6 @@ export function showNote(root, status, onLock, notice = '') {
     });
   }
 
-  function wireUiWidgets(root) {
-    for (const tabs of root.querySelectorAll('.ui-tabs')) {
-      if (tabs.dataset.wired) continue;
-      tabs.dataset.wired = '1';
-      const activate = (btn) => {
-        const idx = btn.getAttribute('data-tab-index');
-        if (idx === null) return;
-        const bar = btn.parentElement;
-        if (bar) {
-          for (const b of bar.querySelectorAll('.ui-tab-btn')) {
-            const on = b === btn;
-            b.classList.toggle('active', on);
-            b.setAttribute('aria-selected', on ? 'true' : 'false');
-          }
-        }
-        for (const p of tabs.children) {
-          if (p.classList?.contains('ui-tab-panel')) {
-            p.hidden = p.getAttribute('data-tab-panel') !== idx;
-          }
-        }
-      };
-      tabs.addEventListener('click', (e) => {
-        const btn = e.target.closest?.('.ui-tab-btn');
-        if (btn && tabs.contains(btn)) activate(btn);
-      });
-      tabs.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        const btn = e.target.closest?.('.ui-tab-btn');
-        if (btn && tabs.contains(btn)) {
-          e.preventDefault();
-          activate(btn);
-        }
-      });
-    }
-    for (const sp of root.querySelectorAll('.ui-spoiler')) {
-      if (sp.dataset.wired) continue;
-      sp.dataset.wired = '1';
-      sp.addEventListener('click', () => sp.classList.toggle('revealed'));
-      sp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          sp.classList.toggle('revealed');
-        }
-      });
-    }
-  }
-
   /** Enter in the box of an interstitial log: the backend files the text under the current minute; this page follows. */
   async function logEntry(noteId, text) {
     if (noteId === note.id) {
@@ -910,7 +746,7 @@ export function showNote(root, status, onLock, notice = '') {
         bodyEl.innerHTML = html;
         decorate(bodyEl);
       }
-      if (turnHere()) bodyEl.append(...(note.content === llmTurn.before ? llmTurn.boxes : llmTurn.boxes.slice(1)));
+      bodyEl.append(...chat.turnBoxes());
     } catch (e) {
       if (ticket !== paintTicket) return;
       bodyEl.textContent = '';
@@ -998,137 +834,26 @@ export function showNote(root, status, onLock, notice = '') {
     void refreshSidebar();
   }
 
-  // A REPL note: its text is the log, and the box under it runs an input (see repl_note.rs). What was run is kept here,
-  // by note, so the up arrow still finds it after the page repaints. `lastTitle` is the note that was open before.
-  const isReplNote = () => note.content_type === 'vnd.note-repl';
-  const replHistory = new Map();
-  let activeReplComposer = null;
-  let lastTitle = null;
-
-  function paintReplComposer() {
-    activeReplComposer?.destroy();
-    activeReplComposer = null;
-    footerEl.querySelector('.repl-composer')?.remove();
-    const isRepl = mode === 'view' && !stage.current && isReplNote();
-    viewEl.classList.toggle('repl-note', isRepl);
-    if (!isRepl) return;
-    if (!replHistory.has(note.id)) replHistory.set(note.id, []);
-    activeReplComposer = buildReplComposer({
-      getPrompt: () => call('repl_prompt', { id: note.id, lastNote: lastTitle }),
-      history: replHistory.get(note.id),
-      onSubmit: (text) => enqueue(() => runRepl(text)),
-    });
-    footerEl.append(activeReplComposer.el);
-    showChatNotice(); // a chat still going on is said again when the page is drawn again
-  }
-
-  // The chat this REPL started last, while it goes on: its notice stays above the prompt, follows what the model is doing,
-  // and goes when the chat answers, which the backend has by then added to the log (see chat_jobs.rs).
-  let replChat = null; // { handle, title, replNoteId, status, pieces, thought, startedAt }
-  let replChatTimer = null;
-  const CHAT_WORDS = { queued: 'waiting for the model', thinking: 'thinking…', responding: 'answering…' };
-  /** The chat is over (or there is none): stop counting seconds. */
-  /** The page says the model is at work (the aurora around the prompt box shows it) while a chat message or a REPL chat goes on. */
-  function syncWorking() {
-    chatSide.setSending(turnHere());
-    document.documentElement.toggleAttribute('data-working', Boolean(llmTurn && llmTurn.state !== 'paused') || Boolean(replChat));
-  }
-  function endChat() {
-    replChat = null;
-    syncWorking();
-    clearInterval(replChatTimer);
-    replChatTimer = null;
-  }
-  function showChatNotice() {
-    if (!replChat || !activeReplComposer || replChat.replNoteId !== note.id) return;
-    // a question asked in a chat that goes on says so, and so does a new chat made because the last was nearly full
-    const which = replChat.rolledOver ? ' (new: the last was nearly full)' : replChat.reused ? ' (same conversation)' : '';
-    // a model can think for minutes: how many pieces it has given (about a token each) and for how long shows it is working
-    const pieces = replChat.pieces ? `, ${replChat.pieces} tokens` : '';
-    const seconds = Math.max(0, Math.round((Date.now() - replChat.startedAt) / 1000));
-    // while it thinks, the end of the thought is shown: the thoughts are the wait, and are kept only if the chat says so
-    const thought = replChat.status === 'thinking' && replChat.thought ? ` — ${replChat.thought}` : '';
-    activeReplComposer.notice(`chat "${replChat.title}"${which}: ${CHAT_WORDS[replChat.status] || replChat.status}${pieces} (${seconds} s)${thought}`, { stay: true });
-    // and the seconds go on while nothing else is said (the model reading its prompt, or waiting its turn)
-    if (!replChatTimer) replChatTimer = setInterval(showChatNotice, 1000);
-  }
-
-  /** What the backend says of a chat a REPL started. */
-  async function onReplChat({ handle, replNoteId, status, text }) {
-    if (!replChat || replChat.handle !== handle) return;
-    if (status === 'done') {
-      endChat();
-      if (!isReplNote() || note.id !== replNoteId || mode !== 'view') {
-        activeReplComposer?.clearNotice();
-        return;
-      }
-      // the answer is in the log now: read it, and draw the page again around what was being typed
-      const typed = activeReplComposer?.value() ?? '';
-      const fresh = await call('get_note', { id: note.id });
-      if (fresh) {
-        applySaved(fresh);
-        await paintView();
-        paintModeline();
-        viewEl.scrollTop = viewEl.scrollHeight;
-        activeReplComposer?.setValue(typed);
-        activeReplComposer?.focus();
-      }
-      activeReplComposer?.clearNotice();
-    } else if (status === 'not-found' || status === 'error') {
-      const title = replChat.title;
-      endChat();
-      activeReplComposer?.error(`chat "${title}": ${status === 'not-found' ? 'the model was not found: ' : ''}${text}`);
-    } else if (status === 'cancelled') {
-      endChat();
-      activeReplComposer?.clearNotice();
-    } else if (status === 'thought') {
-      replChat.thought = text;
-      showChatNotice();
-    } else {
-      replChat.status = status;
-      if (text) replChat.pieces = Number(text) || 0;
-      showChatNotice();
-    }
-  }
-
-  // anywhere on a REPL note's page is the input, as in a terminal (but not a link, or text being selected)
-  viewEl.addEventListener('click', (e) => {
-    if (!viewEl.classList.contains('repl-note') || !activeReplComposer) return;
-    if (e.target.closest('a, button, input, textarea, summary') || !window.getSelection()?.isCollapsed) return;
-    activeReplComposer.focus();
+  // A REPL note: its text is the log, and the box under it runs an input (see repl_note.rs).
+  const repl = createNoteRepl({
+    note,
+    getMode: () => mode,
+    stage,
+    viewEl,
+    footerEl,
+    call,
+    enqueue,
+    save,
+    syncFromEditor,
+    applySaved,
+    paintView,
+    paintModeline,
+    refreshSidebar,
+    setMessage,
+    showLoaded,
+    syncWorking: () => chat.syncWorking(),
   });
-
-  /** Run an input. Gives nothing when it worked, or the reason it did not (the box shows it and keeps the input). */
-  async function runRepl(text) {
-    syncFromEditor();
-    if (!(await save())) return 'The note could not be saved first.';
-    // (`save` leaves a REPL note that is only being viewed alone: its log is written by the backend, and a chat may have
-    // added to it since the page last read it)
-    let result;
-    try {
-      result = await call('repl_run', { id: note.id, input: text, lastNote: lastTitle });
-    } catch (e) {
-      return String(e);
-    }
-    applySaved(result.note);
-    setMessage('');
-    await paintView();
-    paintModeline();
-    void refreshSidebar();
-    viewEl.scrollTop = viewEl.scrollHeight;
-    activeReplComposer?.focus();
-    // something the REPL says that is not part of the log: a chat started, or what the model is doing
-    if (result.chat) {
-      // a chat that goes on keeps its notice up until it answers
-      endChat();
-      replChat = { handle: result.chat.handle, title: result.chat.title, reused: Boolean(result.chat.reused), rolledOver: Boolean(result.chat.rolled_over), replNoteId: note.id, status: 'queued', pieces: 0, startedAt: Date.now() };
-      syncWorking();
-      showChatNotice();
-    } else if (result.notice) {
-      activeReplComposer?.notice(result.notice);
-    }
-    return null;
-  }
+  const { isReplNote, paintReplComposer, openRepl } = repl;
 
   /** Edit ▸ Remove Thought Blocks: take what the model thought out of this chat note, and keep the questions and answers. */
   async function removeThoughts() {
@@ -1222,209 +947,31 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
-  /** `:repl`: a new REPL note, made from the template `@:/template/repl`. */
-  async function openRepl() {
-    syncFromEditor();
-    if (!(await save())) return;
-    let created;
-    try {
-      created = await call('new_from_template', { template: '@:/template/repl', title: '' });
-    } catch (e) {
-      return setMessage(`Could not make a REPL: ${e} (its template is @:/template/repl; :restore-initial-notes brings it back)`);
-    }
-    await showLoaded(created);
-    void refreshSidebar();
-    activeReplComposer?.focus();
-  }
-
-  const isLlmNote = () => note.content_type === 'vnd.note-chat';
-  let activeChatComposer = null;
-
-  // a chat, and the template new ones begin with, have a bar of settings and a header
-  const hasChatSide = () => mode === 'view' && !stage.current && everSaved && (isLlmNote() || note.title === CHAT_TEMPLATE);
-  const paintChatSide = () => chatSide.paint(hasChatSide() ? note.id : null);
-  const paintChatHeader = () => chatHeader.paint(hasChatSide() ? note : null, isLlmNote());
-
-  function dropLlmComposer() {
-    activeChatComposer?.destroy();
-    activeChatComposer?.el.remove();
-    activeChatComposer = null;
-  }
-
-  function paintLlmComposer() {
-    dropLlmComposer();
-    const isChat = mode === 'view' && !stage.current && isLlmNote();
-    viewEl.classList.toggle('llm-chat', isChat);
-    prepareModel(isChat);
-    if (!isChat) return;
-    activeChatComposer = buildChatComposer({
-      call,
-      onSubmit: (text) => {
-        if (llmTurn) {
-          setMessage('Another chat is being answered. Stop it, or wait for it, to send this.');
-          return false;
-        }
-        void enqueue(() => sendLlmMessage(text));
-        return true;
-      },
-      onStop: () => controlTurn('stopping', 'llm_stop'),
-      onPause: (paused) => controlTurn(paused ? 'paused' : 'running', 'llm_pause', { paused }),
-      onRefreshSidebar: () => refreshSidebar(),
-      setMessage,
-    });
-    // in the note's footer, after the last message: part of the page, not laid over it
-    footerEl.append(activeChatComposer.el);
-    if (turnHere()) activeChatComposer.setTurn(llmTurn.state);
-    syncWorking();
-  }
-
-  // The answer being written: in which chat, and what it is doing. Not queued: the queue waits for the answer.
-  let llmTurn = null; // { noteId, state, boxes, before }
-  const turnHere = () => llmTurn?.noteId === note.id;
-  function setTurn(turn) {
-    llmTurn = turn;
-    if (!turn || turnHere()) activeChatComposer?.setTurn(turn?.state);
-    syncWorking();
-  }
-  async function controlTurn(state, command, args = {}) {
-    const turn = llmTurn;
-    if (!turn || turn.state === 'stopping') return;
-    const was = turn.state;
-    setTurn({ ...turn, state });
-    try {
-      await call(command, { noteId: turn.noteId, ...args });
-    } catch (e) {
-      if (llmTurn?.noteId === turn.noteId) setTurn({ ...turn, state: was });
-      setMessage(String(e));
-    }
-  }
-
-  // A turn the page itself sends streams into the page; one started from a REPL writes what the model has given so far into
-  // the chat note, and tells the page (`chat:updated`) to read it again, keeping the box where you are typing.
-  let chatRefresh = null; // the refresh in progress, and whether another was asked for meanwhile
-  async function refreshChatFromBackend() {
-    if (chatRefresh) {
-      chatRefresh.again = true;
-      return;
-    }
-    chatRefresh = { again: false };
-    try {
-      do {
-        chatRefresh.again = false;
-        if (turnHere() || !isLlmNote() || mode !== 'view' || stage.current) return;
-        const id = note.id;
-        const fresh = await call('get_note', { id });
-        if (!fresh || turnHere() || note.id !== id || mode !== 'view') return;
-        const atEnd = viewEl.scrollHeight - viewEl.scrollTop - viewEl.clientHeight < 120;
-        applySaved(fresh);
-        const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
-        if (turnHere() || note.id !== id) return;
-        bodyEl.innerHTML = html;
-        decorate(bodyEl);
-        if (atEnd) viewEl.scrollTop = viewEl.scrollHeight;
-      } while (chatRefresh.again);
-    } catch (e) {
-      setMessage(String(e));
-    } finally {
-      chatRefresh = null;
-    }
-  }
-
-  /** A tool the model called wants to change a note: ask, and tell the backend the answer (Esc is no). */
-  function askToolApproval(payload) {
-    const dlg = el('dialog', '', { className: 'tool-approval-dialog' });
-    const title = el('h3', `Approve tool write: ${payload.toolName}`);
-    const desc = el('p', payload.summary || 'The tool requested to modify a note.');
-    const actions = el('div', '', { className: 'tool-approval-actions' });
-    const approveBtn = el('button', 'Approve', { type: 'button' });
-    const rejectBtn = el('button', 'Reject', { type: 'button' });
-    const finish = (approved) => {
-      dlg.close();
-      dlg.remove();
-      void call('resolve_tool_approval', { id: payload.id, approved });
-    };
-    approveBtn.addEventListener('click', () => finish(true));
-    rejectBtn.addEventListener('click', () => finish(false));
-    dlg.addEventListener('cancel', (e) => {
-      e.preventDefault();
-      finish(false);
-    });
-    actions.append(approveBtn, ' ', rejectBtn);
-    dlg.append(title, desc, actions);
-    document.body.append(dlg);
-    dlg.showModal();
-  }
-
-  /** Send a post. The queue waits for it to be sent, and not for the answer: the page can be left meanwhile. */
-  async function sendLlmMessage(text) {
-    syncFromEditor();
-    if (!(await save())) return activeChatComposer?.setTurn(null);
-    const userPreview = el('div', '', { className: 'llm-user-preview' });
-    const streamBox = el('div', '', { className: 'llm-streaming' });
-    bodyEl.append(userPreview, streamBox);
-    const noteId = note.id;
-    // the boxes are drawn again when the page is; the post only until the note's own text has it
-    setTurn({ noteId, state: 'running', boxes: [userPreview, streamBox], before: note.content });
-    const quoted = text
-      .trim()
-      .split('\n')
-      .map((l) => (l.trim() ? `> ${l}` : '>'))
-      .join('\n');
-    try {
-      userPreview.innerHTML = await call('render', { content: quoted, contentType: 'text/vnd.coqui', noteId });
-      decorate(userPreview);
-    } catch {
-      userPreview.textContent = quoted;
-    }
-    viewEl.scrollTop = viewEl.scrollHeight;
-    void answerTurn(noteId, text, streamBox);
-  }
-
-  async function answerTurn(noteId, text, box) {
-    const stream = createChatStream({
-      box,
-      scroller: viewEl,
-      render: (content) => call('render_chat_markdown', { content }),
-      decorate,
-    });
-    const offs = []; // the listeners this turn adds, taken away when it ends however it ends
-    let updated;
-    let failure = '';
-    try {
-      offs.push(
-        await listen('llm:stream', ({ payload }) => {
-          if (payload?.noteId === noteId) stream.push(payload.kind, payload.text);
-        }),
-      );
-      offs.push(
-        await listen('llm:tool-approval', ({ payload }) => {
-          if (payload?.noteId === noteId) askToolApproval(payload);
-        }),
-      );
-      const answer = call('llm_chat', { noteId, prompt: text });
-      // pressed before there was a turn to stop or hold: it is told now
-      if (llmTurn.state === 'stopping') void call('llm_stop', { noteId });
-      else if (llmTurn.state === 'paused') void call('llm_pause', { noteId, paused: true });
-      updated = await answer;
-    } catch (e) {
-      failure = String(e);
-    }
-    stream.stop();
-    for (const off of offs) off();
-    await enqueue(async () => {
-      setTurn(null);
-      setMessage(failure);
-      void refreshSidebar();
-      if (note.id !== noteId) return; // it was left: the answer is in the note
-      updated ??= await call('get_note', { id: noteId }); // a failed turn has kept the post
-      if (updated) applySaved(updated);
-      await paintView();
-      paintModeline();
-      if (stage.current || mode !== 'view') return;
-      viewEl.scrollTop = viewEl.scrollHeight;
-      if (!failure) activeChatComposer?.focus();
-    });
-  }
+  // A chat note: the box under it sends a post, the answer streams in, and the bar beside it is the chat's settings.
+  const chat = createNoteChat({
+    note,
+    getMode: () => mode,
+    getEverSaved: () => everSaved,
+    stage,
+    viewEl,
+    bodyEl,
+    footerEl,
+    chatSide,
+    chatHeader,
+    call,
+    enqueue,
+    save,
+    syncFromEditor,
+    decorate,
+    applySaved,
+    paintView,
+    paintModeline,
+    prepareModel,
+    refreshSidebar,
+    setMessage,
+    replBusy: () => repl.busy(),
+  });
+  const { isLlmNote, hasChatSide, paintChatSide, paintChatHeader, paintLlmComposer, turnHere } = chat;
 
   /** The note on screen has been closed: save it, and show a blank one. */
   async function closeNote() {
@@ -1620,127 +1167,29 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   // ---- notes locked with a password ----------------------------------------
-  // Opened one by one, and locked again by hand, after a while with nothing done, or with the vault.
-  const IDLE = 10 * 60 * 1000;
-  const openIds = new Set();
-  let lastUsed = Date.now();
-  const onUse = () => {
-    lastUsed = Date.now();
-  };
-  const USES = ['keydown', 'pointerdown', 'wheel'];
-  for (const name of USES) document.addEventListener(name, onUse, { capture: true, passive: true });
-  const idleTimer = setInterval(() => {
-    if (openIds.size && Date.now() - lastUsed > IDLE) {
-      onUse(); // asked for once
-      enqueue(lockAll);
-    }
-  }, 15000);
-
-  let drawing = Promise.resolve();
-  /** Keep the drawn page of an open note with it, for exports. Not waited for by a save; locking waits for it. */
-  function draw(id) {
-    drawing = drawing
-      .then(() => keepDrawn(call, id))
-      .catch((e) => {
-        console.error('a locked note could not be drawn', e); // its export says it has not been
-      });
-    return drawing;
-  }
-
-  /** Show the note again as the vault now has it, with nothing of what it was left in the page. */
-  async function showLock(n) {
-    if (n.lock === 'open') openIds.add(n.id);
-    else openIds.delete(n.id);
-    paintTicket++;
-    bodyEl.replaceChildren();
-    putOnPage(n, { saved: true });
-    await showInView();
-  }
-
-  async function openLocked(password) {
-    const n = await call('lock_open', { noteId: note.id, password });
-    if (n.id !== note.id) return void openIds.add(n.id); // another note was gone to meanwhile
-    await showLock(n);
-    draw(n.id);
-  }
-
-  /** `:lock-now`: lock the note on the page again. */
-  async function lockNow() {
-    if (note.lock !== 'open') return setMessage('This note is not an unlocked one.');
-    if (!(await save())) return;
-    await drawing;
-    await call('lock_close', { noteId: note.id });
-    await showLock(await call('get_note', { id: note.id }));
-  }
-
-  async function lockAll() {
-    if (note.lock === 'open' && !(await save())) return; // it cannot be saved: what was written is not thrown away
-    await drawing;
-    await call('lock_close', { noteId: null });
-    openIds.clear();
-    if (dialogEl.open) dialogEl.close();
-    if (note.lock === 'open') {
-      await showLock(await call('get_note', { id: note.id }));
-      setMessage('Locked: nothing was done for a while.');
-    }
-  }
-
-  /** `:lock-note`, File ▸ Lock Note: lock it with a new password, or an unlocked one again. */
-  async function lockNote() {
-    if (dialogEl.open) return;
-    if (note.lock === 'open') return lockNow();
-    if (note.lock === 'locked') return setMessage('This note is locked.');
-    syncFromEditor();
-    if (!(await save())) return;
-    if (!everSaved) return setMessage('There is nothing to lock.');
-    const { id } = note;
-    const made = await askLock(dialogEl, note.title, ({ password }) => call('lock_note', { noteId: id, base: base.revision, password }));
-    if (!made) return;
-    await showLock(made.done);
-    await draw(id);
-    void refreshSidebar();
-    setMessage('Locked. It is open until you lock it, or for ten minutes with nothing done.');
-  }
-
-  async function changeNotePassword() {
-    if (dialogEl.open) return;
-    if (!note.lock) return setMessage('This note has no password.');
-    if (note.lock === 'open' && !(await save())) return;
-    await drawing;
-    const { id } = note;
-    const made = await askChange(dialogEl, note.title, ({ password, newPassword }) => call('lock_change', { noteId: id, password, newPassword }));
-    if (!made) return;
-    await showLock(made.done);
-    setMessage('The password was changed.');
-  }
-
-  /** What the menu in the note's header offers, as the note is now. */
-  function noteMenuItems() {
-    if (note.lock) {
-      return [
-        ['Change Password…', 'password', () => enqueue(changeNotePassword)],
-        ['Remove Lock…', 'lock-open', () => enqueue(removeLock)],
-      ];
-    }
-    const lockable = everSaved && !note.media && LOCKABLE.includes(note.content_type) && !note.title.startsWith('@:/');
-    return lockable ? [['Encrypt Note…', 'lock', () => enqueue(lockNote)]] : [];
-  }
-
-  async function removeLock() {
-    if (dialogEl.open) return;
-    if (!note.lock) return setMessage('This note is not locked.');
-    if (note.lock === 'open' && !(await save())) return;
-    await drawing;
-    const { id } = note;
-    const made = await askRemove(dialogEl, note.title, ({ password }) => call('lock_remove', { noteId: id, password }));
-    if (!made) return;
-    await showLock(made.done);
-    setMessage('The lock was taken off.');
-  }
-
-  // ---- commands: :w, :saveas, :lock ---------------------------------------
   const dialogEl = el('dialog');
   root.append(dialogEl);
+  const locks = createNoteLocks({
+    note,
+    getEverSaved: () => everSaved,
+    getBase: () => base,
+    dialogEl,
+    bodyEl,
+    call,
+    enqueue,
+    save,
+    syncFromEditor,
+    putOnPage,
+    showInView,
+    cancelPaint: () => {
+      paintTicket++;
+    },
+    refreshSidebar,
+    setMessage,
+  });
+  const { draw, openLocked, lockNow, lockNote, changeNotePassword, removeLock } = locks;
+
+  // ---- commands: :w, :saveas, :lock ---------------------------------------
 
   function openSaveAs() {
     if (!scratch) {
@@ -1826,61 +1275,13 @@ export function showNote(root, status, onLock, notice = '') {
       return;
     }
     if (!(await save())) return;
-    await drawing;
+    await locks.drawn();
     const closed = await invoke('lock');
     onLock(closed?.warning ?? '');
   }
 
-  /** A modal question. Resolves true only for the button that does the thing; Esc and Cancel say no,
-   *  and Cancel is the button that has the focus, so a stray Enter does nothing. */
-  function confirmDialog(heading, text, label) {
-    return new Promise((resolve) => {
-      const form = el('form', '', { method: 'dialog' });
-      const yes = el('button', label, { type: 'submit' });
-      const no = el('button', 'Cancel', { type: 'button' });
-      let settled = false;
-      // answer from the buttons themselves; the dialog's own close event (Esc) is the fallback
-      const finish = (answer) => {
-        if (settled) return;
-        settled = true;
-        resolve(answer);
-        if (dialogEl.open) dialogEl.close();
-      };
-      form.append(el('h2', heading), el('p', text), yes, ' ', no);
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        finish(true);
-      });
-      no.addEventListener('click', () => finish(false));
-      dialogEl.addEventListener('close', () => finish(false), { once: true });
-      dialogEl.replaceChildren(form);
-      dialogEl.showModal();
-      no.focus();
-    });
-  }
-
-  /** What to do about parts of a note changed both here and elsewhere: 'mine', 'copy', or null to leave it unsaved. */
-  function conflictDialog(names, mayCopy = true) {
-    return new Promise((resolve) => {
-      const form = el('form', '', { method: 'dialog' });
-      const copy = el('button', 'Keep both', { type: 'button', title: 'Save yours as a note of its own, and keep this one as it is in the vault' });
-      const mine = el('button', 'Use mine', { type: 'button', title: 'Save yours over the other change' });
-      const no = el('button', 'Cancel', { type: 'button' });
-      const finish = (answer) => {
-        resolve(answer); // only the first answer counts
-        if (dialogEl.open) dialogEl.close();
-      };
-      copy.addEventListener('click', () => finish('copy'));
-      mine.addEventListener('click', () => finish('mine'));
-      no.addEventListener('click', () => finish(null));
-      copy.hidden = !mayCopy;
-      form.append(el('h2', 'This note was changed elsewhere'), el('p', `Both changed: ${names.join(', ')}.`), copy, ' ', mine, ' ', no);
-      dialogEl.addEventListener('close', () => finish(null), { once: true });
-      dialogEl.replaceChildren(form);
-      dialogEl.showModal();
-      (mayCopy ? copy : mine).focus();
-    });
-  }
+  const confirmDialog = (heading, text, label) => askConfirm(dialogEl, heading, text, label);
+  const conflictDialog = (names, mayCopy = true) => askConflict(dialogEl, names, mayCopy);
 
   /** Show a blank note, in view mode, with nothing saved behind it. */
   async function showBlank() {
@@ -1918,7 +1319,7 @@ export function showNote(root, status, onLock, notice = '') {
   async function exportHtml() {
     if (dialogEl.open) return;
     if (mode === 'edit' && !(await save())) return;
-    await drawing;
+    await locks.drawn();
     const name = scratch ? 'Notes' : vaultPath.split(/[\\/]/).pop().split('.')[0] || 'Notes';
     try {
       await showExport(dialogEl, call, name, setMessage);
@@ -2066,7 +1467,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
-    if (note.id && note.id !== n.id && note.title && !isReplNote()) lastTitle = note.title;
+    if (note.id && note.id !== n.id && note.title && !isReplNote()) repl.setLastTitle(note.title);
     stage.close();
     putOnPage(n, { saved: true });
     await showInView();
@@ -2220,59 +1621,7 @@ export function showNote(root, status, onLock, notice = '') {
   });
 
   // ---- keys in view mode --------------------------------------------------
-  let lastGAt = 0;
-  function handleVimScroll(e, target) {
-    if (e.metaKey || e.altKey) return false;
-    if (e.ctrlKey) {
-      const k = e.key.toLowerCase();
-      if (k === 'd' || k === 'u' || k === 'f' || k === 'b') {
-        e.preventDefault();
-        const factor = k === 'd' || k === 'u' ? 0.5 : 0.9;
-        const dir = k === 'd' || k === 'f' ? 1 : -1;
-        target.scrollTop += dir * Math.max(60, Math.round(target.clientHeight * factor));
-        lastGAt = 0;
-        return true;
-      }
-      return false;
-    }
-    if (e.key === 'j') {
-      e.preventDefault();
-      target.scrollTop += 60;
-    } else if (e.key === 'k') {
-      e.preventDefault();
-      target.scrollTop -= 60;
-    } else if (e.key === 'h') {
-      e.preventDefault();
-      target.scrollLeft -= 60;
-    } else if (e.key === 'l') {
-      e.preventDefault();
-      target.scrollLeft += 60;
-    } else if (e.key === 'd') {
-      e.preventDefault();
-      target.scrollTop += Math.max(60, Math.round(target.clientHeight * 0.5));
-    } else if (e.key === 'u') {
-      e.preventDefault();
-      target.scrollTop -= Math.max(60, Math.round(target.clientHeight * 0.5));
-    } else if (e.key === 'G') {
-      e.preventDefault();
-      target.scrollTop = target.scrollHeight;
-    } else if (e.key === 'g') {
-      const now = Date.now();
-      if (now - lastGAt <= 400) {
-        e.preventDefault();
-        target.scrollTop = 0;
-        lastGAt = 0;
-      } else {
-        lastGAt = now;
-      }
-      return true;
-    } else {
-      lastGAt = 0;
-      return false;
-    }
-    lastGAt = 0;
-    return true;
-  }
+  const handleVimScroll = createVimScroll();
 
   const onKey = (e) => {
     if (stage.current) {
@@ -2368,21 +1717,19 @@ export function showNote(root, status, onLock, notice = '') {
       if (mode === 'edit' && vimMode === 'insert' && view) await insertClipboardImage(view, null);
     })],
     // what goes on in the vault
-    ['repl:chat', ({ payload }) => enqueue(() => onReplChat(payload))],
+    ['repl:chat', ({ payload }) => enqueue(() => repl.onReplChat(payload))],
     ['model:changed', () => void paintModelBar()],
     ['chat:updated', ({ payload }) => {
-      if (payload && payload.noteId === note.id) void refreshChatFromBackend();
+      if (payload && payload.noteId === note.id) void chat.refreshChatFromBackend();
     }],
   ];
   const listening = LISTENERS.map(([name, handler]) => listen(name, handler));
   teardown = () => {
     for (const off of listening) off.then((f) => f());
     events.dispose();
-    clearInterval(idleTimer);
-    for (const name of USES) document.removeEventListener(name, onUse, { capture: true });
-    endChat();
-    dropLlmComposer();
-    activeReplComposer?.destroy();
+    locks.dispose();
+    repl.dispose();
+    chat.dropLlmComposer();
     document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('click', onExternalLink);

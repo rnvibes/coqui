@@ -466,7 +466,7 @@ pub async fn save_note(state: State<'_, AppState>, note: NoteIn, base: Option<i6
     let refresh_session = session.clone();
     let note_id = note.id.clone();
     let (saved, before) = tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let s = guard.as_ref().ok_or_else(no_vault)?;
         if let Some(base) = base {
             unchanged_since(&s.conn, &note.id, base)?;
@@ -479,7 +479,7 @@ pub async fn save_note(state: State<'_, AppState>, note: NoteIn, base: Option<i6
     .map_err(|e| e.to_string())??;
     if let Some(before) = before {
         tauri::async_runtime::spawn_blocking(move || {
-            let guard = refresh_session.lock().unwrap();
+            let guard = crate::vault::hold(&refresh_session);
             if let Some(s) = guard.as_ref() {
                 if let Err(e) = crate::deps::refresh_after_write(&s.conn, &note_id, before) {
                     eprintln!("could not refresh what depends on a note: {e}");
@@ -546,17 +546,17 @@ pub fn clone_note(conn: &Connection, src: &str, title: &str) -> Result<String, S
     Ok(note.id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 /// The id of the clone.
 pub fn clone_note_command(state: State<AppState>, id: String, title: String) -> Result<String, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     clone_note(&session.conn, &id, &title)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_note(state: State<AppState>, id: String) -> Result<Option<NoteOut>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     session.note(&id)
 }
@@ -642,9 +642,9 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_notes(state: State<AppState>) -> Result<Vec<NoteRef>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     list_notes_in(&session.conn)
 }
@@ -688,9 +688,9 @@ pub fn list_themes_in(conn: &Connection) -> Result<Vec<ThemeRef>, String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_themes(state: State<AppState>) -> Result<Vec<ThemeRef>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     list_themes_in(&session.conn)
 }
@@ -748,9 +748,9 @@ pub fn find_note_for_open(conn: &Connection, title: &str) -> Result<String, Stri
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_note(state: State<AppState>, title: String) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     let id = find_note_for_open(&session.conn, &title)?;
     session.note(&id)?.ok_or_else(|| "that note is gone".to_string())
@@ -884,16 +884,16 @@ pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_note(state: State<AppState>, note_id: String) -> Result<(), String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     remove_note(&session.conn, &note_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_task(state: State<AppState>, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     if let Some(note) = session.open_note(&note_id) {
         if let Some(note) = toggled(&note, at, done)? {
@@ -925,9 +925,9 @@ fn control_text(c: &Control) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_bound(state: State<AppState>, note_id: String, prop: String, control: Control) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     if let Some(note) = session.open_note(&note_id) {
         session.save(&bound(Some(note), &note_id, &prop, &control_text(&control))?)?;

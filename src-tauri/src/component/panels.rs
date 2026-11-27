@@ -273,10 +273,11 @@ impl LibraryPanel {
         Ok(rows)
     }
 
-    /// The annotations tagged `tag`, newest first, as `(id, title)`.
+    /// The annotations tagged `tag`, newest first, as `(id, title)`. The template an annotation is made from is not one.
     fn annotations(cx: &Cx, tag: Option<&str>) -> Result<Vec<(String, String)>, String> {
         let sql = "SELECT n.id, n.title FROM notes n
                    WHERE EXISTS (SELECT 1 FROM note_tag g WHERE g.note_id = n.id AND g.tag = 'annotation')
+                     AND NOT EXISTS (SELECT 1 FROM note_tag g WHERE g.note_id = n.id AND g.tag = ?2)
                      AND (?1 IS NOT NULL AND EXISTS (SELECT 1 FROM note_tag g WHERE g.note_id = n.id AND g.tag = ?1)
                           OR ?1 IS NULL AND NOT EXISTS (SELECT 1 FROM note_tag g JOIN notes r ON r.title = g.tag
                                                         JOIN note_tag b ON b.note_id = r.id AND b.tag = 'bibtex'
@@ -284,7 +285,7 @@ impl LibraryPanel {
                    ORDER BY n.modified DESC";
         let mut stmt = cx.scene.conn.prepare(sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![tag], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map(params![tag, crate::template::TEMPLATE_TAG], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| e.to_string())?
             .flatten()
             .collect();
@@ -328,10 +329,13 @@ impl CQComponent for LibraryPanel {
             items.push(entry);
         }
         if references.is_empty() {
-            items.push(empty("No references yet. Annotate a file and its reference is made for you."));
+            items.push(empty("No references yet. Add a file or type one in above, or annotate a file and its reference is made for you."));
         }
+        // the page puts the form that adds a reference here: a file dropped or chosen, or an entry typed
+        let add = Node::el_attrs("div", vec![("class", "library-add".into()), ("data-mount", "library-add".into())], vec![]);
         let mut children = vec![
             head("Library", None),
+            add,
             Node::el_attrs("ul", vec![("class", "side-list".into())], items),
         ];
         let loose = Self::annotations(cx, None)?;
@@ -397,7 +401,7 @@ mod tests {
         assert!(of(None).contains("<textarea data-bind=\"fields.system-prompt\" data-note=\"builtin:template-chat\""));
         put(&conn, "n1", "Not a chat", &[], &[], crate::content_type::NOTE);
         assert!(of(Some("n1")).contains("is not a chat") && of(Some("gone")).contains("gone"));
-        for (field, value) in [("max-tokens", "8192"), ("context-window", "16384")] {
+        for (field, value) in [("max-tokens", "8192"), ("context-window", "32768")] {
             assert!(html.contains(&format!(r#"data-bind="fields.{field}" data-note="builtin:template-chat" placeholder="{value}" value="""#)), "{field}: {html}");
         }
         // how hard to reason is asked only of a model that thinks
@@ -442,8 +446,11 @@ mod tests {
         assert!(html.contains("Probability Theory") && html.contains("(2003)"), "{html}");
         assert!(html.contains(">A quote</a>") && html.contains(">A stray quote</a>"), "{html}");
         assert!(html.contains("Other annotations"), "{html}");
-        // the template reference is not a reference
+        // the template reference is not a reference, nor the annotation template an annotation
         assert!(!html.contains("@:/template/reference"), "{html}");
+        assert!(!html.contains("builtin:template-annotation") && !html.contains("Annotation Template"), "{html}");
+        // where the page puts the form that adds one
+        assert!(html.contains(r#"data-mount="library-add""#), "{html}");
         let notes = crate::node::to_html(&scene.draw("sidebar.notes"));
         assert!(!notes.contains(">A quote</a>"), "annotations must not be in the Notes panel: {notes}");
     }

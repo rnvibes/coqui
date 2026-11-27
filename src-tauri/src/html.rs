@@ -36,6 +36,7 @@ pub struct Markup {
 /// Form controls are made by `<input>` and its bindings, not by scripts, and
 /// `select` is for queries.
 /// `data` is what a `<view>` of a field writes; it is not a script function, so `data` stays free as a name in scripts.
+#[cfg(test)]
 const NOT_BUILT: &[&str] = &["input", "select", "option", "textarea", "label", "audio", "video", "data"];
 
 /// The most nodes one script may make, so a loop cannot fill memory.

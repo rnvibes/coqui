@@ -41,8 +41,6 @@ pub fn default_system_icon(content_type: &str) -> &'static str {
 /// The field that sets a system note's icon. Only a note with a `builtin:` id is read for it (see `list_notes_in`), so
 /// the `icon` field stays an ordinary one, and a user's note cannot pass itself off as a system note.
 pub const SYSTEM_ICON_FIELD: &str = "coqui:system-icon";
-/// What kind of system note a shipped note is (`setting`, `sidebar`, `font`, `theme`). Only the app sets it: see `note::SYSTEM_FIELD`.
-pub use crate::note::SYSTEM_FIELD;
 
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
@@ -83,10 +81,27 @@ pub const BUILTINS: &[Builtin] = &[
             ("coqui:creates", crate::content_type::LLM),
             ("coqui:title", "(string-append \"Chat \" (format :time \"%Y-%m-%d-%H:%M\" now))"),
             ("icon", "icon:chat-dots"),
-            ("system-prompt", crate::llm::DEFAULT_SYSTEM_PROMPT),
-            ("thinking", "on"),
-            // blank, with the rest left out: those are the model's own
+            // every field a chat reads, as `llm::CHAT_FIELDS` (a test holds them the same); a blank one is the model's own
             (crate::llm::FIELD_MODEL, ""),
+            (crate::llm::FIELD_SYSTEM_PROMPT, crate::llm::DEFAULT_SYSTEM_PROMPT),
+            (crate::llm::FIELD_THINKING, "on"),
+            (crate::llm::FIELD_SHELL, "off"),
+            (crate::llm::FIELD_TOOL_ROUNDS, "8"),
+            (crate::llm::FIELD_REASONING_EFFORT, ""),
+            (crate::llm::FIELD_THINKING_BUDGET, ""),
+            (crate::llm::FIELD_SAVE_THOUGHTS, ""),
+            (crate::llm::FIELD_MMPROJ, ""),
+            (crate::llm::FIELD_CONTEXT_WINDOW, ""),
+            (crate::llm::FIELD_MAX_TOKENS, ""),
+            ("temperature", ""),
+            ("top-p", ""),
+            ("top-k", ""),
+            ("min-p", ""),
+            ("repeat-penalty", ""),
+            ("frequency-penalty", ""),
+            ("presence-penalty", ""),
+            ("typical-p", ""),
+            ("seed", ""),
         ],
         tags: &[crate::template::TEMPLATE_TAG, "llm"],
     },
@@ -826,9 +841,9 @@ pub fn font_settings_in(conn: &Connection) -> Result<Vec<crate::note::NoteOut>, 
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_font_settings(state: State<'_, crate::vault::AppState>) -> Result<Vec<crate::note::NoteOut>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     font_settings_in(&s.conn)
 }
@@ -921,7 +936,7 @@ pub fn restore_named(conn: &Connection, name: &str) -> Result<Restored, String> 
 pub async fn restore_initial_notes(state: State<'_, crate::vault::AppState>) -> Result<Restored, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
         restore(&s.conn)
     })
@@ -933,7 +948,7 @@ pub async fn restore_initial_notes(state: State<'_, crate::vault::AppState>) -> 
 pub async fn restore_initial_note(state: State<'_, crate::vault::AppState>, name: String) -> Result<Restored, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
         restore_named(&s.conn, &name)
     })
@@ -944,7 +959,7 @@ pub async fn restore_initial_note(state: State<'_, crate::vault::AppState>, name
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note::{find_note_id, load_note};
+    use crate::note::{find_note_id, load_note, SYSTEM_FIELD};
 
     #[test]
     fn restore_named_puts_back_one_note_by_title_short_name_or_label() {

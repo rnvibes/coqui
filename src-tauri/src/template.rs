@@ -184,9 +184,9 @@ pub fn prefab_in(conn: &Connection, template: &str, title: &str, vars: &Vars) ->
 }
 
 /// `prefab_in` for the page, which prefills a form from it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fill_template(state: State<'_, crate::vault::AppState>, template: String, title: Option<String>, vars: Option<Vars>) -> Result<Option<NoteIn>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     Ok(prefab_in(&session.conn, &template, title.as_deref().unwrap_or(""), &vars.unwrap_or_default()))
 }
@@ -209,9 +209,9 @@ pub fn new_from_template_in(conn: &Connection, template: &str, title: &str) -> R
     load_note(conn, &id)?.ok_or_else(|| "the new note is gone".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn new_from_template(state: State<'_, crate::vault::AppState>, template: String, title: String) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     new_from_template_in(&session.conn, &template, &title)
 }

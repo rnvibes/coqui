@@ -134,6 +134,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             content_type::content_types,
             fonts::system_fonts,
             citation::ensure_citation,
+            citation::entry_types,
+            citation::new_reference,
             citation::prepare_citation,
             citation::update_citation_fields,
             feed::refresh_feed,
@@ -167,6 +169,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             model_note::model_unload,
             model_note::model_prepare,
             model_note::set_chat_model,
+            model_note::chat_inherited_settings,
             model_setup::setup_needed,
             model_setup::setup_state,
             model_setup::setup_search,
@@ -272,7 +275,11 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("media", |ctx, request| media::serve(ctx.app_handle(), request))
+        // served off the main thread: an image from the vault may wait for it, and the window must not
+        .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(media::serve(&app, request)));
+        })
         .manage(vault::AppState::default())
         .manage(mcp::McpState::default())
         .setup(|app| {

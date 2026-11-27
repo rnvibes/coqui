@@ -18,6 +18,7 @@ mod ui;
 mod tests;
 
 pub(crate) use literal::{build as literal, flows as literal_flows};
+#[cfg(test)]
 pub use interstitial_log::is_time_key;
 pub(crate) use interstitial_log::accepts_input as interstitial_log_accepts_input;
 pub use show::{cell, root_stack, view_content_block};
@@ -51,6 +52,7 @@ pub fn parse_with_inline(src: &str, global_inline: &HashSet<String>) -> Node {
 }
 
 /// The page, with any errors listed above it.
+#[cfg(test)]
 pub fn parse(src: &str) -> Node {
     rana::markup::parse_with(src, &options(None))
 }

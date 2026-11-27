@@ -76,8 +76,10 @@ fn with_entry(fields: impl IntoIterator<Item = FieldIn>, cite: &Citation) -> Vec
     out
 }
 
-/// Make the reference note for the file at `path` from what was found of it, and return its title (the cite key).
+/// Make the reference note for the file at `path` from what was found of it, and return its title (the cite key). An
+/// empty `path` is a reference of no file: it names none.
 pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Result<String, String> {
+    let captured = || (!path.is_empty()).then(|| FieldIn { name: CAPTURED_PATH.into(), text: path.into() });
     let title = unique_title(conn, &cite_key(found, path))?;
     let cite = Citation { key: title.clone(), ..found.clone() };
     let table = table_content(&cite);
@@ -87,7 +89,7 @@ pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Resu
         content: table.clone(),
         content_type: crate::content_type::NOTE.to_string(),
         tags: vec![REFERENCE_TAG.to_string()],
-        fields: with_entry([FieldIn { name: CAPTURED_PATH.into(), text: path.into() }], &cite),
+        fields: with_entry(captured(), &cite),
     };
     // `@:/template/reference` says how a reference starts (its body, its tags, fields of your own); the entry's own
     // fields are always the ones found. A template gone, or without the `bibtex` tag, leaves the built-in start.
@@ -101,8 +103,8 @@ pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Resu
         .map(|mut n| {
             let mut fields = with_entry(n.fields.drain(..), &cite);
             fields.retain(|f| !f.text.trim().is_empty());
-            if !fields.iter().any(|f| f.name == CAPTURED_PATH) {
-                fields.insert(0, FieldIn { name: CAPTURED_PATH.into(), text: path.into() });
+            if let Some(f) = captured().filter(|_| !fields.iter().any(|f| f.name == CAPTURED_PATH)) {
+                fields.insert(0, f);
             }
             n.fields = fields;
             n

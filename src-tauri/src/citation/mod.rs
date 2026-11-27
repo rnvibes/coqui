@@ -48,15 +48,41 @@ pub struct CitationResult {
 
 impl CitationResult {
     fn of(cite: Citation, created: bool) -> Self {
-        Self {
-            title: cite.key.clone(),
-            created,
-            entry_type: cite.kind().to_string(),
-            fields: cite.fields,
-            types: ENTRY_TYPES.iter().map(|t| t.to_string()).collect(),
-            orders: ENTRY_TYPES.iter().map(|t| (t.to_string(), field_order(t).into_iter().map(String::from).collect())).collect(),
-        }
+        let EntryTypes { types, orders } = entry_types();
+        Self { title: cite.key.clone(), created, entry_type: cite.kind().to_string(), fields: cite.fields, types, orders }
     }
+}
+
+/// The entry types there are and the fields each one asks for, in the order a form lays them out.
+#[derive(Debug, Clone, Serialize)]
+pub struct EntryTypes {
+    pub types: Vec<String>,
+    pub orders: BTreeMap<String, Vec<String>>,
+}
+
+/// The entry types, for the Library's form that makes a reference.
+#[tauri::command]
+pub fn entry_types() -> EntryTypes {
+    EntryTypes {
+        types: ENTRY_TYPES.iter().map(|t| t.to_string()).collect(),
+        orders: ENTRY_TYPES.iter().map(|t| (t.to_string(), field_order(t).into_iter().map(String::from).collect())).collect(),
+    }
+}
+
+/// The entry typed in the Library's form: `entry_type` must be one there is, and it must name a title or an author.
+fn typed_entry(entry_type: &str, fields: &BTreeMap<String, String>) -> Result<Citation, String> {
+    let entry_type = entry_type.trim();
+    if !ENTRY_TYPES.contains(&entry_type) {
+        return Err(format!("`{entry_type}` is not a BibTeX entry type"));
+    }
+    let mut cite = Citation { entry_type: entry_type.to_string(), ..Citation::default() };
+    for (name, value) in fields {
+        cite.set(name.trim(), value);
+    }
+    if !cite.has("title") && !cite.has("author") {
+        return Err("Give the reference a title or an author.".into());
+    }
+    Ok(cite)
 }
 
 /// What the scan found for files opened this session that have no reference yet, by path, so the first quote does not
@@ -64,7 +90,7 @@ impl CitationResult {
 static SCANNED: LazyLock<Mutex<HashMap<String, Citation>>> = LazyLock::new(Default::default);
 
 fn with_conn<T>(state: &State<'_, AppState>, f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> Result<T, String> {
-    let guard = state.session.lock().map_err(|_| "vault lock poisoned".to_string())?;
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     f(&session.conn)
 }
@@ -115,8 +141,19 @@ pub async fn ensure_citation(path: String, state: State<'_, AppState>) -> Result
     })
 }
 
+/// Make a reference note, of no file, from the entry typed in the Library's form (BibTeX names to values).
+#[tauri::command(async)]
+pub fn new_reference(entry_type: String, fields: BTreeMap<String, String>, state: State<'_, AppState>) -> Result<CitationResult, String> {
+    let cite = typed_entry(&entry_type, &fields)?;
+    with_conn(&state, |conn| {
+        let title = create_reference(conn, "", &cite)?;
+        let cite = load_reference(conn, &title).ok_or_else(|| format!("reference `{title}` was not saved"))?;
+        Ok(CitationResult::of(cite, true))
+    })
+}
+
 /// Save the fields edited in the annotate form on the reference titled `title`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_citation_fields(title: String, entry_type: String, fields: BTreeMap<String, String>, state: State<'_, AppState>) -> Result<CitationResult, String> {
     with_conn(&state, |conn| save_reference(conn, &title, &entry_type, &fields).map(|cite| CitationResult::of(cite, false)))
 }

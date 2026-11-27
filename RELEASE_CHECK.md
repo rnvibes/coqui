@@ -84,7 +84,7 @@ Facts: author and committer on all 98 commits is `Blood Orange <blood.orange@nor
 
 ## Code hygiene
 
-- [x] No `TODO`/`FIXME`/`dbg!`/`console.log` left in the tracked sources (3 `FLOATING_TODO`/`ZONED_TODO` UI strings in `ui/note.js` are intentional "not implemented" notices; check wording before release)
+- [x] No `TODO`/`FIXME`/`dbg!`/`console.log` left in the tracked sources (3 `FLOATING_TODO`/`ZONED_TODO` UI strings in `ui/note-fields.js` are intentional "not implemented" notices; check wording before release)
 - [x] 6 `eprintln!` calls in `src-tauri/src` log refresh failures: acceptable for a desktop app; consider the `log` crate
 - [ ] `cargo test` and `node --test ui/test/` pass on a clean checkout (only `cargo check --tests` was run in this audit; 2 dead-code warnings to clean)
 - [ ] `cargo clippy` pass, decide on `rustfmt` (the tree is not rustfmt-clean; CONTRIBUTING says so)

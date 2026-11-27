@@ -593,9 +593,9 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
 }
 
 /// The prompt of a REPL note, for the page to show before the box.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repl_prompt(state: tauri::State<crate::vault::AppState>, id: String, last_note: Option<String>) -> Result<String, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     let note = load_repl(&session.conn, &id)?;
     prompt_of(&session.conn, &note, last_note.as_deref(), jiff::Timestamp::now())
@@ -620,7 +620,7 @@ pub struct RunChat {
 }
 
 /// Run an input in a REPL note. Chats the input asked for are started once the vault is free.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repl_run<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<crate::vault::AppState>,
@@ -629,7 +629,7 @@ pub fn repl_run<R: tauri::Runtime>(
     last_note: Option<String>,
 ) -> Result<RunOut, String> {
     let out = {
-        let guard = state.session.lock().unwrap();
+        let guard = crate::vault::hold(&state.session);
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         run_input_full(&session.conn, &id, &input, last_note.as_deref(), jiff::Timestamp::now())?
     };
@@ -1002,7 +1002,7 @@ mod tests {
         let chat = note::load_note(&conn, &req.chat_note_id).unwrap().unwrap();
         assert_eq!(chat.content_type, crate::content_type::LLM);
         assert_eq!(field(&chat, "max-tokens"), "64", "what the call gave is what the chat is set to");
-        assert_eq!(crate::model_note::setting(&conn, &chat, "context-window").unwrap(), "16384", "and the rest is the template's");
+        assert_eq!(crate::model_note::setting(&conn, &chat, "context-window").unwrap(), "32768", "and the rest is the template's");
         assert!(out.notice.as_deref().unwrap().contains("chat started in \"Q and A\""), "{:?}", out.notice);
         // without a title, the template's makes one, and a second chat gets another
         let a = full(&conn, "rc1", "(chat \"one\" :new-note #t)").unwrap().chats.remove(0);

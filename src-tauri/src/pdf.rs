@@ -247,54 +247,6 @@ pub fn to_rana_page(path: &str, page_num: usize) -> Result<PdfImport, String> {
     })
 }
 
-/// Convert a PDF file into Rana markup (`text/vnd.coqui`) for importing into the vault.
-pub fn to_rana(path: &str) -> Result<PdfImport, String> {
-    let pdfium = bind_pdfium()?;
-    let doc = load(&pdfium, path)?;
-    let title = doc
-        .metadata()
-        .get(PdfDocumentMetadataTagType::Title)
-        .map(|t| t.value().trim().to_string())
-        .filter(|t| !t.is_empty());
-
-    let total = doc.pages().len() as usize;
-    let mut page_lines = Vec::with_capacity(total);
-    let mut sizes = Vec::new();
-    for idx in 0..total {
-        let page = doc
-            .pages()
-            .get(idx as u16)
-            .map_err(|e| format!("cannot read PDF page {}: {e}", idx + 1))?;
-        let lines = extract_page_lines(&page)?;
-        for l in &lines {
-            for s in &l.spans {
-                if s.size > 1.0 && !s.text.trim().is_empty() {
-                    sizes.push((s.size, s.text.len()));
-                }
-            }
-        }
-        page_lines.push(lines);
-    }
-    let median = weighted_median(&sizes).unwrap_or(11.0);
-    let mut blocks = Vec::new();
-    for (idx, lines) in page_lines.iter().enumerate() {
-        if total > 1 {
-            if !blocks.is_empty() {
-                blocks.push(DocBlock::Hr);
-            }
-            blocks.push(DocBlock::Heading {
-                level: 2,
-                inlines: vec![DocInline::Text(format!("Page {}", idx + 1))],
-            });
-        }
-        blocks.extend(normalize_page_lines(lines, median));
-    }
-    Ok(PdfImport {
-        title,
-        content: doc_ir::to_rana(&blocks, Path::new(path).parent()),
-    })
-}
-
 fn extract_page_lines(page: &PdfPage) -> Result<Vec<PdfLine>, String> {
     let text = page.text().map_err(|e| format!("cannot extract PDF text: {e}"))?;
     struct RawChar {

@@ -1,70 +1,34 @@
-//! The `run` tool a chat may be given (`coqui:shell`): one command from a short list, run with no shell, under macOS's
-//! sandbox. The list is what the model is told, and why it hears "not allowed"; the sandbox is what holds. Under it a
-//! command may read whatever you may, but for a few places (keys, keychains, what browsers, Mail and Messages keep,
-//! Coqui's vaults); it reaches no network, and starts no program that is not on the list.
+//! The commands a chat may run (`coqui:shell: on`), each a command line in a real shell (`zsh`):
 //!
-//! Reading runs as you. A chat with `coqui:shell: write` may also write, with a few programs and `write_file`: those run
-//! as the `llm` user, which may write only where its group may, under a sandbox that lets them write only inside folders
-//! of the `llm` group, the ones you marked. Every path they are given must be in one. Two walls, each enough alone.
+//! - `run`, under macOS's sandbox and without asking: it reads whatever you may, but for a few places (keys, keychains,
+//!   what browsers, Mail and Messages keep, `.env` files, Coqui's vaults); it writes nothing but a folder of its own that is
+//!   gone when it ends, and reaches no network. The sandbox is what holds, so the shell need not be fenced.
+//! - `run_as_me`, as you, after you say yes: for what `run` cannot do, such as `brew upgrade`. It has no time limit; the
+//!   turn's stop ends it.
+//!
+//! Neither runs `sudo`: what needs an administrator, the model says, and you run.
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use teke::tool::{StopToken, ToolEffect, ToolOutcome, ToolSpec};
 
-/// How long one command may run.
+/// How long a command in the sandbox may run.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// What of a command's output is kept; the model is given at most `MAX_RESULT` of it.
 const MAX_OUTPUT: usize = 1 << 20;
 const MAX_RESULT: usize = 8192;
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
-const SUDO: &str = "/usr/bin/sudo";
-/// The user writing commands run as, and the group of the folders they may write in.
-pub const LLM: &str = "llm";
-const TEE: &str = "/usr/bin/tee";
-/// What `trash` moves things into, in the marked folder they were in.
-const TRASH_DIR: &str = ".coqui-trash";
-/// Where programs are looked for. Only the list may start, whatever is here.
+const SHELL: &str = "/bin/zsh";
+/// Where programs are looked for.
 const PATH: &str = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-
-/// The programs, by name and by where they are: all in the system's sealed volume, which nothing can change while macOS's
-/// protection is on. Each has the words it may not be given; for the others the sandbox is enough.
-const PROGRAMS: &[(&str, &str, &[&str])] = &[
-    ("cat", "/bin/cat", &[]),
-    ("cmp", "/usr/bin/cmp", &[]),
-    ("date", "/bin/date", &[]),
-    ("df", "/bin/df", &[]),
-    ("diff", "/usr/bin/diff", &[]),
-    ("du", "/usr/bin/du", &[]),
-    ("file", "/usr/bin/file", &[]),
-    ("find", "/usr/bin/find", &["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]),
-    ("grep", "/usr/bin/grep", &[]),
-    ("head", "/usr/bin/head", &[]),
-    ("ls", "/bin/ls", &[]),
-    ("md5", "/sbin/md5", &[]),
-    ("pwd", "/bin/pwd", &[]),
-    ("stat", "/usr/bin/stat", &[]),
-    ("sw_vers", "/usr/bin/sw_vers", &[]),
-    ("tail", "/usr/bin/tail", &[]),
-    ("uname", "/usr/bin/uname", &[]),
-    ("wc", "/usr/bin/wc", &[]),
-    ("which", "/usr/bin/which", &[]),
-    ("whoami", "/usr/bin/whoami", &[]),
-];
-
-/// The programs that write: each path they are given must be in a folder marked for the model. `trash` is Coqui's own.
-const WRITERS: &[(&str, &str, &[&str])] = &[
-    ("cp", "/bin/cp", &[]),
-    ("mkdir", "/bin/mkdir", &["-m"]),
-    ("mv", "/bin/mv", &[]),
-    ("rmdir", "/bin/rmdir", &[]),
-    // their values would be read as paths
-    ("touch", "/usr/bin/touch", &["-A", "-d", "-r", "-t"]),
-    ("trash", "trash", &[]),
-];
+/// How long the output is waited for once the shell has ended (something it started may still hold it).
+const DRAIN: Duration = Duration::from_secs(1);
 
 /// The places in the home folder no command reads: keys and tokens, keychains, and what browsers, Mail and Messages keep.
 const REFUSED_IN_HOME: &[&str] = &[
@@ -99,8 +63,6 @@ pub struct Sandbox {
     pub home: PathBuf,
     /// Coqui's own folder and its vaults (each with the files SQLite keeps beside it).
     pub refused: Vec<PathBuf>,
-    /// Whether the writing programs and `write_file` may be used.
-    pub writes: bool,
 }
 
 impl Sandbox {
@@ -113,13 +75,7 @@ impl Sandbox {
                 refused.push(p.into());
             }
         }
-        Sandbox { home, refused, writes: false }
-    }
-
-    /// The same, with writing in marked folders.
-    pub fn writing(mut self) -> Sandbox {
-        self.writes = true;
-        self
+        Sandbox { home, refused }
     }
 
     /// Every refused place, as the sandbox sees it: its real path, symlinks resolved, and the path as given when that differs.
@@ -141,263 +97,139 @@ impl Sandbox {
 }
 
 /// The sandbox's rules: macOS's own base, which a program needs to start at all, then reading anywhere but the refused
-/// places (`R0`, `R1`… given as parameters, so no path is ever written into the rules), and starting only the listed
-/// programs. Nothing allows writing or the network, so neither is allowed.
+/// places (`R0`, `R1`… given as parameters, so no path is ever written into the rules), starting programs, and writing only
+/// in the command's own folder (`T`) and to `/dev/null`. Nothing allows the network, so it is not allowed.
 fn profile(refused: usize) -> String {
-    let mut p = String::from("(version 1)\n(deny default)\n(import \"system.sb\")\n(allow file-read*)\n");
-    for i in 0..refused {
-        p.push_str(&format!("(deny file-read* (subpath (param \"R{i}\")))\n"));
-    }
-    p.push_str("(deny file-read* (regex #\"/\\.env(\\.[^/]*)?$\"))\n(allow process-exec");
-    for (_, path, _) in PROGRAMS {
-        p.push_str(&format!(" (literal \"{path}\")"));
-    }
-    p.push_str(")\n");
-    p
-}
-
-/// The program to run and its arguments, or why not: a name on the list (or its full path), no barred word, and `~` read
-/// as the home folder. The writing programs are on the list when `writes`.
-pub(crate) fn check(argv: &[String], home: &Path, writes: bool) -> Result<(&'static str, Vec<String>), String> {
-    let Some(first) = argv.first() else {
-        return Err("run: the command is empty".into());
-    };
-    let listed = PROGRAMS.iter().chain(if writes { WRITERS } else { &[] });
-    let Some((name, path, barred)) = listed.into_iter().find(|(name, path, _)| first == name || first == path) else {
-        let more = if writes { format!(", and to write: {}", writer_names()) } else { String::new() };
-        return Err(format!("run: '{first}' is not allowed. Allowed: {}{more}.", names()));
-    };
-    let mut args = Vec::with_capacity(argv.len() - 1);
-    for arg in &argv[1..] {
-        if barred.contains(&arg.as_str()) {
-            return Err(format!("run: {name} may not be given {arg}"));
-        }
-        args.push(if arg == "~" {
-            home.display().to_string()
-        } else if let Some(rest) = arg.strip_prefix("~/") {
-            home.join(rest).display().to_string()
-        } else {
-            arg.clone()
-        });
-    }
-    Ok((path, args))
-}
-
-fn names() -> String {
-    PROGRAMS.iter().map(|(name, _, _)| *name).collect::<Vec<_>>().join(", ")
-}
-
-fn writer_names() -> String {
-    WRITERS.iter().map(|(name, _, _)| *name).collect::<Vec<_>>().join(", ")
-}
-
-fn is_writer(program: &str) -> bool {
-    WRITERS.iter().any(|(_, path, _)| *path == program)
-}
-
-/// The `llm` group's number, from the system; an error says there is no such group yet.
-fn llm_gid() -> Result<u32, String> {
-    static GID: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    GID.get_or_init(|| {
-        let out = Command::new("/usr/bin/id").args(["-g", LLM]).output().ok()?;
-        String::from_utf8_lossy(&out.stdout).trim().parse().ok().filter(|_| out.status.success())
-    })
-    .ok_or_else(|| format!("run: there is no {LLM} user on this Mac, so nothing can be written (see SHELL.design.md)"))
-}
-
-/// The marked folder `path` is in: the highest folder above it (or its nearest folder that exists), itself included, whose
-/// group is `llm` all the way down, after symlinks are followed. Not your home folder or `/`, and not one holding a
-/// refused place.
-fn marked_root(path: &Path, gid: u32, sb: &Sandbox) -> Result<PathBuf, String> {
-    use std::os::unix::fs::MetadataExt;
-    let shown = path.display();
-    if !path.is_absolute() {
-        return Err(format!("run: '{shown}' is not a full path; writing takes paths such as ~/folder/file"));
-    }
-    let mut at = path;
-    let real = loop {
-        if let Ok(real) = std::fs::canonicalize(at) {
-            break real;
-        }
-        at = at.parent().ok_or_else(|| format!("run: '{shown}' is nowhere"))?;
-    };
-    let dir = if real.is_dir() { real } else { real.parent().map(Path::to_path_buf).unwrap_or(real) };
-    let group = |p: &Path| std::fs::metadata(p).map(|m| m.gid()).ok();
-    if group(&dir) != Some(gid) {
-        return Err(format!("run: '{shown}' is not in a folder marked for you (one whose group is {LLM})"));
-    }
-    let mut root = dir;
-    while let Some(up) = root.parent().filter(|up| group(up) == Some(gid)) {
-        root = up.to_path_buf();
-    }
-    let home = std::fs::canonicalize(&sb.home).unwrap_or_else(|_| sb.home.clone());
-    if root == Path::new("/") || root == home || sb.refused_paths().iter().any(|r| r.starts_with(&root)) {
-        return Err(format!("run: '{}' is marked for you, but too widely to be written in", root.display()));
-    }
-    Ok(root)
-}
-
-/// The marked folders a writing command's paths are in, each once; every word that is not a flag is a path.
-fn marked_roots(args: &[String], sb: &Sandbox) -> Result<Vec<PathBuf>, String> {
-    let gid = llm_gid()?;
-    let (mut roots, mut flags) = (Vec::new(), true);
-    for arg in args {
-        if flags && arg == "--" {
-            flags = false;
-        } else if !(flags && arg.starts_with('-')) {
-            let root = marked_root(Path::new(arg), gid, sb)?;
-            if !roots.contains(&root) {
-                roots.push(root);
-            }
-        }
-    }
-    if roots.is_empty() {
-        return Err("run: there is no path to write".into());
-    }
-    Ok(roots)
-}
-
-/// The rules for writing: as for reading, and writing too, but only inside the marked folders (`W0`, `W1`…) and never in a
-/// refused place, and starting only `program`.
-fn write_profile(refused: usize, roots: usize, program: &str) -> String {
-    let mut p = String::from("(version 1)\n(deny default)\n(import \"system.sb\")\n(allow file-read*)\n");
+    let mut p = String::from(
+        "(version 1)\n(deny default)\n(import \"system.sb\")\n(allow file-read*)\n(allow process-exec)\n(allow process-fork)\n\
+         (allow signal (target same-sandbox))\n(allow file-write-data (literal \"/dev/null\"))\n(allow file-write* (subpath (param \"T\")))\n",
+    );
     for i in 0..refused {
         p.push_str(&format!("(deny file-read* (subpath (param \"R{i}\")))\n"));
     }
     p.push_str("(deny file-read* (regex #\"/\\.env(\\.[^/]*)?$\"))\n");
-    for i in 0..roots {
-        p.push_str(&format!("(allow file-write* (subpath (param \"W{i}\")))\n"));
-    }
-    for i in 0..refused {
-        p.push_str(&format!("(deny file-write* (subpath (param \"R{i}\")))\n"));
-    }
-    p.push_str(&format!("(allow process-exec (literal \"{program}\"))\n"));
     p
 }
 
-/// Run a writing `program` as `llm`, through the one sudoers rule that allows it (`sandbox-exec` as `llm`, and nothing
-/// else), allowed to write in `roots` only. `input` goes to its input.
-fn as_llm(program: &str, args: &[String], roots: &[PathBuf], sb: &Sandbox, input: Option<Vec<u8>>, timeout: Duration, stop: &StopToken) -> Result<ToolOutcome, String> {
-    let refused = sb.refused_paths();
-    let mut cmd = Command::new(SUDO);
-    cmd.args(["-n", "-u", LLM, SANDBOX, "-p"]).arg(write_profile(refused.len(), roots.len(), program));
-    for (i, p) in refused.iter().enumerate() {
-        cmd.arg("-D").arg(format!("R{i}={}", p.display()));
-    }
-    for (i, p) in roots.iter().enumerate() {
-        cmd.arg("-D").arg(format!("W{i}={}", p.display()));
-    }
-    cmd.arg(program).args(args).current_dir("/");
-    let mut outcome = collect(cmd, input, timeout, stop)?;
-    if outcome.text.contains("sudo: a password is required") {
-        outcome.text = format!("Not run: Coqui may not run commands as {LLM} (its sudoers rule is missing; see SHELL.design.md)");
-    }
-    Ok(outcome)
+/// Whether a command line names `sudo` as a word: neither tool runs it.
+fn names_sudo(command: &str) -> bool {
+    command.split(|c: char| c.is_whitespace() || ";&|()`$\"'".contains(c)).any(|w| w == "sudo")
 }
 
-/// `trash`, done by Coqui: each path is moved, as `llm`, into `.coqui-trash` in its marked folder, under a name that starts
-/// with when, so that it can be got back. A marked folder itself is not trashed.
-fn trash(args: &[String], sb: &Sandbox, stop: &StopToken) -> Result<ToolOutcome, String> {
-    let gid = llm_gid()?;
-    let mut said = String::new();
-    for arg in args.iter().filter(|a| !a.starts_with('-')) {
-        let path = Path::new(arg);
-        let root = marked_root(path, gid, sb)?;
-        if std::fs::canonicalize(path).is_ok_and(|p| p == root) {
-            return Err(format!("run: '{arg}' is the marked folder itself, and is not trashed"));
-        }
-        let name = path.file_name().ok_or_else(|| format!("run: '{arg}' has no name"))?.to_string_lossy();
-        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        let bin = root.join(TRASH_DIR);
-        let to = bin.join(format!("{}.{:09}-{name}", when.as_secs(), when.subsec_nanos()));
-        let roots = [root];
-        let made = as_llm("/bin/mkdir", &["-p".into(), bin.display().to_string()], &roots, sb, None, TIMEOUT, stop)?;
-        if !made.ok {
-            return Ok(made);
-        }
-        let moved = as_llm("/bin/mv", &[arg.clone(), to.display().to_string()], &roots, sb, None, TIMEOUT, stop)?;
-        if !moved.ok {
-            return Ok(moved);
-        }
-        said.push_str(&format!("{arg} → {}\n", to.display()));
+const NO_SUDO: &str = "Not run: sudo is never run here. Tell the user the command, and they will run it.";
+
+/// A folder of its own for one command in the sandbox, its real path, removed when this is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("coqui-run-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("run: {e}"))?;
+        Ok(Scratch(std::fs::canonicalize(&dir).map_err(|e| format!("run: {e}"))?))
     }
-    if said.is_empty() {
-        return Err("run: there is nothing to trash".into());
-    }
-    Ok(ToolOutcome::ok(format!("[exit 0]\nmoved to the trash, from where it can be got back:\n{said}")))
 }
 
-/// Run `program` under the sandbox in the home folder, with no environment but `PATH`, nothing on its input, and its output
-/// and errors together, killed at the deadline or when the turn is stopped. `sandbox-exec` becomes the program, so killing
-/// the one process kills the command.
-fn sandboxed(program: &str, args: &[String], sb: &Sandbox, timeout: Duration, stop: &StopToken) -> Result<ToolOutcome, String> {
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Run `command` in the shell under the sandbox, in the home folder, stopped at `timeout` or when the turn is.
+fn sandboxed(command: &str, sb: &Sandbox, timeout: Duration, stop: &StopToken) -> Result<ToolOutcome, String> {
+    let scratch = Scratch::new()?;
     let refused = sb.refused_paths();
     let mut cmd = Command::new(SANDBOX);
-    cmd.arg("-p").arg(profile(refused.len()));
+    cmd.arg("-p").arg(profile(refused.len())).arg("-D").arg(format!("T={}", scratch.0.display()));
     for (i, p) in refused.iter().enumerate() {
         cmd.arg("-D").arg(format!("R{i}={}", p.display()));
     }
-    cmd.arg(program).args(args).current_dir(&sb.home);
-    collect(cmd, None, timeout, stop)
+    cmd.args([SHELL, "-f", "-c", command]).current_dir(&sb.home);
+    let tmp = format!("{}/", scratch.0.display());
+    collect(cmd, &sb.home, Some(&tmp), Some(timeout), stop)
 }
 
-/// Start `cmd` with no environment but `PATH` and `LANG`, `input` (or nothing) on its input and its output and errors
-/// together, and wait for it, stopping it at the deadline or when the turn is stopped: asked first (`TERM`, which `sudo`
-/// passes on to a command it runs as another user, whom we may not signal), then made to (`KILL`).
-fn collect(mut cmd: Command, input: Option<Vec<u8>>, timeout: Duration, stop: &StopToken) -> Result<ToolOutcome, String> {
-    let (mut reader, writer) = std::io::pipe().map_err(|e| format!("run: {e}"))?;
-    cmd.env_clear()
-        .env("PATH", PATH)
-        .env("LANG", "en_US.UTF-8")
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(writer.try_clone().map_err(|e| format!("run: {e}"))?)
-        .stderr(writer);
-    let mut child = cmd.spawn().map_err(|e| format!("run: could not start the sandbox: {e}"))?;
-    drop(cmd); // our copies of the pipe's writing end, so that its end can be seen
-    if let (Some(bytes), Some(mut to)) = (input, child.stdin.take()) {
-        std::thread::spawn(move || {
-            use std::io::Write;
-            let _ = to.write_all(&bytes);
-        });
-    }
+/// Run `command` in the shell as you, in the home folder, until it ends or the turn is stopped.
+fn as_you(command: &str, home: &Path, stop: &StopToken) -> Result<ToolOutcome, String> {
+    let mut cmd = Command::new(SHELL);
+    cmd.args(["-f", "-c", command]).current_dir(home);
+    let tmp = std::env::var("TMPDIR").ok();
+    collect(cmd, home, tmp.as_deref(), None, stop)
+}
 
-    let collector = std::thread::spawn(move || {
-        let (mut out, mut cut) = (Vec::new(), false);
+/// Start `cmd` in a process group of its own, with no environment but what a shell needs, nothing on its input and its
+/// output and errors together, and wait for it, stopping the whole group at the deadline or when the turn is stopped:
+/// asked first (`TERM`), then made to (`KILL`).
+fn collect(mut cmd: Command, home: &Path, tmp: Option<&str>, timeout: Option<Duration>, stop: &StopToken) -> Result<ToolOutcome, String> {
+    let (mut reader, writer) = std::io::pipe().map_err(|e| format!("run: {e}"))?;
+    cmd.env_clear().env("PATH", PATH).env("LANG", "en_US.UTF-8").env("HOME", home);
+    for name in ["USER", "LOGNAME"] {
+        if let Ok(v) = std::env::var(name) {
+            cmd.env(name, v);
+        }
+    }
+    if let Some(tmp) = tmp {
+        // zsh's here-documents go in TMPPREFIX, Homebrew's work in HOMEBREW_TEMP
+        cmd.env("TMPDIR", tmp).env("TMPPREFIX", format!("{tmp}zsh")).env("HOMEBREW_TEMP", tmp);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(writer.try_clone().map_err(|e| format!("run: {e}"))?)
+        .stderr(writer)
+        .process_group(0);
+    let mut child = cmd.spawn().map_err(|e| format!("run: could not start the shell: {e}"))?;
+    drop(cmd); // our copies of the pipe's writing end, so that its end can be seen
+    let group = format!("-{}", child.id());
+    let signal = |sig: &str| {
+        let _ = Command::new("/bin/kill").args([sig, "--", &group]).stderr(Stdio::null()).status();
+    };
+
+    let kept = Arc::new(Mutex::new((Vec::new(), false)));
+    let (done_tx, done) = std::sync::mpsc::channel::<()>();
+    let into = Arc::clone(&kept);
+    std::thread::spawn(move || {
         let mut buf = [0u8; 65536];
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
             }
-            let room = MAX_OUTPUT.saturating_sub(out.len());
-            cut |= n > room;
-            out.extend_from_slice(&buf[..n.min(room)]);
+            let mut kept = into.lock().unwrap_or_else(|p| p.into_inner());
+            let room = MAX_OUTPUT.saturating_sub(kept.0.len());
+            kept.1 |= n > room;
+            kept.0.extend_from_slice(&buf[..n.min(room)]);
         }
-        (out, cut)
+        let _ = done_tx.send(());
     });
 
-    let deadline = Instant::now() + timeout;
+    let deadline = timeout.map(|t| Instant::now() + t);
     let (mut why_killed, mut kill_at) = (None, None);
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| format!("run: {e}"))? {
             break status;
         }
         let now = Instant::now();
-        if why_killed.is_none() && (now >= deadline || stop.stop_requested()) {
+        let late = deadline.is_some_and(|d| now >= d);
+        if why_killed.is_none() && (late || stop.stop_requested()) {
             why_killed = Some(if stop.stop_requested() {
                 "[killed: the turn was stopped]".to_string()
             } else {
-                format!("[killed: it ran over {} seconds]", timeout.as_secs_f32())
+                format!("[killed: it ran over {} seconds]", timeout.unwrap_or_default().as_secs_f32())
             });
-            let _ = Command::new("/bin/kill").args(["-TERM", &child.id().to_string()]).status();
+            signal("-TERM");
             kill_at = Some(now + Duration::from_millis(500));
         }
         if kill_at.is_some_and(|t| now >= t) {
-            let _ = child.kill();
+            signal("-KILL");
             kill_at = None;
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    let (out, cut) = collector.join().unwrap_or_default();
+    // what the shell left running holds the output open: it is let go, and so is the rest of the group
+    if done.recv_timeout(DRAIN).is_err() {
+        signal("-KILL");
+        let _ = done.recv_timeout(DRAIN);
+    }
+    let (out, cut) = std::mem::take(&mut *kept.lock().unwrap_or_else(|p| p.into_inner()));
     let mut text = String::from_utf8_lossy(&out).into_owned();
     if cut {
         text.push_str("\n[output cut at 1 MB]");
@@ -410,74 +242,58 @@ fn collect(mut cmd: Command, input: Option<Vec<u8>>, timeout: Duration, stop: &S
     Ok(ToolOutcome { text: format!("{head}\n{text}"), ok: why_killed.is_none() && status.success() })
 }
 
+/// The command a tool was given, and whether it is the one it was given just before: that one is not run again.
+fn command_of(args: &serde_json::Value, last: &Mutex<Option<String>>) -> Result<String, String> {
+    let command = args.get("command").and_then(|c| c.as_str()).unwrap_or("").trim().to_string();
+    if command.is_empty() {
+        return Err("run: the command is empty".into());
+    }
+    if names_sudo(&command) {
+        return Err(NO_SUDO.into());
+    }
+    let mut last = last.lock().map_err(|_| "run: poisoned".to_string())?;
+    if last.as_deref() == Some(command.as_str()) {
+        return Err("Not run: this is the command you just ran, and its output is above. Run another, or answer.".into());
+    }
+    *last = Some(command.clone());
+    Ok(command)
+}
+
+fn command_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "command": { "type": "string", "description": "The command line, run by zsh, such as: ls -la ~/Downloads | head" }
+        },
+        "required": ["command"]
+    })
+}
+
 /// The `run` tool. `told` hears each command and what came of it (cut as the model is given it), for the chat to show.
-/// A command the same as the one just before it is not run again: its output is already there.
 pub fn run_tool(sb: Sandbox, told: impl Fn(&str, &str) + Send + Sync + 'static) -> ToolSpec {
-    let writing = if sb.writes {
-        format!(
-            " To write, there are also: {}. They work only inside folders the user marked for you, and every path they \
-             are given must be a full one (~/folder/file or /Users/Shared/folder/file) in such a folder. trash moves \
-             things into the folder's {TRASH_DIR}, from where they can be got back; there is no rm. To write a file's \
-             text, use write_file.",
-            writer_names()
-        )
-    } else {
-        " The command cannot write.".to_string()
-    };
     let description = format!(
-        "Run one command on this Mac and get its exit status and output. To read, the programs are: {}. There is no \
-         shell: pipes, redirects, `;`, `$VAR` and `*` do not work (to find files by name, use find DIR -name '*.pdf'), \
-         but ~ is the home folder and quotes group words. find may not be given -exec or -delete. No command reaches \
-         the network or reads keys, keychains, browser data, .env files or Coqui's vaults.{writing} A command is \
-         stopped after {} seconds, and output over {} KB is cut.",
-        names(),
+        "Run a command line on this Mac, in zsh (pipes, &&, globs and $VARS work), inside a sandbox, without asking the \
+         user, and get its exit status and output. It may read files, but not keys, keychains, browser or mail data, \
+         .env files or Coqui's vaults. It cannot write files (but in $TMPDIR, emptied after) or reach the network. It is \
+         stopped after {} seconds, and output over {} KB is cut. For what it cannot do, such as installing or updating \
+         software, use run_as_me.",
         TIMEOUT.as_secs(),
         MAX_RESULT / 1024
     );
-    let sb_writes = sb.writes;
-    let last: Mutex<Option<Vec<String>>> = Mutex::new(None);
+    let last = Mutex::new(None);
     let run = move |args: &serde_json::Value, stop: StopToken| -> Result<ToolOutcome, teke::error::ToolError> {
-        let command = args.get("command").and_then(|c| c.as_str()).unwrap_or("").to_string();
-        let outcome = (|| {
-            let argv = split(&command)?;
-            let (program, args) = check(&argv, &sb.home, sb.writes)?;
-            let mut last = last.lock().map_err(|_| "run: poisoned".to_string())?;
-            if last.as_deref() == Some(argv.as_slice()) {
-                return Ok(ToolOutcome::failed(
-                    "Not run: this is the command you just ran, and its output is above. Run another, or answer.",
-                ));
-            }
-            *last = Some(argv);
-            if program == "/usr/bin/which" {
-                return Ok(which(&args));
-            }
-            if program == "trash" {
-                return trash(&args, &sb, &stop);
-            }
-            if is_writer(program) {
-                let roots = marked_roots(&args, &sb)?;
-                return as_llm(program, &args, &roots, &sb, None, TIMEOUT, &stop);
-            }
-            sandboxed(program, &args, &sb, TIMEOUT, &stop)
-        })()
-        .unwrap_or_else(ToolOutcome::failed);
-        let shown: String = outcome.text.chars().take(MAX_RESULT).collect();
-        told(&command, &shown);
+        let given = args.get("command").and_then(|c| c.as_str()).unwrap_or("").to_string();
+        let outcome = command_of(args, &last).and_then(|c| sandboxed(&c, &sb, TIMEOUT, &stop)).unwrap_or_else(ToolOutcome::failed);
+        told(&given, &outcome.text.chars().take(MAX_RESULT).collect::<String>());
         Ok(outcome)
     };
     ToolSpec {
         name: "run".into(),
         description,
-        arguments_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "command": { "type": "string", "description": "The command line, such as: ls -la ~/Downloads" }
-            },
-            "required": ["command"]
-        }),
+        arguments_schema: command_schema(),
         output_schema: serde_json::Value::Null,
         pure: false,
-        effect: if sb_writes { ToolEffect::Stateful } else { ToolEffect::ReadOnly },
+        effect: ToolEffect::ReadOnly,
         // ours kills the command first; the executor's is the backstop
         timeout: TIMEOUT + Duration::from_secs(2),
         max_result_chars: MAX_RESULT,
@@ -485,160 +301,46 @@ pub fn run_tool(sb: Sandbox, told: impl Fn(&str, &str) + Send + Sync + 'static) 
     }
 }
 
-/// `write_file`: a file's text, written (or added to its end) as `llm`, by `tee`, in a folder marked for the model.
-pub fn write_file_tool(sb: Sandbox, told: impl Fn(&str, &str) + Send + Sync + 'static) -> ToolSpec {
+/// The `run_as_me` tool: the command runs as you, once `ask` says you said yes to it (`Err` is why not).
+pub fn run_as_me_tool(
+    home: PathBuf,
+    ask: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+    told: impl Fn(&str, &str) + Send + Sync + 'static,
+) -> ToolSpec {
+    let description = format!(
+        "Run a command line as the user, with all their rights, outside the sandbox, in zsh: for what run cannot do, \
+         such as brew update, brew upgrade, or changing files. The user is asked first and may say no; ask for one \
+         thing at a time. It has no time limit. Never use sudo: when something needs an administrator, tell the user \
+         the command and let them run it. Output over {} KB is cut.",
+        MAX_RESULT / 1024
+    );
+    let last = Mutex::new(None);
     let run = move |args: &serde_json::Value, stop: StopToken| -> Result<ToolOutcome, teke::error::ToolError> {
-        let raw = args.get("path").and_then(|p| p.as_str()).unwrap_or("").to_string();
-        let text = args.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
-        let append = args.get("append").and_then(|a| a.as_bool()).unwrap_or(false);
-        let outcome = (|| {
-            let path = match raw.strip_prefix("~/") {
-                Some(rest) => sb.home.join(rest),
-                None => PathBuf::from(&raw),
-            };
-            let roots = marked_roots(&[path.display().to_string()], &sb)?;
-            if !path.parent().is_some_and(Path::is_dir) {
-                return Err(format!("write_file: the folder of '{raw}' does not exist; make it with mkdir first"));
-            }
-            let mut words = Vec::new();
-            if append {
-                words.push("-a".to_string());
-            }
-            words.push(path.display().to_string());
-            let mut out = as_llm(TEE, &words, &roots, &sb, Some(text.clone().into_bytes()), TIMEOUT, &stop)?;
-            if out.ok {
-                // tee says the text again: it is not news
-                out.text = format!("[exit 0]\n{} {} bytes to {raw}", if append { "added" } else { "wrote" }, text.len());
-            }
-            Ok(out)
-        })()
-        .unwrap_or_else(ToolOutcome::failed);
-        let shown: String = outcome.text.chars().take(MAX_RESULT).collect();
-        told(&format!("path={raw:?}, {} bytes{}", text.len(), if append { ", append" } else { "" }), &shown);
+        let given = args.get("command").and_then(|c| c.as_str()).unwrap_or("").to_string();
+        let outcome = command_of(args, &last)
+            .and_then(|c| ask(&c).map(|()| c))
+            .and_then(|c| as_you(&c, &home, &stop))
+            .unwrap_or_else(ToolOutcome::failed);
+        told(&given, &outcome.text.chars().take(MAX_RESULT).collect::<String>());
         Ok(outcome)
     };
     ToolSpec {
-        name: "write_file".into(),
-        description: format!(
-            "Write a file's text, replacing what it held, or adding to its end with append. Only inside a folder the \
-             user marked for you, with a full path (~/folder/file); the folder must exist. It is stopped after {} seconds.",
-            TIMEOUT.as_secs()
-        ),
-        arguments_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "path": { "type": "string", "description": "The file, such as ~/Projects/scratch/notes.txt" },
-                "text": { "type": "string", "description": "What the file is to hold" },
-                "append": { "type": "boolean", "description": "Add to the end instead of replacing" }
-            },
-            "required": ["path", "text"]
-        }),
+        name: "run_as_me".into(),
+        description,
+        arguments_schema: command_schema(),
         output_schema: serde_json::Value::Null,
         pure: false,
         effect: ToolEffect::Stateful,
-        timeout: TIMEOUT + Duration::from_secs(2),
+        // no deadline: the stop ends it
+        timeout: Duration::ZERO,
         max_result_chars: MAX_RESULT,
         run: Arc::new(run),
     }
 }
 
-/// Words, as a shell would split them but with nothing else of a shell: spaces separate, quotes group, a backslash keeps
-/// the next character as it is. What a shell would read as more than words (a pipe, a redirect, `;`, `&&`, `$VAR`, `$(...)`,
-/// a backquote, an unquoted `*`) is refused, so the model hears there is no shell instead of having it passed on as words.
-pub(crate) fn split(command: &str) -> Result<Vec<String>, String> {
-    let (mut out, mut word, mut in_word, mut quote) = (Vec::new(), String::new(), false, None::<char>);
-    let mut chars = command.chars().peekable();
-    while let Some(c) = chars.next() {
-        let expands = c == '`' || (c == '$' && chars.peek().is_some_and(|n| n.is_alphanumeric() || "_{(".contains(*n)));
-        if quote != Some('\'') && expands {
-            return Err(no_shell(if c == '`' { "`" } else { "$" }));
-        }
-        if quote.is_none() {
-            if let Some(op) = ["||", "&&", "2>&1", "2>", "&>", ">>", "|", ";", "&", ">", "<", "*"].iter().find(|op| {
-                let mut ahead = std::iter::once(c).chain(chars.clone());
-                op.chars().all(|o| ahead.next() == Some(o))
-            }) {
-                return Err(no_shell(op));
-            }
-        }
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some('"'), '\\') => word.extend(chars.next()),
-            (Some(_), c) => word.push(c),
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                in_word = true;
-            }
-            (None, '\\') => {
-                word.extend(chars.next());
-                in_word = true;
-            }
-            (None, c) if c.is_whitespace() => {
-                if in_word {
-                    out.push(std::mem::take(&mut word));
-                }
-                in_word = false;
-            }
-            (None, c) => {
-                word.push(c);
-                in_word = true;
-            }
-        }
-    }
-    if quote.is_some() {
-        return Err("run: a quote is not closed".into());
-    }
-    if in_word {
-        out.push(word);
-    }
-    Ok(out)
-}
-
-/// `which`, answered here: under the sandbox the real one asks whether a file may be run, and is told no of all but the
-/// list, so it finds only those. This looks in `PATH`'s folders for a file of the name with a bit to run it; nothing runs.
-/// `-a` gives every one found, `-s` says nothing and only the status tells.
-fn which(args: &[String]) -> ToolOutcome {
-    let (all, silent) = (args.iter().any(|a| a == "-a"), args.iter().any(|a| a == "-s"));
-    let names: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    if names.is_empty() {
-        return ToolOutcome::failed("[exit 1]\nusage: which [-as] program ...");
-    }
-    let (mut out, mut missing) = (String::new(), false);
-    for name in names {
-        use std::os::unix::fs::PermissionsExt;
-        let found: Vec<PathBuf> = if name.contains('/') {
-            Vec::new()
-        } else {
-            PATH.split(':')
-                .map(|dir| Path::new(dir).join(name))
-                .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
-                .collect()
-        };
-        missing |= found.is_empty();
-        for p in found.iter().take(if all { usize::MAX } else { 1 }) {
-            if !silent {
-                out.push_str(&format!("{}\n", p.display()));
-            }
-        }
-    }
-    let code = i32::from(missing);
-    ToolOutcome { text: format!("[exit {code}]\n{out}"), ok: code == 0 }
-}
-
-fn no_shell(op: &str) -> String {
-    format!(
-        "Not run: there is no shell, so {op} does nothing here. Run one command at a time, with no pipes, redirects, \
-         ;, && or $; put a * meant for find or grep in quotes. The output and exit status come back without 2>/dev/null."
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn words(s: &str) -> Vec<String> {
-        split(s).unwrap()
-    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("coqui-shell-{name}-{}", std::process::id()));
@@ -648,61 +350,11 @@ mod tests {
     }
 
     fn run_in(sb: &Sandbox, command: &str) -> ToolOutcome {
-        let argv = words(command);
-        let (program, args) = check(&argv, &sb.home, false).unwrap();
-        sandboxed(program, &args, sb, TIMEOUT, &StopToken::default()).unwrap()
+        sandboxed(command, sb, TIMEOUT, &StopToken::default()).unwrap()
     }
 
     #[test]
-    fn words_are_split_with_quotes_and_nothing_else_of_a_shell() {
-        assert_eq!(words(r#"ls -la "My Files" it\'s 'a b'"#), ["ls", "-la", "My Files", "it's", "a b"]);
-        assert!(split("ls 'open").is_err());
-    }
-
-    #[test]
-    fn what_a_shell_would_do_is_refused_and_said_so() {
-        for (command, op) in [
-            ("ls /opt/homebrew/bin/brew 2>/dev/null || echo no", "2>"),
-            ("ls a || ls b", "||"),
-            ("cat a | grep b", "|"),
-            ("ls; pwd", ";"),
-            ("ls && pwd", "&&"),
-            ("cat a > b", ">"),
-            ("ls -l &> out", "&>"),
-            ("ls $HOME", "$"),
-            ("ls \"$HOME/x\"", "$"),
-            ("ls $(pwd)", "$"),
-            ("ls `pwd`", "`"),
-            ("ls ~/Downloads/*.pdf", "*"),
-        ] {
-            let why = split(command).unwrap_err();
-            assert!(why.contains(&format!("so {op} does")), "{command}: {why}");
-        }
-        // quoted, or inside a word, they are only characters
-        assert_eq!(words("grep 'a|b; $x > *' log"), ["grep", "a|b; $x > *", "log"]);
-        assert_eq!(words("find . -name \"*.pdf\""), ["find", ".", "-name", "*.pdf"]);
-        assert_eq!(words("grep \\| log"), ["grep", "|", "log"]);
-        assert!(split("grep a x2>y").unwrap_err().contains("there is no shell"), "a shell reads it as a redirect too");
-        assert_eq!(words("echo $ 5$"), ["echo", "$", "5$"]);
-    }
-
-    #[test]
-    fn only_listed_programs_run_and_find_is_kept_from_running_others() {
-        let home = Path::new("/Users/someone");
-        assert!(check(&words("rm -rf x"), home, false).unwrap_err().contains("'rm' is not allowed"));
-        assert!(check(&words("sudo ls"), home, false).is_err());
-        assert!(check(&words("/usr/bin/env ls"), home, false).is_err());
-        assert!(check(&words("find . -name x -exec rm {} \\;"), home, false).unwrap_err().contains("-exec"));
-        assert!(check(&words("find . -delete"), home, false).is_err());
-        assert_eq!(check(&words("/bin/ls ~ ~/Downloads ~x"), home, false).unwrap(), ("/bin/ls", vec!["/Users/someone".into(), "/Users/someone/Downloads".into(), "~x".into()]));
-        // what the model is told is what runs
-        for (name, path, _) in PROGRAMS {
-            assert!(Path::new(path).is_file(), "{name} is not at {path}");
-        }
-    }
-
-    #[test]
-    fn the_sandbox_reads_but_refuses_its_places_and_never_writes() {
+    fn the_sandbox_has_a_real_shell_that_reads_but_refuses_its_places_and_writes_nothing() {
         let home = scratch("home");
         std::fs::write(home.join("note.txt"), "hello").unwrap();
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
@@ -712,202 +364,88 @@ mod tests {
         std::fs::write(home.join("vaults/main.coqui"), "db").unwrap();
         let sb = Sandbox::new(home.clone(), None, [home.join("vaults/main.coqui")]);
 
-        let read = run_in(&sb, "cat note.txt");
-        assert!(read.ok && read.text.ends_with("hello"), "{read:?}");
-        assert!(run_in(&sb, "ls /usr").ok);
+        let read = run_in(&sb, "cat note.txt | tr a-z A-Z && ls *.txt ~/note.txt 2>/dev/null; echo $HOME");
+        assert!(read.ok && read.text.contains("HELLO") && read.text.contains(&home.display().to_string()), "{read:?}");
+        let here = run_in(&sb, "cat <<EOF\nmade in its own folder\nEOF");
+        assert!(here.ok && here.text.contains("made in its own folder"), "{here:?}");
         for refused in ["cat .ssh/id_ed25519", "ls ~/.ssh", "cat .env", "cat vaults/main.coqui"] {
             let out = run_in(&sb, refused);
-            assert!(!out.ok && out.text.contains("Operation not permitted"), "{refused}: {out:?}");
+            assert!(!out.ok && out.text.contains("ermitted"), "{refused}: {out:?}");
         }
         // through a link, too: the sandbox sees where it goes
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("innocent")).unwrap();
         assert!(!run_in(&sb, "cat innocent/id_ed25519").ok);
-
-        // nothing writes, even what the list did not stop
-        let out = sandboxed("/usr/bin/find", &[".".into(), "-maxdepth".into(), "0".into(), "-fprint".into(), "made".into()], &sb, TIMEOUT, &StopToken::default()).unwrap();
-        assert!(!out.ok && !home.join("made").exists(), "{out:?}");
-        // and nothing off the list starts
-        let out = sandboxed("/usr/bin/touch", &["made".into()], &sb, TIMEOUT, &StopToken::default()).unwrap();
-        assert!(!out.ok && !home.join("made").exists(), "{out:?}");
-        std::fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
-    fn every_listed_program_starts_in_the_sandbox() {
-        let home = scratch("each");
-        let sb = Sandbox::new(home.clone(), None, []);
-        for (name, path, _) in PROGRAMS {
-            let args: Vec<String> = match *name {
-                "cat" | "head" | "tail" | "wc" | "file" | "md5" | "stat" | "ls" | "du" => vec!["/etc/hosts".into()],
-                "cmp" | "diff" => vec!["/etc/hosts".into(), "/etc/hosts".into()],
-                "find" => vec!["/etc/hosts".into()],
-                "grep" => vec!["localhost".into(), "/etc/hosts".into()],
-                "which" => vec!["ls".into()],
-                _ => vec![],
-            };
-            let out = sandboxed(path, &args, &sb, TIMEOUT, &StopToken::default()).unwrap();
-            assert!(out.ok, "{name}: {out:?}");
+        // nothing is written, however it is asked for
+        for write in ["echo x > made", "touch made", "cp note.txt made", "mv note.txt made", "rm note.txt", "find . -name note.txt -delete"] {
+            run_in(&sb, write);
+            assert!(!home.join("made").exists() && home.join("note.txt").is_file(), "{write}");
         }
         std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
-    fn which_finds_what_is_on_the_path_and_not_only_the_list() {
-        let found = which(&["ls".into()]);
-        assert_eq!(found.text, "[exit 0]\n/bin/ls\n");
-        let missing = which(&["ls".into(), "no-such-program-here".into()]);
-        assert!(!missing.ok && missing.text.contains("/bin/ls"), "{missing:?}");
-        assert!(!which(&["../bin/ls".into()]).ok, "a name, not a path");
-        assert_eq!(which(&["-s".into(), "ls".into()]).text, "[exit 0]\n");
-        // something not on the list, wherever this runs: sandbox-exec itself
-        assert!(which(&["sandbox-exec".into()]).text.contains("/usr/bin/sandbox-exec"));
+    fn the_sandbox_reaches_no_network() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sb = Sandbox::new(scratch("net"), None, []);
+        let out = run_in(&sb, &format!("curl -sS --max-time 3 http://127.0.0.1:{port}/"));
+        assert!(!out.ok, "{out:?}");
+        assert!(listener.accept().is_err(), "nothing reached the listener");
     }
 
     #[test]
-    fn a_command_that_runs_on_is_killed_at_the_deadline() {
-        let home = scratch("slow");
-        std::fs::write(home.join("log"), "x\n").unwrap();
-        let sb = Sandbox::new(home.clone(), None, []);
+    fn a_command_that_runs_on_is_killed_at_the_deadline_with_what_it_started() {
+        let sb = Sandbox::new(scratch("slow"), None, []);
         let started = Instant::now();
-        let out = sandboxed("/usr/bin/tail", &["-f".into(), "log".into()], &sb, Duration::from_millis(300), &StopToken::default()).unwrap();
-        assert!(!out.ok && out.text.starts_with("[killed: it ran over"), "{out:?}");
-        assert!(started.elapsed() < Duration::from_secs(3));
-        std::fs::remove_dir_all(home).unwrap();
+        let out = sandboxed("sleep 30 | cat; echo never", &sb, Duration::from_millis(300), &StopToken::default()).unwrap();
+        assert!(!out.ok && out.text.starts_with("[killed: it ran over") && !out.text.contains("never"), "{out:?}");
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+        // and one that leaves something running is not waited for
+        let started = Instant::now();
+        let out = sandboxed("sleep 30 & echo left", &sb, TIMEOUT, &StopToken::default()).unwrap();
+        assert!(out.ok && out.text.contains("left"), "{out:?}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]
-    fn the_same_command_twice_in_a_row_is_not_run_again() {
-        let home = scratch("twice");
+    fn the_same_command_twice_in_a_row_is_not_run_again_and_sudo_never_is() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&seen);
-        let tool = run_tool(Sandbox::new(home.clone(), None, []), move |cmd, out| kept.lock().unwrap().push((cmd.to_string(), out.to_string())));
+        let tool = run_tool(Sandbox::new(scratch("twice"), None, []), move |cmd, out| kept.lock().unwrap().push((cmd.to_string(), out.to_string())));
         let call = |c: &str| (tool.run)(&serde_json::json!({ "command": c }), StopToken::default()).unwrap();
         assert!(call("pwd").ok);
         let again = call("pwd");
         assert!(!again.ok && again.text.contains("you just ran"));
         assert!(call("whoami").ok && call("pwd").ok);
-        assert!(!call("rm x").ok);
+        for c in ["sudo ls", "ls && sudo -n true", "echo hi | (sudo tee x)"] {
+            assert_eq!(call(c).text, NO_SUDO, "{c}");
+        }
+        assert!(call("echo sudoku").ok, "a word with sudo in it is not sudo");
         let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 5);
+        assert_eq!(seen.len(), 8);
         assert!(seen[0].1.starts_with("[exit 0]"), "{seen:?}");
-        assert!(seen[4].1.contains("'rm' is not allowed"));
-        std::fs::remove_dir_all(home).unwrap();
-    }
-
-    /// Whether this Mac lets Coqui run commands as `llm`; the writing tests are skipped, and say so, when not.
-    fn llm_ready() -> bool {
-        let ok = Command::new(SUDO)
-            .args(["-n", "-u", LLM, SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"])
-            .stdin(Stdio::null())
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if !ok {
-            eprintln!("skipped: Coqui may not run commands as {LLM} here");
-        }
-        ok
-    }
-
-    /// A folder in /Users/Shared marked for the model as a person would: group `llm`, which may write, and an ACL that
-    /// lets its owner change what `llm` makes in it.
-    fn marked(name: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/Users/Shared/coqui-shell-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).unwrap();
-        let me = String::from_utf8(Command::new("/usr/bin/id").arg("-un").output().unwrap().stdout).unwrap();
-        let acl = format!(
-            "user:{} allow list,add_file,search,add_subdirectory,delete_child,read,write,append,readattr,writeattr,\
-             readextattr,writeextattr,readsecurity,delete,file_inherit,directory_inherit",
-            me.trim()
-        );
-        for args in [vec!["/usr/bin/chgrp", LLM], vec!["/bin/chmod", "775"], vec!["/bin/chmod", "+a", &acl]] {
-            let (program, rest) = args.split_first().unwrap();
-            assert!(Command::new(program).args(rest).arg(&dir).status().unwrap().success(), "{args:?}");
-        }
-        dir
-    }
-
-    /// The marked folder's contents, as `llm` left them, are removed by its owner: what the ACL is for.
-    fn unmark(dir: &Path) {
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn writing_runs_as_llm_inside_a_marked_folder_and_you_may_change_what_it_makes() {
-        if !llm_ready() {
-            return;
-        }
-        use std::os::unix::fs::MetadataExt;
-        let dir = marked("writes");
-        let d = dir.display();
-        let sb = Sandbox::new(scratch("writes-home"), None, []).writing();
-        let tool = run_tool(sb.clone(), |_, _| {});
-        let call = |c: String| (tool.run)(&serde_json::json!({ "command": c }), StopToken::default()).unwrap();
-        for c in [format!("mkdir -p {d}/a/b"), format!("touch {d}/a/b/one"), format!("cp {d}/a/b/one {d}/two"), format!("mv {d}/two {d}/three")] {
-            let out = call(c.clone());
-            assert!(out.ok, "{c}: {}", out.text);
-        }
-        assert!(dir.join("a/b/one").is_file() && dir.join("three").is_file() && !dir.join("two").exists());
-        let llm = std::fs::metadata(dir.join("three")).unwrap();
-        assert_eq!(llm.gid(), llm_gid().unwrap(), "what llm makes keeps the folder's group");
-        assert_ne!(llm.uid(), std::fs::metadata(&dir).unwrap().uid(), "and is llm's");
-
-        let write = write_file_tool(sb.clone(), |_, _| {});
-        let file = |path: String, text: &str, append: bool| {
-            (write.run)(&serde_json::json!({ "path": path, "text": text, "append": append }), StopToken::default()).unwrap()
-        };
-        assert!(file(format!("{d}/notes.txt"), "first\n", false).ok);
-        let out = file(format!("{d}/notes.txt"), "second\n", true);
-        assert!(out.ok && out.text.contains("added 7 bytes"), "{}", out.text);
-        {
-            use std::io::Write;
-            let mut mine = std::fs::OpenOptions::new().append(true).open(dir.join("notes.txt")).expect("you may change llm's file");
-            mine.write_all(b"third\n").unwrap();
-        }
-        assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "first\nsecond\nthird\n");
-        assert!(!file(format!("{d}/none/notes.txt"), "x", false).ok, "the folder must exist");
-
-        let out = call(format!("trash {d}/three {d}/a/b/one"));
-        assert!(out.ok, "{}", out.text);
-        assert!(!dir.join("three").exists() && !dir.join("a/b/one").exists());
-        let bin: Vec<_> = std::fs::read_dir(dir.join(TRASH_DIR)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        assert_eq!(bin.len(), 2, "{bin:?}");
-        assert!(bin.iter().any(|n| n.ends_with("-three")) && bin.iter().any(|n| n.ends_with("-one")), "{bin:?}");
-        assert!(call(format!("rmdir {d}/a/b")).ok && !dir.join("a/b").exists());
-        assert!(call(format!("trash {d}")).text.contains("marked folder itself"));
-        unmark(&dir);
-    }
-
-    #[test]
-    fn writing_is_refused_outside_a_marked_folder_by_the_check_and_by_the_sandbox() {
-        if !llm_ready() {
-            return;
-        }
-        let dir = marked("refuses");
-        let d = dir.display();
-        let home = scratch("refuses-home");
-        let sb = Sandbox::new(home.clone(), None, []).writing();
-        let tool = run_tool(sb.clone(), |_, _| {});
-        let call = |c: String| (tool.run)(&serde_json::json!({ "command": c }), StopToken::default()).unwrap().text;
-        let outside = PathBuf::from(format!("/Users/Shared/coqui-shell-unmarked-{}", std::process::id()));
-        let o = outside.display();
-        assert!(call(format!("touch {o}")).contains("not in a folder marked"));
-        assert!(call(format!("cp {d}/x {o}")).contains("not in a folder marked"), "every path is checked");
-        assert!(call("touch notes".into()).contains("not a full path"));
-        assert!(call("touch ~/notes".into()).contains("not in a folder marked"));
-        assert!(call(format!("touch -t 202001010000 {d}/x")).contains("-t"));
-        // a link inside the folder that leads out of it is followed, and refused
-        std::os::unix::fs::symlink("/Users/Shared", dir.join("out")).unwrap();
-        assert!(call(format!("touch {d}/out/coqui-shell-link-{}", std::process::id())).contains("not in a folder marked"));
-        // and were the check got around, the sandbox still holds, though llm may write in /Users/Shared
-        let out = as_llm("/usr/bin/touch", &[o.to_string()], &[dir.clone()], &sb, None, TIMEOUT, &StopToken::default()).unwrap();
-        assert!(!out.ok && out.text.contains("not permitted"), "{}", out.text);
-        assert!(!outside.exists());
-        // reading does not write, even in a marked folder
-        assert!(!Sandbox::new(home.clone(), None, []).writes);
-        let reader = run_tool(Sandbox::new(home.clone(), None, []), |_, _| {});
-        let text = (reader.run)(&serde_json::json!({ "command": format!("touch {d}/x") }), StopToken::default()).unwrap().text;
-        assert!(text.contains("'touch' is not allowed"), "{text}");
-        unmark(&dir);
+    fn run_as_me_asks_first_and_runs_as_you_only_on_a_yes() {
+        let home = scratch("as-me");
+        let answer = Arc::new(Mutex::new(Err("No".to_string())));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (a, q) = (Arc::clone(&answer), Arc::clone(&asked));
+        let tool = run_as_me_tool(home.clone(), move |c| {
+            q.lock().unwrap().push(c.to_string());
+            a.lock().unwrap().clone()
+        }, |_, _| {});
+        let call = |c: &str| (tool.run)(&serde_json::json!({ "command": c }), StopToken::default()).unwrap();
+        let no = call("echo made > made");
+        assert!(!no.ok && no.text == "No" && !home.join("made").exists(), "{no:?}");
+        *answer.lock().unwrap() = Ok(());
+        let yes = call("echo made > made && cat made");
+        assert!(yes.ok && yes.text.contains("made") && home.join("made").is_file(), "it writes, outside any sandbox: {yes:?}");
+        assert_eq!(call("sudo rm made").text, NO_SUDO);
+        assert_eq!(asked.lock().unwrap().as_slice(), ["echo made > made", "echo made > made && cat made"], "sudo is not even asked about");
+        assert_eq!(tool.timeout, Duration::ZERO, "no deadline");
         std::fs::remove_dir_all(home).unwrap();
     }
 }

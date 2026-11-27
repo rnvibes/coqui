@@ -96,9 +96,9 @@ pub fn bake_in(conn: &Connection, note_id: &str, at: usize) -> Result<NoteOut, S
 }
 
 /// The button on a draft script's box.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bake_script(state: State<AppState>, note_id: String, at: usize) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     bake_in(&session.conn, &note_id, at)
 }

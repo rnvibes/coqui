@@ -253,9 +253,9 @@ pub fn preview(conn: &Connection, safe_mode: bool, expr: &str, place: &str) -> O
 }
 
 /// The calls the editor or the chat box asks to preview, each from its `(` to its `)`, with where it is typed.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn preview_call(state: tauri::State<crate::vault::AppState>, expr: String, place: String) -> Result<Option<Preview>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     Ok(preview(&session.conn, session.safe_mode, &expr, &place))
 }

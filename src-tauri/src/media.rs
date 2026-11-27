@@ -154,7 +154,7 @@ pub fn serve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, request: Request<Vec<
     use tauri::Manager;
     if request.uri().path().starts_with("/note/") {
         let state = app.state::<crate::vault::AppState>();
-        let guard = state.session.lock().unwrap();
+        let guard = crate::vault::hold(&state.session);
         return match guard.as_ref() {
             Some(session) => serve_note(&request, &session.conn),
             None => failure(StatusCode::NOT_FOUND, "no vault is open"),

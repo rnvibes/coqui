@@ -291,7 +291,7 @@ impl ConnVault<'_> {
 /// that exists is a link; one to a note that does not is italic with a tooltip.
 /// `note_id` is the note being shown, which is what `note` means to its inputs.
 pub fn render_sync(session: &AppState, content: &str, content_type: Option<&str>, note_id: Option<&str>) -> String {
-    let guard = session.session.lock().unwrap();
+    let guard = crate::vault::hold(&session.session);
     render_page_with(
         guard.as_ref().map(|s| (&s.conn, &s.pages)),
         content,
@@ -304,7 +304,7 @@ pub fn render_sync(session: &AppState, content: &str, content_type: Option<&str>
 pub async fn render(state: State<'_, AppState>, content: String, content_type: Option<String>, note_id: Option<String>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let safe_mode = guard.as_ref().is_some_and(|s| s.safe_mode);
         if let Some((s, open)) = guard.as_ref().and_then(|s| Some((s, s.open_note(note_id.as_deref()?)?))) {
             return open_page(&s.conn, open, &content, content_type.as_deref().unwrap_or(crate::content_type::NOTE), safe_mode);
@@ -347,6 +347,7 @@ pub fn page_and_titles(conn: &Connection, global: &std::sync::Arc<crate::script:
 }
 
 /// The page for `content` of the given type: parse, resolve inclusions and inputs, mark which links resolve.
+#[cfg(test)]
 pub fn render_page(conn: Option<&Connection>, content: &str, content_type: &str, note_id: Option<&str>) -> String {
     // a cache of its own, so a page built once is not kept past the call
     let pages = crate::pages::PageCache::default();

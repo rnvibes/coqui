@@ -266,8 +266,8 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, session: Arc<Mutex<Opt
         match status {
             Status::Done(answer) => {
                 // the answer goes in the REPL's log before the page is told, so the page reads it from there
-                if let Ok(guard) = session.lock() {
-                    if let Some(s) = guard.as_ref() {
+                {
+                    if let Some(s) = crate::vault::hold(&session).as_ref() {
                         if let Err(e) = crate::repl_note::append_result(&s.conn, &req.repl_note_id, &answer) {
                             eprintln!("could not add a chat's answer to its REPL: {e}");
                         }

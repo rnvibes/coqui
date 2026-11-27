@@ -341,7 +341,7 @@ fn keep_page(session: &Session, id: &str, revision: i64, html: &str, text: &str,
 /// The work of a command, off the main thread. A key takes a moment to make, which is done before the vault is held.
 async fn with_session<T: Send + 'static>(state: &State<'_, AppState>, work: impl FnOnce(&mut Session) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let session = state.session.clone();
-    tauri::async_runtime::spawn_blocking(move || work(session.lock().unwrap().as_mut().ok_or_else(no_vault)?)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || work(crate::vault::hold(&session).as_mut().ok_or_else(no_vault)?)).await.map_err(|e| e.to_string())?
 }
 
 async fn key(password: Zeroizing<String>, salt: Option<String>) -> Result<Key, String> {

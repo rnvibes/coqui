@@ -1057,42 +1057,42 @@ pub fn find_chromium() -> Option<PathBuf> {
 
 // ---- Tauri IPC Commands ------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_status() -> ChromiumStatus {
     manager().status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_connect(port: Option<u16>) -> Result<ChromiumStatus, String> {
     manager().connect(port)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_disconnect() -> ChromiumStatus {
     manager().disconnect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_launch(port: Option<u16>) -> Result<ChromiumStatus, String> {
     manager().launch_or_reuse(port)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_refresh_tabs() -> Result<ChromiumStatus, String> {
     manager().refresh_tabs()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_select_tab(target_id: String) -> Result<ChromiumStatus, String> {
     manager().select_tab(&target_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_list_images() -> Result<Vec<PageImage>, String> {
     extract::image_list(&manager())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_inspect_meta() -> Result<PageMeta, String> {
     let mgr = manager();
     let meta = extract::inspect_meta(&mgr)?;
@@ -1100,7 +1100,7 @@ pub fn chromium_inspect_meta() -> Result<PageMeta, String> {
     Ok(meta)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_view_rana() -> Result<ChromiumViewOut, String> {
     let mgr = manager();
     let site = extract::read_site_parts_opts(&mgr, extract::ReadMode::Article, true)?;
@@ -1120,7 +1120,7 @@ pub fn chromium_view_rana() -> Result<ChromiumViewOut, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_view_ast() -> Result<ChromiumViewOut, String> {
     let mgr = manager();
     let (title, url, ast) = extract::read_site_ast(&mgr, extract::ReadMode::Article)?;
@@ -1135,7 +1135,7 @@ pub fn chromium_view_ast() -> Result<ChromiumViewOut, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_view_links() -> Result<ChromiumViewOut, String> {
     let mgr = manager();
     let target = mgr.ensure_attached()?;
@@ -1151,7 +1151,7 @@ pub fn chromium_view_links() -> Result<ChromiumViewOut, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_view_images() -> Result<ChromiumViewOut, String> {
     let mgr = manager();
     let target = mgr.ensure_attached()?;
@@ -1196,7 +1196,7 @@ pub fn build_select_elements_expr(
     Ok(expr)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_run_select_elements(
     selector: String,
     as_mode: Option<String>,
@@ -1230,11 +1230,11 @@ pub fn chromium_run_select_elements(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chromium_clip_note(state: State<'_, crate::vault::AppState>) -> Result<crate::note::NoteOut, String> {
     let mgr = manager();
     let clipped = extract::read_site_parts(&mgr, extract::ReadMode::Article)?;
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "No vault is open".to_string())?;
     let title = if clipped.title.trim().is_empty() {
         "Clipped Page".to_string()

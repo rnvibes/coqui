@@ -342,9 +342,9 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// The notes that may be exported.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_list(state: State<AppState>) -> Result<Vec<Offered>, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     offered(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn)
 }
 
@@ -353,7 +353,7 @@ pub fn export_list(state: State<AppState>) -> Result<Vec<Offered>, String> {
 pub async fn export_pages(state: State<'_, AppState>, ids: Vec<String>) -> Result<Vec<Page>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
         crate::script::forget_vault();
         let drawn = pages(&session.conn, &ids, session.safe_mode);
@@ -371,7 +371,7 @@ pub async fn export_html<R: Runtime>(app: AppHandle<R>, state: State<'_, AppStat
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let text = {
-            let guard = session.lock().unwrap();
+            let guard = crate::vault::hold(&session);
             document(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn, &title, pages, source, &code_style)?
         };
         let name: String = title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c }).take(80).collect();

@@ -310,7 +310,7 @@ pub fn mistake(msg: &str) -> Node {
 pub async fn draw_component(state: tauri::State<'_, crate::vault::AppState>, location: String, focus: Option<String>, note: Option<String>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().unwrap();
+        let guard = crate::vault::hold(&session);
         let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
         let scene = Scene::new(&session.conn, session.safe_mode)?.focused(focus.as_deref()).about(note);
         Ok(crate::node::to_html(&scene.draw(&location)))

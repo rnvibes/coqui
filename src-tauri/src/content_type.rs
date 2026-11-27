@@ -131,14 +131,7 @@ pub fn page_with_inline(content: &str, t: &str, global_inline: &std::collections
     }
 }
 
-/// The same without the error list, for a note included in another. Only this app's
-/// own markup is read there: an included Markdown note is shown as typed.
-pub fn tree(content: &str, t: &str) -> Node {
-    let empty = std::collections::HashSet::new();
-    tree_with_inline(content, t, &empty)
-}
-
-/// Like `tree`, passing known global `:inline #t` custom tag names.
+/// The page's tree for `content` of type `t`, passing known global `:inline #t` custom tag names.
 pub fn tree_with_inline(content: &str, t: &str, global_inline: &std::collections::HashSet<String>) -> Node {
     if t == ENCRYPTED {
         crate::locked::stand_in()
@@ -162,7 +155,7 @@ mod tests {
         assert_eq!(to_html(&page("**x**", NOTE)), "<p><strong>x</strong></p>");
         assert_eq!(to_html(&page("**x** <b>", PLAIN)), "<pre>**x** &lt;b&gt;</pre>");
         assert_eq!(to_html(&page("**x**", "application/x-unknown")), "<pre>**x**</pre>");
-        assert_eq!(to_html(&tree("**x**", PLAIN)), "<pre>**x**</pre>");
+        assert_eq!(to_html(&tree_with_inline("**x**", PLAIN, &Default::default())), "<pre>**x**</pre>");
         assert!(known(NOTE) && known(PLAIN) && known(MARKDOWN) && !known("text/note"));
         assert!(is_markup(NOTE) && !is_markup(PLAIN));
     }
@@ -195,7 +188,7 @@ mod tests {
     #[test]
     fn markdown_is_shown_when_it_is_the_page_and_as_typed_when_included() {
         assert_eq!(to_html(&page("**x**", MARKDOWN)), "<p><strong>x</strong></p>");
-        assert_eq!(to_html(&tree("**x**", MARKDOWN)), "<pre>**x**</pre>");
+        assert_eq!(to_html(&tree_with_inline("**x**", MARKDOWN, &Default::default())), "<pre>**x**</pre>");
         assert!(!is_markup(MARKDOWN));
     }
 }

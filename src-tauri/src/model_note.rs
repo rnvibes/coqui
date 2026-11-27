@@ -204,6 +204,49 @@ pub fn with_settings(conn: &Connection, note: &NoteOut) -> Result<NoteOut, Strin
     Ok(NoteOut { id: note.id.clone(), title: note.title.clone(), content: note.content.clone(), content_type: note.content_type.clone(), media: note.media, tags: note.tags.clone(), fields, revision: note.revision, lock: note.lock })
 }
 
+/// What each blank setting of a chat (or of the chat template) comes to, for the field to show in grey: its model's own,
+/// then Coqui's default, then who decides. A setting the note gives a value, and `model`, are left out.
+pub fn inherited_settings(conn: &Connection, note: &NoteOut) -> Result<Vec<(String, String)>, String> {
+    let settled = with_settings(conn, note)?;
+    let mut out = Vec::new();
+    for name in SETTINGS {
+        if SPEC.contains(&name) || name == OLD_MMPROJ || !own(conn, note, name)?.is_empty() {
+            continue;
+        }
+        let text = match name {
+            FIELD_MMPROJ => match mmproj_of(&settled) {
+                Ok(path) if path.is_empty() => "none".to_string(),
+                Ok(path) => path,
+                Err(e) => e,
+            },
+            _ => plain(&settled, name).to_string(),
+        };
+        let text = match (name, text.is_empty()) {
+            (_, false) => text,
+            ("thinking", _) => "on".into(),
+            ("thinking-budget", _) => crate::llm::DEFAULT_THINKING_BUDGET.to_string(),
+            ("save-thoughts", _) => "false".into(),
+            ("reasoning-effort", _) => "the model's default".into(),
+            _ => "llama.cpp's default".into(),
+        };
+        out.push((name.to_string(), text));
+    }
+    Ok(out)
+}
+
+/// `inherited_settings` of a chat or of the chat template, for its fields; nothing for another note, or in safe mode, where
+/// what a setting says is not worked out.
+#[tauri::command(async)]
+pub fn chat_inherited_settings(state: State<AppState>, note_id: String) -> Result<Vec<(String, String)>, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
+    let Some(note) = load_note(&session.conn, &note_id)? else { return Ok(vec![]) };
+    if session.safe_mode || !(note.content_type == crate::content_type::LLM || note.title == crate::llm::CHAT_TEMPLATE) {
+        return Ok(vec![]);
+    }
+    inherited_settings(&session.conn, &note)
+}
+
 // ---- which model ----
 
 /// The model a chat runs.
@@ -409,6 +452,35 @@ pub fn migrate_template(conn: &Connection) -> Result<bool, String> {
         }
     }
     crate::app_data::set(conn, crate::app_data::BUILTIN, DONE, "1")?;
+    scope.commit()?;
+    Ok(changed)
+}
+
+/// The mark that a vault's chat template was given every field a chat reads.
+const FIELDS_LISTED: &str = "migrated:chat-fields-listed";
+
+/// Give an older vault's chat template each field of `llm::CHAT_FIELDS` it lacks, with its default, so that it shows what a
+/// chat can be set to. A field it has keeps its value. Done once to a vault, so a field taken off after is not put back.
+pub fn list_template_fields(conn: &Connection) -> Result<bool, String> {
+    if crate::app_data::get(conn, crate::app_data::BUILTIN, FIELDS_LISTED)?.is_some() {
+        return Ok(false);
+    }
+    let note = load_note(conn, "builtin:template-chat")?.filter(|n| n.content_type == crate::content_type::TEMPLATE);
+    let scope = crate::note::Scope::begin(conn)?;
+    let mut changed = false;
+    if let Some(note) = note {
+        let mut fields: Vec<FieldIn> = note.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+        for (name, text) in crate::llm::CHAT_FIELDS {
+            if !fields.iter().any(|f| f.name == *name) {
+                fields.push(FieldIn { name: name.to_string(), text: text.to_string() });
+                changed = true;
+            }
+        }
+        if changed {
+            write_note(conn, &NoteIn { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields })?;
+        }
+    }
+    crate::app_data::set(conn, crate::app_data::BUILTIN, FIELDS_LISTED, "1")?;
     scope.commit()?;
     Ok(changed)
 }
@@ -621,7 +693,7 @@ pub fn unload(path: &str) {
 }
 
 fn note_choice(state: &AppState, note_id: &str) -> Result<Choice, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     let note = load_note(&session.conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
     if is_model(&note) {
@@ -634,14 +706,14 @@ fn note_choice(state: &AppState, note_id: &str) -> Result<Choice, String> {
 }
 
 /// The button in the Chats panel: this file is the model of new chats.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_chat_model(state: State<AppState>, note_id: String, path: String) -> Result<NoteOut, String> {
-    let guard = state.session.lock().unwrap();
+    let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     set_model(&session.conn, &note_id, &path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn model_status(state: State<AppState>, note_id: String) -> Result<String, String> {
     note_choice(&state, &note_id).map(|c| status(&c.path))
 }
@@ -652,7 +724,7 @@ pub async fn model_load(state: State<'_, AppState>, note_id: String) -> Result<S
     tauri::async_runtime::spawn_blocking(move || take(&choice).map(|_| status(&choice.path))).await.map_err(|e| format!("the model was not loaded: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn model_unload(state: State<AppState>, note_id: String) -> Result<String, String> {
     let c = note_choice(&state, &note_id)?;
     unload(&c.path);
@@ -660,7 +732,7 @@ pub fn model_unload(state: State<AppState>, note_id: String) -> Result<String, S
 }
 
 /// A chat was opened: a model that says `lazy-load: false` is loaded now. A chat with no model is not an error here.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn model_prepare(state: State<AppState>, note_id: String) {
     if let Ok(c) = note_choice(&state, &note_id) {
         if !c.lazy && POOL.status(&c.path) == Status::Unloaded {
@@ -785,13 +857,13 @@ pub mod tests {
         let n = load_note(&conn, &model).unwrap().unwrap();
         let fields = n.fields.into_iter().filter(|f| f.name != "context-window").map(|f| FieldIn { name: f.name, text: f.text }).collect();
         write_note(&conn, &NoteIn { id: n.id, title: n.title, content: n.content, content_type: n.content_type, tags: n.tags, fields }).unwrap();
-        assert_eq!(plain(&settled(&conn, &chat), "context-window"), "16384");
-        // the note itself says nothing of it still
-        assert!(!load_note(&conn, &chat).unwrap().unwrap().fields.iter().any(|f| f.name == "context-window"));
+        assert_eq!(plain(&settled(&conn, &chat), "context-window"), "32768");
+        // the note itself still leaves it blank
+        assert_eq!(plain(&load_note(&conn, &chat).unwrap().unwrap(), "context-window"), "");
         // a full path has no note, and so the defaults
         set(&conn, &chat, FIELD_MODEL, &path);
         let c = settled(&conn, &chat);
-        assert_eq!((plain(&c, "context-window"), choose(&conn, &c).unwrap().path), ("16384", path));
+        assert_eq!((plain(&c, "context-window"), choose(&conn, &c).unwrap().path), ("32768", path));
     }
 
     #[test]
@@ -943,7 +1015,7 @@ pub mod tests {
         let conn = older(&[]);
         let chat = crate::llm::open_chat_in(&conn).unwrap().id;
         let before = sorted(&conn, &chat);
-        assert!(migrate_template(&conn).unwrap());
+        assert!(migrate_template(&conn).unwrap() && list_template_fields(&conn).unwrap());
         assert_eq!(sorted(&conn, "builtin:template-chat"), sorted(&vault(), "builtin:template-chat"));
         assert_eq!(sorted(&conn, &chat), before);
         assert!(!migrate_template(&conn).unwrap(), "once");
@@ -972,6 +1044,29 @@ pub mod tests {
     }
 
     #[test]
+    fn an_older_chat_template_is_given_the_fields_it_lacks_and_keeps_its_own() {
+        let conn = vault();
+        let shipped = sorted(&conn, "builtin:template-chat");
+        let n = load_note(&conn, "builtin:template-chat").unwrap().unwrap();
+        let kept = ["coqui:system", "coqui:system-icon", "label", "coqui:creates", "coqui:title", "icon", FIELD_MODEL, "system-prompt", "thinking"];
+        let fields = n.fields.into_iter().filter(|f| kept.contains(&f.name.as_str())).map(|f| FieldIn { name: f.name, text: f.text }).collect();
+        write_note(&conn, &NoteIn { id: n.id, title: n.title, content: n.content, content_type: n.content_type, tags: n.tags, fields }).unwrap();
+        set(&conn, "builtin:template-chat", "thinking", "off");
+        assert!(list_template_fields(&conn).unwrap());
+        let t = load_note(&conn, "builtin:template-chat").unwrap().unwrap();
+        assert_eq!((plain(&t, "thinking"), plain(&t, crate::llm::FIELD_SHELL), plain(&t, crate::llm::FIELD_TOOL_ROUNDS)), ("off", "off", "8"));
+        let mut want: Vec<_> = shipped.into_iter().map(|(n, x)| if n == "thinking" { (n, "off".into()) } else { (n, x) }).collect();
+        want.sort();
+        assert_eq!(sorted(&conn, "builtin:template-chat"), want);
+        // a field taken off after is not put back
+        let n = load_note(&conn, "builtin:template-chat").unwrap().unwrap();
+        let fields = n.fields.into_iter().filter(|f| f.name != "seed").map(|f| FieldIn { name: f.name, text: f.text }).collect();
+        write_note(&conn, &NoteIn { id: n.id, title: n.title, content: n.content, content_type: n.content_type, tags: n.tags, fields }).unwrap();
+        assert!(!list_template_fields(&conn).unwrap());
+        assert!(!load_note(&conn, "builtin:template-chat").unwrap().unwrap().fields.iter().any(|f| f.name == "seed"));
+    }
+
+    #[test]
     fn a_vault_with_no_chat_template_or_one_of_now_is_not_changed() {
         let conn = vault();
         let before = sorted(&conn, "builtin:template-chat");
@@ -992,8 +1087,8 @@ pub mod tests {
         let chat = crate::llm::open_chat_in(&conn).unwrap().id;
         set(&conn, "builtin:template-chat", "max-tokens", "8192"); // chosen by hand
         assert!(migrate_template(&conn).unwrap());
-        let mut want = shipped;
-        want.push(("max-tokens".into(), "8192".into()));
+        list_template_fields(&conn).unwrap();
+        let mut want: Vec<_> = shipped.into_iter().map(|(n, t)| if n == "max-tokens" { (n, "8192".into()) } else { (n, t) }).collect();
         want.sort();
         assert_eq!(sorted(&conn, "builtin:template-chat"), want);
         // a chat made of it before reads as it did

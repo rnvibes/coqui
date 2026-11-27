@@ -122,3 +122,27 @@ fn old_references_are_brought_up_to_bibtex_names_once() {
     // and once is enough
     assert_eq!(migrate(&conn).unwrap(), 0);
 }
+
+#[test]
+fn a_reference_typed_in_the_library_form_is_a_note_of_no_file() {
+    let conn = crate::db::open_scratch().unwrap();
+    crate::builtin::seed(&conn).unwrap();
+    let typed = |entry_type: &str, pairs: &[(&str, &str)]| typed_entry(entry_type, &pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
+    assert!(typed("novel", &[("title", "X")]).unwrap_err().contains("not a BibTeX entry type"));
+    assert!(typed("book", &[("year", "2003"), ("title", "  ")]).unwrap_err().contains("title or an author"), "it must say what it is");
+    let cite = typed("book", &[("author", "Jaynes, E. T."), ("title", "Probability Theory"), ("year", "2003"), ("isbn", "")]).unwrap();
+    let title = create_reference(&conn, "", &cite).unwrap();
+    assert_eq!(title, "jaynes2003");
+    let note = load_note(&conn, &find_note_id(&conn, &title).unwrap()).unwrap().unwrap();
+    assert!(note.tags.iter().any(|t| t == "bibtex"), "{:?}", note.tags);
+    let fields = fields_of(&conn, &title);
+    assert!(!fields.iter().any(|(n, _)| n == CAPTURED_PATH || n == "isbn"), "it names no file, and a blank field is none: {fields:?}");
+    for want in [("entrytype", "book"), ("author", "Jaynes, E. T."), ("year", "2003"), ("bibtex-title", "Probability Theory")] {
+        assert!(fields.contains(&(want.0.into(), want.1.into())), "{want:?} in {fields:?}");
+    }
+    // the same entry again is another note
+    assert_eq!(create_reference(&conn, "", &cite).unwrap(), "jaynes2003a");
+    // and the types the form offers each say their fields
+    let types = entry_types();
+    assert!(types.types.iter().any(|t| t == "article") && types.orders["article"].contains(&"journal".to_string()));
+}

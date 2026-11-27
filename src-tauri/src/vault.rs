@@ -5,7 +5,7 @@
 //! and "Open file..." adds it back.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,24 @@ pub struct Session {
 #[derive(Default)]
 pub struct AppState {
     pub session: Arc<Mutex<Option<Session>>>,
+}
+
+/// Take the open vault (`AppState::session`), waiting while another holds it. A panic while it was held does not shut it
+/// for good, as `lock().unwrap()` would for every later call: a transaction the panic left open is rolled back, so nothing
+/// half done is kept or joined by the next write, and the vault is used as it is.
+pub fn hold(vault: &Mutex<Option<Session>>) -> MutexGuard<'_, Option<Session>> {
+    vault.lock().unwrap_or_else(|poisoned| {
+        let guard = poisoned.into_inner();
+        if let Some(s) = guard.as_ref() {
+            if !s.conn.is_autocommit() {
+                if let Err(e) = s.conn.execute_batch("ROLLBACK") {
+                    eprintln!("could not roll back what a panic left open in the vault: {e}");
+                }
+            }
+        }
+        vault.clear_poison();
+        guard
+    })
 }
 
 #[derive(Serialize)]
@@ -136,9 +154,9 @@ pub fn forget_vault<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), S
     write_registry(&app, &reg)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn status(state: State<AppState>) -> Status {
-    status_of(&state.session.lock().unwrap())
+    status_of(&crate::vault::hold(&state.session))
 }
 
 /// Open another vault, or none: the only way the open vault changes. What its scripts ran in goes with it.
@@ -165,7 +183,13 @@ fn back_up_open<R: Runtime>(app: &AppHandle<R>, open: &Option<Session>) -> Optio
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     for _ in 0..30 {
-        if let Ok(session) = state.session.try_lock() {
+        let free = match state.session.try_lock() {
+            Ok(session) => Some(session),
+            // free, but a panic left it marked: `hold` takes it as it is
+            Err(std::sync::TryLockError::Poisoned(_)) => Some(hold(&state.session)),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        if let Some(session) = free {
             if let Some(warning) = back_up_open(app, &session) {
                 eprintln!("{warning}");
             }
@@ -175,11 +199,11 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn new_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
-    let mut session = state.session.lock().unwrap();
+    let mut session = crate::vault::hold(&state.session);
     let warning = back_up_open(&app, &session);
     switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() }));
     Ok(Status { warning, ..status_of(&session) })
@@ -202,13 +226,15 @@ fn bring_up_to_date(conn: &Connection, no_backup: Option<&str>) -> Result<(), St
     }
     // and the chat template, to saying its model in `model`, once
     crate::model_note::migrate_template(conn)?;
+    // and to listing every field a chat reads, once
+    crate::model_note::list_template_fields(conn)?;
     scope.commit()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
     let p = PathBuf::from(&path);
-    let mut session = state.session.lock().unwrap();
+    let mut session = crate::vault::hold(&state.session);
     let closing = back_up_open(&app, &session);
     let conn = db::open_keyed(&p, &passphrase)?;
     if safe_mode == Some(true) {
@@ -222,13 +248,13 @@ pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
 }
 
 /// Save the scratch vault as an encrypted file and carry on working in it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path: String, passphrase: String) -> Result<Status, String> {
     if passphrase.is_empty() {
         return Err("a passphrase is required".into());
     }
     let p = PathBuf::from(&path);
-    let mut session = state.session.lock().unwrap();
+    let mut session = crate::vault::hold(&state.session);
     match session.as_ref() {
         Some(Session { path: None, conn, .. }) => db::export_encrypted(conn, &p, &passphrase)?,
         _ => return Err("only a scratch vault can be saved this way".into()),
@@ -240,17 +266,17 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     Ok(status_of(&session))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_last_viewed_file(state: State<AppState>, file: Option<LastViewedFile>) -> Result<(), String> {
-    let mut session = state.session.lock().unwrap();
+    let mut session = crate::vault::hold(&state.session);
     let s = session.as_mut().ok_or_else(|| "no vault is open".to_string())?;
     s.last_viewed_file = file;
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_last_viewed_file(state: State<AppState>) -> Result<Option<LastViewedFile>, String> {
-    let session = state.session.lock().unwrap();
+    let session = crate::vault::hold(&state.session);
     let s = session.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     Ok(s.last_viewed_file.clone())
 }
@@ -271,9 +297,9 @@ fn remove_vault_files(path: &Path) -> std::io::Result<()> {
 
 /// Delete the open vault. A scratch vault is simply dropped. A saved one is closed, its file
 /// deleted, and it is taken off the list. Only the vault that is open can be deleted this way.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
-    let mut session = state.session.lock().unwrap();
+    let mut session = crate::vault::hold(&state.session);
     let Some(open) = switch(&mut session, None) else { return Err("no vault is open".into()) };
     let path = open.path.clone();
     drop(open); // close the connection before the file goes
@@ -286,9 +312,9 @@ pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Re
     Ok(status_of(&session))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lock<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Status {
-    let mut session = state.session.lock().unwrap();
+    let mut session = crate::vault::hold(&state.session);
     let warning = back_up_open(&app, &session);
     switch(&mut session, None);
     Status { warning, ..status_of(&session) }
@@ -297,6 +323,62 @@ pub fn lock<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vault_is_taken_only_through_hold_and_never_on_the_main_thread() {
+        fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    rust_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let squeezed: String = text.split_whitespace().collect();
+            assert!(!squeezed.contains(&["session", ".lock()"].concat()), "{}: take the vault with `vault::hold`", file.display());
+            // a command without `async` runs on the main thread, and the window cannot draw while it waits for the vault
+            for (i, part) in text.split("#[tauri::command]").enumerate().skip(1) {
+                if !part.starts_with('\n') {
+                    continue; // the words in this test, not a command
+                }
+                let body = part.split("\n}\n").next().unwrap();
+                let signature = body.split('{').next().unwrap();
+                let takes_vault = body.contains("vault::hold(") || signature.contains("AppState>");
+                assert!(signature.contains("async fn") || !takes_vault, "{}: command {i} takes the vault: make it `#[tauri::command(async)]`", file.display());
+            }
+        }
+    }
+
+    #[test]
+    fn a_panic_while_the_vault_is_held_leaves_it_usable_with_nothing_half_done() {
+        let note = |id: &str| crate::note::NoteIn { id: id.into(), title: id.into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] };
+        let vault = Arc::new(Mutex::new(Some(Session { conn: db::open_scratch().unwrap(), path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() })));
+        let held = Arc::clone(&vault);
+        let died = std::thread::spawn(move || {
+            let guard = hold(&held);
+            let conn = &guard.as_ref().unwrap().conn;
+            conn.execute_batch("BEGIN").unwrap();
+            crate::note::write_note(conn, &note("Half")).unwrap();
+            panic!("in the middle of a write");
+        })
+        .join();
+        assert!(died.is_err() && vault.is_poisoned());
+
+        let guard = hold(&vault);
+        let conn = &guard.as_ref().unwrap().conn;
+        assert!(conn.is_autocommit(), "what the panic left open is rolled back");
+        assert!(crate::note::load_note(conn, "Half").unwrap().is_none(), "and nothing of it is kept");
+        crate::note::write_note(conn, &note("Whole")).unwrap();
+        assert!(crate::note::load_note(conn, "Whole").unwrap().is_some(), "the next write is kept");
+        drop(guard);
+        assert!(!vault.is_poisoned());
+    }
 
     #[test]
     fn opening_or_closing_a_vault_lets_go_of_its_script_engines() {

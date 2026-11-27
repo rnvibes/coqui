@@ -162,7 +162,7 @@ const handlers = {
     if (location === 'sidebar.chats.settings') {
       const n = M.notes.get(note);
       const set = (name) => esc(n.fields.find((f) => f.name === name)?.text ?? '');
-      const number = (name, label) => `<label class="chat-setting"><span class="chat-setting-name">${label}</span><input type="number" min="1" step="1" data-bind="fields.${name}" data-note="${n.id}" placeholder="16384" value="${set(name)}"></label>`;
+      const number = (name, label) => `<label class="chat-setting"><span class="chat-setting-name">${label}</span><input type="number" min="1" step="1" data-bind="fields.${name}" data-note="${n.id}" placeholder="32768" value="${set(name)}"></label>`;
       const top = n.content_type === 'vnd.note-chat'
         ? `<div class="chat-setting"><span class="chat-setting-name">Chat</span><span class="chat-title"><input type="text" aria-label="Title of the chat" autocomplete="off" data-bind="title" data-note="${n.id}" value="${esc(n.title)}"><a href="#" role="button" class="side-btn" data-chat-action="title" data-note="${n.id}" title="Have the model title this chat"><span class="ph ph-sparkle"></span></a></span></div>`
         : '<div class="side-title">New chats</div>';
@@ -427,6 +427,8 @@ const handlers = {
     n.fields = [...n.fields.filter((f) => f.name !== 'model'), { name: 'model', text: path.split('/').pop().replace('.gguf', '') }];
     return structuredClone(n);
   },
+  // what a blank setting of a chat comes to: its model's own, then the default
+  chat_inherited_settings: () => [['mmproj-model', 'none'], ['context-window', '32768'], ['max-tokens', '8192']],
   llm_stop: () => null,
   llm_pause: () => null,
   llm_chat: async ({ noteId, prompt }) => {

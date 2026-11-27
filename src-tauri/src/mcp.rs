@@ -579,6 +579,7 @@ fn tool_result(outcome: Result<Value, String>) -> Value {
 
 /// Answer one JSON-RPC message. `conn` is the open vault, or None when there is none.
 /// A notification has no answer. `note` receives a line for the call log.
+#[cfg(test)]
 pub fn handle(conn: Option<&Connection>, body: &str, note: &mut dyn FnMut(String)) -> Option<String> {
     handle_with_opts(conn, body, false, note, &mut |_| {})
 }
@@ -852,7 +853,7 @@ fn serve<R: Runtime>(
                     let (status, body) = match read_request(&mut stream) {
                         Ok(req) => respond(&req, &token, PORT, |text| {
                             let state = app.state::<crate::vault::AppState>();
-                            let guard = state.session.lock().unwrap();
+                            let guard = crate::vault::hold(&state.session);
                             let mut note = |line: String| {
                                 let mut log = log.lock().unwrap();
                                 log.push_back(line);

@@ -175,7 +175,7 @@ fn a_note_is_locked_opened_saved_and_let_go_through_the_real_commands() {
     // what is open goes with the vault
     ok("lock_note", json!({ "noteId": "d", "base": plain["revision"], "password": "long enough" }));
     ok("lock", json!({}));
-    assert!(app.state::<crate::vault::AppState>().session.lock().unwrap().is_none());
+    assert!(crate::vault::hold(&app.state::<crate::vault::AppState>().session).is_none());
 }
 
 /// A REPL, as the page drives it: made from its template, run with inputs, drawn by the real renderer, and asked for a chat
@@ -289,7 +289,9 @@ fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real
     assert_eq!(call(&window, "unlock_vault", json!({ "path": vault.to_str().unwrap(), "passphrase": "wrong" })).unwrap_err(), json!("could not unlock"));
     ok("unlock_vault", json!({ "path": vault.to_str().unwrap(), "passphrase": "pass phrase" }));
     let template = ok("get_note", json!({ "id": "builtin:template-chat" })).to_string();
-    assert!(template.contains(r#""name":"model""#) && !template.contains("max-tokens") && !template.contains("coqui:llm-model"), "{template}");
+    // the old numbers are let go, to the model's own, and every field a chat reads is there
+    assert!(template.contains(r#""name":"model""#) && template.contains(r#""name":"max-tokens","text":"""#) && !template.contains("coqui:llm-model"), "{template}");
+    assert!(template.contains(r#""name":"coqui:shell","text":"off""#), "{template}");
     let r1 = ok("get_note", json!({ "id": "r1" }));
     let field = |note: &Value, name: &str| note["fields"].as_array().unwrap().iter().find(|f| f["name"] == name).map(|f| f["text"].as_str().unwrap().to_string());
     assert_eq!(field(&r1, "author").as_deref(), Some("Bhagat, E. and Floury, J."), "{r1}");
