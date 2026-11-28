@@ -902,8 +902,9 @@ export async function runChecks() {
   await wait(300);
   check('save: Cancel saves nothing and loses nothing', stored().content === 'theirs too' && editing() && editor().state.doc.toString() === 'mine again', { stored: stored(), editing: editing() });
   await escEsc();
-  await wait(300);
-  button('Use mine').click();
+  // the dialog asks again; a closed one still holds its buttons, so wait for it to be open
+  for (let i = 0; i < 40 && !$('dialog').open; i++) await wait(50);
+  $$('dialog[open] button').find((b) => b.textContent === 'Use mine').click();
   await wait(400);
   check('save: Use mine saves over the other change', stored().content === 'mine again' && !editing(), stored());
   await command('open Changed');
@@ -1017,13 +1018,15 @@ export async function runChecks() {
     check('note menu: which asks for a password, and the menu is gone', $('dialog').open && $('dialog').textContent.includes('Plain one') && !labels(), $('dialog').textContent);
     button('Cancel').click();
     await wait(100);
-    button('Edit note').click();
+    // a note is edited with i, or Edit ▸ Edit Note: the header has no button for it
+    check('note header: no edit button, only the menu', !button('Edit note') && $$('#note-view > note > header button').length === 1);
+    key(document.body, 'i');
     await wait(200);
-    check('note header: its button edits', editing());
+    check('note header: i edits the note', editing());
     await escEsc();
     await command('repl');
     await wait(400);
-    check('note header: a REPL has neither edit nor menu', button('Edit note').hidden && $('note-menu').hidden);
+    check('note header: a REPL has no menu', !button('Edit note') && $('note-menu').hidden);
     await command('open Changed');
     await wait(200);
   }
