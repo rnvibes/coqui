@@ -10,7 +10,16 @@
     "beforeBuildCommand": "pnpm build"
   },
   "app": {
-    "windows": [{ "title": "Coqui", "width": 900, "height": 700 }],
+    "windows": [
+      {
+        "title": "Coqui",
+        "width": 900,
+        "height": 700,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 11 }
+      }
+    ],
     "security": { "csp": null }
   },
   "bundle": {

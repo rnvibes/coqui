@@ -514,6 +514,30 @@
     border-right: 1px solid var(--border-subtle);
   }
 
+  /* on macOS the window's buttons are over the top of the sidebar (titlebar.js): a band as tall as a note's header is left
+     for them, and it moves the window. In full screen macOS hides the buttons, and the band goes */
+  .aside-titlebar { display: none; }
+
+  :root[data-titlebar='overlay']:not([data-fullscreen]) .aside-left {
+    padding-top: var(--titlebar-height, 2.25rem);
+  }
+
+  :root[data-titlebar='overlay']:not([data-fullscreen]) .aside-titlebar {
+    display: block;
+    position: absolute;
+    top: 0;
+    inset-inline: 0;
+    height: var(--titlebar-height, 2.25rem);
+    z-index: 2;
+  }
+
+  /* with the sidebar folded to its rail the buttons run past it: what is at the top beside them starts after them */
+  :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #note-view > note > header,
+  :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #note-edit > .note-edit-toolbar,
+  :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #stage-view {
+    padding-inline-start: 2.25rem;
+  }
+
   .aside-rail > .rail {
     display: flex;
     flex-direction: column;

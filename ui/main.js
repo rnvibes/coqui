@@ -4,8 +4,10 @@ import { showLogin } from './login.js';
 import { showNote } from './note.js';
 import { setContentTypes } from './content-types.js';
 import { showFullScreenError } from './full-screen-error.js';
+import { setUpTitleBar } from './titlebar.js';
 
 const root = document.getElementById('app');
+setUpTitleBar();
 
 /** With no vaults on the list there is no login page: straight into a scratch vault. */
 async function start(notice = '') {

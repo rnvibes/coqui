@@ -71,6 +71,7 @@ export function createNoteHeader({ host, viewEl, textEl, canEdit, onEdit, menuIt
   const menu = createNoteMenu(menuItems);
   const bar = el('div', '', { className: 'note-bar' });
   const title = el('strong', '', { className: 'note-header-title' });
+  title.setAttribute('data-tauri-drag-region', 'false'); // its text is selected, not dragged
   bar.append(title, slot, edit, menu.el);
   host.append(bar);
 

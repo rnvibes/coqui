@@ -100,6 +100,7 @@ export function showNote(root, status, onLock, notice = '') {
   // REPL), all one page that scrolls together
   const noteEl = el('note');
   const headerEl = el('header');
+  headerEl.setAttribute('data-tauri-drag-region', 'deep'); // it moves the window, but for its buttons
   const bodyEl = el('div', '', { className: 'note-body' });
   const footerEl = el('footer');
   noteEl.append(headerEl, bodyEl, footerEl);
@@ -127,6 +128,7 @@ export function showNote(root, status, onLock, notice = '') {
   const tagsLabel = el('span', 'Tags:', { className: 'meta-label' });
 
   const toolbar = el('div', '', { className: 'note-edit-toolbar' });
+  toolbar.setAttribute('data-tauri-drag-region', 'deep');
   const editorHost = el('div');
   const fieldsEl = el('div', '', { className: 'fields-grid' });
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields

@@ -34,7 +34,12 @@ export function buildAside(side) {
     resizer.addEventListener('pointerup', stop);
     resizer.addEventListener('pointercancel', stop);
   });
-  if (side === 'left') aside.append(rail);
+  // the room for the window's buttons, which moves the window (shown only where there are buttons to make room for)
+  if (side === 'left') {
+    const titlebar = el('div', '', { className: 'aside-titlebar' });
+    titlebar.setAttribute('data-tauri-drag-region', '');
+    aside.append(titlebar, rail);
+  }
   aside.append(panel, edge, resizer);
   return { aside, rail, panel };
 }

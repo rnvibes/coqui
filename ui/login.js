@@ -50,6 +50,7 @@ export async function showLogin(root, onOpened, selected = null, notice = '') {
   root.replaceChildren();
 
   const screen = el('div', '', { className: 'login-screen' });
+  screen.setAttribute('data-tauri-drag-region', ''); // its background moves the window
   const canvas = el('canvas', '', { className: 'login-aurora' });
   canvas.setAttribute('aria-hidden', 'true');
 
