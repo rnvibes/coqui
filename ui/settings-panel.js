@@ -1,9 +1,10 @@
-// The Settings panel: the rail's gear. It shows the settings note (see settings.js) as controls; each change is saved to
-// the note and applied at once. Nothing here is a note of its own.
+// Settings: the rail's gear. The sidebar is a menu of pages, and the page picked is shown in the main area, where the note
+// was (as the calendar's is). Appearance's pages show the settings note (see settings.js) as controls; each change is saved
+// to the note and applied at once. Chat's pages are in settings-models.js. Nothing here is a note of its own.
 
 import { el } from './dom.js';
-import { createModelsSection } from './settings-models.js';
 import { THEMES } from './themes.js';
+import { createModels, stateBadge } from './settings-models.js';
 import {
   AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY,
   applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf,
@@ -28,6 +29,13 @@ const MONO = [
 ];
 const WEIGHTS = [['', 'Regular'], ['300', '300 Light'], ['400', '400 Regular'], ['500', '500 Medium'], ['600', '600 SemiBold'], ['700', '700 Bold']];
 const SMOOTHING = [['', 'Automatic'], ['antialiased', 'Antialiased'], ['none', 'Aliased']];
+
+/** The menu: a section to a part of the app, a page to a kind of setting. Each model is a page under Models. */
+export const MENU = [
+  { label: 'Appearance', pages: [['theme', 'Theme'], ['palette', 'Palette'], ['fonts', 'Fonts'], ['sidebar', 'Sidebar']] },
+  { label: 'Chat', pages: [['new-chats', 'New chats'], ['models', 'Models']] },
+];
+const PAGE_KEY = 'coqui.settings-page';
 
 /** `#abc` as `#aabbcc`, which a color input needs; anything that is not a hex color is black. */
 export function hex6(value) {
@@ -55,21 +63,46 @@ function row(label, control, hint) {
 
 function section(title, ...children) {
   const s = el('section', '', { className: 'settings-section' });
-  s.append(el('h3', title), ...children);
+  if (title) s.append(el('h3', title));
+  s.append(...children);
   return s;
+}
+
+/** A piece of a note, drawn with the note's own rules, to see the colors and fonts on. */
+function preview() {
+  const box = el('div', '', { className: 'settings-preview' });
+  box.innerHTML = `<h1>A heading</h1>
+<p>A paragraph to read, with <strong>strong words</strong>, <em>a stress</em>, <a href="#">a link to a note</a> and <code>some code</code> in it.</p>
+<h2>A smaller heading</h2>
+<ul><li>A list of things</li><li>and another</li></ul>
+<blockquote>A quotation, set apart.</blockquote>
+<pre><code>(define (greet name)
+  (string-append "Hello, " name))</code></pre>
+<aside class="ui-callout ui-callout-tip"><div class="ui-callout-title"><span class="ui-callout-icon">✓</span><strong>Tip</strong></div><div class="ui-callout-body"><p>A callout of each kind takes its status color.</p></div></aside>
+<aside class="ui-callout ui-callout-warn"><div class="ui-callout-title"><span class="ui-callout-icon">⚠</span><strong>Warning</strong></div><div class="ui-callout-body"><p>And this one is a warning.</p></div></aside>`;
+  box.addEventListener('click', (e) => e.preventDefault());
+  return box;
 }
 
 /**
  * `call` asks the app, `setMessage` shows an error, `confirm` asks before a model is removed, `onAddModel` opens the model
- * setup. Returns `{ root, refresh }`; `refresh` reads the note again and draws
- * the controls as it says.
+ * setup, `showMain(node, { kind, title })` puts a page in the main area. Returns `{ root, refresh, show }`: `root` is the
+ * menu, `refresh` reads the settings again and draws the menu and the page shown, `show(page)` shows a page.
  */
-export function createSettingsPanel({ call, setMessage, confirm, onAddModel }) {
-  const root = el('div', '', { className: 'settings-panel' });
-  const models = createModelsSection({ call, setMessage, confirm: confirm ?? (async () => false), onAddModel });
+export function createSettingsPanel({ call, setMessage, confirm, onAddModel, showMain }) {
+  const root = el('nav', '', { className: 'settings-menu', ariaLabel: 'Settings' });
   let fields = [];
   let systemFonts = null;
+  let chat = { models: [], defaults: null, inherited: [] };
+  let shownEl = null;
+  let current = 'theme';
+  try {
+    current = localStorage.getItem(PAGE_KEY) || 'theme';
+  } catch {
+    // no storage here: the first page
+  }
 
+  const models = createModels({ call, setMessage, confirm: confirm ?? (async () => false), onAddModel, go: (page) => void show(page) });
   const value = (key) => (fields.find((f) => f.name === key)?.text ?? '').toString();
 
   async function save(updates) {
@@ -83,19 +116,19 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel }) {
   }
 
   /** Show a change on the page as it is dragged, before it is saved. */
-  const preview = (updates) => applySettings(mergeSettingFields(fields, updates));
+  const preview_ = (updates) => applySettings(mergeSettingFields(fields, updates));
 
   function range(key, lo, hi, step, fallback, unit) {
     const input = el('input', '', { type: 'range', min: lo, max: hi, step });
+    input.dataset.setting = key;
     const shown = el('output', '', { className: 'settings-value' });
-    const paint = () => (shown.textContent = value(key) ? `${input.value}${unit}` : 'default');
     input.value = value(key) || fallback;
+    shown.textContent = value(key) ? `${input.value}${unit}` : 'default';
     input.addEventListener('input', () => {
-      preview({ [key]: input.value });
+      preview_({ [key]: input.value });
       shown.textContent = `${input.value}${unit}`;
     });
     input.addEventListener('change', () => void save({ [key]: input.value }));
-    paint();
     const box = el('span', '', { className: 'settings-range' });
     box.append(input, shown);
     return box;
@@ -104,6 +137,7 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel }) {
   function text(key, placeholder) {
     const input = el('input', '', { type: 'text', placeholder, className: 'settings-text' });
     input.value = value(key);
+    input.dataset.setting = key;
     input.addEventListener('change', () => void save({ [key]: input.value }));
     return input;
   }
@@ -113,6 +147,7 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel }) {
     const generic = role === 'mono' ? 'monospace' : 'sans-serif';
     const installed = (systemFonts ?? []).map((name) => [`"${name}", ${generic}`, name]);
     const family = select([...presets, ...installed], value(fontKey(role, 'family')) || theme.fonts[role]?.family || '');
+    family.dataset.setting = fontKey(role, 'family');
     family.addEventListener('change', () => void save({ [fontKey(role, 'family')]: family.value }));
     const weight = select(WEIGHTS, value(fontKey(role, 'weight')));
     weight.addEventListener('change', () => void save({ [fontKey(role, 'weight')]: weight.value }));
@@ -128,7 +163,7 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel }) {
       smooth.addEventListener('change', () => void save({ [fontKey(role, 'smoothing')]: smooth.value }));
       rows.push(row('Smoothing', smooth));
     }
-    return section(`${props.label} font`, ...rows);
+    return section(props.label, ...rows);
   }
 
   function colorRow(token, label, vars) {
@@ -136,56 +171,152 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel }) {
     const input = el('input', '', { type: 'color' });
     input.value = hex6(value(key) || vars[`--${token}`]);
     input.dataset.color = token;
-    input.addEventListener('input', () => preview({ [key]: input.value }));
+    input.addEventListener('input', () => preview_({ [key]: input.value }));
     input.addEventListener('change', () => void save({ [key]: input.value }));
     return row(label, input);
   }
 
-  function draw() {
-    const byKey = new Map(fields.map((f) => [f.name, f.text]));
-    const theme = themeById(themeIdOf(byKey));
-    const { vars } = settingsVars(fields);
+  /** Beside a page's controls, a piece of a note to see them on. */
+  const withPreview = (...controls) => {
+    const grid = el('div', '', { className: 'settings-with-preview' });
+    const left = el('div', '', { className: 'settings-controls' });
+    left.append(...controls);
+    grid.append(left, preview());
+    return [grid];
+  };
 
-    const themeSelect = select(THEMES.map((t) => [t.id, `${t.label}${t.scheme === 'dark' ? ' (dark)' : ''}`]), theme.id);
-    themeSelect.dataset.setting = 'theme';
-    themeSelect.addEventListener('change', async () => {
-      await save(themeFields(themeById(themeSelect.value)));
-      draw();
-    });
-    const reset = el('button', 'Reset colors and fonts', { type: 'button', className: 'settings-reset' });
-    reset.addEventListener('click', async () => {
-      await save(themeFields(theme));
-      draw();
-    });
+  const theme = () => themeById(themeIdOf(new Map(fields.map((f) => [f.name, f.text]))));
 
-    const appearance = [row('Theme', themeSelect), row('Sidebar icons', range(SIDEBAR_ICON_KEY, 12, 48, 1, '16', 'px'))];
-    if (vars['--aurora-1']) {
-      appearance.push(
-        row('Aurora strength', range(AURORA_KEY, 0, 100, 5, '40', '%')),
-        row('Aurora speed', range(AURORA_SPEED_KEY, 25, 300, 5, '100', '%')),
-        row('Aurora width', range(AURORA_WIDTH_KEY, 25, 400, 5, '100', '%')),
+  /** What each page holds: its controls, as nodes. */
+  const PAGES = {
+    theme: () => {
+      const t = theme();
+      const pick = select(THEMES.map((x) => [x.id, `${x.label}${x.scheme === 'dark' ? ' (dark)' : ''}`]), t.id);
+      pick.dataset.setting = 'theme';
+      pick.addEventListener('change', async () => {
+        await save(themeFields(themeById(pick.value)));
+        draw();
+      });
+      const reset = el('button', 'Reset colors and fonts', { type: 'button', className: 'settings-reset' });
+      reset.addEventListener('click', async () => {
+        await save(themeFields(t));
+        draw();
+      });
+      return withPreview(
+        el('p', 'A theme is a palette and three fonts. Picking one sets all of them; Palette and Fonts change one at a time after that.', { className: 'settings-hint' }),
+        section('', row('Theme', pick), reset),
       );
+    },
+    palette: () => {
+      const { vars } = settingsVars(fields);
+      return withPreview(...COLOR_GROUPS.map((g) => section(g.label, ...g.colors.map(([token, label]) => colorRow(token, label, vars)))));
+    },
+    fonts: () => withPreview(...Object.entries(FONT_ROLES).map(([role, props]) => fontSection(role, props, theme()))),
+    sidebar: () => {
+      const { vars } = settingsVars(fields);
+      const rows = [row('Icon size', range(SIDEBAR_ICON_KEY, 12, 48, 1, '16', 'px'))];
+      const out = [section('Rail', ...rows)];
+      if (vars['--aurora-1']) {
+        out.push(
+          section(
+            'Aurora',
+            row('Strength', range(AURORA_KEY, 0, 100, 5, '40', '%')),
+            row('Speed', range(AURORA_SPEED_KEY, 25, 300, 5, '100', '%')),
+            row('Width', range(AURORA_WIDTH_KEY, 25, 400, 5, '100', '%')),
+          ),
+        );
+      } else {
+        out.push(el('p', 'A dark theme has an aurora along the sidebar’s edge, set here.', { className: 'settings-hint' }));
+      }
+      return out;
+    },
+    'new-chats': () => models.defaultsPage(chat),
+    models: () => models.listPage(chat),
+  };
+
+  /** Its section and its name: `['Chat', 'Gemma']`. */
+  function titleOf(page) {
+    if (page.startsWith('model:')) {
+      const m = chat.models.find((x) => `model:${x.note.id}` === page);
+      return ['Chat', 'Models', m?.note.title ?? 'A model'];
     }
-    appearance.push(reset);
-
-    const fonts = Object.entries(FONT_ROLES).map(([role, props]) => fontSection(role, props, theme));
-    const colors = COLOR_GROUPS.map((g) => section(`${g.label} colors`, ...g.colors.map(([token, label]) => colorRow(token, label, vars))));
-
-    root.replaceChildren(el('h2', 'Settings', { className: 'settings-title' }), section('Appearance', ...appearance), ...fonts, ...colors, models.root);
+    for (const s of MENU) for (const [id, label] of s.pages) if (id === page) return [s.label, label];
+    return ['Settings'];
   }
 
-  async function refresh() {
+  function drawMenu() {
+    const item = (page, label, extra) => {
+      const b = el('button', label, { type: 'button', className: 'settings-menu-item' });
+      b.dataset.settingsPage = page;
+      if (page === current) b.setAttribute('aria-current', 'page');
+      if (extra) b.append(extra);
+      b.addEventListener('click', () => void show(page));
+      return b;
+    };
+    const parts = [el('h2', 'Settings', { className: 'settings-title' })];
+    for (const s of MENU) {
+      const group = el('div', '', { className: 'settings-menu-group' });
+      group.append(el('h3', s.label));
+      for (const [id, label] of s.pages) {
+        group.append(item(id, label));
+        if (id === 'models') {
+          for (const m of chat.models) {
+            const sub = item(`model:${m.note.id}`, m.note.title, stateBadge(m));
+            sub.classList.add('settings-menu-sub');
+            group.append(sub);
+          }
+        }
+      }
+      parts.push(group);
+    }
+    root.replaceChildren(...parts);
+  }
+
+  /** Draw the page shown again, in the main area. */
+  function draw() {
+    const build = current.startsWith('model:') ? () => models.modelPage(chat, current.slice('model:'.length)) : PAGES[current] ?? PAGES.theme;
+    const trail = titleOf(current);
+    const page = el('div', '', { className: 'settings-page' });
+    page.dataset.settingsPage = current;
+    const crumbs = el('p', trail.slice(0, -1).join(' › '), { className: 'settings-crumbs' });
+    page.append(crumbs, el('h1', trail.at(-1), { className: 'settings-page-title' }), ...build());
+    shownEl = page;
+    showMain?.(page, { kind: 'settings', title: trail.join(' › ') });
+  }
+
+  async function read() {
     if (systemFonts === null) {
       systemFonts = [];
       call('system_fonts').then((list) => {
         systemFonts = Array.isArray(list) ? list : [];
-        if (systemFonts.length) draw();
+        if (systemFonts.length && current === 'fonts' && shownEl?.isConnected) draw();
       }, () => {});
     }
-    fields = (await readSettings())?.fields ?? [];
-    draw();
-    await models.refresh();
+    const [settings, chatData] = await Promise.all([readSettings().catch(() => null), models.load()]);
+    fields = settings?.fields ?? [];
+    chat = chatData;
+    if (current.startsWith('model:') && !chat.models.some((m) => `model:${m.note.id}` === current)) current = 'models';
   }
 
-  return { root, refresh, refreshModels: () => models.refresh() };
+  /** Show `page` in the main area, and mark it in the menu. */
+  async function show(page = current) {
+    current = page;
+    try {
+      localStorage.setItem(PAGE_KEY, page);
+    } catch {
+      // kept for this page only
+    }
+    await read();
+    drawMenu();
+    draw();
+  }
+
+  /** Read again and draw the menu; the page too, if it is the one in the main area. */
+  async function refresh() {
+    await read();
+    drawMenu();
+    if (shownEl?.isConnected) draw();
+  }
+
+  return { root, refresh, show, get page() { return current; } };
 }

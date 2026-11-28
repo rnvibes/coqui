@@ -105,6 +105,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
       return dialogEl ? askConfirm(dialogEl, heading, text, label) : Promise.resolve(false);
     },
     onAddModel,
+    showMain: (node, opts) => showMain(node, opts),
   });
 
   // the rail: an icon for each panel, and the control that folds the sidebar
@@ -264,6 +265,11 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     await refresh();
     if (location === CALENDAR) {
       await drawMain();
+      return;
+    }
+    // Settings' menu is in the sidebar, and the page picked in it is where the note was
+    if (location === SETTINGS) {
+      await settings.show();
       return;
     }
     if (panel.querySelector('[data-mount="files"]')) {

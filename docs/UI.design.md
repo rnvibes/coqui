@@ -16,6 +16,10 @@ So every part of the interface is built in code, and a feature is built once:
 - **Notes and Settings** are drawn by the page (`ui/notes-panel.js`, `ui/settings-panel.js`). The other panels, and the
   calendar's main page, are drawn by Rust components (`src-tauri/src/component/`); `PLACES` in `component/mod.rs` says
   which component is at each place, and what it is given there. There are no component notes.
+- **Settings** is a menu in the sidebar, and the page picked in it is shown where the note was, as the calendar's is:
+  Appearance (Theme, Palette, Fonts, Sidebar) and Chat (New chats, Models, and a page for each model). Theme, Palette
+  and Fonts show a piece of a note beside their controls, drawn with the note's own rules. A section is added when there
+  is something to set in it, not before.
 - **Themes** are palettes and fonts (`ui/themes.js`, 21 of them), applied as custom properties over one stylesheet
   every theme shares (`ui/theme-base.css`). There are no theme notes, and the brutalist themes are gone.
 - **Thumbnails**, the previews of a call such as `@(image ...)` while it is typed, are a table in code
@@ -44,8 +48,8 @@ the note lacks is the theme's. What new chats start as is the second note the ap
 
 A model is a note too, one with a `model-file` field, made by the model setup from the file's header. Like the two
 above it is the app's own: it is not listed in the Notes panel, nor found by search, nor in a table of contents
-(`builtin::internal_ids`). Settings ▸ Models is where both are changed (`ui/settings-models.js`): what new chats start
-with (model, thinking, context window, max tokens, system prompt), and for each model what its header says, the fields
+(`builtin::internal_ids`). Settings ▸ Chat is where both are changed (`ui/settings-models.js`): what new chats start
+with (New chats: model, thinking, context window, max tokens, system prompt), and for each model what its header says, the fields
 the app reads (name, path, projector, context window, max tokens, sampling, when it loads and unloads), Load or Unload,
 and Remove, which leaves its file alone. A field the app does not read is kept as it is, and not shown; there is no
 editor of free fields and no way to open the note. A chat is the user's own note, and its fields still set it.

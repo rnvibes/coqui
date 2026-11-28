@@ -1,7 +1,7 @@
-// The Models part of the Settings panel: what new chats start with, and each model the vault knows. Both are notes the
-// app keeps for itself (the chat defaults, `builtin:template-chat`, and a note to a model, with `model-file`); this shows
-// the fields the app reads off them and changes those, one at a time, as the app does (`set_bound`). A field the app does
-// not read is left as it is, and is not shown.
+// The Chat pages of Settings: what new chats start with, the models, and each model. Both are notes the app keeps for
+// itself (the chat defaults, `builtin:template-chat`, and a note to a model, with `model-file`); these pages show the
+// fields the app reads off them and change those, one at a time, as the app does (`set_bound`). A field the app does not
+// read is left as it is, and is not shown.
 
 import { el } from './dom.js';
 
@@ -47,13 +47,29 @@ function row(label, control) {
   return r;
 }
 
-/**
- * `call` asks the app, `setMessage` says what went wrong or was done, `confirm(heading, text, label)` asks before a model
- * is removed, `onAddModel` opens the model setup. Returns `{ root, refresh }`.
- */
-export function createModelsSection({ call, setMessage, confirm, onAddModel }) {
-  const root = el('div', '', { className: 'settings-models' });
+function section(title, ...children) {
+  const s = el('section', '', { className: 'settings-section' });
+  if (title) s.append(el('h3', title));
+  s.append(...children);
+  return s;
+}
 
+/** How a model is, in a word: `loaded`, `unloaded`, `failed`, `file missing`. */
+export function modelState(m) {
+  if (!m.found) return 'file missing';
+  return m.status.startsWith('failed') ? 'failed' : m.status;
+}
+
+export function stateBadge(m) {
+  const state = modelState(m);
+  return el('span', state, { className: `settings-model-state is-${state.split(' ')[0]}` });
+}
+
+/**
+ * `call` asks the app, `setMessage` says what went wrong, `confirm(heading, text, label)` asks before a model is removed,
+ * `onAddModel` opens the model setup, `go(page)` shows another page (and draws the menu again).
+ */
+export function createModels({ call, setMessage, confirm, onAddModel, go }) {
   /** Set one field (or the title) of a note; the note as saved, or null when the app said no. */
   async function set(noteId, prop, value) {
     try {
@@ -82,9 +98,23 @@ export function createModelsSection({ call, setMessage, confirm, onAddModel }) {
     return box;
   }
 
-  function defaultsSection(defaults, models, inherited) {
-    const s = el('section', '', { className: 'settings-section settings-chat-defaults' });
-    s.append(el('h3', 'New chats'));
+  /** The models, the chat defaults, and what a blank setting of a new chat comes to. */
+  async function load() {
+    try {
+      const [models, defaults, inherited] = await Promise.all([
+        call('model_list'),
+        call('get_note', { id: CHAT_DEFAULTS_ID }),
+        call('chat_inherited_settings', { noteId: CHAT_DEFAULTS_ID }).catch(() => []),
+      ]);
+      return { models: Array.isArray(models) ? models : [], defaults, inherited: Array.isArray(inherited) ? inherited : [] };
+    } catch (e) {
+      setMessage?.(String(e));
+      return { models: [], defaults: null, inherited: [] };
+    }
+  }
+
+  function defaultsPage({ models, defaults, inherited }) {
+    if (!defaults) return [el('p', 'The chat defaults could not be read.', { className: 'settings-hint' })];
     const current = plain(defaults, 'model');
     const pick = el('select');
     pick.dataset.field = 'model';
@@ -99,37 +129,59 @@ export function createModelsSection({ call, setMessage, confirm, onAddModel }) {
     thinking.dataset.field = 'thinking';
     thinking.addEventListener('change', () => void set(CHAT_DEFAULTS_ID, 'fields.thinking', thinking.checked ? 'on' : 'off'));
 
-    const prompt = el('textarea', '', { className: 'settings-prompt', rows: 5 });
+    const prompt = el('textarea', '', { className: 'settings-prompt', rows: 8 });
     prompt.value = plain(defaults, 'system-prompt');
     prompt.dataset.field = 'system-prompt';
     prompt.addEventListener('change', () => void set(CHAT_DEFAULTS_ID, 'fields.system-prompt', prompt.value));
 
     const from = (name) => inherited.find(([n]) => n === name)?.[1] ?? '';
-    s.append(
-      row('Model', pick),
-      row('Thinking', thinking),
-      row('Context window', input(defaults, 'context-window', 'number', from('context-window'))),
-      row('Max tokens', input(defaults, 'max-tokens', 'number', from('max-tokens'))),
-      el('span', 'System prompt', { className: 'settings-label' }),
-      prompt,
-    );
-    return s;
+    return [
+      el('p', 'What a chat starts with when it is made. A chat is a note of yours, and its own fields can change any of it.', { className: 'settings-hint' }),
+      section(
+        '',
+        row('Model', pick),
+        row('Thinking', thinking),
+        row('Context window', input(defaults, 'context-window', 'number', from('context-window'))),
+        row('Max tokens', input(defaults, 'max-tokens', 'number', from('max-tokens'))),
+      ),
+      section('System prompt', prompt),
+    ];
   }
 
-  function modelCard(m) {
+  function addButton() {
+    const add = el('button', 'Add model…', { type: 'button', className: 'settings-add-model' });
+    add.addEventListener('click', () => onAddModel?.());
+    return add;
+  }
+
+  function listPage({ models }) {
+    const out = [el('p', 'The models the vault knows: a GGUF file, and how it is run. Their files stay where they are.', { className: 'settings-hint' })];
+    if (!models.length) out.push(el('p', 'No model yet. Add one to chat.', { className: 'settings-hint' }));
+    const list = el('div', '', { className: 'settings-model-list' });
+    for (const m of models) {
+      const item = el('button', '', { type: 'button', className: 'settings-model-item' });
+      item.dataset.model = m.note.id;
+      const facts = [plain(m.note, 'parameters'), plain(m.note, 'quantization'), size(plain(m.note, 'file-size'))].filter(Boolean).join(' · ');
+      item.append(el('span', m.note.title, { className: 'settings-model-name' }), el('span', facts, { className: 'settings-model-facts' }), stateBadge(m));
+      item.addEventListener('click', () => go(`model:${m.note.id}`));
+      list.append(item);
+    }
+    out.push(list, addButton());
+    return out;
+  }
+
+  function modelPage({ models }, id) {
+    const m = models.find((x) => x.note.id === id);
+    if (!m) return [el('p', 'This model is no longer in the vault.', { className: 'settings-hint' })];
     const { note } = m;
-    const card = el('details', '', { className: 'settings-model' });
-    card.dataset.model = note.id;
-    const summary = el('summary');
-    const state = !m.found ? 'file missing' : m.status.startsWith('failed') ? 'failed' : m.status;
-    summary.append(el('span', note.title, { className: 'settings-model-name' }), el('span', state, { className: `settings-model-state is-${state.split(' ')[0]}` }));
-    card.append(summary);
 
     const about = el('dl', '', { className: 'settings-model-about' });
     for (const [name, label] of ABOUT) {
       const v = name === 'file-size' ? size(plain(note, name)) : plain(note, name);
       if (v) about.append(el('dt', label), el('dd', v));
     }
+    about.append(el('dt', 'State'), el('dd', '', {}));
+    about.lastChild.append(stateBadge(m));
     if (m.status.startsWith('failed')) about.append(el('dt', 'Failed'), el('dd', m.status.replace(/^failed: /, '')));
 
     const name = el('input', '', { type: 'text', className: 'settings-text' });
@@ -138,14 +190,16 @@ export function createModelsSection({ call, setMessage, confirm, onAddModel }) {
     name.addEventListener('change', async () => {
       const title = name.value.trim();
       if (!title || title === note.title) return void (name.value = note.title);
-      if (await set(note.id, 'title', title)) await refresh(note.id);
+      if (await set(note.id, 'title', title)) go(`model:${note.id}`);
       else name.value = note.title;
     });
 
-    const rows = [row('Name', name)];
+    const general = [row('Name', name)];
+    const running = [];
     for (const [field, label, kind, placeholder] of MODEL_FIELDS) {
       if (field === 'mmproj-model' && !m.chats) continue;
-      rows.push(row(label, input(note, field, kind, placeholder)));
+      const r = row(label, input(note, field, kind, placeholder));
+      (['path', 'mmproj-model', 'lazy-load', 'unload-after'].includes(field) ? general : running).push(r);
     }
 
     const actions = el('div', '', { className: 'settings-model-actions' });
@@ -159,7 +213,7 @@ export function createModelsSection({ call, setMessage, confirm, onAddModel }) {
         } catch (e) {
           setMessage?.(String(e));
         }
-        await refresh(note.id);
+        go(`model:${note.id}`);
       });
       actions.append(load);
     }
@@ -172,46 +226,14 @@ export function createModelsSection({ call, setMessage, confirm, onAddModel }) {
       } catch (e) {
         return setMessage?.(String(e));
       }
-      await refresh();
+      go('models');
     });
     actions.append(remove);
 
-    card.append(about, ...rows, actions);
-    return card;
+    const sections = [section('The file', about), section('', ...general)];
+    if (m.chats) sections.push(section('Answers', ...running));
+    return [...sections, actions];
   }
 
-  /** Read the models and the chat defaults again; `open` is a model whose card stays open. */
-  async function refresh(open) {
-    const opened = new Set([...root.querySelectorAll('details[open]')].map((d) => d.dataset.model));
-    if (open) opened.add(open);
-    let models = [];
-    let defaults = null;
-    let inherited = [];
-    try {
-      [models, defaults, inherited] = await Promise.all([
-        call('model_list'),
-        call('get_note', { id: CHAT_DEFAULTS_ID }),
-        call('chat_inherited_settings', { noteId: CHAT_DEFAULTS_ID }).catch(() => []),
-      ]);
-    } catch (e) {
-      setMessage?.(String(e));
-    }
-    models = Array.isArray(models) ? models : [];
-
-    const list = el('section', '', { className: 'settings-section' });
-    list.append(el('h3', 'Models'));
-    if (!models.length) list.append(el('p', 'No model yet. Add one to chat.', { className: 'settings-hint' }));
-    for (const m of models) {
-      const card = modelCard(m);
-      card.open = opened.has(m.note.id);
-      list.append(card);
-    }
-    const add = el('button', 'Add model…', { type: 'button', className: 'settings-add-model' });
-    add.addEventListener('click', () => onAddModel?.());
-    list.append(add);
-
-    root.replaceChildren(...(defaults ? [defaultsSection(defaults, models, inherited)] : []), list);
-  }
-
-  return { root, refresh };
+  return { load, defaultsPage, listPage, modelPage };
 }

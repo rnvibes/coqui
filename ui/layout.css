@@ -954,16 +954,18 @@
     margin-top: auto;
   }
 
-  /* the Settings panel: a section to a kind of setting, a row to a setting */
-  .settings-panel {
-    padding: 0.4rem 0.6rem 2rem;
+  /* Settings: in the sidebar, a menu of pages; in the main area, the page picked. A section to a kind of setting, a row to
+     a setting */
+  .settings-menu {
+    padding: 0.5rem 0.6rem 2rem;
   }
 
   .settings-title {
-    margin: 0.2rem 0 0.6rem;
+    margin: 0.2rem 0 0.4rem;
     font-size: 1.1em;
   }
 
+  .settings-menu-group h3,
   .settings-section h3 {
     margin: 1rem 0 0.4rem;
     font-size: 0.75em;
@@ -973,9 +975,74 @@
     color: var(--text-muted);
   }
 
+  .settings-menu-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.25em 0.5em;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .settings-menu-item:hover {
+    background: color-mix(in srgb, var(--text-main) 6%, transparent);
+  }
+
+  .settings-menu-item[aria-current="page"] {
+    background: var(--current-bg, color-mix(in srgb, var(--accent) 14%, transparent));
+    font-weight: 600;
+  }
+
+  /* a model, under Models */
+  .settings-menu-sub {
+    padding-left: 1.4em;
+    font-size: 0.95em;
+  }
+
+  .settings-menu-sub .settings-model-state {
+    margin-left: auto;
+    font-weight: normal;
+  }
+
+  /* a page, in the main area: the app's own type, not the note's */
+  .staged-settings {
+    font-family: var(--font-system);
+    font-size: var(--font-system-size, 13px);
+    line-height: var(--font-system-line-height, 1.4);
+  }
+
+  .settings-page {
+    padding: 0.5rem 1.5rem 3rem;
+    max-width: 62rem;
+  }
+
+  .settings-crumbs {
+    margin: 0;
+    font-size: 0.85em;
+    color: var(--text-muted);
+  }
+
+  .settings-page-title {
+    margin: 0.1rem 0 0.8rem;
+    font-size: 1.5em;
+    font-weight: 600;
+  }
+
+  .settings-page > .settings-section,
+  .settings-page > .settings-model-actions,
+  .settings-page > p {
+    max-width: 34rem;
+  }
+
   .settings-row {
     display: grid;
-    grid-template-columns: 8.5rem minmax(0, 1fr);
+    grid-template-columns: 10rem minmax(0, 1fr);
     align-items: center;
     gap: 0.5rem;
     margin: 0.3rem 0;
@@ -1025,32 +1092,83 @@
   .settings-prompt {
     width: 100%;
     box-sizing: border-box;
-    margin-top: 0.25rem;
     font: inherit;
     resize: vertical;
   }
 
-  /* a model: its name and state, opened to what it is and how it is set */
-  .settings-model {
-    margin: 0.35rem 0;
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-small, 4px);
+  /* the controls, and beside them a piece of a note drawn as notes are; under them when the page is narrow */
+  .settings-with-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+    gap: 2rem;
+    align-items: start;
   }
 
-  .settings-model summary {
+  .settings-with-preview > .settings-controls > .settings-section:first-child h3 {
+    margin-top: 0;
+  }
+
+  @container (max-width: 44rem) {
+    .settings-with-preview { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .staged-settings { container-type: inline-size; }
+
+  .settings-preview {
+    position: sticky;
+    top: 0.5rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--border-faint);
+    border-radius: var(--radius, 6px);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-family: var(--font-baseline);
+    font-size: var(--font-baseline-size, 1rem);
+    line-height: var(--font-baseline-line-height, normal);
+    letter-spacing: var(--font-baseline-letter-spacing, normal);
+    font-weight: var(--font-baseline-weight, 400);
+  }
+
+  .settings-preview > :first-child { margin-top: 0; }
+
+  /* the models: one to a row, and a model's page */
+  .settings-model-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    max-width: 34rem;
+    margin: 0.6rem 0;
+  }
+
+  .settings-model-item {
     display: flex;
     align-items: baseline;
-    gap: 0.5rem;
+    gap: 0.75rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-small, 4px);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
   }
 
+  .settings-model-item:hover {
+    border-color: var(--accent);
+  }
+
   .settings-model-name {
-    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .settings-model-facts {
+    flex: 1;
+    color: var(--text-muted);
+    font-size: 0.9em;
   }
 
   .settings-model-state {
@@ -1069,10 +1187,9 @@
 
   .settings-model-about {
     display: grid;
-    grid-template-columns: 8.5rem minmax(0, 1fr);
-    gap: 0.15rem 0.5rem;
-    margin: 0.5rem 0;
-    font-size: 0.9em;
+    grid-template-columns: 10rem minmax(0, 1fr);
+    gap: 0.2rem 0.5rem;
+    margin: 0;
   }
 
   .settings-model-about dt {
@@ -1087,7 +1204,7 @@
   .settings-model-actions {
     display: flex;
     gap: 0.4rem;
-    margin: 0.5rem 0 0.2rem;
+    margin: 1rem 0 0.2rem;
   }
 
   .settings-add-model {

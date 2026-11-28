@@ -310,14 +310,15 @@ export function createStage({
   }
 
   /**
-   * A page of the app's own on the stage, in place of the note: the calendar. It is drawn by the caller, which hears its
+   * A page of the app's own on the stage, in place of the note: the calendar, or a page of Settings (a node, not HTML). It is drawn by the caller, which hears its
    * clicks (`onClick`); it is not a file, so nothing is kept of it, and it goes as a file does, when `close` is called or
    * a note is shown. Drawn again, it takes the place of what it showed before.
    */
   function showPanel(html, { kind, title, onClick }) {
     if (staged && !staged.panel) close(); // a file was on it
     const page = el('div', '', { className: `staged-panel staged-${kind}` });
-    page.innerHTML = html;
+    if (typeof html === 'string') page.innerHTML = html;
+    else page.append(html); // a page built by the caller, as Settings' are
     if (onClick) page.addEventListener('click', onClick);
     const panelLinkClick = (e) => {
       if (e.defaultPrevented) return;

@@ -34,36 +34,36 @@ aside {
   max-width: var(--measure, 46rem); /* a reading measure, set by `--measure` in a theme; widgets that want more can say so */
 }
 
-#note-view h1,
-#note-view h2,
-#note-view h3,
-#note-view h4 {
+:is(#note-view, .settings-preview) h1,
+:is(#note-view, .settings-preview) h2,
+:is(#note-view, .settings-preview) h3,
+:is(#note-view, .settings-preview) h4 {
   font-weight: 600;
   line-height: 1.25;
   margin: 0.15em 0;
 }
 
-#note-view h1 { font-size: 1.6em; }
-#note-view h2 { font-size: 1.3em; }
-#note-view h3 { font-size: 1.1em; }
-#note-view h4 { font-size: 1em; color: var(--text-muted); }
+:is(#note-view, .settings-preview) h1 { font-size: 1.6em; }
+:is(#note-view, .settings-preview) h2 { font-size: 1.3em; }
+:is(#note-view, .settings-preview) h3 { font-size: 1.1em; }
+:is(#note-view, .settings-preview) h4 { font-size: 1em; color: var(--text-muted); }
 
-#note-view p { margin: 0.7em 0; }
+:is(#note-view, .settings-preview) p { margin: 0.7em 0; }
 
-#note-view blockquote {
+:is(#note-view, .settings-preview) blockquote {
   margin: 1em 0;
   padding: 0.1em 1em;
   border-left: 3px solid var(--border-subtle);
   color: var(--text-muted);
 }
 
-#note-view code {
+:is(#note-view, .settings-preview) code {
   padding: 0.1em 0.35em;
   border-radius: var(--radius-small);
   background: var(--bg-hatch);
 }
 
-#note-view pre {
+:is(#note-view, .settings-preview) pre {
   padding: 0.8em 1em;
   border: 1px solid var(--border-faint);
   border-radius: var(--radius);
@@ -71,23 +71,23 @@ aside {
   overflow-x: auto;
 }
 
-#note-view pre code {
+:is(#note-view, .settings-preview) pre code {
   padding: 0;
   background: none;
 }
 
-#note-view hr {
+:is(#note-view, .settings-preview) hr {
   border: 0;
   border-top: 1px solid var(--border-faint);
   margin: 1.5em 0;
 }
 
-#note-view table {
+:is(#note-view, .settings-preview) table {
   border-collapse: collapse;
   margin: 1em 0;
 }
 
-#note-view th {
+:is(#note-view, .settings-preview) th {
   text-align: left;
   font-weight: 600;
   font-size: 0.8em;
@@ -96,13 +96,13 @@ aside {
   color: var(--text-muted);
 }
 
-#note-view th,
-#note-view td {
+:is(#note-view, .settings-preview) th,
+:is(#note-view, .settings-preview) td {
   padding: 0.4em 0.8em;
   border-bottom: 1px solid var(--border-faint);
 }
 
-#note-view a {
+:is(#note-view, .settings-preview) a {
   color: var(--accent);
   text-underline-offset: 0.15em;
 }

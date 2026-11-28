@@ -318,13 +318,27 @@ export async function runChecks() {
   const railOf = (open) => JSON.stringify(['notes', 'chats', 'library', 'files', 'calendar', 'repl', 'chromium', 'settings'].map((p) => `sidebar.${p}:${p === open}`));
   check('aside: the rail has every panel, Notes first and open, its panel shown', JSON.stringify(rail()) === railOf('notes') && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
 
-  // Settings: the gear at the foot of the rail; a theme picked is saved, all of it, on the settings note and applied
+  // Settings: the gear at the foot of the rail. The sidebar is a menu of pages, and the page picked is where the note was
   {
     check('settings: the gear is at the foot of the rail, above the fold control', !!$('aside .rail .rail-foot [data-panel="sidebar.settings"] .ph-gear-six') && !!$('aside .rail .rail-foot [data-fold]'));
     panel('settings');
-    await wait(150);
-    const pick = () => $('aside .settings-panel select[data-setting="theme"]');
-    check('settings: the gear opens Settings, on the default theme', JSON.stringify(rail()) === railOf('settings') && pick()?.value === 'folio', { rail: rail(), html: $('aside .aside-panel')?.innerHTML.slice(0, 300) });
+    await wait(200);
+    const menuItems = () => $$('aside .settings-menu [data-settings-page]').map((b) => b.dataset.settingsPage);
+    const shown = () => $('#stage-view:not([hidden]) .settings-page')?.dataset.settingsPage;
+    const go = async (page) => {
+      $(`aside .settings-menu [data-settings-page="${page}"]`).click();
+      await wait(200);
+    };
+    const pick = () => $('#stage-view .settings-page select[data-setting="theme"]');
+    check(
+      'settings: the gear opens a menu of pages in the sidebar, and a page of it where the note was',
+      JSON.stringify(rail()) === railOf('settings') && JSON.stringify(menuItems()) === JSON.stringify(['theme', 'palette', 'fonts', 'sidebar', 'new-chats', 'models']) &&
+        !!shown() && $('#note-view').hidden && $('aside .settings-menu [aria-current="page"]')?.dataset.settingsPage === shown(),
+      { rail: rail(), menu: menuItems(), shown: shown() },
+    );
+    await go('theme');
+    check('settings: Theme shows the theme picked', shown() === 'theme' && pick()?.value === 'folio');
+    check('settings: Theme, Palette and Fonts show a piece of a note beside their controls', !!$('#stage-view .settings-page .settings-preview h1'));
     const accent = () => document.documentElement.style.getPropertyValue('--accent');
     pick().value = 'nord';
     pick().dispatchEvent(new Event('change'));
@@ -332,22 +346,30 @@ export async function runChecks() {
     const kept = M().notes.get('builtin:settings');
     const field = (name) => kept?.fields.find((f) => f.name === name)?.text;
     check('settings: a theme picked puts its colors and fonts on the settings note and on the page', field('theme') === 'nord' && field('color.accent') === '#88c0d0' && !!field('font.mono.family') && accent() === '#88c0d0' && document.documentElement.dataset.scheme === 'dark', { fields: kept?.fields?.slice(0, 5), accent: accent() });
-    const swatch = $('aside .settings-panel input[type=color][data-color="accent"]');
+    await go('palette');
+    check('settings: a page picked in the menu is shown, and marked', shown() === 'palette' && $('aside .settings-menu [aria-current="page"]')?.dataset.settingsPage === 'palette' && !!$('#stage-view .settings-preview'));
+    const swatch = $('#stage-view input[type=color][data-color="accent"]');
     swatch.value = '#ff0000';
     swatch.dispatchEvent(new Event('change'));
     await wait(150);
     check('settings: one color changed is that color only', M().notes.get('builtin:settings').fields.find((f) => f.name === 'color.accent')?.text === '#ff0000' && accent() === '#ff0000' && field('color.bg-surface') === '#2e3440');
+    await go('fonts');
+    check('settings: Fonts has the three fonts', JSON.stringify($$('#stage-view .settings-section h3').map((h) => h.textContent)) === '["Interface","Reading","Code"]');
+    await go('sidebar');
+    check('settings: Sidebar has the icon size, and the aurora of a dark theme', !!$('#stage-view input[data-setting="ui.sidebar-icon-size"]') && !!$('#stage-view input[data-setting="ui.aurora"]'));
     panel('notes');
     await wait(150);
-    check('settings: the settings note is not in the Notes panel', !$$('aside .notes-panel a[data-id]').some((a) => a.dataset.id === 'builtin:settings'));
+    check('settings: leaving Settings gives the note its place back, and the settings note is not in the Notes panel', !$('#note-view').hidden && !$('#stage-view .settings-page') && !$$('aside .notes-panel a[data-id]').some((a) => a.dataset.id === 'builtin:settings'));
     panel('settings');
-    await wait(150);
+    await wait(200);
+    check('settings: Settings opens again on the page last shown', shown() === 'sidebar');
     // back to the default, for the checks after
+    await go('theme');
     pick().value = 'folio';
     pick().dispatchEvent(new Event('change'));
     await wait(150);
 
-    // Models: what new chats start with, and each model, as the fields the app reads off their notes
+    // Chat: what new chats start with, and each model, as the fields the app reads off their notes
     const f = (name, text) => ({ name, text });
     M().notes.set('builtin:template-chat', { id: 'builtin:template-chat', title: '@:/template/chat', content: '', content_type: 'vnd.note-template', tags: [], revision: 0, fields: [f('model', ''), f('system-prompt', 'Be brief.'), f('thinking', 'on'), f('context-window', ''), f('max-tokens', '')] });
     M().notes.set('model-g', { id: 'model-g', title: 'Gemma', content: '', content_type: 'text/x-rana', tags: [], revision: 0, fields: [f('model-file', 'gemma.gguf'), f('path', '/m/gemma.gguf'), f('capabilities', 'chat vision'), f('quantization', 'Q4_K_M'), f('file-size', '5000000000'), f('temperature', '0.7'), f('lazy-load', 'true')] });
@@ -357,21 +379,23 @@ export async function runChecks() {
     check("models: a model's note is not in the Notes panel", !$$('aside .notes-panel a[data-id]').some((a) => a.dataset.id.startsWith('model-')));
     panel('settings');
     await wait(200);
-    const card = (id) => $(`aside .settings-models details[data-model="${id}"]`);
-    const defaults = $('aside .settings-chat-defaults select[data-field="model"]');
-    check(
-      'models: Settings lists each model with its state, and only one that answers can start new chats',
-      !!card('model-g') && !!card('model-e') && card('model-e').textContent.includes('file missing') && card('model-g').textContent.includes('unloaded') &&
-        JSON.stringify([...(defaults?.options || [])].map((o) => o.value)) === JSON.stringify(['', 'Gemma']),
-      { html: $('aside .settings-models')?.innerHTML.slice(0, 400) },
-    );
+    check('models: each model is a page under Models in the menu, with its state', JSON.stringify(menuItems().slice(-2)) === '["model:model-e","model:model-g"]' && $('aside .settings-menu [data-settings-page="model:model-e"]').textContent.includes('file missing'), menuItems());
+    await go('models');
+    const item = (id) => $(`#stage-view .settings-model-item[data-model="${id}"]`);
+    check('models: Models lists each model with its state', !!item('model-g') && item('model-g').textContent.includes('unloaded') && item('model-e').textContent.includes('file missing'));
+    await go('new-chats');
+    const defaults = $('#stage-view select[data-field="model"]');
+    check('models: only a model that answers can start new chats', JSON.stringify([...(defaults?.options || [])].map((o) => o.value)) === JSON.stringify(['', 'Gemma']));
     defaults.value = 'Gemma';
     defaults.dispatchEvent(new Event('change'));
     await wait(120);
     const chatField = (name) => M().notes.get('builtin:template-chat').fields.find((x) => x.name === name)?.text;
     check("models: picking a model for new chats sets the chat defaults' model", chatField('model') === 'Gemma');
-    card('model-g').open = true;
-    const temp = card('model-g').querySelector('input[data-field="temperature"]');
+    await go('models');
+    item('model-g').click();
+    await wait(200);
+    check('models: a model in the list opens its page', shown() === 'model:model-g' && $('#stage-view .settings-page-title')?.textContent === 'Gemma');
+    const temp = $('#stage-view input[data-field="temperature"]');
     temp.value = '0.4';
     temp.dispatchEvent(new Event('change'));
     await wait(120);
@@ -379,19 +403,18 @@ export async function runChecks() {
     check("models: a setting changed is that field of the model's note", !!temp && modelField('model-g', 'temperature') === '0.4' && modelField('model-g', 'quantization') === 'Q4_K_M');
     check(
       'models: no field the app does not read is offered, nor a way to open the note',
-      !card('model-g').querySelector('input[data-field="quantization"], input[data-field="model-file"]') && !/open as note/i.test(card('model-g').textContent),
+      !$('#stage-view input[data-field="quantization"], #stage-view input[data-field="model-file"]') && !/open as note/i.test($('#stage-view .settings-page').textContent),
     );
-    const load = [...card('model-g').querySelectorAll('button')].find((b) => b.textContent === 'Load');
+    const load = $$('#stage-view .settings-model-actions button').find((b) => b.textContent === 'Load');
     load?.click();
     await wait(200);
-    check(
-      'models: Load loads it, and the card stays open',
-      !!load && card('model-g')?.textContent.includes('loaded') && card('model-g')?.open && [...card('model-g').querySelectorAll('button')].some((b) => b.textContent === 'Unload'),
-    );
-    check('models: one whose file is missing cannot be loaded', ![...card('model-e').querySelectorAll('button')].some((b) => b.textContent === 'Load'));
+    check('models: Load loads it, and its page says so', !!load && shown() === 'model:model-g' && $$('#stage-view .settings-model-actions button').some((b) => b.textContent === 'Unload') && $('aside .settings-menu [data-settings-page="model:model-g"]').textContent.includes('loaded'));
+    await go('model:model-e');
+    check('models: one whose file is missing cannot be loaded', !$$('#stage-view .settings-model-actions button').some((b) => b.textContent === 'Load'));
     // as they were, for the checks after
     for (const id of ['model-g', 'model-e', 'builtin:template-chat']) M().notes.delete(id);
     M().models = {};
+    await go('theme');
     panel('notes');
     await wait(100);
   }
