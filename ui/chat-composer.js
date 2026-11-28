@@ -1,5 +1,5 @@
 import { EditorState, Compartment, Prec } from '@codemirror/state';
-import { EditorView, keymap, placeholder } from '@codemirror/view';
+import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { vim } from '@replit/codemirror-vim';
 import { el, icon } from './dom.js';
@@ -331,6 +331,8 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
     doc: '',
     extensions: [
       vimCompartment.of(vimEnabled ? [vim()] : []),
+      // the editor draws its own caret, in the accent, in place of the browser's (black, and beside Vim's block)
+      drawSelection(),
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       submitKeymap,
