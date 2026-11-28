@@ -4,6 +4,37 @@
 
 import { buildReplComposer } from './repl-composer.js';
 
+/**
+ * Values given one after another are one block on the page, as a terminal shows them, not a box each: a `<pre>` right
+ * after another `<pre>` of the same kind is added to it, a line apart, and so is a quote after a quote. The log keeps a
+ * block each (see repl_note.rs), so this is only how the page draws it.
+ */
+export function mergeRuns(bodyEl) {
+  if (!bodyEl) return;
+  const same = (a, b) => a.tagName === b.tagName && a.className === b.className;
+  let prev = null;
+  for (const node of [...bodyEl.childNodes]) {
+    if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) continue; // the space between blocks
+    if (node.nodeType !== Node.ELEMENT_NODE || !['PRE', 'BLOCKQUOTE'].includes(node.tagName)) {
+      prev = null;
+      continue;
+    }
+    if (!prev || !same(prev, node)) {
+      prev = node;
+      continue;
+    }
+    if (node.tagName === 'PRE') {
+      const into = prev.querySelector(':scope > code') ?? prev;
+      const from = node.querySelector(':scope > code') ?? node;
+      if (!into.textContent.endsWith('\n')) into.append('\n');
+      into.append(...from.childNodes);
+    } else {
+      prev.append(...node.childNodes);
+    }
+    node.remove();
+  }
+}
+
 export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, enqueue, save, syncFromEditor, applySaved, paintView, paintModeline, refreshSidebar, setMessage, showLoaded, syncWorking }) {
   // A REPL note: its text is the log, and the box under it runs an input (see repl_note.rs). What was run is kept here,
   // by note, so the up arrow still finds it after the page repaints. `lastTitle` is the note that was open before.
@@ -19,6 +50,7 @@ export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, e
     const isRepl = getMode() === 'view' && !stage.current && isReplNote();
     viewEl.classList.toggle('repl-note', isRepl);
     if (!isRepl) return;
+    mergeRuns(viewEl.querySelector('.note-body'));
     if (!replHistory.has(note.id)) replHistory.set(note.id, []);
     activeReplComposer = buildReplComposer({
       getPrompt: () => call('repl_prompt', { id: note.id, lastNote: lastTitle }),

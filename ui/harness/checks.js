@@ -1204,13 +1204,23 @@ export async function runChecks() {
   replBox().value = '(+ 1 2)';
   key(replBox(), 'Enter');
   await wait(400);
-  const logged = () => $$('#note-view pre').map((p) => p.textContent);
+  // what the log holds, a value a line (values one after another are drawn as one block: see the check below)
+  const logged = () => $$('#note-view pre').flatMap((p) => p.textContent.split('\n')).filter((l) => l.trim());
   check('repl: Enter runs the input and the log gets just its result', JSON.stringify(logged()) === '["3"]', logged());
   check('repl: the box is empty and ready again', replBox() && replBox().value === '' && !replBox().disabled, replBox()?.value);
   replBox().value = '*last-note*';
   key(replBox(), 'Enter');
   await wait(400);
   check('repl: *last-note* is the note that was open before', JSON.stringify(logged()) === '["3","Previous"]', logged());
+  {
+    const pres = () => $$('#note-view .note-body > pre').map((p) => p.textContent);
+    const log = [...M().notes.values()].find((n) => n.content_type === 'vnd.note-repl')?.content || '';
+    check(
+      'repl: values given one after another are one block on the page, a line each, while the log keeps a block each',
+      JSON.stringify(pres()) === JSON.stringify(['3\nPrevious']) && (log.match(/<code>/g) || []).length === 2,
+      { pres: pres(), log },
+    );
+  }
   key(replBox(), 'ArrowUp');
   check('repl: Up brings back the last input', replBox().value === '*last-note*', replBox().value);
   key(replBox(), 'ArrowUp');
