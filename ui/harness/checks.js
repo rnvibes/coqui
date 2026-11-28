@@ -1698,6 +1698,25 @@ export async function runChecks() {
   check('event: a topic or kind nobody shows is left alone', $$('.toast').length === 2, $$('.toast').length);
   for (const t of $$('.toast')) t.click(); // a click puts a toast away
 
+  // an MCP client wrote a note: the modeline says so for a while, and pressing it opens the note
+  {
+    seed('mcp-g', 'Groceries', 'eggs');
+    await fireEvent({ topic: 'vault', payload: { noteId: 'mcp-g', title: 'Groceries', action: 'created', by: 'mcp' } });
+    await wait(100);
+    const notice = () => $('#modeline .modeline-notice');
+    check('mcp: a note a client wrote is said in the modeline', !notice().hidden && notice().textContent === 'MCP created “Groceries”' && !!notice().querySelector('.ph-plugs-connected'), notice()?.textContent);
+    notice().click();
+    await wait(300);
+    check('mcp: pressing the notice opens the note, and puts the notice away', title() === 'Groceries' && notice().hidden, { title: title(), hidden: notice().hidden });
+    await fireEvent({ topic: 'vault', payload: { noteId: 'gone', title: 'Old list', action: 'deleted', by: 'mcp' } });
+    await wait(100);
+    check('mcp: a deleted note is said, and is not a button', notice().textContent === 'MCP deleted “Old list”' && !notice().dataset.action, notice().textContent);
+    await fireEvent({ topic: 'vault', payload: { noteId: 'mcp-g' } });
+    await wait(100);
+    check('mcp: a change that is not a client’s says nothing new', notice().textContent === 'MCP deleted “Old list”');
+    $('#modeline .modeline-notice').hidden = true;
+  }
+
   // the Notes panel: every note in one list, a search box over the vault, and tables of contents
   {
   panel('notes');

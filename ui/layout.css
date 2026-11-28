@@ -375,6 +375,55 @@
     display: none;
   }
 
+  /* what an MCP client did: quiet, in the accent, gliding in from the right; it fades as it goes */
+  .modeline-notice {
+    flex: 0 1 auto;
+    align-self: center;
+    min-width: 0;
+    max-width: 48ch;
+    padding: 0 0.55rem;
+    overflow: hidden;
+    white-space: nowrap;
+    color: var(--accent);
+    transition: opacity 0.4s ease;
+  }
+
+  .modeline-notice[hidden] {
+    display: none;
+  }
+
+  .modeline-notice[data-action] {
+    cursor: pointer;
+  }
+
+  .modeline-notice[data-action]:hover .modeline-notice-text {
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  .modeline-notice.is-leaving {
+    opacity: 0;
+  }
+
+  .modeline-notice-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: modeline-notice-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @keyframes modeline-notice-in {
+    from { transform: translateX(60%); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .modeline-notice-text { animation: none; }
+  }
+
   .modeline-right {
     display: flex;
     align-items: stretch;

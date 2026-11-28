@@ -54,7 +54,7 @@ import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
-import { createModeline } from './modeline.js';
+import { createModeline, mcpNotice } from './modeline.js';
 import { findAgain, openFind, selectedText } from './editor-find.js';
 
 let teardown = null;
@@ -1790,6 +1790,13 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   events.on('vault', (payload) => {
     void refreshSidebar();
     if (!capture && payload && payload.noteId) void reloadIfTouched([{ id: payload.noteId }]);
+    // an MCP client wrote a note: the modeline says so, and opens it when pressed
+    if (!capture && payload?.by === 'mcp' && payload.action) {
+      paintModeline.notice(mcpNotice(payload), {
+        icon: 'plugs-connected',
+        onClick: payload.action === 'deleted' ? null : () => enqueue(() => openById(payload.noteId)),
+      });
+    }
   });
   // The backend's messages this page listens for: what each one does. Every one is taken away again in teardown.
   const LISTENERS = [

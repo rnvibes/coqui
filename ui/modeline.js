@@ -68,6 +68,14 @@ export function toastText(text) {
   return t.length > TOAST_MAX ? `${t.slice(0, TOAST_MAX - 1)}…` : t;
 }
 
+const MCP_VERBS = { created: 'created', appended: 'added to', edited: 'edited', deleted: 'deleted' };
+/** What the modeline says when an MCP client wrote a note: `MCP created “Groceries”`. */
+export function mcpNotice({ action, title }) {
+  const verb = MCP_VERBS[action] ?? action;
+  const name = String(title ?? '').trim();
+  return name ? `MCP ${verb} “${name}”` : `MCP ${verb} a note`;
+}
+
 /** The two halves of the line as text. `mode` is 'view' or a Vim mode. */
 export function modelineText({ mode = 'view', title = '', tags = [], scratch = false, words = 0, line = 1, col = 1, lines = 1, scroll = 'All' }) {
   const left = [MODE_LABELS[mode] || MODE_LABELS.normal, title.trim() || 'Untitled Note', ...tags];
@@ -87,7 +95,57 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
   // The toast: a short notice after the note's name, before the counts. Blank (and gone from the layout) unless it has something to say.
   const toastEl = el('span', '', { className: 'modeline-toast', role: 'status', hidden: true });
   toastEl.setAttribute('aria-live', 'polite');
-  host.replaceChildren(leftEl, midSep, toastEl, rightEl);
+  // A notice of what happened outside the page (an MCP client wrote a note): it glides in from the right, rests, and goes.
+  // It has its own place, so a toast does not take it away; pressed, it does what it offers (opens the note).
+  const noticeEl = el('span', '', { className: 'modeline-notice', role: 'status', hidden: true });
+  noticeEl.setAttribute('aria-live', 'polite');
+  host.replaceChildren(leftEl, midSep, toastEl, noticeEl, rightEl);
+  let noticeTimer = 0;
+  let noticeMs = 0;
+  let onNotice = null;
+  const clearNotice = () => {
+    clearTimeout(noticeTimer);
+    onNotice = null;
+    noticeEl.classList.remove('is-leaving');
+    noticeEl.replaceChildren();
+    noticeEl.hidden = true;
+  };
+  const leaveLater = (ms) => {
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      noticeEl.classList.add('is-leaving');
+      noticeTimer = setTimeout(clearNotice, 400);
+    }, ms);
+  };
+  /** Say `text` for `ms`, with an `icon`; `onClick` makes it a button. The pointer on it keeps it. */
+  const notice = (text, { onClick = null, ms = 8000, icon: name = null } = {}) => {
+    clearNotice();
+    const inner = el('span', '', { className: 'modeline-notice-text' });
+    if (name) inner.append(icon(name));
+    inner.append(document.createTextNode(text));
+    noticeEl.append(inner);
+    noticeEl.title = onClick ? `${text}: open it` : text;
+    onNotice = onClick;
+    if (onClick) {
+      noticeEl.dataset.action = 'notice';
+      noticeEl.setAttribute('role', 'button');
+      noticeEl.tabIndex = 0;
+    } else {
+      delete noticeEl.dataset.action;
+      noticeEl.setAttribute('role', 'status');
+      noticeEl.removeAttribute('tabindex');
+    }
+    noticeEl.hidden = false;
+    noticeMs = ms;
+    leaveLater(ms);
+  };
+  noticeEl.addEventListener('mouseenter', () => {
+    clearTimeout(noticeTimer);
+    noticeEl.classList.remove('is-leaving');
+  });
+  noticeEl.addEventListener('mouseleave', () => {
+    if (!noticeEl.hidden) leaveLater(Math.min(noticeMs, 3000));
+  });
   let toastToken = null;
   let toastTimer = 0;
   const clearToast = (token) => {
@@ -121,6 +179,11 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     else if (action === 'save') onSave?.();
     else if (action === 'scroll') onScrollToggle?.();
     else if (action === 'settings') onSettings?.();
+    else if (action === 'notice') {
+      const go = onNotice;
+      clearNotice();
+      go?.();
+    }
     return Boolean(action);
   };
   host.addEventListener('click', act);
@@ -244,5 +307,6 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
   };
   paintModeline.toast = toast;
   paintModeline.clearToast = clearToast;
+  paintModeline.notice = notice;
   return paintModeline;
 }

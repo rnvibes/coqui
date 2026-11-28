@@ -552,6 +552,12 @@ fn mcp_delete_note(conn: &Connection, args: &Value) -> Result<(Value, String, St
 
 // ---- the protocol ----------------------------------------------------------------
 
+/// A write's answer says the note's title (a summary, or what was deleted).
+fn wrote(answer: &Value, note_id: String, action: &'static str) -> Wrote {
+    let title = answer.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
+    Wrote { note_id, title, action }
+}
+
 const DEFAULT_PROTOCOL: &str = "2025-03-26";
 
 fn tools(allow_write: bool) -> Value {
@@ -688,6 +694,15 @@ fn tool_result(outcome: Result<Value, String>) -> Value {
 /// Answer one JSON-RPC message. `conn` is the open vault, or None when there is none.
 /// A notification has no answer. `note` receives a line for the call log.
 #[cfg(test)]
+/// What a client wrote: the note, its title, and what was done to it (`created`, `appended`, `edited`, `deleted`). The page is
+/// told, to say so in the modeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wrote {
+    pub note_id: String,
+    pub title: String,
+    pub action: &'static str,
+}
+
 pub fn handle(conn: Option<&Connection>, body: &str, note: &mut dyn FnMut(String)) -> Option<String> {
     handle_with_opts(conn, body, false, note, &mut |_| {})
 }
@@ -697,7 +712,7 @@ pub fn handle_with_opts(
     body: &str,
     allow_write: bool,
     note: &mut dyn FnMut(String),
-    on_write: &mut dyn FnMut(&str),
+    on_write: &mut dyn FnMut(&Wrote),
 ) -> Option<String> {
     let msg: Value = match serde_json::from_str(body) {
         Ok(v) => v,
@@ -742,19 +757,19 @@ pub fn handle_with_opts(
                     Err("MCP writes are disabled (run :mcp rw in Coqui to allow creating/editing notes)".into())
                 }
                 "mcp_create_note" => mcp_create_note(conn, &args).map(|(v, log, nid)| {
-                    on_write(&nid);
+                    on_write(&wrote(&v, nid, "created"));
                     (v, log)
                 }),
                 "mcp_append_note" => mcp_append_note(conn, &args).map(|(v, log, nid)| {
-                    on_write(&nid);
+                    on_write(&wrote(&v, nid, "appended"));
                     (v, log)
                 }),
                 "mcp_edit_note" => mcp_edit_note(conn, &args).map(|(v, log, nid)| {
-                    on_write(&nid);
+                    on_write(&wrote(&v, nid, "edited"));
                     (v, log)
                 }),
                 "mcp_delete_note" => mcp_delete_note(conn, &args).map(|(v, log, nid)| {
-                    on_write(&nid);
+                    on_write(&wrote(&v, nid, "deleted"));
                     (v, log)
                 }),
                 _ => return Some(rpc_error(id, -32602, "unknown tool")),
@@ -974,17 +989,17 @@ fn serve<R: Runtime>(
                                     log.pop_front();
                                 }
                             };
-                            let mut touched: Vec<String> = Vec::new();
+                            let mut touched: Vec<Wrote> = Vec::new();
                             let reply = handle_with_opts(
                                 guard.as_ref().map(|s| &s.conn),
                                 text,
                                 allow_write.load(Ordering::Relaxed),
                                 &mut note,
-                                &mut |nid| touched.push(nid.to_string()),
+                                &mut |w| touched.push(w.clone()),
                             );
                             drop(guard);
-                            for nid in touched {
-                                crate::events::emit(&app, &crate::events::Event::vault_changed(&nid));
+                            for w in touched {
+                                crate::events::emit(&app, &crate::events::Event::written_by_client(&w.note_id, &w.title, w.action));
                             }
                             reply
                         }),
@@ -1338,7 +1353,7 @@ mod tests {
         let call_rw = |allow: bool, name: &str, args: Value| -> (Value, bool, Vec<String>) {
             let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } });
             let mut touched = Vec::new();
-            let raw = handle_with_opts(Some(&conn), &body.to_string(), allow, &mut |_| {}, &mut |id| touched.push(id.to_string())).unwrap();
+            let raw = handle_with_opts(Some(&conn), &body.to_string(), allow, &mut |_| {}, &mut |w| touched.push(w.note_id.clone())).unwrap();
             let v: Value = serde_json::from_str(&raw).unwrap();
             let text = v["result"]["content"][0]["text"].as_str().unwrap().to_string();
             let is_err = v["result"]["isError"].as_bool().unwrap();
@@ -1450,6 +1465,26 @@ mod tests {
         state.turn_off();
         assert!(stop.load(Ordering::Relaxed) && state.running.lock().unwrap().is_none());
         assert!(!state.allow_write.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn each_write_says_which_note_its_title_and_what_was_done_to_it() {
+        let conn = vault();
+        let mut wrote: Vec<Wrote> = Vec::new();
+        let mut write = |name: &str, args: Value| -> Value {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } });
+            let raw = handle_with_opts(Some(&conn), &body.to_string(), true, &mut |_| {}, &mut |w| wrote.push(w.clone())).unwrap();
+            let v: Value = serde_json::from_str(&raw).unwrap();
+            serde_json::from_str(v["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let id = write("mcp_create_note", json!({ "title": "Groceries", "content": "eggs" }))["id"].as_str().unwrap().to_string();
+        write("mcp_append_note", json!({ "id": id, "content": "milk" }));
+        write("mcp_edit_note", json!({ "id": id, "title": "Shopping" }));
+        write("mcp_delete_note", json!({ "id": id }));
+        write("mcp_search_notes", json!({ "query": "eggs" }));
+        let said: Vec<(&str, &str)> = wrote.iter().map(|w| (w.action, w.title.as_str())).collect();
+        assert_eq!(said, [("created", "Groceries"), ("appended", "Groceries"), ("edited", "Shopping"), ("deleted", "Shopping")]);
+        assert!(wrote.iter().all(|w| w.note_id == id), "a read says nothing");
     }
 
     #[test]

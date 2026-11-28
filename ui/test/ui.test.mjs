@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INLINE_FORMATS, INLINE_WIDGETS, BLOCK_WIDGETS, applyWidget, formatTitle, isActive, toggleInline, widgetTitle } from '../inline-format.js';
-import { modelineText, tokensText, countWords, scrollPercent, scrollLabel, chatTokenStats, formatTokens } from '../modeline.js';
+import { modelineText, tokensText, countWords, scrollPercent, scrollLabel, chatTokenStats, formatTokens, mcpNotice } from '../modeline.js';
 import { DoubleEsc } from '../double-esc.js';
 import { minimalChange, lineChanges } from '../prettify.js';
 import { taskOf } from '../bound-value.js';
@@ -320,4 +320,10 @@ test('calendar state tracks ephemeral pagination per note id without mutating so
   assert.deepEqual(getCalendarState('cal-1'), { mode: 'week', date: '2027-01-17' });
   setCalendarState('cal-1', null);
   assert.equal(getCalendarState('cal-1'), null);
+});
+
+test('what the modeline says an MCP client did to a note', () => {
+  assert.equal(mcpNotice({ action: 'created', title: 'Groceries' }), 'MCP created “Groceries”');
+  assert.equal(mcpNotice({ action: 'appended', title: ' Groceries ' }), 'MCP added to “Groceries”');
+  assert.equal(mcpNotice({ action: 'deleted', title: '' }), 'MCP deleted a note');
 });

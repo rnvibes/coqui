@@ -54,9 +54,10 @@ impl Event {
         Event { topic: CHROMIUM.into(), payload }
     }
 
-    /// Notify the UI that a note was created or updated out of band (e.g. via MCP).
-    pub fn vault_changed(note_id: &str) -> Event {
-        Event { topic: VAULT.into(), payload: json!({ "noteId": note_id }) }
+    /// An MCP client wrote a note: which, its title, and what it did (`created`, `appended`, `edited`, `deleted`). The page
+    /// refreshes what shows it, and says so in the modeline.
+    pub fn written_by_client(note_id: &str, title: &str, action: &str) -> Event {
+        Event { topic: VAULT.into(), payload: json!({ "noteId": note_id, "title": title, "action": action, "by": "mcp" }) }
     }
 }
 
@@ -84,6 +85,13 @@ mod tests {
         assert_eq!(e.payload, json!({ "kind": "toast", "text": "Hello, world!" }));
         let e = Event::toast("Hello, world!", Some((100.0, 300.0)));
         assert_eq!(e.payload, json!({ "kind": "toast", "text": "Hello, world!", "x": 100.0, "y": 300.0 }));
+    }
+
+    #[test]
+    fn a_note_a_client_wrote_says_which_its_title_and_what_was_done() {
+        let e = Event::written_by_client("n1", "Groceries", "created");
+        assert_eq!(e.topic, "vault");
+        assert_eq!(e.payload, json!({ "noteId": "n1", "title": "Groceries", "action": "created", "by": "mcp" }));
     }
 
     #[test]
