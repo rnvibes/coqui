@@ -115,7 +115,7 @@ pub struct Viewed {
 /// A file as a temporary page: an image as a note, drawn like any note, a Markdown file as Markdown, a piece at a
 /// time. None when it is not a kind of file the viewer opens. Nothing is saved.
 #[tauri::command(async)]
-pub fn view_file(state: tauri::State<crate::vault::AppState>, path: String) -> Result<Option<Viewed>, String> {
+pub fn view_file(state: crate::session::VaultState, path: String) -> Result<Option<Viewed>, String> {
     // one check for both kinds of file: is it in the vault already (None with no vault open, or a file that cannot be kept)
     let kept = || {
         let guard = crate::vault::hold(&state.session);

@@ -369,3 +369,63 @@ fn a_vault_is_backed_up_as_it_is_opened_and_as_it_is_closed_and_comes_back_after
     assert!(backups().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn vault_tabs_scope_commands_and_capture_without_replacing_scratch() {
+    let app = mock_builder()
+        .manage(crate::vault::AppState::default())
+        .manage(crate::session::SessionState::default())
+        .invoke_handler(crate::invoke_handler())
+        .build(mock_context(noop_assets())).unwrap();
+    let main = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+    let ok = |cmd: &str, args: Value| call(&main, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    let a = ok("session_new_tab", json!({}));
+    ok("new_scratch", json!({ "vaultId": a }));
+    let note = json!({ "id": "same-id", "title": "Idea", "content": "from A", "tags": [], "fields": [] });
+    ok("save_note", json!({ "vaultId": a, "note": note }));
+    let b = ok("session_new_tab", json!({}));
+    ok("new_scratch", json!({ "vaultId": b }));
+    assert!(ok("get_note", json!({ "vaultId": b, "id": "same-id" })).is_null());
+    assert_eq!(ok("get_note", json!({ "vaultId": a, "id": "same-id" }))["content"], "from A");
+    assert_eq!(ok("capture_target", json!({}))["id"], b);
+    ok("capture_dirty", json!({ "dirty": true }));
+    ok("session_select", json!({ "id": a }));
+    assert_eq!(ok("capture_target", json!({}))["id"], b, "switching tabs never redirects a draft");
+    assert!(call(&main, "session_close", json!({ "id": a, "discard": false })).is_err(), "scratch notes require an explicit discard");
+    assert!(call(&main, "get_note", json!({ "vaultId": "closed", "id": "same-id" })).is_err(), "an unknown destination never falls back to the active vault");
+    let capture = WebviewWindowBuilder::new(&app, "capture", Default::default()).build().unwrap();
+    assert!(call(&capture, "get_note", json!({ "vaultId": a, "id": "same-id" })).is_err(), "capture cannot read another tab");
+    assert!(call(&capture, "session_transfer", json!({ "source": a, "destination": b, "ids": ["same-id"], "moveNotes": true })).is_err(), "only the main app can transfer");
+    ok("session_transfer", json!({ "source": a, "destination": b, "ids": ["same-id"], "moveNotes": true }));
+    assert!(ok("get_note", json!({ "vaultId": a, "id": "same-id" })).is_null());
+    assert_eq!(ok("get_note", json!({ "vaultId": b, "id": "same-id" }))["content"], "from A");
+}
+
+#[test]
+fn capture_makes_a_scratch_destination_and_draft_preview_does_not_save() {
+    let app = mock_builder()
+        .manage(crate::vault::AppState::default())
+        .manage(crate::session::SessionState::default())
+        .invoke_handler(crate::invoke_handler())
+        .build(mock_context(noop_assets())).unwrap();
+    let main = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+    let ok = |cmd: &str, args: Value| call(&main, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    let target = ok("capture_target", json!({}));
+    assert_eq!(target["mode"], "scratch");
+    let id = &target["id"];
+    let draft = json!({ "id": "draft", "title": "Captured", "content": "**preview** <script>(note-title *self*)</script>", "content_type": "text/vnd.coqui", "tags": [], "fields": [] });
+    let html = ok("render", json!({ "vaultId": id, "content": draft["content"], "draft": draft, "contentType": "text/vnd.coqui", "noteId": "draft" }));
+    assert!(html.as_str().unwrap().contains("<strong>preview</strong>"), "{html}");
+    assert!(html.as_str().unwrap().contains("Captured"), "draft scripts see their unsaved note: {html}");
+    assert!(ok("get_note", json!({ "vaultId": id, "id": "draft" })).is_null(), "preview never creates a note");
+    ok("capture_dirty", json!({ "dirty": true }));
+    ok("lock", json!({ "vaultId": id }));
+    assert!(call(&main, "new_scratch", json!({ "vaultId": id })).is_err(), "a fresh scratch vault cannot redirect a retained draft");
+    assert!(call(&main, "unlock_vault", json!({ "vaultId": id, "path": "/different-vault", "passphrase": "unused" })).unwrap_err().as_str().unwrap().contains("capture draft"));
+    assert!(call(&main, "capture_target", json!({})).is_err(), "a locked draft stays bound to its destination");
+    ok("capture_dirty", json!({ "dirty": false }));
+    ok("capture_release", json!({}));
+    let scratch = ok("capture_target", json!({}));
+    assert_eq!(scratch["mode"], "scratch");
+    assert_ne!(scratch["id"], *id);
+}

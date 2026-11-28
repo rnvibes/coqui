@@ -71,3 +71,16 @@ Both ask first, in a dialog where Cancel has the focus, so a stray Enter does no
 
 - **Delete Note.** The note, its tags, fields and links go. Links to it from other notes stay as written and dangle, and settle again if a note takes its title. Pages whose scripts looked it up or queried for it are brought up to date. Then a blank note is shown. A note that was never saved is only discarded. A built-in note, such as the guide, is not brought back. There is no undo.
 - **Delete Vault.** A scratch vault is dropped. A saved vault is closed, its file and SQLite's `-wal`, `-shm` and `-journal` files beside it are deleted, and it is taken off the list; then you are back at the start. There is no copy and no undo. Only the vault that is open can be deleted this way.
+
+## Quick Capture
+
+| Keys | Where | Does |
+|---|---|---|
+| Cmd+Shift+Space | Coqui | Open Quick Capture |
+| Option, Option | Outside Coqui, when enabled | Open or focus Quick Capture (macOS Input Monitoring may be required) |
+| Cmd+Enter | Capture | Save the draft once and dismiss after success |
+| Cmd+Esc | Capture | Hide and keep the draft |
+| Esc, Esc | Capture editor | Switch to Preview without saving; the first Esc retains its Vim behavior |
+
+Capture uses the normal multiline editor: Return inserts a newline in insert mode. Its Preview/Edit button switches
+between the existing editor and renderer. Inside Coqui's editors, Option, Option continues to format the note.

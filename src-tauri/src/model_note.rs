@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rana::markup::transclude::{transclusion, Transclusion};
 use rusqlite::{Connection, OptionalExtension};
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime};
 use teke::sampler::SamplerOverrides;
 use teke::Model;
 
@@ -237,7 +237,7 @@ pub fn inherited_settings(conn: &Connection, note: &NoteOut) -> Result<Vec<(Stri
 /// `inherited_settings` of a chat or of the chat template, for its fields; nothing for another note, or in safe mode, where
 /// what a setting says is not worked out.
 #[tauri::command(async)]
-pub fn chat_inherited_settings(state: State<AppState>, note_id: String) -> Result<Vec<(String, String)>, String> {
+pub fn chat_inherited_settings(state: crate::session::VaultState, note_id: String) -> Result<Vec<(String, String)>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     let Some(note) = load_note(&session.conn, &note_id)? else { return Ok(vec![]) };
@@ -707,25 +707,25 @@ fn note_choice(state: &AppState, note_id: &str) -> Result<Choice, String> {
 
 /// The button in the Chats panel: this file is the model of new chats.
 #[tauri::command(async)]
-pub fn set_chat_model(state: State<AppState>, note_id: String, path: String) -> Result<NoteOut, String> {
+pub fn set_chat_model(state: crate::session::VaultState, note_id: String, path: String) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     set_model(&session.conn, &note_id, &path)
 }
 
 #[tauri::command(async)]
-pub fn model_status(state: State<AppState>, note_id: String) -> Result<String, String> {
+pub fn model_status(state: crate::session::VaultState, note_id: String) -> Result<String, String> {
     note_choice(&state, &note_id).map(|c| status(&c.path))
 }
 
 #[tauri::command]
-pub async fn model_load(state: State<'_, AppState>, note_id: String) -> Result<String, String> {
+pub async fn model_load(state: crate::session::VaultState, note_id: String) -> Result<String, String> {
     let choice = exists(note_choice(&state, &note_id)?)?;
     tauri::async_runtime::spawn_blocking(move || take(&choice).map(|_| status(&choice.path))).await.map_err(|e| format!("the model was not loaded: {e}"))?
 }
 
 #[tauri::command(async)]
-pub fn model_unload(state: State<AppState>, note_id: String) -> Result<String, String> {
+pub fn model_unload(state: crate::session::VaultState, note_id: String) -> Result<String, String> {
     let c = note_choice(&state, &note_id)?;
     unload(&c.path);
     Ok(status(&c.path))
@@ -733,7 +733,7 @@ pub fn model_unload(state: State<AppState>, note_id: String) -> Result<String, S
 
 /// A chat was opened: a model that says `lazy-load: false` is loaded now. A chat with no model is not an error here.
 #[tauri::command(async)]
-pub fn model_prepare(state: State<AppState>, note_id: String) {
+pub fn model_prepare(state: crate::session::VaultState, note_id: String) {
     if let Ok(c) = note_choice(&state, &note_id) {
         if !c.lazy && POOL.status(&c.path) == Status::Unloaded {
             load_in_background(c);

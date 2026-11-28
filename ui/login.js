@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './bridge.js';
 import { open } from '@tauri-apps/plugin-dialog';
 import { startAurora } from './aurora.js';
 import { showBackups } from './backups.js';

@@ -2,7 +2,7 @@
 // chosen when it is pressed, is scanned and its reference made, see `ensure_citation`), and a form that makes a
 // reference of no file from an entry typed in BibTeX's terms (see `new_reference`).
 
-import { listen } from '@tauri-apps/api/event';
+import { listen } from './bridge.js';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { citationFieldLabel } from './annotate.js';
 import { el, icon } from './dom.js';

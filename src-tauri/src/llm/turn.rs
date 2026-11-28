@@ -161,6 +161,7 @@ pub(super) struct TurnSettings {
 pub(super) fn run_completion<R: Runtime>(
     app: &AppHandle<R>,
     note_id: &str,
+    session_slot: &Arc<Mutex<Option<crate::vault::Session>>>,
     settings: TurnSettings,
     hooks: &TurnHooks,
 ) -> Result<(String, String, Vec<ToolCallRecord>), String> {
@@ -217,7 +218,7 @@ pub(super) fn run_completion<R: Runtime>(
     // a chat whose rounds are 0 is given no tools
     if tool_rounds.is_some() {
         if !tools.is_empty() {
-            register_vault_tools(&chat, app, note_id, &tools, context_window, &records, hooks.no_approval)?;
+            register_vault_tools(&chat, app, session_slot, note_id, &tools, context_window, &records, hooks.no_approval)?;
         }
         if let Some(sandbox) = shell {
             let told = |name: &'static str| {
@@ -480,7 +481,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
     }
     let hooks = &hooks;
 
-    let (thought, md_reply, tool_records) = run_completion(app, note_id, settings, hooks)?;
+    let (thought, md_reply, tool_records) = run_completion(app, note_id, session_slot, settings, hooks)?;
 
     // the reply goes through the auditor on its way into the note, as the partial writes do
     let audited = crate::audit::audit(&md_reply);
@@ -537,7 +538,7 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
 #[tauri::command]
 pub async fn llm_chat<R: Runtime>(
     app: AppHandle<R>,
-    state: State<'_, AppState>,
+    state: crate::session::VaultState,
     note_id: String,
     prompt: String,
 ) -> Result<NoteOut, String> {

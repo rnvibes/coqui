@@ -19,11 +19,9 @@ use quick_xml::Reader;
 use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::State;
 
 use crate::net::Answer;
 use crate::note::{find_note_id, load_note, no_vault, write_note_refreshing, FieldIn, NoteIn};
-use crate::vault::AppState;
 
 /// The tag every imported item has.
 pub const ITEM_TAG: &str = "feed-item";
@@ -558,7 +556,7 @@ pub fn finish(conn: &Connection, job: &Job, answer: Result<Answer, String>) -> R
 }
 
 #[tauri::command]
-pub async fn refresh_feed(state: State<'_, AppState>, note: String) -> Result<Report, String> {
+pub async fn refresh_feed(state: crate::session::VaultState, note: String) -> Result<Report, String> {
     let session = state.session.clone();
     let reading = session.clone();
     let job = tauri::async_runtime::spawn_blocking(move || {

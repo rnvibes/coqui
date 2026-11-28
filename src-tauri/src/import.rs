@@ -6,10 +6,8 @@
 
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
-use tauri::State;
 
 use crate::note::{load_note, write_note, write_note_refreshing, FieldIn, NoteIn, NoteOut};
-use crate::vault::AppState;
 
 /// The largest image kept in a vault. Bigger ones are refused, with their size.
 pub const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
@@ -436,7 +434,7 @@ pub fn import_file_page_in(conn: &Connection, path: &str, page: Option<usize>, m
 
 /// The button on a file in the viewer: bring it into the vault.
 #[tauri::command(async)]
-pub fn import_file(state: State<AppState>, path: String, page: Option<usize>) -> Result<NoteOut, String> {
+pub fn import_file(state: crate::session::VaultState, path: String, page: Option<usize>) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     import_file_page_in(&session.conn, &path, page, MAX_IMAGE_BYTES, MAX_TEXT_BYTES)
@@ -471,7 +469,7 @@ pub fn import_image_in(conn: &Connection, note_id: &str, at: usize, max: u64) ->
 
 /// The button on an image of a file: bring it into the vault.
 #[tauri::command(async)]
-pub fn import_image(state: State<AppState>, note_id: String, at: usize) -> Result<NoteOut, String> {
+pub fn import_image(state: crate::session::VaultState, note_id: String, at: usize) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     import_image_in(&session.conn, &note_id, at, MAX_IMAGE_BYTES)
@@ -740,14 +738,14 @@ pub fn import_web_image_in(
 }
 
 #[tauri::command(async)]
-pub fn prepare_pasted_image(state: State<AppState>, mime: String, bytes: Vec<u8>) -> Result<PreparedPastedImage, String> {
+pub fn prepare_pasted_image(state: crate::session::VaultState, mime: String, bytes: Vec<u8>) -> Result<PreparedPastedImage, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     prepare_pasted_image_in(&session.conn, &mime, &bytes, MAX_IMAGE_BYTES)
 }
 
 #[tauri::command(async)]
-pub fn prepare_clipboard_image(state: State<AppState>) -> Result<Option<PreparedPastedImage>, String> {
+pub fn prepare_clipboard_image(state: crate::session::VaultState) -> Result<Option<PreparedPastedImage>, String> {
     let Some(bytes) = read_clipboard_image_png()? else {
         return Ok(None);
     };
@@ -758,7 +756,7 @@ pub fn prepare_clipboard_image(state: State<AppState>) -> Result<Option<Prepared
 
 #[tauri::command(async)]
 pub fn commit_pasted_image(
-    state: State<AppState>,
+    state: crate::session::VaultState,
     title: String,
     tags: Vec<String>,
     fields: Vec<FieldIn>,
@@ -772,7 +770,7 @@ pub fn commit_pasted_image(
 
 /// Save a pasted clipboard image into the vault and return its note title.
 #[tauri::command(async)]
-pub fn import_pasted_image(state: State<AppState>, mime: String, bytes: Vec<u8>) -> Result<String, String> {
+pub fn import_pasted_image(state: crate::session::VaultState, mime: String, bytes: Vec<u8>) -> Result<String, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     import_pasted_image_in(&session.conn, &mime, &bytes, MAX_IMAGE_BYTES)
@@ -825,7 +823,7 @@ function run(argv) {
 
 /// Read an image directly from the macOS pasteboard, store it in the vault, and return its note title (or `None`).
 #[tauri::command(async)]
-pub fn import_clipboard_image(state: State<AppState>) -> Result<Option<String>, String> {
+pub fn import_clipboard_image(state: crate::session::VaultState) -> Result<Option<String>, String> {
     let Some(bytes) = read_clipboard_image_png()? else {
         return Ok(None);
     };

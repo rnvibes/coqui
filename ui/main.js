@@ -1,18 +1,31 @@
 import '@phosphor-icons/web/regular';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './bridge.js';
 import { showLogin } from './login.js';
 import { showNote } from './note.js';
 import { setContentTypes } from './content-types.js';
 import { showFullScreenError } from './full-screen-error.js';
 import { setUpTitleBar } from './titlebar.js';
+import { currentVault } from './bridge.js';
+import { showSession } from './session.js';
 
 const root = document.getElementById('app');
-setUpTitleBar();
+if (window.parent === window) setUpTitleBar();
 
 /** With no vaults on the list there is no login page: straight into a scratch vault. */
 async function start(notice = '') {
   try {
     setContentTypes(await invoke('content_types'));
+    if (currentVault()) {
+      const status = await invoke('status');
+      if (status.mode !== 'none') {
+        window.coquiPage = showNote(root, status, start, notice);
+      } else {
+        window.coquiPage?.dispose();
+        window.coquiPage = null;
+        showLogin(root, (status) => { window.coquiPage = showNote(root, status, start, status.warning ?? ''); window.parent.postMessage({ type: 'coqui:vault-changed' }, location.origin); }, null, notice);
+      }
+      return;
+    }
     const vaults = await invoke('list_vaults');
     if (vaults.length === 0) {
       showNote(root, await invoke('new_scratch'), start, notice);
@@ -24,4 +37,11 @@ async function start(notice = '') {
   }
 }
 
-start();
+const params = new URLSearchParams(location.search);
+if (params.has('capture')) {
+  import('./quick-capture.js').then(({ startCapture }) => startCapture(root));
+} else if (currentVault() || location.pathname.includes('/harness/')) {
+  start();
+} else {
+  showSession(root).catch((e) => showFullScreenError(root, e));
+}

@@ -965,7 +965,7 @@ fn serve<R: Runtime>(
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let (status, body) = match read_request(&mut stream) {
                         Ok(req) => respond(&req, &token, PORT, |text| {
-                            let state = app.state::<crate::vault::AppState>();
+                            let state = crate::session::active(&app);
                             let guard = crate::vault::hold(&state.session);
                             let mut note = |line: String| {
                                 let mut log = log.lock().unwrap();

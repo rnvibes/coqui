@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './bridge.js';
 import { save } from '@tauri-apps/plugin-dialog';
 import { el } from './dom.js';
 

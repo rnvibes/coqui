@@ -11,12 +11,10 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
 use crate::content_type;
 use crate::import::{sha256_hex, CAPTURED_PATH, CAPTURED_SHA256, MAX_TEXT_BYTES};
 use crate::note::{load_note, write_note_refreshing, FieldIn, NoteIn};
-use crate::vault::AppState;
 
 /// The kinds of file these imports take, by extension.
 pub const EXTENSIONS: &[&str] = &["rana", "txt", "text", "md", "markdown", "org"];
@@ -276,7 +274,7 @@ pub fn apply_in(conn: &Connection, items: &[Apply]) -> Vec<Applied> {
 
 /// File ▸ Import File / Import Folder: what importing these files and folders would do.
 #[tauri::command(async)]
-pub fn import_text_scan(state: State<AppState>, paths: Vec<String>) -> Result<Vec<Planned>, String> {
+pub fn import_text_scan(state: crate::session::VaultState, paths: Vec<String>) -> Result<Vec<Planned>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     scan_in(&session.conn, &paths)
@@ -284,7 +282,7 @@ pub fn import_text_scan(state: State<AppState>, paths: Vec<String>) -> Result<Ve
 
 /// ...and doing it, once the page has asked about the files that differ from their notes.
 #[tauri::command(async)]
-pub fn import_text_apply(state: State<AppState>, items: Vec<Apply>) -> Result<Vec<Applied>, String> {
+pub fn import_text_apply(state: crate::session::VaultState, items: Vec<Apply>) -> Result<Vec<Applied>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     Ok(apply_in(&session.conn, &items))

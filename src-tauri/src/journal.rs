@@ -9,10 +9,8 @@
 use jiff::civil::{Date, Time};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
-use tauri::State;
 
 use crate::note::{load_note, write_note_refreshing, FieldIn, NoteIn, NoteOut};
-use crate::vault::AppState;
 
 /// The tag every journal note has.
 pub const TAG: &str = "Journal";
@@ -151,7 +149,7 @@ fn save(conn: &Connection, note: &NoteOut, fields: Vec<FieldIn>) -> Result<NoteO
 
 /// `:journal` and `:journal 2026-11-13`.
 #[tauri::command(async)]
-pub fn journal(state: State<AppState>, date: Option<String>) -> Result<Opened, String> {
+pub fn journal(state: crate::session::VaultState, date: Option<String>) -> Result<Opened, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     open_in(&session.conn, date.as_deref(), jiff::Zoned::now().date())
@@ -173,7 +171,7 @@ pub fn log_in_at(conn: &Connection, note_id: &str, text: &str, now: jiff::Zoned)
 
 /// The box of an `<interstitial-log/>`: the clock is read here, so the entry has the time it was made.
 #[tauri::command(async)]
-pub fn log_entry(state: State<AppState>, note_id: String, text: String) -> Result<NoteOut, String> {
+pub fn log_entry(state: crate::session::VaultState, note_id: String, text: String) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     log_in_at(&session.conn, &note_id, &text, jiff::Zoned::now())
@@ -181,7 +179,7 @@ pub fn log_entry(state: State<AppState>, note_id: String, text: String) -> Resul
 
 /// A box ticked in an entry of an `<interstitial-log/>`.
 #[tauri::command(async)]
-pub fn set_field_task(state: State<AppState>, note_id: String, field: String, at: usize, done: bool) -> Result<NoteOut, String> {
+pub fn set_field_task(state: crate::session::VaultState, note_id: String, field: String, at: usize, done: bool) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     tick_in(&session.conn, &note_id, &field, at, done)

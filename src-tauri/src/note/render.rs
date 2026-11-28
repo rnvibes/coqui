@@ -1,5 +1,4 @@
 use rusqlite::Connection;
-use tauri::State;
 
 use crate::vault::AppState;
 
@@ -44,8 +43,14 @@ impl crate::markup::Vault for ConnVault<'_> {
     }
 
     fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {
-        let mut data = self.notes_by_id(&[id.to_string()]).ok()?.pop()?;
-        if let Some(open) = self.opened.as_ref().filter(|n| n.id == id) {
+        let opened = self.opened.as_ref().filter(|n| n.id == id);
+        let mut data = self.notes_by_id(&[id.to_string()]).ok()?.pop().or_else(|| opened.map(|n| crate::script::NoteData {
+            id: n.id.clone(), title: n.title.clone(), content: n.content.clone(), content_type: n.content_type.clone(),
+            created: String::new(), modified: String::new(), tags: n.tags.clone(), fields: vec![],
+        }))?;
+        if let Some(open) = opened {
+            data.title = open.title.clone();
+            data.tags = open.tags.clone();
             data.content = open.content.clone();
             data.content_type = open.content_type.clone();
             data.fields = open.fields.iter().map(|f| (f.name.clone(), vec![field_val(&f.text)])).collect();
@@ -301,11 +306,18 @@ pub fn render_sync(session: &AppState, content: &str, content_type: Option<&str>
 }
 
 #[tauri::command]
-pub async fn render(state: State<'_, AppState>, content: String, content_type: Option<String>, note_id: Option<String>) -> Result<String, String> {
+pub async fn render(state: crate::session::VaultState, content: String, content_type: Option<String>, note_id: Option<String>, draft: Option<super::NoteIn>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);
         let safe_mode = guard.as_ref().is_some_and(|s| s.safe_mode);
+        if let (Some(s), Some(draft)) = (guard.as_ref(), draft) {
+            let note = super::NoteOut {
+                id: draft.id, title: draft.title, content: content.clone(), content_type: draft.content_type,
+                media: false, tags: draft.tags, fields: draft.fields.into_iter().map(|f| super::FieldOut::new(f.name, f.text)).collect(), revision: 0, lock: None,
+            };
+            return open_page(&s.conn, note, &content, content_type.as_deref().unwrap_or(crate::content_type::NOTE), safe_mode);
+        }
         if let Some((s, open)) = guard.as_ref().and_then(|s| Some((s, s.open_note(note_id.as_deref()?)?))) {
             return open_page(&s.conn, open, &content, content_type.as_deref().unwrap_or(crate::content_type::NOTE), safe_mode);
         }

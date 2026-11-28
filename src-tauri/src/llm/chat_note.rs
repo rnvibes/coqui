@@ -137,7 +137,7 @@ pub fn render_chat_markdown(content: String) -> String {
 }
 
 #[tauri::command(async)]
-pub fn open_chat(state: State<AppState>) -> Result<NoteOut, String> {
+pub fn open_chat(state: crate::session::VaultState) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     open_chat_in(&session.conn)

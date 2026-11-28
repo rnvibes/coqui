@@ -307,7 +307,7 @@ pub fn mistake(msg: &str) -> Node {
 /// The component at a place, as a page. Drawn off the main thread: its scripts may take a while, and the window must
 /// not wait on them.
 #[tauri::command]
-pub async fn draw_component(state: tauri::State<'_, crate::vault::AppState>, location: String, focus: Option<String>, note: Option<String>) -> Result<String, String> {
+pub async fn draw_component(state: crate::session::VaultState, location: String, focus: Option<String>, note: Option<String>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);

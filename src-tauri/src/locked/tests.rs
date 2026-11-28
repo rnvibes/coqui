@@ -1,3 +1,4 @@
+use crate::vault::AppState;
 use super::*;
 use crate::markup::Vault;
 use crate::note::{render_page, ConnVault};
@@ -218,8 +219,8 @@ fn its_own_page_shows_it_while_it_is_open() {
     let state = AppState::default();
     *crate::vault::hold(&state.session) = Some(s);
     let app = tauri::test::mock_builder().manage(state).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
-    let draw = || tauri::async_runtime::block_on(crate::note::render(tauri::Manager::state(&app), "text <view field=\"mood\"/>".into(), Some(types::NOTE.into()), Some("Diary".into()))).unwrap();
+    let draw = || tauri::async_runtime::block_on(crate::note::render(crate::session::VaultState::default_for(app.handle()), "text <view field=\"mood\"/>".into(), Some(types::NOTE.into()), Some("Diary".into()), None)).unwrap();
     assert!(draw().contains(CANARY));
-    tauri::async_runtime::block_on(lock_close(tauri::Manager::state(&app), None)).unwrap();
+    tauri::async_runtime::block_on(lock_close(crate::session::VaultState::default_for(app.handle()), None)).unwrap();
     assert!(!draw().contains(CANARY));
 }

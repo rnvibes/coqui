@@ -138,12 +138,13 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     const prev = cache[side];
     const sameShape =
       prev.length === segments.length &&
-      prev.every((p, i) => p.kind === segments[i].kind && p.action === segments[i].action && p.title === segments[i].title);
+      prev.every((p, i) => p.kind === segments[i].kind && p.action === segments[i].action && p.title === segments[i].title && p.icon === segments[i].icon);
 
     if (sameShape) {
       for (let i = 0; i < segments.length; i += 1) {
         if (prev[i].text !== segments[i].text) {
-          prev[i].node.textContent = segments[i].text;
+          if (prev[i].textNode) prev[i].textNode.nodeValue = segments[i].text;
+          else prev[i].node.textContent = segments[i].text;
           prev[i].text = segments[i].text;
         }
       }
@@ -154,7 +155,8 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     const nextCache = [];
     segments.forEach((segment, index) => {
       if (index) children.push(el('span', side === 'left' ? ' ▸ ' : ' ◂ ', { className: 'modeline-sep' }));
-      const node = el('span', segment.text, { className: `modeline-segment modeline-${side}-${segment.kind}`, title: segment.title ?? '' });
+      const node = el('span', segment.icon ? '' : segment.text, { className: `modeline-segment modeline-${side}-${segment.kind}`, title: segment.title ?? '' });
+      let textNode = null;
       // attributes, which the styles and the click go by
       if (index === 0) node.dataset.first = '';
       if (index === segments.length - 1) node.dataset.last = '';
@@ -165,11 +167,16 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
       }
       if (segment.icon) {
         node.append(icon(segment.icon));
-        node.setAttribute('aria-label', segment.title);
-        node.setAttribute('aria-pressed', String(Boolean(segment.pressed)));
+        if (segment.text) {
+          textNode = document.createTextNode(segment.text);
+          node.append(textNode);
+        } else {
+          node.setAttribute('aria-label', segment.title);
+          node.setAttribute('aria-pressed', String(Boolean(segment.pressed)));
+        }
       }
       children.push(node);
-      nextCache.push({ kind: segment.kind, text: segment.text, action: segment.action, title: segment.title, node });
+      nextCache.push({ kind: segment.kind, text: segment.text, action: segment.action, title: segment.title, icon: segment.icon, node, textNode });
     });
     parent.replaceChildren(...children);
     cache[side] = nextCache;
@@ -177,7 +184,7 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
 
   const paintModeline = function paintModeline() {
     refresh();
-    const { note, mode, vimMode, scratch, view, stage, stageEl, viewEl, side } = getState();
+    const { note, mode, vimMode, scratch, vaultName = '', view, stage, stageEl, viewEl, side } = getState();
     if (stage?.current) {
       host.dataset.mode = 'stage';
       const left = [
@@ -205,10 +212,12 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
     host.dataset.mode = modeKey;
 
     const title = note.title.trim() || 'Untitled Note';
+    const isView = info.mode === 'view';
     const left = [
       {
         kind: 'mode',
-        text: MODE_LABELS[info.mode] || MODE_LABELS.normal,
+        text: isView ? (vaultName || MODE_LABELS.view) : (MODE_LABELS[info.mode] || MODE_LABELS.normal),
+        icon: isView && vaultName ? 'vault' : undefined,
         action: 'toggle-mode',
         title: mode === 'edit' ? 'Return to view mode (Esc Esc)' : 'Switch to edit mode (i)',
       },

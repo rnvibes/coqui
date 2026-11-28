@@ -1,7 +1,7 @@
 // The fields of the note being edited: one row each, with its value to change and a button to remove it, and a row to add
 // one. A blank setting of a chat shows in grey what it comes to.
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './bridge.js';
 import { el, icon } from './dom.js';
 import { straightQuotes } from './quotes.js';
 

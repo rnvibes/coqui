@@ -1,7 +1,7 @@
 // A chat note on the note page: the box under it sends a post, the answer streams in as the model gives it, and the bar
 // beside it is the chat's settings. One answer is written at a time; the page can be left while it is.
 
-import { listen } from '@tauri-apps/api/event';
+import { listen } from './bridge.js';
 import { el } from './dom.js';
 import { buildChatComposer } from './chat-composer.js';
 import { createChatStream } from './chat-stream.js';

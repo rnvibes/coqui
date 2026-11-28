@@ -3,10 +3,8 @@
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
 use crate::links::{is_external, rename_in_content, rename_in_field, scan_links, title_problem};
-use crate::vault::AppState;
 
 mod render;
 pub use rana::fields::*;
@@ -461,7 +459,7 @@ pub fn unchanged_since(conn: &Connection, id: &str, base: i64) -> Result<(), Str
 
 /// `base`: the revision the page's note was read at; without it, the save is made over whatever is there.
 #[tauri::command]
-pub async fn save_note(state: State<'_, AppState>, note: NoteIn, base: Option<i64>) -> Result<Saved, String> {
+pub async fn save_note(state: crate::session::VaultState, note: NoteIn, base: Option<i64>) -> Result<Saved, String> {
     let session = state.session.clone();
     let refresh_session = session.clone();
     let note_id = note.id.clone();
@@ -548,14 +546,14 @@ pub fn clone_note(conn: &Connection, src: &str, title: &str) -> Result<String, S
 
 #[tauri::command(async)]
 /// The id of the clone.
-pub fn clone_note_command(state: State<AppState>, id: String, title: String) -> Result<String, String> {
+pub fn clone_note_command(state: crate::session::VaultState, id: String, title: String) -> Result<String, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     clone_note(&session.conn, &id, &title)
 }
 
 #[tauri::command(async)]
-pub fn get_note(state: State<AppState>, id: String) -> Result<Option<NoteOut>, String> {
+pub fn get_note(state: crate::session::VaultState, id: String) -> Result<Option<NoteOut>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     session.note(&id)
@@ -643,7 +641,7 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
 }
 
 #[tauri::command(async)]
-pub fn list_notes(state: State<AppState>) -> Result<Vec<NoteRef>, String> {
+pub fn list_notes(state: crate::session::VaultState) -> Result<Vec<NoteRef>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     list_notes_in(&session.conn)
@@ -689,7 +687,7 @@ pub fn list_themes_in(conn: &Connection) -> Result<Vec<ThemeRef>, String> {
 }
 
 #[tauri::command(async)]
-pub fn list_themes(state: State<AppState>) -> Result<Vec<ThemeRef>, String> {
+pub fn list_themes(state: crate::session::VaultState) -> Result<Vec<ThemeRef>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     list_themes_in(&session.conn)
@@ -749,7 +747,7 @@ pub fn find_note_for_open(conn: &Connection, title: &str) -> Result<String, Stri
 }
 
 #[tauri::command(async)]
-pub fn open_note(state: State<AppState>, title: String) -> Result<NoteOut, String> {
+pub fn open_note(state: crate::session::VaultState, title: String) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     let id = find_note_for_open(&session.conn, &title)?;
@@ -892,14 +890,14 @@ pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn delete_note(state: State<AppState>, note_id: String) -> Result<(), String> {
+pub fn delete_note(state: crate::session::VaultState, note_id: String) -> Result<(), String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     remove_note(&session.conn, &note_id)
 }
 
 #[tauri::command(async)]
-pub fn set_task(state: State<AppState>, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
+pub fn set_task(state: crate::session::VaultState, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     if let Some(note) = session.open_note(&note_id) {
@@ -933,7 +931,7 @@ fn control_text(c: &Control) -> String {
 }
 
 #[tauri::command(async)]
-pub fn set_bound(state: State<AppState>, note_id: String, prop: String, control: Control) -> Result<NoteOut, String> {
+pub fn set_bound(state: crate::session::VaultState, note_id: String, prop: String, control: Control) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
     if let Some(note) = session.open_note(&note_id) {

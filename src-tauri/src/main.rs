@@ -65,11 +65,15 @@ mod snapshot;
 #[cfg(test)]
 mod wiring;
 mod vault;
+mod session;
+mod capture;
+mod instance;
 
 /// The standard menu plus File ▸ New Note (Cmd+N), which tells the page to start a note.
 fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{Menu, MenuItem, Submenu};
     let menu = Menu::default(app)?;
+    let quick_capture = MenuItem::with_id(app, "quick-capture", "Quick Capture", true, Some("CmdOrCtrl+Shift+Space"))?;
     let new_note = MenuItem::with_id(app, "new-note", "New Note", true, Some("CmdOrCtrl+N"))?;
     let new_chat = MenuItem::with_id(app, "new-chat", "New Chat", true, None::<&str>)?;
     let new_repl = MenuItem::with_id(app, "new-repl", "New Repl", true, None::<&str>)?;
@@ -106,6 +110,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     for item in menu.items()? {
         if let tauri::menu::MenuItemKind::Submenu(sub) = item {
             if sub.text()? == "File" {
+                sub.append(&quick_capture)?;
                 sub.insert(&new_note, 0)?;
                 sub.insert(&new_chat, 1)?;
                 sub.insert(&new_repl, 2)?;
@@ -138,6 +143,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     }
     if !placed {
         let file = Submenu::with_items(app, "File", true, &[&new_note, &new_chat, &new_repl, &save, &save_note, &save_note_as, &clone, &export_html, &import_file, &import_folder, &lock_separator, &lock_note, &note_password, &remove_lock, &separator, &delete_note, &delete_vault])?;
+        file.append(&quick_capture)?;
         menu.insert(&file, 1)?;
     }
     Ok(menu)
@@ -146,6 +152,21 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 /// Every command the page can call. One list, so the app and the wiring test use the same one.
 fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+            session::session_tabs,
+            session::session_new_tab,
+            session::session_select,
+            session::session_close,
+            session::session_transfer,
+            session::session_note_changed,
+            session::session_show_main,
+            session::session_quit,
+            session::capture_dirty,
+            session::capture_target,
+            session::capture_release,
+            capture::capture_open,
+            capture::capture_hide,
+            capture::capture_status,
+            capture::capture_shortcut,
             content_type::content_types,
             fonts::system_fonts,
             citation::ensure_citation,
@@ -278,16 +299,30 @@ fn plain_quotes() {
 }
 
 fn main() {
-    use tauri::Emitter;
+    use tauri::{Emitter, Manager};
+    let context = tauri::generate_context!();
+    let quick = std::env::args().any(|a| a == "--capture");
+    if instance::forward(&context.config().identifier, quick) { return; }
     #[cfg(target_os = "macos")]
     plain_quotes();
     script::warm(); // build the script engine while the app starts
     tauri::Builder::default()
         .menu(build_menu)
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if window.state::<capture::CaptureState>().enabled.load(std::sync::atomic::Ordering::SeqCst) { let _ = window.hide(); }
+                    else { session::request_quit(window.app_handle()); }
+                }
+            }
+        })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            if id == "quick-capture" { let _ = capture::open(app); return; }
             if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "export-html" | "import-file" | "import-folder" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "lock-note" | "note-password" | "remove-lock" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link" | "find" | "find-replace" | "find-next" | "find-previous" | "find-selection") {
-                let _ = app.emit(id, ());
+                let target = if app.get_webview_window("capture").is_some_and(|w| w.is_focused().unwrap_or(false)) { "capture" } else { "main" };
+                let _ = app.emit_to(target, id, ());
             }
         })
         .plugin(tauri_plugin_dialog::init())
@@ -298,17 +333,42 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(media::serve(&app, request)));
         })
         .manage(vault::AppState::default())
+        .manage(session::SessionState::default())
+        .manage(capture::CaptureState::default())
         .manage(mcp::McpState::default())
         .setup(|app| {
+            let quick = std::env::args().any(|a| a == "--capture");
+            app.state::<session::SessionState>().capture_launch.store(quick, std::sync::atomic::Ordering::SeqCst);
+            match instance::start(app.handle(), quick) {
+                Ok(false) => {
+                    app.state::<session::SessionState>().quitting.store(true, std::sync::atomic::Ordering::SeqCst);
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                Err(e) => return Err(std::io::Error::other(e).into()),
+                Ok(true) => {}
+            }
+            capture::init(app.handle());
+            if quick { capture::open(app.handle()).map_err(std::io::Error::other)?; }
+            else if let Some(window) = app.get_webview_window("main") { window.show()?; }
             chromium::init(app.handle().clone());
             model_note::init(app.handle().clone());
             Ok(())
         })
         .invoke_handler(invoke_handler())
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Coqui")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if !app.state::<session::SessionState>().quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                    api.prevent_exit();
+                    session::request_quit(app);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = &event { let _ = session::session_show_main(app.clone()); }
             if let tauri::RunEvent::Exit = event {
+                session::on_exit(app);
                 vault::on_exit(app);
             }
         });

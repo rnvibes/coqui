@@ -97,6 +97,7 @@ impl ToolDef {
 enum Msg {
     /// The worker has taken the script up.
     Started,
+    InlineTags(Sender<std::collections::HashSet<String>>),
     Done(Result<Shown, String>),
     /// `None` is the note in scope; `Some(title)` is another note.
     Load(Option<String>, Sender<Option<NoteData>>),
@@ -3409,9 +3410,13 @@ pub struct GlobalScripts {
 
 static GLOBAL_CACHE: std::sync::RwLock<Option<std::sync::Arc<GlobalScripts>>> = std::sync::RwLock::new(None);
 
-/// The inline tags of the global scripts last built.
+/// The inline tags of the script's own page. Concurrent vaults never read another page's last global cache.
 pub fn global_inline() -> std::collections::HashSet<String> {
-    GLOBAL_CACHE.read().ok().and_then(|g| g.as_ref().map(|g| g.inline_tags.clone())).unwrap_or_default()
+    CURRENT.with(|c| c.borrow().clone()).and_then(|tx| {
+        let (reply, answer) = channel();
+        tx.send(Msg::InlineTags(reply)).ok()?;
+        answer.recv().ok()
+    }).unwrap_or_default()
 }
 
 /// Build or reuse cached `GlobalScripts` from ordered `<script>` sources.
@@ -3745,6 +3750,9 @@ impl<'v> Session<'v> {
                             self.output_cut = true;
                         }
                     }
+                }
+                Ok(Msg::InlineTags(reply)) => {
+                    let _ = reply.send(self.tags.iter().filter_map(|(name, (_, inline))| inline.then(|| name.clone())).collect());
                 }
                 Ok(Msg::Select(q, reply)) => {
                     let found = self.vault.select(&q).map(|notes| notes.into_iter().filter(|n| self.vault.visible(&n.id)).collect());

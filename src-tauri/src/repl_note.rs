@@ -594,7 +594,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
 
 /// The prompt of a REPL note, for the page to show before the box.
 #[tauri::command(async)]
-pub fn repl_prompt(state: tauri::State<crate::vault::AppState>, id: String, last_note: Option<String>) -> Result<String, String> {
+pub fn repl_prompt(state: crate::session::VaultState, id: String, last_note: Option<String>) -> Result<String, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     let note = load_repl(&session.conn, &id)?;
@@ -623,7 +623,7 @@ pub struct RunChat {
 #[tauri::command(async)]
 pub fn repl_run<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<crate::vault::AppState>,
+    state: crate::session::VaultState,
     id: String,
     input: String,
     last_note: Option<String>,

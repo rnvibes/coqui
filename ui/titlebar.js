@@ -4,7 +4,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export function setUpTitleBar() {
-  if (!/Mac/.test(navigator.platform)) return;
+  if (!/Mac/.test(navigator.platform) || !window.__TAURI_INTERNALS__) return;
   const root = document.documentElement;
   root.dataset.titlebar = 'overlay';
   const win = getCurrentWindow();

@@ -4,6 +4,7 @@
 
 import { runChecks } from './checks.js';
 import { runRecording } from './recording.js';
+import { runCaptureChecks } from './capture.js';
 import { runFuzz } from './fuzz.js';
 
 const params = new URLSearchParams(location.search);
@@ -24,8 +25,8 @@ function show(lines) {
 const links = 'other suites: ?suite=checks, ?suite=recording, ?suite=fuzz&seed=1&steps=60';
 
 async function main() {
-  if (suite === 'checks' || suite === 'fuzz') {
-    const checks = suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
+  if (suite === 'checks' || suite === 'fuzz' || suite === 'capture') {
+    const checks = suite === 'capture' ? await runCaptureChecks() : suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
     const failed = checks.filter((c) => !c[1]);
     show([
       [`checks: ${checks.length - failed.length} passed, ${failed.length} failed`, failed.length ? 'fail' : 'pass'],

@@ -8,14 +8,13 @@ import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke as appInvoke, listen, scopeMedia, currentVault } from './bridge.js';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderCharts } from './charts.js';
 import { renderMath } from './math.js';
 import { highlightBlocks } from './lang/code.js';
 import { showFullScreenError } from './full-screen-error.js';
-import { listen } from '@tauri-apps/api/event';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, Compartment, Prec } from '@codemirror/state';
@@ -65,9 +64,11 @@ let teardown = null;
  * the editor, Esc Esc (a double click) returns to the view. Notes are saved on
  * leaving edit mode and with `:w`.
  */
-export function showNote(root, status, onLock, notice = '') {
+export function showNote(root, status, onLock, notice = '', capture = null) {
   if (teardown) teardown();
   root.replaceChildren();
+  const vaultId = currentVault();
+  const invoke = (command, args = {}) => appInvoke(command, vaultId ? { ...args, vaultId } : args);
 
   /** `invoke`, except that a failure after which the vault is closed takes over the window: with no
    *  vault there is no note page to show the error on. */
@@ -76,7 +77,7 @@ export function showNote(root, status, onLock, notice = '') {
       return await invoke(command, args);
     } catch (e) {
       const closed = await invoke('status').then((st) => st.mode === 'none', () => false);
-      if (closed) showFullScreenError(root, e);
+      if (closed && !capture) showFullScreenError(root, e);
       throw e;
     }
   }
@@ -92,6 +93,9 @@ export function showNote(root, status, onLock, notice = '') {
   let promise = null; // the title of a note started from a missing link, until it is saved
   let prefab = null; // a day's journal as it was made ({ title, content, tags, fields }), until something is written in it
   let view = null;
+  let savingCapture = false;
+  let onCaptureInput = null;
+  let onCaptureKey = null;
   const doubleEsc = new DoubleEsc();
   const doubleAlt = new DoubleEsc(); // the same quick double press, for Alt
 
@@ -310,7 +314,7 @@ export function showNote(root, status, onLock, notice = '') {
     setMessage('');
     await paintView();
     paintModeline();
-    if (refreshList) await refreshSidebar();
+    if (refreshList && !capture) await refreshSidebar();
   }
 
   // A task box in the page ticks itself in the text of the note it belongs to, which is saved
@@ -425,7 +429,7 @@ export function showNote(root, status, onLock, notice = '') {
   // so two of them never act on a half-changed page. A failure is shown and the next still runs.
   let queue = Promise.resolve();
   function enqueue(action) {
-    queue = queue.then(action).catch((e) => setMessage(String(e)));
+    queue = queue.then(action).catch((e) => { setMessage(String(e)); return false; });
     return queue;
   }
 
@@ -433,7 +437,18 @@ export function showNote(root, status, onLock, notice = '') {
   const paintModeline = createModeline({
     host: modeline,
     refresh: () => paintChatHeader(),
-    getState: () => ({ note, mode, vimMode, scratch, view, stage, stageEl, viewEl, side: hasChatSide() ? (chatSide.folded() ? 'folded' : 'open') : null }),
+    getState: () => ({
+      note,
+      mode,
+      vimMode,
+      scratch,
+      vaultName: vaultPath ? vaultPath.split(/[\\/]/).pop() : (scratch ? 'scratch' : ''),
+      view,
+      stage,
+      stageEl,
+      viewEl,
+      side: hasChatSide() ? (chatSide.folded() ? 'folded' : 'open') : null,
+    }),
     onSettings: () => {
       chatSide.toggle();
       paintModeline();
@@ -508,7 +523,7 @@ export function showNote(root, status, onLock, notice = '') {
   extractButton.addEventListener('mousedown', (e) => e.preventDefault()); // keep the editor's selection
   extractButton.addEventListener('click', () => enqueue(extract));
   extractButton.append(icon('hand-withdraw'));
-  toolbar.append(extractButton);
+  if (!capture) toolbar.append(extractButton);
 
   // ---- saving -------------------------------------------------------------
   function syncFromEditor() {
@@ -641,9 +656,14 @@ export function showNote(root, status, onLock, notice = '') {
   // ---- view and edit ------------------------------------------------------
   /** What a drawn page needs once it is in the document. */
   function decorate(target) {
+    scopeMedia(target);
     renderMath(target, katex.render);
     highlightBlocks(target);
     renderCharts(target);
+    if (capture) {
+      for (const input of target.querySelectorAll('input, select, textarea, button')) input.disabled = true;
+      return;
+    } // preview draws the same page; persistent controls act from the main app
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addImageThumbs(target, call);
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
@@ -745,7 +765,7 @@ export function showNote(root, status, onLock, notice = '') {
     try {
       if (note.lock === 'locked') bodyEl.replaceChildren(buildUnlock(openLocked));
       else {
-        const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id });
+        const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id, ...(capture ? { draft: snapshot() } : {}) });
         if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
         bodyEl.innerHTML = html;
         decorate(bodyEl);
@@ -1058,7 +1078,7 @@ export function showNote(root, status, onLock, notice = '') {
     };
     // a paste (Cmd-V, Edit ▸ Paste) is asked for by name too: it goes in at the cursor in any Vim mode
     const onPaste = (e, targetView) => {
-      if (mode !== 'edit') {
+      if (mode !== 'edit' || savingCapture) {
         e.preventDefault();
         return true;
       }
@@ -1083,6 +1103,7 @@ export function showNote(root, status, onLock, notice = '') {
       extensions: [
         Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])), // Tab takes the highlighted completion, if there is a list
         vim(),
+        EditorState.transactionFilter.of((transaction) => savingCapture && transaction.docChanged ? [] : transaction),
         editable.of(EditorView.editable.of(mode === 'edit')),
         language.of(languageFor(note.content_type)),
         Prec.highest(
@@ -1108,6 +1129,7 @@ export function showNote(root, status, onLock, notice = '') {
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();
+          if (capture && u.docChanged) { note.content = u.state.doc.toString(); capture.changed(!isBlank()); }
         }),
       ],
     });
@@ -1196,6 +1218,7 @@ export function showNote(root, status, onLock, notice = '') {
   }
 
   async function exitEdit() {
+    if (capture) { syncFromEditor(); await showInView({ sidebar: false }); return; }
     if (!(await save())) return; // stay in the editor if it could not be saved
     setCalendarState(note.id, null);
     await showInView({ sidebar: false }); // saving has already refreshed the list
@@ -1700,7 +1723,7 @@ export function showNote(root, status, onLock, notice = '') {
       handleVimScroll(e, stageEl);
       return;
     }
-    if (mode !== 'view') return;
+    if (capture || mode !== 'view') return;
     if (e.target.closest && e.target.closest('input, textarea, select, dialog, .cm-editor')) return;
     if (handleVimScroll(e, viewEl)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1716,6 +1739,18 @@ export function showNote(root, status, onLock, notice = '') {
     if (mode === 'view' || stage.current) paintModeline();
   };
   const onEscape = (e) => {
+    if (e.isComposing) return;
+    if (capture && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (e.isComposing) return;
+      e.preventDefault();
+      capture.save();
+      return;
+    }
+    if (capture && e.key === 'Escape' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      capture.hide();
+      return;
+    }
     if (e.key !== 'Escape') {
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) doubleEsc.reset();
       return;
@@ -1729,6 +1764,7 @@ export function showNote(root, status, onLock, notice = '') {
       }
       return;
     }
+    if (capture) return;
     if (mode === 'view' && !(isBlank() && !everSaved) && doubleEsc.press()) {
       e.preventDefault();
       e.stopPropagation();
@@ -1745,7 +1781,8 @@ export function showNote(root, status, onLock, notice = '') {
   stageEl.addEventListener('scroll', onScroll);
   viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
   // A menu item pressed while a dialog is open is ignored; otherwise it takes its place in the queue.
-  const fromMenu = (action) => () => {
+  const fromMenu = (action, inCapture = false) => () => {
+    if (capture && !inCapture) return;
     if (!dialogEl.open) enqueue(action);
   };
   // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
@@ -1754,7 +1791,7 @@ export function showNote(root, status, onLock, notice = '') {
   events.on('chromium', () => sidebar.refreshIf('sidebar.chromium'));
   events.on('vault', (payload) => {
     void refreshSidebar();
-    if (payload && payload.noteId) void reloadIfTouched([{ id: payload.noteId }]);
+    if (!capture && payload && payload.noteId) void reloadIfTouched([{ id: payload.noteId }]);
   });
   // The backend's messages this page listens for: what each one does. Every one is taken away again in teardown.
   const LISTENERS = [
@@ -1763,7 +1800,7 @@ export function showNote(root, status, onLock, notice = '') {
     ['remove-thought-blocks', fromMenu(removeThoughts)],
     ['new-chat', fromMenu(newChat)],
     ['new-repl', fromMenu(openRepl)],
-    ['save-note', fromMenu(saveNote)],
+    ['save-note', fromMenu(capture ? () => capture.save() : saveNote, true)],
     ['save-note-as', fromMenu(async () => saveNoteAs())],
     ['clone', fromMenu(cloneNote)],
     ['lock-note', fromMenu(lockNote)],
@@ -1771,15 +1808,15 @@ export function showNote(root, status, onLock, notice = '') {
     ['remove-lock', fromMenu(removeLock)],
     ['edit-note', fromMenu(async () => editNote())],
     ['copy-note', fromMenu(copyNote)],
-    ['find', fromMenu(async () => find())],
-    ['find-replace', fromMenu(async () => find({ replace: true }))],
-    ['find-next', fromMenu(async () => findOnward(false))],
-    ['find-previous', fromMenu(async () => findOnward(true))],
-    ['find-selection', fromMenu(async () => find({ fromSelection: true }))],
+    ['find', fromMenu(async () => find(), true)],
+    ['find-replace', fromMenu(async () => find({ replace: true }), true)],
+    ['find-next', fromMenu(async () => findOnward(false), true)],
+    ['find-previous', fromMenu(async () => findOnward(true), true)],
+    ['find-selection', fromMenu(async () => find({ fromSelection: true }), true)],
     ['extract-transclude', fromMenu(async () => !editEl.hidden && extract('transclude'))],
     ['extract-link', fromMenu(async () => !editEl.hidden && extract('link'))],
     // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
-    ['save', fromMenu(async () => (scratch ? openSaveAs() : save()))],
+    ['save', fromMenu(async () => (capture ? capture.save() : scratch ? openSaveAs() : save()), true)],
     ['export-html', fromMenu(exportHtml)],
     ['import-file', fromMenu(async () => importFromMenu(false))],
     ['import-folder', fromMenu(async () => importFromMenu(true))],
@@ -1796,8 +1833,16 @@ export function showNote(root, status, onLock, notice = '') {
     }],
   ];
   const listening = LISTENERS.map(([name, handler]) => listen(name, handler));
+  if (!capture) listening.push(listen('session:notes-changed', () => enqueue(async () => {
+    void refreshSidebar();
+    const fresh = await call('get_note', { id: note.id });
+    if (!fresh && everSaved) await showBlank();
+    else if (fresh && mode === 'view') { applySaved(fresh); await paintView(); }
+  })));
   teardown = () => {
     for (const off of listening) off.then((f) => f());
+    if (onCaptureInput) root.removeEventListener('input', onCaptureInput);
+    if (onCaptureKey) root.removeEventListener('keydown', onCaptureKey);
     events.dispose();
     locks.dispose();
     repl.dispose();
@@ -1813,9 +1858,37 @@ export function showNote(root, status, onLock, notice = '') {
     teardown = null;
   };
 
-  void call('lock_close', { noteId: null }).catch(() => {}); // a page that starts again has no note open
-  paintView().then(paintModeline);
-  refreshSidebar();
+  if (!capture) void call('lock_close', { noteId: null }).catch(() => {}); // a page that starts again has no note open
+  if (capture) enterEdit();
+  else { paintView().then(paintModeline); refreshSidebar(); }
   void loadSettings();
   if (notice) setMessage(notice);
+  if (capture) {
+    root.classList.add('capture-note');
+    // Capture's view shares rendering, while editing uses exactly the main page's editor and formatting toolbar.
+    aside.hidden = true;
+    metaEl.hidden = true;
+    headerEl.hidden = true;
+    modeline.hidden = true;
+    onCaptureInput = () => { syncFromEditor(); capture.changed(!isBlank()); };
+    onCaptureKey = () => queueMicrotask(onCaptureInput);
+    root.addEventListener('input', onCaptureInput);
+    root.addEventListener('keydown', onCaptureKey);
+  }
+  return {
+    prepare: () => enqueue(async () => { syncFromEditor(); return save(); }),
+    content: () => { syncFromEditor(); return note.content; },
+    blank: () => { syncFromEditor(); return isBlank(); },
+    focus: () => { if (mode === 'view') enterEdit(); else { view?.focus(); if (view && vimMode !== 'insert') Vim.handleKey(getCM(view), 'i', 'user'); } },
+    preview: () => enqueue(async () => { if (mode === 'edit') await exitEdit(); else enterEdit(); return mode; }),
+    saveCapture: () => enqueue(async () => {
+      syncFromEditor();
+      if (isBlank()) return true;
+      const ok = await save();
+      if (ok) await call('session_note_changed', { noteId: note.id });
+      return ok;
+    }),
+    setBusy: (busy) => { savingCapture = busy; setEditable(!busy); for (const button of toolbar.querySelectorAll('button')) button.disabled = busy; },
+    dispose: () => teardown?.(),
+  };
 }

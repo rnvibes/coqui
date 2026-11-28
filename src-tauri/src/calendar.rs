@@ -14,14 +14,12 @@ use jiff::{
     Span, Timestamp, Zoned,
 };
 use rusqlite::Connection;
-use tauri::State;
 
 use crate::markup::{cell, mark_links, view_content_block, Vault};
 use crate::node::{to_html, Node};
 use crate::note::{find_note_id, load_note, no_vault, write_note, ConnVault, FieldIn, NoteIn, NoteOut};
 use crate::query::{Cond, Query, MAX_LIMIT};
 use crate::script::{NoteData, Val};
-use crate::vault::AppState;
 
 pub const DEFAULT_CALENDAR_TITLE: &str = "Calendar";
 pub const FIELD_TIME_KEYWORDS: &str = "time-keywords";
@@ -899,7 +897,7 @@ pub fn render_calendar_in(
 
 #[tauri::command]
 pub async fn render_calendar(
-    state: State<'_, AppState>,
+    state: crate::session::VaultState,
     note_id: Option<String>,
     mode: Option<String>,
     date: Option<String>,
@@ -965,7 +963,7 @@ pub fn open_calendar_in(conn: &Connection, title: Option<&str>) -> Result<NoteOu
 }
 
 #[tauri::command(async)]
-pub fn open_calendar(state: State<'_, AppState>, title: Option<String>) -> Result<NoteOut, String> {
+pub fn open_calendar(state: crate::session::VaultState, title: Option<String>) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let s = guard.as_ref().ok_or_else(no_vault)?;
     open_calendar_in(&s.conn, title.as_deref())

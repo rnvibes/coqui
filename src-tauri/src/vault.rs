@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::db;
 
@@ -110,7 +110,7 @@ pub(crate) fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<()
     Ok(())
 }
 
-fn status_of(session: &Option<Session>) -> Status {
+pub(crate) fn status_of(session: &Option<Session>) -> Status {
     match session {
         None => Status { mode: "none", path: None, safe_mode: false, warning: None },
         Some(Session { path: None, safe_mode, .. }) => Status { mode: "scratch", path: None, safe_mode: *safe_mode, warning: None },
@@ -155,7 +155,7 @@ pub fn forget_vault<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), S
 }
 
 #[tauri::command(async)]
-pub fn status(state: State<AppState>) -> Status {
+pub fn status(state: crate::session::VaultState) -> Status {
     status_of(&crate::vault::hold(&state.session))
 }
 
@@ -174,7 +174,7 @@ fn back_up<R: Runtime>(app: &AppHandle<R>, conn: &Connection, path: &Path) -> Op
 }
 
 /// Back up the open vault, before it closes. A scratch vault has no file, so no backup.
-fn back_up_open<R: Runtime>(app: &AppHandle<R>, open: &Option<Session>) -> Option<String> {
+pub(crate) fn back_up_open<R: Runtime>(app: &AppHandle<R>, open: &Option<Session>) -> Option<String> {
     let session = open.as_ref()?;
     back_up(app, &session.conn, session.path.as_ref()?)
 }
@@ -200,13 +200,18 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
 }
 
 #[tauri::command(async)]
-pub fn new_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
+pub fn new_scratch<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState) -> Result<Status, String> {
+    crate::session::check_destination(&app, &state.session, None)?;
     let conn = db::open_scratch()?;
     crate::builtin::seed(&conn)?;
     let mut session = crate::vault::hold(&state.session);
+    if session.is_some() { return Err("create a scratch vault in a new tab".into()); }
     let warning = back_up_open(&app, &session);
     switch(&mut session, Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() }));
-    Ok(Status { warning, ..status_of(&session) })
+    let status = Status { warning, ..status_of(&session) };
+    drop(session);
+    crate::session::notify(&app);
+    Ok(status)
 }
 
 /// Bring a vault that was opened up to what this app writes, all of it or none. A vault this changes must have been backed
@@ -232,9 +237,12 @@ fn bring_up_to_date(conn: &Connection, no_backup: Option<&str>) -> Result<(), St
 }
 
 #[tauri::command(async)]
-pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
+pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
+    crate::session::check_destination(&app, &state.session, Some(Path::new(&path)))?;
     let p = PathBuf::from(&path);
+    crate::session::ensure_unique_path(&app, &p, &state.session)?;
     let mut session = crate::vault::hold(&state.session);
+    if session.is_some() { return Err("open another vault in a new tab".into()); }
     let closing = back_up_open(&app, &session);
     let conn = db::open_keyed(&p, &passphrase)?;
     if safe_mode == Some(true) {
@@ -244,16 +252,20 @@ pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     let opening = back_up(&app, &conn, &p);
     bring_up_to_date(&conn, opening.as_deref())?;
     switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false), open: Default::default() }));
-    Ok(Status { warning: opening.or(closing), ..status_of(&session) })
+    let status = Status { warning: opening.or(closing), ..status_of(&session) };
+    drop(session);
+    crate::session::notify(&app);
+    Ok(status)
 }
 
 /// Save the scratch vault as an encrypted file and carry on working in it.
 #[tauri::command(async)]
-pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path: String, passphrase: String) -> Result<Status, String> {
+pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState, path: String, passphrase: String) -> Result<Status, String> {
     if passphrase.is_empty() {
         return Err("a passphrase is required".into());
     }
     let p = PathBuf::from(&path);
+    crate::session::ensure_unique_path(&app, &p, &state.session)?;
     let mut session = crate::vault::hold(&state.session);
     match session.as_ref() {
         Some(Session { path: None, conn, .. }) => db::export_encrypted(conn, &p, &passphrase)?,
@@ -263,11 +275,14 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: State<AppState>, path:
     let last_viewed_file = session.as_mut().and_then(|s| s.last_viewed_file.take());
     switch(&mut session, Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false, open: Default::default() }));
     remember(&app, &p)?;
-    Ok(status_of(&session))
+    let status = status_of(&session);
+    drop(session);
+    crate::session::scratch_saved(&app, &state.session, &p);
+    Ok(status)
 }
 
 #[tauri::command(async)]
-pub fn set_last_viewed_file(state: State<AppState>, file: Option<LastViewedFile>) -> Result<(), String> {
+pub fn set_last_viewed_file(state: crate::session::VaultState, file: Option<LastViewedFile>) -> Result<(), String> {
     let mut session = crate::vault::hold(&state.session);
     let s = session.as_mut().ok_or_else(|| "no vault is open".to_string())?;
     s.last_viewed_file = file;
@@ -275,7 +290,7 @@ pub fn set_last_viewed_file(state: State<AppState>, file: Option<LastViewedFile>
 }
 
 #[tauri::command(async)]
-pub fn get_last_viewed_file(state: State<AppState>) -> Result<Option<LastViewedFile>, String> {
+pub fn get_last_viewed_file(state: crate::session::VaultState) -> Result<Option<LastViewedFile>, String> {
     let session = crate::vault::hold(&state.session);
     let s = session.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     Ok(s.last_viewed_file.clone())
@@ -298,26 +313,36 @@ fn remove_vault_files(path: &Path) -> std::io::Result<()> {
 /// Delete the open vault. A scratch vault is simply dropped. A saved one is closed, its file
 /// deleted, and it is taken off the list. Only the vault that is open can be deleted this way.
 #[tauri::command(async)]
-pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Result<Status, String> {
+pub fn delete_vault<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState) -> Result<Status, String> {
     let mut session = crate::vault::hold(&state.session);
     let Some(open) = switch(&mut session, None) else { return Err("no vault is open".into()) };
     let path = open.path.clone();
     drop(open); // close the connection before the file goes
-    if let Some(p) = path {
-        remove_vault_files(&p).map_err(|e| format!("could not delete {}: {e}", p.display()))?;
-        let mut reg = read_registry(&app)?;
-        reg.vaults.retain(|v| v != &p.to_string_lossy());
-        write_registry(&app, &reg)?;
-    }
-    Ok(status_of(&session))
+    let result = (|| {
+        if let Some(p) = path {
+            remove_vault_files(&p).map_err(|e| format!("could not delete {}: {e}", p.display()))?;
+            let mut reg = read_registry(&app)?;
+            reg.vaults.retain(|v| v != &p.to_string_lossy());
+            write_registry(&app, &reg)?;
+        }
+        Ok::<_, String>(())
+    })();
+    let status = status_of(&session);
+    drop(session);
+    crate::session::notify(&app);
+    result.map(|_| status)
 }
 
 #[tauri::command(async)]
-pub fn lock<R: Runtime>(app: AppHandle<R>, state: State<AppState>) -> Status {
+pub fn lock<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState) -> Status {
     let mut session = crate::vault::hold(&state.session);
     let warning = back_up_open(&app, &session);
     switch(&mut session, None);
-    Status { warning, ..status_of(&session) }
+    let status = Status { warning, ..status_of(&session) };
+    drop(session);
+    use tauri::Emitter;
+    let _ = app.emit("session:changed", ());
+    status
 }
 
 #[cfg(test)]

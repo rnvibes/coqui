@@ -29,3 +29,6 @@ If you change the page on purpose, run the recording with `&record=1`, read the 
 
 The recording was made in a Chromium-based browser. If another browser differs in a detail such as focus, it is
 the recording that needs a second look, not necessarily the page.
+
+Capture checks run with `http://localhost:1430/harness/run.html?capture=1&suite=capture`. They mount the actual shared
+note page and check draft-only preview, selection and undo preservation, save errors, and repeated save requests.

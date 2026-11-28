@@ -2,7 +2,7 @@
 // on that edge that sets its width. The left one has the rail of panels too (see sidebar.js, which fills it); the right one
 // is that of a chat (see chat-side.js).
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './bridge.js';
 import { el, icon } from './dom.js';
 
 /** Build the aside at `side`, `left` or `right`: `rail` (the left one's) and `panel` are for the caller to fill. */

@@ -15,10 +15,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Runtime};
 
 use crate::content_type as types;
-use crate::vault::AppState;
 
 const READER: &str = include_str!("reader.js");
 const STYLE: &str = include_str!("reader.css");
@@ -343,14 +342,14 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 
 /// The notes that may be exported.
 #[tauri::command(async)]
-pub fn export_list(state: State<AppState>) -> Result<Vec<Offered>, String> {
+pub fn export_list(state: crate::session::VaultState) -> Result<Vec<Offered>, String> {
     let guard = crate::vault::hold(&state.session);
     offered(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn)
 }
 
 /// The notes, drawn. The vault is held meanwhile, and the scripts run in workers that have run nothing of it.
 #[tauri::command]
-pub async fn export_pages(state: State<'_, AppState>, ids: Vec<String>) -> Result<Vec<Page>, String> {
+pub async fn export_pages(state: crate::session::VaultState, ids: Vec<String>) -> Result<Vec<Page>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);
@@ -366,7 +365,7 @@ pub async fn export_pages(state: State<'_, AppState>, ids: Vec<String>) -> Resul
 
 /// Ask where, and write the file there. The place is asked for here, so that nothing in the page can choose it.
 #[tauri::command]
-pub async fn export_html<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, title: String, pages: Vec<Made>, source: bool, code_style: String) -> Result<Option<Written>, String> {
+pub async fn export_html<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState, title: String, pages: Vec<Made>, source: bool, code_style: String) -> Result<Option<Written>, String> {
     use tauri_plugin_dialog::DialogExt;
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {

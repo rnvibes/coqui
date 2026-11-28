@@ -103,6 +103,7 @@ pub(super) fn ask_user<R: Runtime>(app: &AppHandle<R>, note_id: &str, tool_name:
 pub(super) fn register_vault_tools<R: Runtime>(
     chat: &Chat,
     app: &AppHandle<R>,
+    session_slot: &Arc<Mutex<Option<crate::vault::Session>>>,
     chat_note_id: &str,
     tools: &[crate::script::ToolDef],
     context_window: u32,
@@ -114,6 +115,7 @@ pub(super) fn register_vault_tools<R: Runtime>(
         let tool_name = tool.name.clone();
         let fn_name = tool.fn_name.clone();
         let app_handle = app.clone();
+        let session_slot = session_slot.clone();
         let chat_id = chat_note_id.to_string();
         let records = Arc::clone(records);
         let spec = ToolSpec {
@@ -135,8 +137,7 @@ pub(super) fn register_vault_tools<R: Runtime>(
                     .join(", ");
 
                 let (output, edits, needs_approval_summary) = {
-                    let state = app_handle.state::<AppState>();
-                    let guard = crate::vault::hold(&state.session);
+                    let guard = crate::vault::hold(&session_slot);
                     let session = guard
                         .as_ref()
                         .ok_or_else(|| teke::error::ToolError::Failed("no vault is open".into()))?;
@@ -179,8 +180,7 @@ pub(super) fn register_vault_tools<R: Runtime>(
                 }
 
                 if !edits.is_empty() {
-                    let state = app_handle.state::<AppState>();
-                    let guard = crate::vault::hold(&state.session);
+                    let guard = crate::vault::hold(&session_slot);
                     let session = guard
                         .as_ref()
                         .ok_or_else(|| teke::error::ToolError::Failed("no vault is open".into()))?;

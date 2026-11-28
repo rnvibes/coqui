@@ -76,6 +76,12 @@ function render(content, contentType, noteId) {
 }
 
 const handlers = {
+  capture_target: () => ({ id: 'capture-test', mode: 'scratch', name: 'Scratch', path: null }),
+  capture_release: () => {},
+  capture_dirty: ({ dirty }) => { M.captureDirty = dirty; },
+  capture_hide: () => { M.captureHidden = true; },
+  session_note_changed: () => {},
+  session_show_main: () => {},
   list_vaults: () => [],
   list_backups: () => [{ vault: '/v/My notes.vault.db', folder: '/b', backups: [{ file: '/b/1', made: '2026-11-24T14:30:05Z', bytes: 3400000 }, { file: '/b/2', made: '2026-11-23T09:00:00Z', bytes: 900 }] }],
   restore_backup: () => null,

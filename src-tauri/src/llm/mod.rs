@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use teke::prompts::PromptCatalog;
 use teke::tool::{ToolEffect, ToolOutcome, ToolSpec};
 use teke::sampler::SamplerOverrides;
@@ -27,7 +27,6 @@ use rana::markup::transclude::{transclusion, Transclusion};
 
 use crate::markup::Vault;
 use crate::note::{find_note_id, load_note, write_note, ConnVault, FieldIn, NoteIn, NoteOut};
-use crate::vault::AppState;
 
 mod settings;
 mod turn;

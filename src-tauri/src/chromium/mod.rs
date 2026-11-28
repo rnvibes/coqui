@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
@@ -1231,7 +1231,7 @@ pub fn chromium_run_select_elements(
 }
 
 #[tauri::command(async)]
-pub fn chromium_clip_note(state: State<'_, crate::vault::AppState>) -> Result<crate::note::NoteOut, String> {
+pub fn chromium_clip_note(state: crate::session::VaultState) -> Result<crate::note::NoteOut, String> {
     let mgr = manager();
     let clipped = extract::read_site_parts(&mgr, extract::ReadMode::Article)?;
     let guard = crate::vault::hold(&state.session);

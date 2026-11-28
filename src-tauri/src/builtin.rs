@@ -3,7 +3,6 @@
 //! overwritten, and renaming it does not bring the original back.
 
 use rusqlite::{Connection, OptionalExtension};
-use tauri::State;
 
 use crate::note::{write_note, FieldIn, NoteIn};
 
@@ -842,7 +841,7 @@ pub fn font_settings_in(conn: &Connection) -> Result<Vec<crate::note::NoteOut>, 
 }
 
 #[tauri::command(async)]
-pub fn list_font_settings(state: State<'_, crate::vault::AppState>) -> Result<Vec<crate::note::NoteOut>, String> {
+pub fn list_font_settings(state: crate::session::VaultState) -> Result<Vec<crate::note::NoteOut>, String> {
     let guard = crate::vault::hold(&state.session);
     let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     font_settings_in(&s.conn)
@@ -933,7 +932,7 @@ pub fn restore_named(conn: &Connection, name: &str) -> Result<Restored, String> 
 }
 
 #[tauri::command]
-pub async fn restore_initial_notes(state: State<'_, crate::vault::AppState>) -> Result<Restored, String> {
+pub async fn restore_initial_notes(state: crate::session::VaultState) -> Result<Restored, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);
@@ -945,7 +944,7 @@ pub async fn restore_initial_notes(state: State<'_, crate::vault::AppState>) -> 
 }
 
 #[tauri::command]
-pub async fn restore_initial_note(state: State<'_, crate::vault::AppState>, name: String) -> Result<Restored, String> {
+pub async fn restore_initial_note(state: crate::session::VaultState, name: String) -> Result<Restored, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);

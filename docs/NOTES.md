@@ -500,3 +500,44 @@ brought back into a vault.
 - [HOTKEYS.md](HOTKEYS.md): the keys, and what Delete does.
 - [MCP.md](MCP.md): sharing notes with an AI client.
 - [REPL.md](REPL.md): the REPL note, a log you type into, and writing notes from it.
+
+## Vault switching and quick capture
+
+A Coqui session can keep several vaults open. The vault-name dropdown above the sidebar selects a vault. **Open or create a vault…** opens a
+vault picker, where **New** creates an in-memory scratch vault. **Close [vault]…** closes the selected session. Switching vaults keeps each vault's
+current note, editor selection and undo history. A vault file can be open in only one session. Each vault is unlocked
+and locked independently.
+
+**Quick Capture** in the toolbar or File menu opens a small floating window with the same Rana editor and
+rendered preview as an ordinary note. Preview does not save. **Save** or **Cmd+Enter** creates an ordinary note in
+the last active open vault. The destination stays fixed while a draft is being edited, including while hidden.
+The close button or **Cmd+Esc** hides capture and keeps its draft; opening it again returns to Edit. The trash
+button asks for a second click to discard. An empty draft creates no note. Failed saves keep the draft and show
+the error. Preview controls are read-only; use the main app to follow links or interact with saved notes.
+
+When there is no open destination, capture reuses an open scratch vault or creates one. Capture never asks for,
+forwards, or remembers a passphrase. Locking its destination conceals the draft until that vault is unlocked
+again, or the draft is discarded. Scratch notes and capture drafts live only for the current app session. Save a
+scratch vault with its usual **Cmd+S** action, or transfer notes before quitting. Closing a scratch vault or quitting
+asks before discarding its notes.
+
+The keyboard button in the toolbar enables **double-Option** on macOS. macOS may require permission in
+**System Settings → Privacy & Security → Input Monitoring**; return to the keyboard button and retry after
+allowing it. The in-app action works without this permission. Two short taps outside Coqui open capture; holds,
+chords and intervening keys cancel the gesture. Inside Coqui, double-Option keeps its editor formatting behavior.
+If Claude Desktop also uses the gesture, disable or remap Claude's Quick access shortcut in its settings.
+With the gesture enabled, closing the main window keeps the session running; the Dock reopens the main window.
+Explicit Quit ends the session. A fully quit app needs to be launched before it can listen for keys; no login or
+background helper is installed.
+
+Launching Coqui's executable with **`--capture`** opens only capture. If Coqui is already running, the launch is
+forwarded to its existing session through a local, user-only window-action channel. Otherwise it starts a session
+and capture creates its scratch destination. The launch channel carries no note text or credentials.
+
+**Transfer notes between vaults** in the toolbar opens an app-only dialog. Select notes, choose another open
+vault, and choose **Copy** or **Move**. A move commits the destination before removing anything from the source;
+an interrupted move may leave a copy in both places. Conflicting titles or note identities are refused, and nothing
+is overwritten: rename a conflicting note before retrying. Images, typed fields and individually encrypted note
+payloads are preserved. Links and scripts continue to refer to titles; include related notes and images in the
+selection when needed. System notes cannot be transferred. Scripts and AI tools cannot perform inter-vault
+transfers.

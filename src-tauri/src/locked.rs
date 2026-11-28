@@ -16,12 +16,11 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ring::{aead, pbkdf2, rand::{SecureRandom, SystemRandom}};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use zeroize::Zeroizing;
 
 use crate::content_type as types;
 use crate::note::{load_note, no_vault, write_note, FieldIn, FieldOut, NoteIn, NoteOut, Saved, Scope};
-use crate::vault::{AppState, Session};
+use crate::vault::Session;
 
 /// The only format so far: PBKDF2-HMAC-SHA-256 and AES-256-GCM. Another way of doing it is another version.
 const VERSION: u32 = 1;
@@ -339,7 +338,7 @@ fn keep_page(session: &Session, id: &str, revision: i64, html: &str, text: &str,
 // ---- the page's commands ----
 
 /// The work of a command, off the main thread. A key takes a moment to make, which is done before the vault is held.
-async fn with_session<T: Send + 'static>(state: &State<'_, AppState>, work: impl FnOnce(&mut Session) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+async fn with_session<T: Send + 'static>(state: &crate::session::VaultState, work: impl FnOnce(&mut Session) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || work(crate::vault::hold(&session).as_mut().ok_or_else(no_vault)?)).await.map_err(|e| e.to_string())?
 }
@@ -360,7 +359,7 @@ fn long_enough(password: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn salt(state: &State<'_, AppState>, id: &str) -> Result<String, String> {
+async fn salt(state: &crate::session::VaultState, id: &str) -> Result<String, String> {
     let id = id.to_string();
     with_session(state, move |s| block(&s.conn, &id).map(|b| b.salt)).await
 }
@@ -371,7 +370,7 @@ fn shown(s: &Session, id: &str) -> Result<NoteOut, String> {
 
 /// Lock a note, as it was saved at revision `base`, with a password it has from now on. It stays open.
 #[tauri::command]
-pub async fn lock_note(state: State<'_, AppState>, note_id: String, base: i64, password: String) -> Result<NoteOut, String> {
+pub async fn lock_note(state: crate::session::VaultState, note_id: String, base: i64, password: String) -> Result<NoteOut, String> {
     let password = Zeroizing::new(password);
     long_enough(&password)?;
     let key = key(password, None).await?;
@@ -386,7 +385,7 @@ pub async fn lock_note(state: State<'_, AppState>, note_id: String, base: i64, p
 
 /// Open a locked note, until it is locked again.
 #[tauri::command]
-pub async fn lock_open(state: State<'_, AppState>, note_id: String, password: String) -> Result<NoteOut, String> {
+pub async fn lock_open(state: crate::session::VaultState, note_id: String, password: String) -> Result<NoteOut, String> {
     let salt = salt(&state, &note_id).await?;
     let key = key(Zeroizing::new(password), Some(salt)).await?;
     with_session(&state, move |s| {
@@ -402,7 +401,7 @@ pub async fn lock_open(state: State<'_, AppState>, note_id: String, password: St
 
 /// Lock an open note again, or every one.
 #[tauri::command]
-pub async fn lock_close(state: State<'_, AppState>, note_id: Option<String>) -> Result<(), String> {
+pub async fn lock_close(state: crate::session::VaultState, note_id: Option<String>) -> Result<(), String> {
     with_session(&state, move |s| {
         match note_id {
             Some(id) => drop(s.open.0.remove(&id)),
@@ -415,7 +414,7 @@ pub async fn lock_close(state: State<'_, AppState>, note_id: Option<String>) -> 
 }
 
 #[tauri::command]
-pub async fn lock_change(state: State<'_, AppState>, note_id: String, password: String, new_password: String) -> Result<NoteOut, String> {
+pub async fn lock_change(state: crate::session::VaultState, note_id: String, password: String, new_password: String) -> Result<NoteOut, String> {
     let (password, new_password) = (Zeroizing::new(password), Zeroizing::new(new_password));
     long_enough(&new_password)?;
     let old = key(password, Some(salt(&state, &note_id).await?)).await?;
@@ -433,7 +432,7 @@ pub async fn lock_change(state: State<'_, AppState>, note_id: String, password: 
 
 /// Take a note's lock off, which asks for its password even when it is open.
 #[tauri::command]
-pub async fn lock_remove(state: State<'_, AppState>, note_id: String, password: String) -> Result<NoteOut, String> {
+pub async fn lock_remove(state: crate::session::VaultState, note_id: String, password: String) -> Result<NoteOut, String> {
     let key = key(Zeroizing::new(password), Some(salt(&state, &note_id).await?)).await?;
     with_session(&state, move |s| {
         unlock(&s.conn, &note_id, &key)?;
@@ -451,7 +450,7 @@ pub struct Drawn {
 
 /// An open note's page, for `lock_keep_page`: drawn as if no other note existed, or what they say would be kept with it.
 #[tauri::command]
-pub async fn lock_draw(state: State<'_, AppState>, note_id: String) -> Result<Drawn, String> {
+pub async fn lock_draw(state: crate::session::VaultState, note_id: String) -> Result<Drawn, String> {
     with_session(&state, move |s| {
         let note = s.open_note(&note_id).ok_or(LOCKED)?;
         crate::script::forget_vault();
@@ -463,7 +462,7 @@ pub async fn lock_draw(state: State<'_, AppState>, note_id: String) -> Result<Dr
 }
 
 #[tauri::command]
-pub async fn lock_keep_page(state: State<'_, AppState>, note_id: String, revision: i64, html: String, text: String, images: Vec<String>) -> Result<bool, String> {
+pub async fn lock_keep_page(state: crate::session::VaultState, note_id: String, revision: i64, html: String, text: String, images: Vec<String>) -> Result<bool, String> {
     with_session(&state, move |s| keep_page(s, &note_id, revision, &html, &text, &images)).await
 }
 

@@ -63,16 +63,13 @@ export function noteIcon({ id, media, fields }) {
  * The bar in the header `host`: the note's icon and title on its left, room for what a kind of note puts there (`slot`), the
  * edit button, and the menu. It is shown while the pointer is on the header, or once it has been on the text for a while, until it leaves the note.
  */
-export function createNoteHeader({ host, viewEl, textEl, canEdit, onEdit, menuItems }) {
+export function createNoteHeader({ host, viewEl, textEl, menuItems }) {
   const slot = el('div', '', { className: 'note-bar-slot' });
-  const edit = el('button', '', { type: 'button', className: 'side-btn', title: 'Edit this note (i)', ariaLabel: 'Edit note' });
-  edit.append(icon('note-pencil'));
-  edit.addEventListener('click', () => onEdit());
   const menu = createNoteMenu(menuItems);
   const bar = el('div', '', { className: 'note-bar' });
   const title = el('strong', '', { className: 'note-header-title' });
   title.setAttribute('data-tauri-drag-region', 'false'); // its text is selected, not dragged
-  bar.append(title, slot, edit, menu.el);
+  bar.append(title, slot, menu.el);
   host.append(bar);
 
   let timer = 0;
@@ -106,7 +103,6 @@ export function createNoteHeader({ host, viewEl, textEl, canEdit, onEdit, menuIt
     paint(noteId) {
       if (of !== noteId) hide();
       of = noteId;
-      edit.hidden = !canEdit();
       menu.paint();
     },
   };

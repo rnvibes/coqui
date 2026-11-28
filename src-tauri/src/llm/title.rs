@@ -85,7 +85,7 @@ pub(super) fn title_chat(session: &Mutex<Option<crate::vault::Session>>, note_id
 }
 
 #[tauri::command]
-pub async fn chat_title(state: State<'_, AppState>, note_id: String) -> Result<NoteOut, String> {
+pub async fn chat_title(state: crate::session::VaultState, note_id: String) -> Result<NoteOut, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         title_chat(&session, &note_id, |choice, talk| complete_once(choice, TITLE_PROMPT, &format!("Title this conversation:\n\n{talk}"), 64, Some(false)))

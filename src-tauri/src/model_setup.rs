@@ -8,14 +8,12 @@ use std::sync::LazyLock;
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::State;
 use teke_select::pair::{self, file_name, Projector};
 use teke_select::{Download, Found, Machine, Opened, Order, Selector, Web};
 
 use crate::gguf::Header;
 use crate::model_note::{self, plain, FIELD_FILE, FIELD_PATH};
 use crate::note::{load_note, write_note, FieldIn, NoteIn, NoteOut};
-use crate::vault::AppState;
 
 /// Teke's way to the internet: Coqui's one way, and only to Hugging Face.
 struct Hub;
@@ -55,7 +53,7 @@ pub fn needed(conn: &Connection) -> Result<bool, String> {
 }
 
 #[tauri::command(async)]
-pub fn setup_needed(state: State<AppState>) -> Result<bool, String> {
+pub fn setup_needed(state: crate::session::VaultState) -> Result<bool, String> {
     let guard = crate::vault::hold(&state.session);
     needed(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn)
 }
@@ -175,7 +173,7 @@ pub fn look(conn: &Connection, path: &str) -> Result<Look, String> {
 }
 
 #[tauri::command(async)]
-pub fn setup_look(state: State<AppState>, path: String) -> Result<Look, String> {
+pub fn setup_look(state: crate::session::VaultState, path: String) -> Result<Look, String> {
     let guard = crate::vault::hold(&state.session);
     look(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn, &path)
 }
@@ -254,7 +252,7 @@ pub fn save(conn: &Connection, path: &str, title: Option<&str>, mmproj: Option<&
 
 /// A model that was just downloaded takes the title it was found by, which its header may not have.
 #[tauri::command(async)]
-pub fn setup_save(state: State<AppState>, path: String, mmproj: Option<String>, settings: Vec<(String, String)>) -> Result<NoteOut, String> {
+pub fn setup_save(state: crate::session::VaultState, path: String, mmproj: Option<String>, settings: Vec<(String, String)>) -> Result<NoteOut, String> {
     let download = SELECTOR.status();
     let downloaded = download.path.as_deref() == Some(Path::new(&path));
     let guard = crate::vault::hold(&state.session);

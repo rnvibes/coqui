@@ -1,7 +1,7 @@
 // Application settings: the theme and sidebar icon size are fields on the `@:/settings` note; each font setting is a note of
 // its own, tagged `font-setting` (see `fontVars`).
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './bridge.js';
 
 export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'ui.theme';

@@ -25,14 +25,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
-use tauri::State;
 
 pub use extract::scan_file;
 pub use reference::{field_order, known_note_field_names, Citation, ENTRY_TYPES};
 pub use store::{create_reference, find_citation_for_path, load_reference, migrate, save_reference};
 pub use style::{create_renderer, short_label, CitationStyle, Locator};
 
-use crate::vault::AppState;
 
 /// A file's reference, as the page edits it: its title (the cite key), whether it was just made, its entry type and
 /// fields by their BibTeX names, and for the editor the types there are and the fields each one asks for.
@@ -89,21 +87,21 @@ fn typed_entry(entry_type: &str, fields: &BTreeMap<String, String>) -> Result<Ci
 /// wait for it (see `prepare_citation`).
 static SCANNED: LazyLock<Mutex<HashMap<String, Citation>>> = LazyLock::new(Default::default);
 
-fn with_conn<T>(state: &State<'_, AppState>, f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> Result<T, String> {
+fn with_conn<T>(state: &crate::session::VaultState, f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> Result<T, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
     f(&session.conn)
 }
 
 /// The reference the file at `path` already has.
-fn existing(state: &State<'_, AppState>, path: &str) -> Result<Option<Citation>, String> {
+fn existing(state: &crate::session::VaultState, path: &str) -> Result<Option<Citation>, String> {
     with_conn(state, |conn| Ok(find_citation_for_path(conn, path)?.and_then(|title| load_reference(conn, &title))))
 }
 
 /// Scan the file at `path` in the background when it is opened, so its reference is ready to be made the moment
 /// something is quoted from it. Nothing is written: a file only opened gets no reference.
 #[tauri::command]
-pub async fn prepare_citation(path: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn prepare_citation(path: String, state: crate::session::VaultState) -> Result<(), String> {
     if existing(&state, &path)?.is_some() || SCANNED.lock().unwrap().contains_key(&path) {
         return Ok(());
     }
@@ -117,7 +115,7 @@ pub async fn prepare_citation(path: String, state: State<'_, AppState>) -> Resul
 /// The reference for the file at `path`, made the first time something is quoted from it: from what
 /// `prepare_citation` found, or by scanning now if it has not.
 #[tauri::command]
-pub async fn ensure_citation(path: String, state: State<'_, AppState>) -> Result<CitationResult, String> {
+pub async fn ensure_citation(path: String, state: crate::session::VaultState) -> Result<CitationResult, String> {
     if let Some(cite) = existing(&state, &path)? {
         return Ok(CitationResult::of(cite, false));
     }
@@ -143,7 +141,7 @@ pub async fn ensure_citation(path: String, state: State<'_, AppState>) -> Result
 
 /// Make a reference note, of no file, from the entry typed in the Library's form (BibTeX names to values).
 #[tauri::command(async)]
-pub fn new_reference(entry_type: String, fields: BTreeMap<String, String>, state: State<'_, AppState>) -> Result<CitationResult, String> {
+pub fn new_reference(entry_type: String, fields: BTreeMap<String, String>, state: crate::session::VaultState) -> Result<CitationResult, String> {
     let cite = typed_entry(&entry_type, &fields)?;
     with_conn(&state, |conn| {
         let title = create_reference(conn, "", &cite)?;
@@ -154,6 +152,6 @@ pub fn new_reference(entry_type: String, fields: BTreeMap<String, String>, state
 
 /// Save the fields edited in the annotate form on the reference titled `title`.
 #[tauri::command(async)]
-pub fn update_citation_fields(title: String, entry_type: String, fields: BTreeMap<String, String>, state: State<'_, AppState>) -> Result<CitationResult, String> {
+pub fn update_citation_fields(title: String, entry_type: String, fields: BTreeMap<String, String>, state: crate::session::VaultState) -> Result<CitationResult, String> {
     with_conn(&state, |conn| save_reference(conn, &title, &entry_type, &fields).map(|cite| CitationResult::of(cite, false)))
 }

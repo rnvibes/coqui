@@ -153,8 +153,12 @@ fn serve_note(request: &Request<Vec<u8>>, conn: &rusqlite::Connection) -> Respon
 pub fn serve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     use tauri::Manager;
     if request.uri().path().starts_with("/note/") {
-        let state = app.state::<crate::vault::AppState>();
-        let guard = crate::vault::hold(&state.session);
+        let vault_id = request.uri().query().and_then(|q| url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == "vaultId").map(|(_, v)| v.into_owned()));
+        let vault = match vault_id {
+            Some(id) => match crate::session::lookup(app, &id) { Ok(vault) => vault, Err(e) => return failure(StatusCode::NOT_FOUND, e) },
+            None => app.state::<crate::vault::AppState>().session.clone(),
+        };
+        let guard = crate::vault::hold(&vault);
         return match guard.as_ref() {
             Some(session) => serve_note(&request, &session.conn),
             None => failure(StatusCode::NOT_FOUND, "no vault is open"),

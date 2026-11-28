@@ -13,11 +13,12 @@
     "windows": [
       {
         "title": "Coqui",
+        "visible": false,
         "width": 900,
         "height": 700,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 16, "y": 11 }
+        "trafficLightPosition": { "x": 16, "y": 18 }
       }
     ],
     "security": { "csp": null }
