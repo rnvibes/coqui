@@ -222,6 +222,33 @@ Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rule
 
 - A missing target note or a view that includes its own note (directly or through a chain) renders as a placeholder card in place (title = the case, body = the message). A missing or empty field shows nothing. Nesting past 8 shows an error in its place. Naming a note is a reference like a link: an edge, rewritten on rename.
 
+## Note indexes
+
+`<note-index .../>` is the notes a query finds, as a list of links (`<a data-target>`, as `[[Title]]` is). It is how a table of contents (a note tagged `TOC`, shown in the sidebar) fills a branch by itself. It is Coqui's, not the parser's: the parser keeps it as a custom tag, and the resolve pass (`markup/note_index.rs`) draws it. What it finds is said by attributes, and all of them must hold; at least one of `tags`, `untagged`, `type`, `field` and `prefix` is needed.
+
+| Attribute | Finds |
+|---|---|
+| `tags="[[Safe Energy]] Microwaves"` | notes with every tag (with the `any` flag, with one of them). Tags are separated by spaces; `[[...]]` holds one with spaces in it, as TiddlyWiki writes a list of titles. A title cannot hold `[` or `]`, so nothing needs escaping |
+| `untagged` | notes with no tags |
+| `type="markdown"` | notes of this type, by the name the editor gives it or its MIME type; `image` is every image |
+| `field="status" value="reading"` | notes whose field holds this value; `field` alone, notes that have the field |
+| `prefix="@:/"` | notes whose title starts with this (case as written) |
+| `sort="title\|created\|modified"`, `desc`, `limit="50"` | the order (title by default) and how many (at most 1000, the default) |
+
+With `delimiter="/"`, titles under the `prefix` are a tree, as a path is: each part between delimiters is a branch named by that part, and a note is listed by its last part. A note whose title is a branch's own path (`Recipes` or `Recipes/`, beside `Recipes/Soup`) is the link the branch is named by, not a leaf beside it. `depth="1"` stops after that many levels of branches, and a note deeper than that is listed by the rest of its path (`styles/day`). `depth` without `delimiter` is an error.
+
+```
+* Recipes
+** [[Favourites]]
+** <note-index tags="recipe"/>
+* Journal <note-index tags="Journal" sort="created" desc/>
+* System <note-index prefix="@:/" delimiter="/"/>
+```
+
+- On a line of its own in a list (`** <note-index .../>`), the notes found are items of that list, beside what is written there. After an item's text, they are the items of a list under it.
+- An attribute it does not know, a bad value or a `[[` not closed is an error in its place. `matches` (a regular expression) is not there yet.
+- It runs as one query, so a page that has one is drawn again when a note it could list changes.
+
 ## Images in the vault
 
 A note can be an image. Its type is the image's own (`image/png`, `image/jpeg`, ...), its bytes are kept in the row's `data` column (a BLOB, with `data_hash`, the SHA-256 of the bytes), and its text is empty. It is not a type one chooses: a text note cannot be made an image by saving, an image note cannot become text or another type, and saving one keeps its text empty and its bytes as they are. Shown by `<image note="Title"/>`, its `caption` field is the image's `alt` text (its title when it has no caption, and an `alt` written on the tag wins over both) and the tooltip shown on hover (a `title` on the tag wins) and its `description` field is the `aria-label`, both as plain text. Its title, tags and fields can be edited: in Edit there is no text or type to change, and the picture is shown above the fields. Its page is the picture, served by the `media` scheme at `/note/<id>`, from the open vault, with range requests; only a note whose type is an image is served.

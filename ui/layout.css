@@ -1031,6 +1031,127 @@
     opacity: 0.5;
   }
 
+  /* the Notes panel: the search box, the bar that picks what is shown, and the list or the table of contents */
+  .notes-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-height: 0;
+  }
+
+  .notes-search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.3em 0.5em;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+  }
+
+  .notes-search:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .notes-panel-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .notes-view {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    padding: 0.15em 0.3em;
+  }
+
+  .notes-panel-bar button {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 0.15em 0.3em;
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+
+  .notes-panel-bar button:hover,
+  .notes-panel-bar button[aria-pressed="true"] {
+    color: inherit;
+    border-color: var(--border-subtle);
+  }
+
+  .notes-empty {
+    color: var(--text-muted);
+    padding: 0 0.4em;
+  }
+
+  .notes-list-aside li.system > a {
+    color: var(--text-muted);
+  }
+
+  /* a note a search found: the words found, under its name */
+  .notes-list-aside li.hit {
+    flex-wrap: wrap;
+  }
+
+  .hit-snippet {
+    flex-basis: 100%;
+    font-size: 0.85em;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .hit-snippet mark {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: inherit;
+    border-radius: 2px;
+  }
+
+  /* a table of contents: its page, its lists as a tree; a branch folds by the caret before it */
+  .toc-page ul,
+  .toc-page ol {
+    list-style: none;
+    padding-left: 0.9rem;
+    margin: 0;
+  }
+
+  .toc-page > ul,
+  .toc-page > ol,
+  .toc-page > * > ul {
+    padding-left: 0;
+  }
+
+  /* a leaf stands where a branch's name does, past the caret */
+  .notes-list-aside .toc-page li {
+    display: block;
+    padding: 0.1em 0 0.1em 1.1em;
+    border: none;
+  }
+
+  .notes-list-aside .toc-page li.toc-branch {
+    padding-left: 0;
+  }
+
+  .toc-fold {
+    width: 1.1em;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 0.85em;
+  }
+
+  .toc-page li.folded > .toc-fold .ph {
+    transform: rotate(-90deg);
+  }
+
+  .toc-page li.folded > ul,
+  .toc-page li.folded > ol {
+    display: none;
+  }
+
   /* a table cell that is a formula: its source is the tooltip */
   td.formula {
     cursor: help;

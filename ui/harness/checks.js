@@ -315,10 +315,11 @@ export async function runChecks() {
   // the sidebar: a rail with an icon for each panel, Notes first and open; one panel is shown beside it
   const rail = () => $$('aside .rail [data-panel]').map((a) => `${a.dataset.panel}:${a.getAttribute('aria-pressed')}`);
   const pages = () => [!!$('aside .aside-panel .notes-list-aside'), !!$('aside .aside-panel div.file-explorer')];
-  check('aside: the rail has Notes, Files, then Calendar, Notes open, its panel shown', JSON.stringify(rail()) === '["sidebar.notes:true","sidebar.files:false","sidebar.calendar:false"]' && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
+  const railOf = (open) => JSON.stringify(['notes', 'chats', 'library', 'files', 'calendar', 'repl', 'chromium'].map((p) => `sidebar.${p}:${p === open}`));
+  check('aside: the rail has every panel, Notes first and open, its panel shown', JSON.stringify(rail()) === railOf('notes') && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
   panel('files');
   await wait(80);
-  check('aside: Files shows its own panel in place of Notes', JSON.stringify(rail()) === '["sidebar.notes:false","sidebar.files:true","sidebar.calendar:false"]' && JSON.stringify(pages()) === '[false,true]', { rail: rail(), pages: pages() });
+  check('aside: Files shows its own panel in place of Notes', JSON.stringify(rail()) === railOf('files') && JSON.stringify(pages()) === '[false,true]', { rail: rail(), pages: pages() });
   // the top of the list: `.` and `..`; `..` makes the folder above the top, until there is none
   const fileRow = (name) => $$('.file-explorer li > span').find((r) => r.textContent.trim() === name);
   const rows = () => $$('.file-explorer > ul > li > span').map((r) => r.textContent.trim());
@@ -1592,6 +1593,74 @@ export async function runChecks() {
   await fireEvent({ topic: 'display', payload: { kind: 'unknown' } });
   check('event: a topic or kind nobody shows is left alone', $$('.toast').length === 2, $$('.toast').length);
   for (const t of $$('.toast')) t.click(); // a click puts a toast away
+
+  // the Notes panel: every note in one list, a search box over the vault, and tables of contents
+  {
+  panel('notes');
+  await wait(120);
+  const listedNotes = () => $$('aside .notes-panel-body a[data-id]').map((a) => a.textContent);
+  const put = (id, title, content, content_type, tags, modified) => M().notes.set(id, { id, title, content, content_type, tags, fields: [], modified });
+  put('np-old', 'Older soup', 'leeks and potatoes', 'text/vnd.coqui', [], '2026-01-01T00:00:00Z');
+  put('np-new', 'Apple pie', 'crust', 'text/vnd.coqui', [], '2026-12-01T00:00:00Z');
+  put('np-chat', 'A soup chat', 'soup', 'vnd.note-chat', [], '2026-12-02T00:00:00Z');
+  $('aside .notes-order').click(); // by title
+  await wait(120);
+  const byTitle = listedNotes();
+  check('notes panel: by title, and chats are left to their own panel', byTitle.indexOf('Apple pie') < byTitle.indexOf('Older soup') && !byTitle.includes('A soup chat'), byTitle);
+  $('aside .notes-order').click(); // newest first
+  await wait(120);
+  const newest = listedNotes();
+  check('notes panel: newest change first', newest.indexOf('Apple pie') < newest.indexOf('Older soup'), newest);
+  const searchBox = $('aside .notes-search');
+  const typeIn = async (text) => {
+    searchBox.value = text;
+    searchBox.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(300);
+  };
+  await typeIn('potat');
+  const hits = $$('aside .notes-panel-body li.hit');
+  check(
+    'notes panel: the search box finds a word by how it starts, and marks it',
+    hits.length === 1 && hits[0].querySelector('a').textContent === 'Older soup' && hits[0].querySelector('mark')?.textContent === 'potat',
+    hits.map((h) => h.textContent),
+  );
+  key(searchBox, 'Escape');
+  await wait(150);
+  check('notes panel: Esc in the box empties it and the list is back', searchBox.value === '' && listedNotes().length === newest.length, { value: searchBox.value, n: listedNotes().length });
+  put('np-toc', 'Kitchen', '* Recipes\n** [[Older soup]]\n** [[Apple pie]]\n* [[Shopping]]', 'text/vnd.coqui', ['TOC'], '2026-01-02T00:00:00Z');
+  panel('files');
+  await wait(80);
+  panel('notes');
+  await wait(150);
+  const views = $$('aside .notes-view option').map((o) => o.textContent);
+  check('notes panel: a note tagged TOC is offered as a view', JSON.stringify(views) === '["All notes","Kitchen"]', views);
+  const picker = $('aside .notes-view');
+  const show = async (value) => {
+    picker.value = value;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(150);
+  };
+  await show('np-toc');
+  const branch = $('aside .toc-page li.toc-branch');
+  check(
+    'notes panel: a table of contents is its page, a list item with a list under it folds',
+    branch && branch.textContent.includes('Recipes') && $$('aside .toc-page a[data-target]').map((a) => a.dataset.target).join() === 'Older soup,Apple pie,Shopping' && $('aside .notes-order').hidden,
+    $('aside .notes-panel-body')?.innerHTML.slice(0, 300),
+  );
+  branch?.querySelector('.toc-fold').click();
+  await wait(50);
+  panel('files');
+  await wait(80);
+  panel('notes');
+  await wait(150);
+  check('notes panel: a branch folded stays folded when the panel is drawn again', $('aside .toc-page li.toc-branch')?.classList.contains('folded'), $('aside .toc-page')?.innerHTML.slice(0, 200));
+  await typeIn('crust');
+  const inToc = $$('aside .notes-panel-body li.hit a').map((a) => a.textContent);
+  check('notes panel: a search with a table of contents open finds the notes in it', JSON.stringify(inToc) === '["Apple pie"]', inToc);
+  key(searchBox, 'Escape');
+  await show('all');
+  for (const id of ['np-old', 'np-new', 'np-chat', 'np-toc']) M().notes.delete(id);
+  }
 
   return out;
 }

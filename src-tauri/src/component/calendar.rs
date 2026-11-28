@@ -631,9 +631,6 @@ mod tests {
     #[test]
     fn the_panel_has_a_tab_and_a_list_for_each_unit() {
         let conn = vault();
-        let rail = drawn(&conn, "sidebar.collapsed", "2026-03-15");
-        assert!(rail.contains(r#"data-panel="sidebar.calendar""#) && rail.contains("ph-calendar"), "{rail}");
-
         let panel = drawn(&conn, "sidebar.calendar", "2026-03-15");
         let tabs: Vec<usize> = ["month", "week", "day"].iter().map(|u| panel.find(&format!(r#"data-cal-tab="sidebar.calendar.{u}""#)).unwrap_or_else(|| panic!("{panel}"))).collect();
         assert!(tabs.windows(2).all(|w| w[0] < w[1]), "{panel}");

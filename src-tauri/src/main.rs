@@ -50,8 +50,10 @@ use rana::node;
 mod ooxml;
 mod org;
 mod script;
+mod search;
 mod shell;
 mod note;
+mod notes_panel;
 mod pages;
 mod pdf;
 mod query;
@@ -258,6 +260,9 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::set_last_viewed_file,
             vault::get_last_viewed_file,
             note::list_notes,
+            notes_panel::notes_panel_list,
+            notes_panel::notes_panel_search,
+            notes_panel::notes_panel_tocs,
             note::list_themes,
             component::draw_component,
             note::note_label,

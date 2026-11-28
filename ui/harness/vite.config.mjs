@@ -34,6 +34,7 @@ export default {
     alias: {
       '@tauri-apps/api/core': here('mock-core.js'),
       '@tauri-apps/api/event': here('mock-event.js'),
+      '@tauri-apps/api/window': here('mock-window.js'),
       '@tauri-apps/plugin-dialog': here('mock-dialog.js'),
     },
   },

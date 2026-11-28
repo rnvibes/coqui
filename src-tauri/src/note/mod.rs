@@ -579,7 +579,7 @@ pub fn note_label(id: String, title: String) -> String {
     label_of(&id, &title)
 }
 
-fn label_of(id: &str, title: &str) -> String {
+pub(crate) fn label_of(id: &str, title: &str) -> String {
     let title = title.trim();
     if title.is_empty() {
         format!("Untitled ({})", id.chars().take(8).collect::<String>())

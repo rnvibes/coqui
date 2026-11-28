@@ -1,31 +1,47 @@
-// The sidebar, drawn from components (see src-tauri/src/component and docs/UI.design.md). The app draws each place as a
-// page, `draw_component(location)`: the rail at `sidebar.collapsed`, and the panel it opens, such as `sidebar.notes`.
-// What the user can do is said in the page by `data-*` attributes, and acted on here: `data-panel` opens a panel,
-// `data-fold` folds the sidebar, `a[data-id]` opens a note. What the user changes in a place (a list folded, the panel
-// open) is that place's own, kept by its location.
+// The sidebar: the rail of panels, and the panel it opens. The rail and the Notes panel are the app's own (see
+// notes-panel.js); every other panel is drawn from components (see src-tauri/src/component and docs/UI.design.md) as a
+// page, `draw_component(location)`, such as `sidebar.files`. What the user can do in a drawn page is said by `data-*`
+// attributes, and acted on here: `data-panel` opens a panel, `data-fold` folds the sidebar, `a[data-id]` opens a note.
+// What the user changes in a place (a list folded, the panel open) is that place's own, kept by its location.
 
 import { fileExplorer } from './aside.js';
 import { openCreateEventModal } from './calendar.js';
 import { handleChromiumClick, mountChromiumSelect } from './chromium.js';
 import { libraryAdd } from './library-add.js';
+import { createNotesPanel } from './notes-panel.js';
+import { el, icon } from './dom.js';
 
 const STATE_KEY = 'coqui.sidebar';
-const RAIL = 'sidebar.collapsed';
 const FIRST_PANEL = 'sidebar.notes';
+const NOTES = FIRST_PANEL;
+
+/** The panels on the rail, in order: where each is, and what it is called and shown as. */
+export const PANELS = [
+  { location: NOTES, label: 'Notes', icon: 'notebook' },
+  { location: 'sidebar.chats', label: 'Chats', icon: 'chat-dots' },
+  { location: 'sidebar.library', label: 'Library', icon: 'books' },
+  { location: 'sidebar.files', label: 'Files', icon: 'folder' },
+  { location: 'sidebar.calendar', label: 'Calendar', icon: 'calendar' },
+  { location: 'sidebar.repl', label: 'REPL', icon: 'terminal' },
+  { location: 'sidebar.chromium', label: 'Browser', icon: 'globe' },
+];
 const CALENDAR = 'sidebar.calendar';
 
 /** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
 export function loadSidebarState() {
-  const fresh = { panel: FIRST_PANEL, folded: false, closed: [], opened: [], tab: '' };
+  const fresh = { panel: FIRST_PANEL, folded: false, closed: [], opened: [], tab: '', notesView: 'all', notesByTitle: false, notesSystem: false };
   try {
     const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
     return {
       // the calendar takes the main page with it, so a start is never with it open
-      panel: typeof kept.panel === 'string' && kept.panel && kept.panel !== CALENDAR ? kept.panel : fresh.panel,
+      panel: PANELS.some((p) => p.location === kept.panel) && kept.panel !== CALENDAR ? kept.panel : fresh.panel,
       tab: typeof kept.tab === 'string' ? kept.tab : '',
       folded: kept.folded === true,
       closed: Array.isArray(kept.closed) ? kept.closed.filter((l) => typeof l === 'string') : [],
       opened: Array.isArray(kept.opened) ? kept.opened.filter((l) => typeof l === 'string') : [],
+      notesView: typeof kept.notesView === 'string' && kept.notesView ? kept.notesView : fresh.notesView,
+      notesByTitle: kept.notesByTitle === true,
+      notesSystem: kept.notesSystem === true,
     };
   } catch {
     return fresh;
@@ -75,6 +91,26 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   let files = null;
   let library = null;
   let ticket = 0;
+  const notes = createNotesPanel({ call, state, save: () => saveSidebarState(state), decorate, getCurrentId, setMessage });
+
+  // the rail: an icon for each panel, and the control that folds the sidebar
+  const railNav = el('nav', '', { className: 'rail' });
+  const railPanels = el('div', '', { className: 'rail-panels' });
+  for (const p of PANELS) {
+    const a = el('a', '', { href: '#', className: 'rail-panel', title: p.label });
+    a.setAttribute('role', 'button');
+    a.setAttribute('aria-label', p.label);
+    a.dataset.panel = p.location;
+    a.append(icon(p.icon));
+    railPanels.append(a);
+  }
+  const foldControl = el('a', '', { href: '#', className: 'rail-fold', title: 'Fold the sidebar' });
+  foldControl.setAttribute('role', 'button');
+  foldControl.setAttribute('aria-label', 'Fold the sidebar');
+  foldControl.dataset.fold = '';
+  foldControl.append(icon('sidebar-simple'));
+  railNav.append(railPanels, foldControl);
+  rail.replaceChildren(railNav);
 
   const paintRail = () => {
     aside.classList.toggle('folded', state.folded);
@@ -179,26 +215,23 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     await Promise.all([refresh(), drawMain()]);
   }
 
-  /** Draw the rail and the open panel again, as the vault is now. */
+  /** Draw the open panel again, as the vault is now. */
   async function refresh() {
     const mine = ++ticket;
-    const draw = (location) =>
-      call('draw_component', { location, focus: calendar.focus }).catch((e) => {
-        setMessage(String(e));
-        return '';
-      });
-    const [railHtml, panelHtml] = await Promise.all([draw(RAIL), draw(state.panel)]);
-    if (mine !== ticket) return; // a newer refresh has started; this answer is old
-    rail.innerHTML = railHtml;
-    // a panel that is no longer on the rail is not opened again: the first one there is
-    const first = rail.querySelector('[data-panel]');
-    if (first && !rail.querySelector(`[data-panel="${CSS.escape(state.panel)}"]`)) {
-      state.panel = first.dataset.panel;
-      saveSidebarState(state);
-      return refresh();
-    }
     paintRail();
-    paintPanel(panelHtml);
+    if (state.panel === NOTES) {
+      if (panel.firstChild !== notes.root || panel.childNodes.length !== 1) panel.replaceChildren(notes.root);
+      return notes.refresh();
+    }
+    let html;
+    try {
+      html = await call('draw_component', { location: state.panel, focus: calendar.focus });
+    } catch (e) {
+      setMessage(String(e));
+      html = '';
+    }
+    if (mine !== ticket) return; // a newer refresh has started; this answer is old
+    paintPanel(html);
   }
 
   async function openPanel(location) {
@@ -265,6 +298,16 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
       if (!state.folded && state.panel === location) void refresh();
     },
     /** Mark the note being read in the open panel, without drawing it again. */
-    markCurrent: () => markCurrent(panel, getCurrentId()),
+    markCurrent: () => (state.panel === NOTES ? notes.markCurrent() : markCurrent(panel, getCurrentId())),
+    /** Open the Notes panel with the search box ready. */
+    search: async () => {
+      if (state.panel !== NOTES || state.folded) {
+        state.panel = NOTES;
+        state.folded = false;
+        saveSidebarState(state);
+        await refresh();
+      }
+      notes.focusSearch();
+    },
   };
 }

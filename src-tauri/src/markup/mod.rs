@@ -10,6 +10,7 @@ mod bind;
 pub mod chart;
 mod interstitial_log;
 mod literal;
+pub mod note_index;
 mod passes;
 mod sheet;
 mod show;

@@ -73,7 +73,7 @@ pub trait CQComponent: Sync {
 }
 
 /// Every component there is. Adding one is a line here.
-static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::Rail, &sidebar::NoteSections, &sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel, &panels::ChatsPanel, &panels::ChatSettings, &panels::LibraryPanel];
+static COMPONENTS: &[&dyn CQComponent] = &[&sidebar::NoteList, &sidebar::Files, &calendar::CalendarTabs, &calendar::CalendarList, &calendar::CalendarView, &chromium::ChromiumPanel, &repl::ReplPanel, &panels::ChatsPanel, &panels::ChatSettings, &panels::LibraryPanel];
 
 /// A component note as the app reads it.
 pub struct ComponentNote {
@@ -274,11 +274,6 @@ impl Cx<'_> {
     pub fn parts(&self) -> Vec<String> {
         self.scene.under(self.location, self.param("order"))
     }
-    /// The places beside this one, under the same place, in this note's `order`.
-    pub fn siblings(&self) -> Vec<String> {
-        let parent = self.location.rsplit_once('.').map_or("", |(p, _)| p);
-        self.scene.under(parent, self.param("order")).into_iter().filter(|l| l != self.location).collect()
-    }
     /// The note at another place, if there is one.
     pub fn note_at(&self, location: &str) -> Option<&ComponentNote> {
         self.scene.note_at(location).ok().flatten()
@@ -344,94 +339,61 @@ mod tests {
         vec![(KIND_FIELD, KIND.into()), (COMPONENT_FIELD, "note-list".into()), (LOCATIONS_FIELD, locations.into())]
     }
 
-    fn at(html: &str, needle: &str) -> usize {
-        html.find(needle).unwrap_or_else(|| panic!("{needle} is not in {html}"))
-    }
 
     #[test]
-    fn the_shipped_sidebar_is_drawn_from_its_notes() {
+    fn the_shipped_panels_are_drawn_from_their_notes_and_the_rail_and_notes_are_not() {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
-        put(&conn, "Vegeta", "", &[], &["pinned"]);
-        put(&conn, "Loose", "", &[], &[]);
-
-        // the rail: an icon for each panel beside it, in its order, and the fold
-        let rail = drawn(&conn, false, "sidebar.collapsed");
-        assert!(at(&rail, r#"data-panel="sidebar.notes""#) < at(&rail, r#"data-panel="sidebar.files""#), "{rail}");
-        assert!(rail.contains(r#"data-panel="sidebar.repl""#) && rail.contains("ph-terminal"), "{rail}");
-        assert!(at(&rail, r#"data-panel="sidebar.notes""#) < at(&rail, r#"data-panel="sidebar.chats""#) && at(&rail, r#"data-panel="sidebar.chats""#) < at(&rail, r#"data-panel="sidebar.library""#) && at(&rail, r#"data-panel="sidebar.library""#) < at(&rail, r#"data-panel="sidebar.files""#), "{rail}");
-        assert!(rail.contains("ph-notebook") && rail.contains("ph-folder") && rail.contains("data-fold"), "{rail}");
-
-        // the Notes panel: what no list shows first, then the lists in its order, a list inside a list
-        let notes = drawn(&conn, false, "sidebar.notes");
-        assert!(at(&notes, ">Loose</a>") < at(&notes, r#"data-location="sidebar.notes.pinned""#), "{notes}");
-        // No system notes (thumbnails, templates, themes, components) leak into loose notes
-        let order = ["pinned", "journal", "calendars", "media", "system"];
-        let places: Vec<usize> = order.iter().map(|o| at(&notes, &format!(r#"data-location="sidebar.notes.{o}""#))).collect();
-        assert!(places.windows(2).all(|w| w[0] < w[1]), "{notes}");
-        let loose = &notes[..places[0]];
-        assert!(!loose.contains("Thumbnail</a>"), "thumbnails must not leak into loose notes: {loose}");
-        assert!(!loose.contains("Template</a>"), "templates must not leak into loose notes: {loose}");
-        // Templates must not pollute the content groups
-        assert!(!notes[places[0]..places[3]].contains("Template</a>"), "templates must not appear in content groups: {notes}");
-        // System starts collapsed by default and holds its subgroups
-        assert!(notes.contains(r#"data-location="sidebar.notes.system" data-default-open="false"><summary>"#), "System must start collapsed: {notes}");
-        for sub in ["templates", "themes", "fonts", "components", "thumbnails"] {
-            assert!(at(&notes, &format!(r#"data-location="sidebar.notes.system.{sub}""#)) > places[4], "{notes}");
-        }
-        let pinned = &notes[places[0]..places[1]];
-        assert!(pinned.contains(">Vegeta</a>") && !notes[..places[0]].contains(">Vegeta</a>"), "a listed note is not among the rest: {notes}");
-        assert!(notes[places[4]..].contains(">Settings</a>"), "{notes}");
-        assert!(!notes.contains("sidebar.notes.chats") && !notes.contains("sidebar.notes.references"), "chats and references have panels of their own: {notes}");
-
         // the Files panel is where the file browser goes
         assert!(drawn(&conn, false, "sidebar.files").contains(r#"data-mount="files""#));
+        // the rail and the Notes panel are the page's own now: nothing ships at their places
+        for place in ["sidebar.collapsed", "sidebar.notes"] {
+            assert!(drawn(&conn, false, place).contains(&format!("no component is at {place}")));
+        }
         // a place nothing fills says so
         assert!(drawn(&conn, false, "sidebar.nowhere").contains("no component is at sidebar.nowhere"));
     }
 
     #[test]
-    fn notes_place_lists_and_a_list_can_be_anywhere_and_more_than_once() {
+    fn a_list_can_be_anywhere_and_more_than_once() {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
         put(&conn, "Book", "", &[], &["reading"]);
+        let put_list = |id: &str, script: &str, f: Vec<(&'static str, String)>| {
+            put(&conn, id, script, &f.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), &[]);
+        };
 
-        // a new list appears without any list naming it, after the named ones
-        let mut f = list("sidebar.notes.reading");
+        // a list shows what its query finds, under its label
+        let mut f = list("sidebar.files.reading");
         f.push(("label", "Reading".into()));
-        put(&conn, "reading-list", r#"(note-query :tag "reading")"#, &f.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), &[]);
-        let notes = drawn(&conn, false, "sidebar.notes");
-        let reading = at(&notes, r#"data-location="sidebar.notes.reading""#);
-        assert!(reading > at(&notes, r#"data-location="sidebar.notes.system""#), "{notes}");
-        assert!(notes[reading..].contains("Reading</summary>") && notes[reading..].contains(">Book</a>"), "{notes}");
+        put_list("reading-list", r#"(note-query :tag "reading")"#, f);
+        let reading = drawn(&conn, false, "sidebar.files.reading");
+        assert!(reading.contains("Reading</summary>") && reading.contains(">Book</a>"), "{reading}");
 
-        // the user's own note comes before the app's at a place; two of theirs is a mistake that says so
-        let f = list("sidebar.notes.pinned");
-        put(&conn, "my-pinned", r#"(note-query :tag "reading")"#, &f.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), &[]);
-        let pinned = drawn(&conn, false, "sidebar.notes.pinned");
-        assert!(pinned.contains(">Book</a>") && pinned.contains("my-pinned</summary>"), "{pinned}");
-        put(&conn, "other-pinned", "", &f.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), &[]);
-        assert!(drawn(&conn, false, "sidebar.notes.pinned").contains("keep one"));
+        // two of the user's notes at one place is a mistake that says so
+        put_list("my-pinned", r#"(note-query :tag "reading")"#, list("sidebar.files.pinned"));
+        assert!(drawn(&conn, false, "sidebar.files.pinned").contains(">Book</a>"));
+        put_list("other-pinned", "", list("sidebar.files.pinned"));
+        assert!(drawn(&conn, false, "sidebar.files.pinned").contains("keep one"));
 
         // one note at two places is two instances, each drawn where it is
-        let f = list("sidebar.notes.footer sidebar.files.footer");
-        put(&conn, "footer", r#"(p "made with coqui")"#, &f.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), &[]);
-        for place in ["sidebar.notes.footer", "sidebar.files.footer"] {
+        put_list("footer", r#"(p "made with coqui")"#, list("sidebar.chats.footer sidebar.files.footer"));
+        for place in ["sidebar.chats.footer", "sidebar.files.footer"] {
             let html = drawn(&conn, false, place);
             assert!(html.contains(&format!(r#"data-location="{place}""#)) && html.contains("<p>made with coqui</p>"), "{html}");
         }
 
         // a field the component does not take is said, beside what it draws
-        let mut f = list("sidebar.notes.odd");
+        let mut f = list("sidebar.files.odd");
         f.push(("colour", "red".into()));
-        put(&conn, "odd", "", &f.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), &[]);
-        let odd = drawn(&conn, false, "sidebar.notes.odd");
+        put_list("odd", "", f);
+        let odd = drawn(&conn, false, "sidebar.files.odd");
         assert!(odd.contains("note-list does not take `colour`") && odd.contains("sidebar-group"), "{odd}");
 
         // a component that is not one, and safe mode, say so
-        put(&conn, "nothing", "", &[(KIND_FIELD, KIND), (COMPONENT_FIELD, "carousel"), (LOCATIONS_FIELD, "sidebar.notes.carousel")], &[]);
-        assert!(drawn(&conn, false, "sidebar.notes.carousel").contains("no component called `carousel`"));
-        assert!(drawn(&conn, true, "sidebar.notes.reading").contains("scripts are off in safe mode"));
+        put(&conn, "nothing", "", &[(KIND_FIELD, KIND), (COMPONENT_FIELD, "carousel"), (LOCATIONS_FIELD, "sidebar.files.carousel")], &[]);
+        assert!(drawn(&conn, false, "sidebar.files.carousel").contains("no component called `carousel`"));
+        assert!(drawn(&conn, true, "sidebar.files.reading").contains("scripts are off in safe mode"));
     }
 
     #[test]

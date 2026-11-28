@@ -149,36 +149,33 @@ placeholders.
 
 | Component | Rust: input → output, presentation | Notes drive | Scheme drives | Location |
 |---|---|---|---|---|
-| `rail` | the panels (label, icon, location) → open a panel, fold; a column of icons, the fold control at the bottom | `order` (the panels) | nothing yet | `sidebar.collapsed` |
-| `note-sections` | its parts, and every note → what its parts do; its lists stacked, with the notes no list shows first | `label`, `icon` (shown on the rail), `order`, `rest` (list the leftover notes; on unless `false`), `exclude-types`, `exclude-tags` (notes with these content types or tags are not leftovers; a panel of their own lists them) | nothing of its own | `sidebar.notes` |
-| `note-list` | notes, or a page → open a note, fold the list; a heading that folds, its notes with their icons, the note being read in bold; deeper lists after its notes | `label`, `icon`, `order` | what is listed: `(note-query :tag "pinned")` | `sidebar.notes.pinned`, `sidebar.notes.journal`, … many |
+| `note-list` | notes, or a page → open a note, fold the list; a heading that folds, its notes with their icons, the note being read in bold; deeper lists after its notes | `label`, `icon`, `order` | what is listed: `(note-query :tag "pinned")` | any place in a drawn panel, such as `sidebar.files.reading` |
 | `files` | folders, through `list_dir` → open a file; where the file browser is put | `label`, `icon` | nothing yet | `sidebar.files` |
 
 The file browser itself is still JavaScript, placed where `files` says. Porting it was outside the proof.
 
-**Shipped notes.** Titled `@:/component/sidebar/<name>`: the rail, Notes, Files, and the lists Pinned, Chats, REPL,
-Annotations, References, Journal, Calendars, Media, Templates, and System › Fonts.
+**Shipped notes.** Titled `@:/component/sidebar/<name>`: Files, Chats, REPL, Library, Calendar and Browser.
 
-**What the page keeps.** The panel open, whether the sidebar is folded, and which lists are folded, by location.
-They survive a restart.
+**What the page keeps.** The panel open, whether the sidebar is folded, which lists are folded by location, and the
+Notes panel's view, order, whether it shows the app's own notes, and the branches of a table of contents folded. They
+survive a restart.
 
-**Decided, not built: the Notes panel is one Rana page.** This replaces the many `note-list` notes above, and
-`note-sections` goes away. One field, `coqui:component`, replaces both `coqui:kind: component` and `component`. It
-names the Rust component the note fills: `coqui:component: sidebar.notes` is the Rust component `SidebarNotes`.
-For now a component note has no `locations`: `coqui:component` names the component and the place it appears, so a
-component appears in one place. The user's words: "lets see how far we get without locations". Section 2 (and its
-"a component knows nothing of where it appears") stands until this is tried.
-A shipped component note is kept apart from ordinary notes by the older field, `coqui:system: internal`; it carries no
-`coqui:kind`. The title is the note's
-name, such as `@:/ui/sidebar/notes`. The note is ordinary Rana:
-headings and text arrange the panel, and `@(...)` Scheme produces each list. Whatever the note does not place is left
-out, and an empty note leaves the panel blank. Scheme works as Lua does for a host: Rust provides the work where speed
-matters, and Scheme calls it and arranges the results.
+**Decided and built (28 November 2026): the rail and the Notes panel are the app's own.** The user's words: "eschewing
+the experiment of self-defining ui's for now", and of the rail, "I like the rail, it just doesn't have to be
+self-defined". So the `rail` and `note-sections` components, and the notes that drew the rail and the Notes panel's
+lists, are gone. This replaces the plan for one Rana page per panel. The other panels are still drawn from components.
 
-```
-## Annotations
-@(scheme that lists the annotations)
-```
+- **The rail** (`ui/sidebar.js`, `PANELS`): Notes, Chats, Library, Files, Calendar, REPL, Browser, in that order, with
+  the fold control at the bottom; the same markup and styles as before.
+- **The Notes panel** (`ui/notes-panel.js`, `src-tauri/src/notes_panel.rs`):
+  - a search box over the whole vault: titles, text, tags and field values, each word matched by how it starts,
+    the best first (an FTS5 index, `src-tauri/src/search.rs`), with the words found marked in some of the text;
+  - every note in one list, newest change first or by title, without chats and REPLs (their own panels), annotations
+    and references (the Library's), and the app's own notes unless they are asked for;
+  - tables of contents: a note tagged `TOC` is offered as a view, and the panel shows its page, whose nested lists are
+    the tree (an item with a list under it folds) and whose `<note-index>` tags fill branches by themselves (see
+    MARKUP_SPEC.md). A search with a table of contents open finds the notes it links to.
+- Vaults made before keep the old component notes; nothing draws them, and they are left for the user to delete.
 
 ## 6. Open
 
