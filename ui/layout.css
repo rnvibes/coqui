@@ -1132,11 +1132,15 @@
     cursor: pointer;
   }
 
-  .file-explorer li > span.active,
-  .notes-list-aside li.current:not(.sidebar-group-item) {
+  .file-explorer li > span.active {
     /* --file-active-* are the old names, still read so an older theme keeps working */
     background: var(--file-active-bg, var(--current-bg));
     border-color: var(--file-active-border, var(--current-border));
+  }
+
+  /* the note being read, in the Notes panel: shaded, with no box around it */
+  .notes-list-aside li.current:not(.sidebar-group-item) {
+    background: var(--file-active-bg, var(--current-bg));
   }
 
   /* the note being read, in any list */
@@ -1151,8 +1155,9 @@
     padding: 0;
   }
 
+  /* the panel gives the room at its sides, so the rows line up with the search box */
   .notes-list-aside > ul {
-    padding: 0.4rem 0.25rem;
+    padding: 0.4rem 0;
   }
 
   .notes-list-aside a {
@@ -1203,6 +1208,7 @@
     flex-direction: column;
     gap: 0.4rem;
     min-height: 0;
+    padding: 0.5rem 0.6rem 0;
   }
 
   .notes-search {
@@ -4160,42 +4166,32 @@ a:any-link:hover {
 
 /* The vault selector is the app chrome; each live vault page owns its own theme and editor. */
 @layer components {
-  html[data-session-shell] #app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  html[data-session-shell] #app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; position: relative; }
+  /* the band of the window's buttons is the vault page's own top: the sidebar's band beside the window's buttons, and the
+     note's header. Over it the shell has only its buttons, at the right; a press anywhere else is the page's */
   .vault-toolbar {
     --vault-toolbar-gutter: 8px;
-    --vault-header-surface: var(--bg-hatch);
-    --vault-header-edge: var(--vault-sidebar-width, clamp(12rem, 30vw, 60vw));
-    position: relative;
+    position: absolute;
+    top: 0;
+    inset-inline: 0;
+    z-index: 5;
     height: var(--titlebar-height, 2.25rem);
-    flex-shrink: 0;
     display: flex;
     align-items: center;
     padding: 0 12px 0 var(--vault-toolbar-gutter);
     border: 0;
-    background: linear-gradient(to right, var(--vault-header-surface) 0 var(--vault-header-edge), var(--bg-surface) var(--vault-header-edge) 100%);
+    background: none;
+    pointer-events: none;
   }
-  .vault-toolbar-edge {
-    inset: 0 auto 0 0;
-    width: var(--vault-header-edge);
-    border-right: 1px solid var(--border-subtle);
-    overflow: hidden;
-    z-index: 2;
-  }
-  /* Offset the aurora ribbons by the toolbar height so their 480px/320px repeats meet y=0 of the iframe's .aside-edge seamlessly. */
-  .vault-toolbar-edge::before {
-    top: calc(var(--titlebar-height, 2.25rem) - 480px);
-  }
-  .vault-toolbar-edge::after {
-    top: calc(var(--titlebar-height, 2.25rem) - 320px);
-  }
-  .vault-toolbar.sidebar-folded {
-    background: var(--bg-surface);
-  }
-  .vault-toolbar.sidebar-folded > .vault-toolbar-edge {
-    display: none;
+  .vault-toolbar > .vault-toolbar-edge { display: none; }
+  /* what is at the top of a vault's page keeps clear of the shell's buttons */
+  html[data-vault-page] #note-view > note > header,
+  html[data-vault-page] #note-edit > .note-edit-toolbar,
+  html[data-vault-page] #stage-view .stage-head {
+    padding-inline-end: var(--session-actions-width, 7rem);
   }
   html[data-titlebar="overlay"][data-session-shell]:not([data-fullscreen]) .vault-toolbar { --vault-toolbar-gutter: 82px; }
-  .session-actions { position: relative; z-index: 1; display: flex; margin-left: auto; align-items: center; gap: 4px; }
+  .session-actions { position: relative; z-index: 1; pointer-events: auto; display: flex; margin-left: auto; align-items: center; gap: 4px; }
   .session-actions button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
   .session-actions button:not(:disabled):hover { background: var(--bg-hatch); color: var(--text-main); }
   .session-actions button:disabled { opacity: .3; }

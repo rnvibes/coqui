@@ -9,7 +9,7 @@ import { currentVault } from './bridge.js';
 import { showSession } from './session.js';
 
 const root = document.getElementById('app');
-if (window.parent === window) setUpTitleBar();
+setUpTitleBar();
 
 /** With no vaults on the list there is no login page: straight into a scratch vault. */
 async function start(notice = '') {
