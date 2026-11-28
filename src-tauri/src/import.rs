@@ -115,7 +115,7 @@ fn make_note(conn: &Connection, file: &str, mime: &str, bytes: &[u8], hash: &str
     make_note_with_source(conn, &name, file, mime, bytes, hash)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 

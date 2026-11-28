@@ -1,0 +1,39 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const { importSummary, importFiles } = await import('../import-files.js');
+
+test('the summary says what was made, updated, skipped and what failed', () => {
+  const applied = [
+    { path: '/a/Soup.rana', action: 'new', title: 'Soup' },
+    { path: '/a/Tea.rana', action: 'copy', title: 'Tea 1' },
+    { path: '/a/Pie.md', action: 'update', title: 'Pie' },
+    { path: '/a/Bad.txt', action: 'new', title: 'Bad', error: 'a note titled "Bad" already exists' },
+  ];
+  assert.equal(
+    importSummary(applied, 2, ['x.txt: not UTF-8 text']),
+    'Imported 2, updated 1, skipped 2 already in the vault, 2 failed (x.txt: not UTF-8 text; Bad.txt: a note titled "Bad" already exists).',
+  );
+  assert.equal(importSummary([], 0, []), 'Nothing to import.');
+});
+
+test('new files are imported, the same ones skipped, and nothing is asked', async () => {
+  const calls = [];
+  const call = async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === 'import_text_scan') {
+      return [
+        { path: '/f/Soup.rana', title: 'Soup', status: 'new' },
+        { path: '/f/Tea.rana', title: 'Tea', status: 'same' },
+      ];
+    }
+    return args.items.map((i) => ({ ...i, id: 'id-' + i.title }));
+  };
+  const done = await importFiles({ dialogEl: null, call, pick: async () => '/f', folder: true });
+  assert.deepEqual(calls[1], ['import_text_apply', { items: [{ path: '/f/Soup.rana', action: 'new', title: 'Soup' }] }]);
+  assert.equal(done.summary, 'Imported 1, skipped 1 already in the vault.');
+});
+
+test('nothing chosen is no import', async () => {
+  assert.equal(await importFiles({ dialogEl: null, call: async () => assert.fail(), pick: async () => null, folder: false }), null);
+});

@@ -1,5 +1,6 @@
 import { showBackups } from './backups.js';
 import { showExport } from './html-export.js';
+import { importFiles } from './import-files.js';
 import { buildOpenBar, buildUnlock } from './locked.js';
 import { createNoteLocks } from './note-locks.js';
 import { isBlankDraft } from './draft.js';
@@ -1362,6 +1363,30 @@ export function showNote(root, status, onLock, notice = '') {
     }
   }
 
+  /** File ▸ Import File / Import Folder: the note being written is saved first; one note imported is opened. */
+  async function importFromMenu(folder) {
+    if (dialogEl.open) return;
+    syncFromEditor();
+    if (!(await save())) return;
+    let done;
+    try {
+      done = await importFiles({ dialogEl, call, pick: openDialog, folder });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    if (!done) return;
+    await refreshSidebar();
+    const ok = done.applied.filter((a) => !a.error);
+    const one = ok.length === 1 && done.applied.length === 1 ? ok[0].id : null;
+    try {
+      if (one) await showLoaded(await call('get_note', { id: one }));
+      else if (done.same && !done.applied.length) await showLoaded(await call('open_note', { title: done.same }));
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    setMessage(done.summary);
+  }
+
   /** File ▸ Delete Vault: after asking, delete the open vault and return to the start. */
   async function deleteVault() {
     if (dialogEl.open) return;
@@ -1756,6 +1781,8 @@ export function showNote(root, status, onLock, notice = '') {
     // File ▸ Save: a scratch vault asks where to keep it and for a passphrase; a saved vault just saves the note.
     ['save', fromMenu(async () => (scratch ? openSaveAs() : save()))],
     ['export-html', fromMenu(exportHtml)],
+    ['import-file', fromMenu(async () => importFromMenu(false))],
+    ['import-folder', fromMenu(async () => importFromMenu(true))],
     ['delete-note', fromMenu(deleteNote)],
     ['delete-vault', fromMenu(deleteVault)],
     ['paste-image', fromMenu(async () => {
