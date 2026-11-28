@@ -691,9 +691,6 @@ fn tool_result(outcome: Result<Value, String>) -> Value {
     }
 }
 
-/// Answer one JSON-RPC message. `conn` is the open vault, or None when there is none.
-/// A notification has no answer. `note` receives a line for the call log.
-#[cfg(test)]
 /// What a client wrote: the note, its title, and what was done to it (`created`, `appended`, `edited`, `deleted`). The page is
 /// told, to say so in the modeline.
 #[derive(Debug, Clone, PartialEq)]
@@ -703,6 +700,9 @@ pub struct Wrote {
     pub action: &'static str,
 }
 
+/// Answer one JSON-RPC message. `conn` is the open vault, or None when there is none.
+/// A notification has no answer. `note` receives a line for the call log.
+#[cfg(test)]
 pub fn handle(conn: Option<&Connection>, body: &str, note: &mut dyn FnMut(String)) -> Option<String> {
     handle_with_opts(conn, body, false, note, &mut |_| {})
 }

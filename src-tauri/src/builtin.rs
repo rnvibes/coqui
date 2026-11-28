@@ -51,11 +51,6 @@ pub const SETTINGS_TITLE: &str = "@:/settings";
 /// The note new chats are cloned from: what they start as.
 pub const CHAT_DEFAULTS_ID: &str = "builtin:template-chat";
 
-/// Whether a note is one the app keeps for itself, never listed or searched: the settings, and the chat defaults.
-pub fn is_hidden(id: &str) -> bool {
-    id == SETTINGS_ID || id == CHAT_DEFAULTS_ID
-}
-
 /// Every note that is the app's data rather than the user's writing, never listed or searched: the settings, the chat
 /// defaults, and each model's note (one with `model-file`). They are changed in Settings, which is a view of them.
 pub fn internal_ids(conn: &Connection) -> Result<std::collections::HashSet<String>, String> {
@@ -87,7 +82,7 @@ pub const BUILTINS: &[Builtin] = &[
     },
 ];
 
-/// The notes the app keeps for itself in every vault (see `is_hidden`), seeded with the guides.
+/// The notes the app keeps for itself in every vault (see `internal_ids`), seeded with the guides.
 pub const HIDDEN: &[Builtin] = &[
     Builtin {
         id: "builtin:template-chat",
@@ -601,7 +596,8 @@ mod tests {
         seed(&conn).unwrap();
         let titles: Vec<String> = conn.prepare("SELECT title FROM notes ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
         assert_eq!(titles, ["@:/template/chat", "How to write a note", "How to write scheme"]);
-        assert!(is_hidden(CHAT_DEFAULTS_ID) && is_hidden(SETTINGS_ID) && !is_hidden(guide().id));
+        let internal = internal_ids(&conn).unwrap();
+        assert!(internal.contains(CHAT_DEFAULTS_ID) && internal.contains(SETTINGS_ID) && !internal.contains(guide().id));
         let id = find_note_id(&conn, "How to write a note").unwrap();
         assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, guide().content);
         assert_eq!(crate::note::find_note_for_open(&conn, "How to write a").unwrap(), guide().id);
