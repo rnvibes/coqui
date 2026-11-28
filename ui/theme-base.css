@@ -1,96 +1,4 @@
-<pre><code class="language-css">/* Title: @:/ui/styles/folio-night
- * Type:  CSS (text/css)
- * Field: coqui:theme = true
- * Field: label = Folio Night
- *
- * Folio Night: the same, on soft charcoal with soft grey ink.
- * Greyscale only, with one red: no pure white (the paper is soft), no pure black (the ink is soft), and a red that is
- * brick, not #f00. Every text color is at least 4.5:1 on its surface. Status kinds are told apart by tone, and by the
- * red for warnings and errors, not by hue.
- * It is an ordinary note: copy it, rename it, and change what you like.
- *
- * Sections:  1 tokens   2 type   3 chrome   4 reading   5 widgets
- */
-
-/* 1. Tokens ------------------------------------------------------------------------------
- * Surfaces and ink are a small set. Each status kind has a color for edges and fills, and an
- * -ink for text and icons (the same hue, deep enough to read). --syn-* color the editor. */
-:root {
-  color-scheme: dark;
-
-  --bg-surface: #1b1b1b;
-  --bg-hatch: #262626;
-  --text-main: #e4e4e4;
-  --text-muted: #a0a0a0;
-  --border-strong: #e4e4e4;
-  --border-subtle: #404040;
-  --border-faint: #2e2e2e;
-  --shadow-popup: 0 4px 16px rgb(10 10 10 / 0.5);
-  --edge-shadow: inset -8px 0 10px -9px color-mix(in srgb, var(--accent) 55%, transparent); /* dark: a glow, not a shade, where the sidebar meets the page */
-  --lift-shadow: 0 0 12px -3px color-mix(in srgb, var(--accent) 32%, transparent); /* a faint glow around the status bar and the prompt box */
-  --aurora-1: #d9553a; /* magma: vermilion, */
-  --aurora-2: #e8903f; /* amber, */
-  --aurora-3: #a8332e; /* and a deep red, drifting along the sidebar edge */
-  --current-bg: color-mix(in srgb, var(--text-main) 9%, var(--bg-surface));
-  --current-border: color-mix(in srgb, var(--accent) 45%, var(--bg-surface));
-
-  --accent: #e8645e;
-  --on-accent: #1b1b1b; /* text on the accent (the mode pill) */
-  --on-status: #1b1b1b; /* text on a solid status fill (the banner) */
-
-  --status-info: #c4c4c4;
-  --status-info-ink: #c4c4c4;
-  --status-warn: #d9807a;
-  --status-warn-ink: #d9807a;
-  --status-tip: #b4b4b4;
-  --status-tip-ink: #b4b4b4;
-  --status-danger: #ef6f68;
-  --status-danger-ink: #ef6f68;
-  --status-note: #a0a0a0;
-  --status-note-ink: #a0a0a0;
-
-  --syn-heading: #e4e4e4;
-  --syn-keyword: #e8645e;
-  --syn-string: #bcbcbc;
-  --syn-number: #d0d0d0;
-  --syn-tag: #d0d0d0;
-  --syn-attr: #a8a8a8;
-  --syn-prop: #a8a8a8;
-  --syn-accent: #d9807a;
-  --syn-comment: #8f8f8f;
-  --syn-punct: #8a8a8a;
-
-  --radius: 8px;
-  --radius-small: 5px;
-  --gap: 0.75rem;
-
-  --tint: 14%; /* how much status color is mixed into the surface */
-}
-
-/* 2. Type ---------------------------------------------------------------------------------
- * Reading is set in a sturdy serif (Charter ships with macOS and was drawn for screens), the interface in the
- * system sans, code in a clear mono. Settings -&gt; fonts override these. */
-:root {
-  --font-baseline: Charter, &quot;Iowan Old Style&quot;, &quot;Palatino Linotype&quot;, Georgia, serif;
-  --font-system: system-ui, -apple-system, &quot;Segoe UI&quot;, sans-serif;
-  --font-monospace-default: &quot;SF Mono&quot;, &quot;JetBrains Mono&quot;, Menlo, Consolas, ui-monospace, monospace;
-  --font-mono: var(--font-monospace-default);
-  --measure: min(46rem, 68ch); /* about 68 characters a line */
-
-  --text-ui: 13px;
-  --text-body: 17px;
-  --text-code: 14px;
-  --lh-ui: 1.3;
-  --lh-body: 1.55;
-  --lh-code: 1.5;
-
-  --font-system-size: var(--text-ui);
-  --font-system-line-height: var(--lh-ui);
-  --font-baseline-size: var(--text-body);
-  --font-baseline-line-height: var(--lh-body);
-  --font-mono-size: var(--text-code);
-  --font-mono-line-height: var(--lh-code);
-}
+/* The rules every theme shares. A theme is only colors and fonts (ui/themes.js), set as custom properties on :root. */
 
 body {
   font-variant-numeric: tabular-nums;
@@ -105,7 +13,7 @@ a:visited {
   color: inherit;
 }
 
-#app &gt; * {
+#app > * {
   border-color: var(--border-subtle);
 }
 
@@ -122,7 +30,7 @@ aside {
   padding: 1.25rem 1.5rem 3rem;
 }
 
-#note-view &gt; * {
+#note-view > * {
   max-width: var(--measure, 46rem); /* a reading measure, set by `--measure` in a theme; widgets that want more can say so */
 }
 
@@ -211,10 +119,10 @@ aside {
 .ui-callout-tip { --k: var(--status-tip); --ki: var(--status-tip-ink); }
 .ui-callout-danger { --k: var(--status-danger); --ki: var(--status-danger-ink); }
 
-.ui-badge[data-color=&quot;info&quot;], .ui-badge[data-color=&quot;blue&quot;] { --k: var(--status-info); --ki: var(--status-info-ink); }
-.ui-badge[data-color=&quot;warn&quot;], .ui-badge[data-color=&quot;warning&quot;], .ui-badge[data-color=&quot;orange&quot;], .ui-badge[data-color=&quot;yellow&quot;] { --k: var(--status-warn); --ki: var(--status-warn-ink); }
-.ui-badge[data-color=&quot;tip&quot;], .ui-badge[data-color=&quot;success&quot;], .ui-badge[data-color=&quot;green&quot;] { --k: var(--status-tip); --ki: var(--status-tip-ink); }
-.ui-badge[data-color=&quot;danger&quot;], .ui-badge[data-color=&quot;error&quot;], .ui-badge[data-color=&quot;red&quot;] { --k: var(--status-danger); --ki: var(--status-danger-ink); }
+.ui-badge[data-color="info"], .ui-badge[data-color="blue"] { --k: var(--status-info); --ki: var(--status-info-ink); }
+.ui-badge[data-color="warn"], .ui-badge[data-color="warning"], .ui-badge[data-color="orange"], .ui-badge[data-color="yellow"] { --k: var(--status-warn); --ki: var(--status-warn-ink); }
+.ui-badge[data-color="tip"], .ui-badge[data-color="success"], .ui-badge[data-color="green"] { --k: var(--status-tip); --ki: var(--status-tip-ink); }
+.ui-badge[data-color="danger"], .ui-badge[data-color="error"], .ui-badge[data-color="red"] { --k: var(--status-danger); --ki: var(--status-danger-ink); }
 
 /* Callout: in the flow of the page. A tinted box with a strong left edge; the title carries the color. */
 .ui-callout {
@@ -232,28 +140,28 @@ aside {
   cursor: default;
 }
 
-details.ui-callout &gt; summary { cursor: pointer; list-style: none; }
-details.ui-callout &gt; summary::-webkit-details-marker { display: none; }
-details.ui-callout &gt; summary::after {
-  content: &quot;›&quot;;
+details.ui-callout > summary { cursor: pointer; list-style: none; }
+details.ui-callout > summary::-webkit-details-marker { display: none; }
+details.ui-callout > summary::after {
+  content: "›";
   margin-left: auto;
   transition: transform 0.12s;
 }
-details.ui-callout[open] &gt; summary::after { transform: rotate(90deg); }
+details.ui-callout[open] > summary::after { transform: rotate(90deg); }
 
 .ui-callout-icon { color: var(--ki); }
-.ui-callout-body &gt; :first-child { margin-top: 0.4em; }
-.ui-callout-body &gt; :last-child { margin-bottom: 0; }
+.ui-callout-body > :first-child { margin-top: 0.4em; }
+.ui-callout-body > :last-child { margin-bottom: 0; }
 
 /* A callout with no title puts the icon beside the body. */
-aside.ui-callout:not(:has(&gt; .ui-callout-title)) {
+aside.ui-callout:not(:has(> .ui-callout-title)) {
   display: flex;
   gap: 0.6em;
   align-items: baseline;
 }
-aside.ui-callout:not(:has(&gt; .ui-callout-title)) .ui-callout-body &gt; :first-child { margin-top: 0; }
+aside.ui-callout:not(:has(> .ui-callout-title)) .ui-callout-body > :first-child { margin-top: 0; }
 
-/* Banner: a page-level strip, solid, no edge. For states (&quot;read-only&quot;), not for asides. */
+/* Banner: a page-level strip, solid, no edge. For states ("read-only"), not for asides. */
 .ui-banner {
   display: flex;
   gap: 0.6em;
@@ -359,4 +267,3 @@ aside.ui-callout:not(:has(&gt; .ui-callout-title)) .ui-callout-body &gt; :first-
 
 /* Citations */
 .ui-citation-error { color: var(--status-danger-ink); }
-</code></pre>

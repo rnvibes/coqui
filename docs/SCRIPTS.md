@@ -189,35 +189,18 @@ All of these show the same:
 
 ## Previews: thumbnails
 
-While you type a call in the chat box or the note editor, it can show what it will give. What a call previews as is a
-note, its thumbnail:
+While you type a call in the chat box or the note editor, it can show what it will give: its thumbnail. The app has one
+for `note`, `note-field` and `image` (which draws the image after the call), and for the Chromium tools; a call
+whose function has none is not previewed. They are part of the app (`THUMBNAILS` in `src-tauri/src/thumbnail.rs`), not
+notes.
 
-| Field | Is |
-|---|---|
-| `coqui:kind` | `thumbnail` |
-| `name` | the function whose calls it previews, like `note` |
-| `show` | `hover`, a tooltip (the default), or `inline`, drawn after the call |
-| `locations` | where it previews, words separated by spaces: `chat`, `editor`, or `chat editor` (`chat` when it says nothing) |
-
-Its text is a Scheme function. It is given the call's own arguments, and what it gives is the preview; an error shows
-the call underlined, with the message. The function called never runs while you type: only its thumbnail does, so a
-tool that goes out to the network can preview as a label instead. A call whose function has no thumbnail is not
-previewed. Coqui ships `@:/thumbnail/note`, `@:/thumbnail/note-field` and `@:/thumbnail/image`, which draws the image
-after the call; a thumbnail of your own for the same name comes before the app's.
+A thumbnail is given the call's own arguments, and what it gives is the preview; an error shows the call underlined,
+with the message. The function called never runs while you type: only its thumbnail does, so a tool that goes out to
+the network can preview as a label instead.
 
 Nothing is worked out to make a preview: a thumbnail is given only arguments that are written out, text, numbers,
 `#t`, keywords and quoted data. An argument that is a call or a name is shown as `<?>`, in bold and underlined, and the
 thumbnail is not run: `@(image (note-field "Vegeta" 'portrait))` previews as **(image <?>)**.
-
-In a REPL, `def-thumbnail` makes one:
-
-```scheme
-(def-thumbnail weather :show 'inline :locations '(chat editor)
-  (lambda (:zip zip) (string-append "weather for " zip)))
-```
-
-It makes the note `@:/thumbnail/weather`, unless that note is there already: then it is the thumbnail to edit, and
-`def-thumbnail` leaves it as it is.
 
 ## Finding notes: `note-query`
 

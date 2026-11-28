@@ -15,9 +15,6 @@ impl CQComponent for ReplPanel {
         "repl-panel"
     }
 
-    fn params(&self) -> &'static [&'static str] {
-        &["icon"]
-    }
 
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let mut children: Vec<Node> = Vec::new();

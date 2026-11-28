@@ -50,8 +50,10 @@ use rana::node;
 mod ooxml;
 mod org;
 mod script;
+mod search;
 mod shell;
 mod note;
+mod notes_panel;
 mod pages;
 mod pdf;
 mod query;
@@ -201,6 +203,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             llm::llm_pause,
             llm::chat_title,
             model_note::model_status,
+            model_note::model_list,
             model_note::model_load,
             model_note::model_unload,
             model_note::model_prepare,
@@ -266,7 +269,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             locked::lock_keep_page,
             builtin::restore_initial_notes,
             builtin::restore_initial_note,
-            builtin::list_font_settings,
+            builtin::retired_kept,
             note::get_note,
             note::render,
             repl_note::repl_prompt,
@@ -279,7 +282,9 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::set_last_viewed_file,
             vault::get_last_viewed_file,
             note::list_notes,
-            note::list_themes,
+            notes_panel::notes_panel_list,
+            notes_panel::notes_panel_search,
+            notes_panel::notes_panel_tocs,
             component::draw_component,
             note::note_label,
             note::open_note,

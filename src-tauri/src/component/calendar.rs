@@ -33,8 +33,8 @@ impl Unit {
             Some("month") => Ok(Unit::Month),
             Some("week") => Ok(Unit::Week),
             Some("day") => Ok(Unit::Day),
-            Some(other) => Err(format!("\"{}\": `unit` is month, week or day, not `{other}`", cx.note.title)),
-            None => Err(format!("\"{}\" needs a `unit`: month, week or day", cx.note.title)),
+            Some(other) => Err(format!("\"{}\": `unit` is month, week or day, not `{other}`", cx.note.label)),
+            None => Err(format!("\"{}\" needs a `unit`: month, week or day", cx.note.label)),
         }
     }
     fn name(self) -> &'static str {
@@ -103,9 +103,6 @@ impl CQComponent for CalendarTabs {
     fn name(&self) -> &'static str {
         "calendar-tabs"
     }
-    fn params(&self) -> &'static [&'static str] {
-        &["icon", "order"]
-    }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let parts = cx.parts();
         let tabs: Vec<Node> = parts
@@ -154,9 +151,6 @@ pub struct CalendarList;
 impl CQComponent for CalendarList {
     fn name(&self) -> &'static str {
         "calendar-list"
-    }
-    fn params(&self) -> &'static [&'static str] {
-        &["unit"]
     }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let unit = Unit::of(cx)?;
@@ -414,9 +408,6 @@ impl CQComponent for CalendarView {
     fn name(&self) -> &'static str {
         "calendar-view"
     }
-    fn params(&self) -> &'static [&'static str] {
-        &["unit"]
-    }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let unit = Unit::of(cx)?;
         let focus = cx.focus();
@@ -631,9 +622,6 @@ mod tests {
     #[test]
     fn the_panel_has_a_tab_and_a_list_for_each_unit() {
         let conn = vault();
-        let rail = drawn(&conn, "sidebar.collapsed", "2026-03-15");
-        assert!(rail.contains(r#"data-panel="sidebar.calendar""#) && rail.contains("ph-calendar"), "{rail}");
-
         let panel = drawn(&conn, "sidebar.calendar", "2026-03-15");
         let tabs: Vec<usize> = ["month", "week", "day"].iter().map(|u| panel.find(&format!(r#"data-cal-tab="sidebar.calendar.{u}""#)).unwrap_or_else(|| panic!("{panel}"))).collect();
         assert!(tabs.windows(2).all(|w| w[0] < w[1]), "{panel}");
@@ -766,12 +754,5 @@ mod tests {
         put(&conn, "Odd", &[("scheduled", "2026-03-18 08:00"), ("color", "red;}</style>")]);
         let month = drawn(&conn, "main.calendar.month", "2026-03-15");
         assert!(month.contains(">Odd<") && !month.contains("</style>") && !month.contains("ev:red"), "{month}");
-    }
-
-    #[test]
-    fn a_unit_that_is_not_one_is_said() {
-        let conn = vault();
-        put(&conn, "odd", &[("coqui:kind", "component"), ("component", "calendar-list"), ("locations", "sidebar.calendar.odd"), ("unit", "fortnight")]);
-        assert!(drawn(&conn, "sidebar.calendar.odd", "2026-03-15").contains("`unit` is month, week or day, not `fortnight`"));
     }
 }

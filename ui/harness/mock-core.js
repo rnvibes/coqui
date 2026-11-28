@@ -32,6 +32,21 @@ function render(content, contentType, noteId) {
   // the real renderer draws a `<code>` block as <pre><code> (backtick fences are inline code in Rana, not blocks)
   if (contentType === 'vnd.note-repl') return content.replace(/<code>\n([\s\S]*?)\n<\/code>/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`);
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
+  // a table of contents: its `*` lines as nested lists, `[[Title]]` as links
+  if (noteId && (M.notes.get(noteId)?.tags || []).includes('TOC')) {
+    let html = '';
+    let depth = 0;
+    for (const line of content.split('\n')) {
+      const m = /^(\*+) (.*)$/.exec(line);
+      if (!m) continue;
+      const d = m[1].length;
+      if (d > depth) html += '<ul><li>'.repeat(d - depth);
+      else html += '</li>' + '</ul></li>'.repeat(depth - d) + '<li>';
+      depth = d;
+      html += esc(m[2]).replace(/\[\[([^\]]+)\]\]/g, (_, t) => `<a data-target="${t}" href="#">${t}</a>`);
+    }
+    return html + '</li></ul>'.repeat(depth);
+  }
   const re = /<link to="([^"]*)"\/>|<image (path|note)=(["'])(.*?)\3(?: alt=\3(.*?)\3)?(?: width=\3(.*?)\3)?\/>|<script( draft)?( disabled)?>([\s\S]*?)<\/script>|<interstitial-log((?:\s+[a-z]+(?:="[^"]*")?)*)\s*\/>/g;
   let out = '';
   let last = 0;
@@ -128,9 +143,10 @@ const handlers = {
     M.notes.clear();
     return { mode: 'scratch', path: null };
   },
-  list_font_settings: () => [],
+  retired_kept: () => [],
   list_notes: () => {
-    const all = [...M.notes.values()];
+    // what the app keeps for itself (the settings, the chat defaults) is never listed, as in the backend
+    const all = [...M.notes.values()].filter((n) => n.id !== 'builtin:settings' && n.id !== 'builtin:template-chat' && !n.fields.some((f) => f.name === 'model-file'));
     const iconOf = (n) => {
       const f = n.fields?.find((x) => x.name === 'icon');
       const v = f?.text?.trim();
@@ -152,6 +168,26 @@ const handlers = {
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
   },
+  // the Notes panel (see src-tauri/src/notes_panel.rs): every note but chats and REPLs, newest first or by title; what a
+  // search finds, each word marked as the app marks it; and the notes tagged TOC
+  notes_panel_list: ({ byTitle }) => {
+    const all = handlers.list_notes().filter((n) => !/^vnd\.note-(chat|repl)$/.test(M.notes.get(n.id).content_type));
+    const at = (n) => M.notes.get(n.id).modified || '';
+    const listed = all.map((n) => ({ ...n, icon: n.icon?.startsWith('icon:') ? n.icon.slice(5) : null, icon_src: null, modified: at(n), system: false }));
+    return byTitle ? listed : listed.sort((a, b) => at(b).localeCompare(at(a)));
+  },
+  notes_panel_search: ({ text }) => {
+    const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (!words.length) return [];
+    const has = (n) => words.every((w) => `${n.title} ${n.content} ${(n.tags || []).join(' ')}`.toLowerCase().includes(w));
+    return [...M.notes.values()].filter((n) => has(n) && n.id !== 'builtin:settings' && !n.fields.some((f) => f.name === 'model-file')).map((n) => {
+      const flat = n.content.replace(/\s+/g, ' ');
+      const at = flat.toLowerCase().indexOf(words[0]);
+      const snippet = at < 0 ? '' : `${flat.slice(Math.max(0, at - 20), at)}\u0002${flat.slice(at, at + words[0].length)}\u0003${flat.slice(at + words[0].length, at + 80)}`;
+      return { id: n.id, title: n.title, label: n.title, snippet, system: false };
+    });
+  },
+  notes_panel_tocs: () => [...M.notes.values()].filter((n) => (n.tags || []).includes('TOC')).map((n) => ({ id: n.id, title: n.title, label: n.title })),
   // the sidebar as the app draws it with its shipped components and no lists: the rail, the Notes panel listing every
   // note, and the Files panel's mount point (see src-tauri/src/component)
   draw_component: ({ location, focus, note }) => {
@@ -391,6 +427,15 @@ const handlers = {
     M.notes.set(id, n);
     return n;
   },
+  // a note with `model-file` is a model's, as the app has it
+  model_list: () =>
+    [...M.notes.values()]
+      .filter((n) => n.fields.some((f) => f.name === 'model-file'))
+      .sort((a, b) => a.title.localeCompare(b.title))
+      .map((n) => {
+        const caps = n.fields.find((f) => f.name === 'capabilities')?.text || 'chat';
+        return { note: structuredClone(n), found: !n.fields.some((f) => f.name === 'path' && f.text.includes('gone')), status: M.models?.[n.id] ?? 'unloaded', chats: caps.includes('chat') || !/embed|projector/.test(caps) };
+      }),
   model_status: ({ noteId }) => M.models?.[noteId] ?? 'unloaded',
   model_load: ({ noteId }) => ((M.models ||= {})[noteId] = 'loaded'),
   model_unload: ({ noteId }) => ((M.models ||= {})[noteId] = 'unloaded'),

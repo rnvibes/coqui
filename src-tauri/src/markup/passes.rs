@@ -176,6 +176,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session, vault, scope, stack, &mut Vec::new());
     split_paragraphs(node);
+    super::note_index::splice(node);
     merge_lists(node);
     super::ui::populate_toc(node);
     stamp_tasks(node, scope);
@@ -502,6 +503,11 @@ fn expand_custom(
             };
             *node = if within.contains(&name) {
                 error_node(format!("<{name}> is in what it shows itself"))
+            } else if name == "note-index" {
+                match super::note_index::expand(attrs, vault) {
+                    Ok(list) => list,
+                    Err(why) => error_node(format!("<note-index>: {why}")),
+                }
             } else if session.defines(&name) {
                 let tag_inline = !force_block && (explicit_inline || session.is_inline(&name));
                 if tag_inline && was_block {

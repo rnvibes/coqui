@@ -1,32 +1,20 @@
 //! Thumbnails: what a call `@(name ...)` previews as while it is being typed, in the chat box or the note editor.
 //!
-//! The slot is the app's and a note fills it. A thumbnail is a note with
-//! - `coqui:kind` = `thumbnail`,
-//! - `name`, the function whose calls it previews (`note`, `weather`),
-//! - `show`, `hover` (a tooltip, the default) or `inline` (drawn after the call),
-//! - `locations`, where it previews: `chat`, `editor` or both (`chat` when it says nothing),
-//! - and as its content, a Scheme function. It is given the call's own arguments and what it gives is the preview: text,
-//!   or a page such as `(image ...)`. An error is the preview too, shown as a mistake.
+//! The thumbnails are the app's own (`THUMBNAILS`): for a function, whether its preview is a tooltip or drawn after the
+//! call, where it previews, and a Scheme function that is given the call's own arguments and gives the preview: text, or
+//! a page such as `(image ...)`. An error is the preview too, shown as a mistake.
 //!
 //! The function called never runs while it is typed: only its thumbnail does, and only with arguments that are written
 //! out (text, numbers, `#t`, keywords, quoted data). An argument that would have to be worked out first, a call or a
 //! name, is never run: the call is shown with `<?>` in its place, `(image <?>)`. A call whose function has no thumbnail is
-//! not previewed. A note of the user's comes before one of the app's, so a built-in thumbnail is changed by editing it or
-//! by making another; two of the user's for one name is a mistake, and the preview says so.
+//! not previewed.
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 use crate::node::Node;
 use crate::note::ConnVault;
 use crate::script::Shown;
 
-pub use crate::component::KIND_FIELD;
-pub const NAME_FIELD: &str = "name";
-pub const SHOW_FIELD: &str = "show";
-pub use crate::component::LOCATIONS_FIELD;
-pub const KIND: &str = "thumbnail";
-/// Where a thumbnail note is made by `def-thumbnail`, after its name.
-pub const TITLE_PREFIX: &str = "@:/thumbnail/";
 
 /// What a call previews as.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -159,39 +147,72 @@ pub fn written_args(args: &str) -> (Vec<String>, bool) {
     (shown, all)
 }
 
-/// The thumbnail of a function, if one is meant for it: the user's own note, else the app's.
-fn find(conn: &Connection, name: &str) -> Result<Option<Thumbnail>, String> {
-    let sql = "SELECT n.id, n.title, n.content FROM notes n
-               JOIN note_field k ON k.note_id = n.id AND k.name = ?1 AND k.value_type = 'text' AND trim(k.value_text) = ?2
-               JOIN note_field m ON m.note_id = n.id AND m.name = ?3 AND m.value_type = 'text' AND trim(m.value_text) = ?4
-               ORDER BY n.title, n.id";
-    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map(params![KIND_FIELD, KIND, NAME_FIELD, name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .collect();
-    let (own, app): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(id, _, _)| !crate::note::is_builtin_id(id));
-    if own.len() > 1 {
-        let titles: Vec<String> = own.iter().map(|(_, t, _)| format!("\"{t}\"")).collect();
-        return Err(format!("{} are all thumbnails of `{name}`: keep one", titles.join(" and ")));
-    }
-    let Some((id, title, content)) = own.into_iter().next().or_else(|| app.into_iter().next()) else { return Ok(None) };
-    let show = crate::component::field_texts(conn, &id, SHOW_FIELD).into_iter().next().map(|s| s.trim().to_lowercase()).unwrap_or_else(|| "hover".into());
-    if show != "hover" && show != "inline" {
-        return Err(format!("\"{title}\": `{SHOW_FIELD}` is `hover` or `inline`, not `{show}`"));
-    }
-    let mut places = crate::component::locations_of(conn, &id).map_err(|e| format!("\"{title}\": {e}"))?;
-    if places.is_empty() {
-        places.push("chat".into());
-    }
-    if let Some(bad) = places.iter().find(|p| *p != "chat" && *p != "editor") {
-        return Err(format!("\"{title}\": `{LOCATIONS_FIELD}` lists `chat` and `editor`, not `{bad}`"));
-    }
-    if content.trim().is_empty() {
-        return Err(format!("\"{title}\" is a thumbnail with no function in it"));
-    }
-    Ok(Some(Thumbnail { title, content, show, places }))
+/// Every thumbnail: the function whose calls it previews, `hover` (a tooltip) or `inline` (drawn after the call), where it
+/// previews (`chat`, `editor`), and the Scheme function that makes the preview.
+static THUMBNAILS: &[(&str, &str, &[&str], &str)] = &[
+    ("note", "hover", &["chat", "editor"], r#"(lambda (title . rest)
+  (let* ([named (member #:field rest)]
+         [field (if named (cadr named) 'content)]
+         [value (note-field title field)])
+    (cond [value value]
+          [(note-field title) (error! (string-append title " has no field " (if (symbol? field) (symbol->string field) field)))]
+          [else (error! (string-append "there is no note titled " title))])))
+"#),
+    ("note-field", "hover", &["chat", "editor"], r#"(lambda (title . field)
+  (let ([value (apply note-field title field)])
+    (cond [value value]
+          [(note-field title) (error! (string-append title " has no such field"))]
+          [else (error! (string-append "there is no note titled " title))])))
+"#),
+    ("image", "inline", &["chat", "editor"], r#"image
+"#),
+    ("chromium:read-site", "hover", &["chat", "editor"], r#"(lambda rest
+  (let* ([st (__chromium-status)]
+         [conn (cadr (member #:connected st))]
+         [title (cadr (member #:title st))]
+         [url (cadr (member #:url st))])
+    (if conn
+        (string-append "Read site as Rana: " (if title title "") (if url (string-append " (" url ")") ""))
+        "Chromium CDP not connected (will auto-connect if a debuggable browser is running)")))
+"#),
+    ("chromium:links", "hover", &["chat", "editor"], r#"(lambda rest
+  (let* ([st (__chromium-status)]
+         [conn (cadr (member #:connected st))]
+         [title (cadr (member #:title st))])
+    (if conn
+        (string-append "Links on: " (if title title "active tab"))
+        "Chromium CDP not connected")))
+"#),
+    ("chromium:select-element", "hover", &["chat", "editor"], r#"(lambda (selector . rest)
+  (let* ([st (__chromium-status)]
+         [conn (cadr (member #:connected st))]
+         [title (cadr (member #:title st))])
+    (if conn
+        (string-append "outerHTML of `" selector "` on " (if title title "active tab"))
+        (string-append "outerHTML of `" selector "` (Chromium not connected)"))))
+"#),
+    ("chromium:image-list", "hover", &["chat", "editor"], r#"(lambda ()
+  (let* ([imgs (__chromium-cached-images)]
+         [names (map (lambda (i) (cadr (member #:name i))) imgs)])
+    (if (null? names)
+        "List images on the active browser tab"
+        (string-append "Cached images: " (string-join names ", ")))))
+"#),
+    ("chromium:select-image", "inline", &["chat", "editor"], r#"(lambda (name)
+  (if (note-get name)
+      (image name)
+      (string-append "Import browser image `" name "` into vault")))
+"#),
+];
+
+/// The thumbnail of a function, if it has one.
+fn find(name: &str) -> Option<Thumbnail> {
+    THUMBNAILS.iter().find(|(n, _, _, _)| *n == name).map(|(n, show, places, content)| Thumbnail {
+        title: format!("the {n} thumbnail"),
+        content: content.to_string(),
+        show: show.to_string(),
+        places: places.iter().map(|p| p.to_string()).collect(),
+    })
 }
 
 /// The text a page reads as, for a tooltip.
@@ -217,11 +238,7 @@ pub fn preview(conn: &Connection, safe_mode: bool, expr: &str, place: &str) -> O
         return None;
     }
     let (name, args) = call_parts(expr)?;
-    let thumb = match find(conn, name) {
-        Ok(Some(t)) => t,
-        Ok(None) => return None,
-        Err(msg) => return Some(Preview::mistake("hover", msg)),
-    };
+    let thumb = find(name)?;
     if !thumb.places.iter().any(|p| p == place) {
         return None;
     }
@@ -322,16 +339,10 @@ mod tests {
         let p = preview(&conn, false, "(note-field \"Nobody\" 'rank)", "chat").unwrap();
         assert!(!p.ok && p.text.contains("there is no note"), "{p:?}");
 
-        // a function with no thumbnail is not previewed, and a thumbnail only where it says
+        // a function with no thumbnail is not previewed, and a note of the user's never makes one
         assert_eq!(preview(&conn, false, "(weather :zip \"04462\")", "chat"), None);
-        put(&conn, "t1", "Weather preview", "(lambda (#:zip zip) (string-append \"weather for \" zip))", &[
-            (KIND_FIELD, KIND),
-            (NAME_FIELD, "weather"),
-            (SHOW_FIELD, "inline"),
-        ]);
-        let p = preview(&conn, false, "(weather :zip \"04462\")", "chat").unwrap();
-        assert_eq!((p.ok, p.show.as_str(), p.text.as_str()), (true, "inline", "weather for 04462"), "{p:?}");
-        assert_eq!(preview(&conn, false, "(weather :zip \"04462\")", "editor"), None);
+        put(&conn, "t1", "Weather preview", "(lambda (#:zip zip) (string-append \"weather for \" zip))", &[("name", "weather")]);
+        assert_eq!(preview(&conn, false, "(weather :zip \"04462\")", "chat"), None);
         // an image previews as itself, from the note it is kept in
         let p = preview(&conn, false, "(image \"Nobody\")", "editor").unwrap();
         assert_eq!((p.ok, p.show.as_str()), (true, "inline"), "{p:?}");
@@ -346,21 +357,9 @@ mod tests {
         // nothing runs in safe mode
         assert_eq!(preview(&conn, true, "(note \"Vegeta\")", "chat"), None);
 
-        // the user's own comes before the app's
-        put(&conn, "t2", "My note preview", "(lambda (title . rest) (string-append \"note: \" title))", &[(KIND_FIELD, KIND), (NAME_FIELD, "note")]);
-        assert_eq!(preview(&conn, false, "(note \"Vegeta\")", "chat").unwrap().text, "note: Vegeta");
-        // two of the user's for one name, or a field the slot does not know, is a mistake that says so
-        put(&conn, "t3", "Another note preview", "(lambda (t) t)", &[(KIND_FIELD, KIND), (NAME_FIELD, "note")]);
-        let p = preview(&conn, false, "(note \"Vegeta\")", "chat").unwrap();
-        assert!(!p.ok && p.text.contains("keep one"), "{p:?}");
-        put(&conn, "t4", "Bad", "(lambda (x) x)", &[(KIND_FIELD, KIND), (NAME_FIELD, "bad"), (SHOW_FIELD, "sideways")]);
-        let p = preview(&conn, false, "(bad 1)", "chat").unwrap();
-        assert!(!p.ok && p.text.contains("`hover` or `inline`"), "{p:?}");
-        // where it previews is its locations: the editor only, or a place it cannot be
-        put(&conn, "t5", "Editor only", "(lambda (x) \"e\")", &[(KIND_FIELD, KIND), (NAME_FIELD, "ed"), (LOCATIONS_FIELD, "editor")]);
-        assert_eq!(preview(&conn, false, "(ed 1)", "chat"), None);
-        assert_eq!(preview(&conn, false, "(ed 1)", "editor").unwrap().text, "e");
-        put(&conn, "t6", "Nowhere", "(lambda (x) x)", &[(KIND_FIELD, KIND), (NAME_FIELD, "nw"), (LOCATIONS_FIELD, "Side Bar")]);
-        assert!(preview(&conn, false, "(nw 1)", "chat").unwrap().text.contains("is not a location"));
+        // every thumbnail says how and where it previews
+        for (name, show, places, _) in THUMBNAILS {
+            assert!(matches!(*show, "hover" | "inline") && !places.is_empty() && places.iter().all(|p| matches!(*p, "chat" | "editor")), "{name}");
+        }
     }
 }

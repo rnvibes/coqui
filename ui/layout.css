@@ -947,8 +947,151 @@
     background: var(--accent);
   }
 
-  .rail .rail-fold {
+  .rail-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
     margin-top: auto;
+  }
+
+  /* the Settings panel: a section to a kind of setting, a row to a setting */
+  .settings-panel {
+    padding: 0.4rem 0.6rem 2rem;
+  }
+
+  .settings-title {
+    margin: 0.2rem 0 0.6rem;
+    font-size: 1.1em;
+  }
+
+  .settings-section h3 {
+    margin: 1rem 0 0.4rem;
+    font-size: 0.75em;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .settings-row {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.3rem 0;
+  }
+
+  .settings-row select,
+  .settings-row .settings-text {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .settings-row input[type="color"] {
+    width: 2.4rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-small, 4px);
+    background: none;
+  }
+
+  .settings-range {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .settings-range input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .settings-value {
+    min-width: 3.5em;
+    color: var(--text-muted);
+    font-size: 0.9em;
+  }
+
+  .settings-reset {
+    margin-top: 0.5rem;
+  }
+
+  .settings-hint {
+    color: var(--text-muted);
+    font-size: 0.9em;
+  }
+
+  .settings-prompt {
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 0.25rem;
+    font: inherit;
+    resize: vertical;
+  }
+
+  /* a model: its name and state, opened to what it is and how it is set */
+  .settings-model {
+    margin: 0.35rem 0;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-small, 4px);
+  }
+
+  .settings-model summary {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+
+  .settings-model-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-model-state {
+    color: var(--text-muted);
+    font-size: 0.85em;
+  }
+
+  .settings-model-state.is-loaded {
+    color: var(--accent);
+  }
+
+  .settings-model-state.is-failed,
+  .settings-model-state.is-file {
+    color: var(--status-danger-ink);
+  }
+
+  .settings-model-about {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    gap: 0.15rem 0.5rem;
+    margin: 0.5rem 0;
+    font-size: 0.9em;
+  }
+
+  .settings-model-about dt {
+    color: var(--text-muted);
+  }
+
+  .settings-model-about dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-model-actions {
+    display: flex;
+    gap: 0.4rem;
+    margin: 0.5rem 0 0.2rem;
+  }
+
+  .settings-add-model {
+    margin-top: 0.4rem;
   }
 
   .aside-panel {
@@ -1052,6 +1195,127 @@
 
   .notes-list-aside .sidebar-group.sidebar-group-empty summary {
     opacity: 0.5;
+  }
+
+  /* the Notes panel: the search box, the bar that picks what is shown, and the list or the table of contents */
+  .notes-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-height: 0;
+  }
+
+  .notes-search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.3em 0.5em;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+  }
+
+  .notes-search:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .notes-panel-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .notes-view {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    padding: 0.15em 0.3em;
+  }
+
+  .notes-panel-bar button {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 0.15em 0.3em;
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+
+  .notes-panel-bar button:hover,
+  .notes-panel-bar button[aria-pressed="true"] {
+    color: inherit;
+    border-color: var(--border-subtle);
+  }
+
+  .notes-empty {
+    color: var(--text-muted);
+    padding: 0 0.4em;
+  }
+
+  .notes-list-aside li.system > a {
+    color: var(--text-muted);
+  }
+
+  /* a note a search found: the words found, under its name */
+  .notes-list-aside li.hit {
+    flex-wrap: wrap;
+  }
+
+  .hit-snippet {
+    flex-basis: 100%;
+    font-size: 0.85em;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .hit-snippet mark {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: inherit;
+    border-radius: 2px;
+  }
+
+  /* a table of contents: its page, its lists as a tree; a branch folds by the caret before it */
+  .toc-page ul,
+  .toc-page ol {
+    list-style: none;
+    padding-left: 0.9rem;
+    margin: 0;
+  }
+
+  .toc-page > ul,
+  .toc-page > ol,
+  .toc-page > * > ul {
+    padding-left: 0;
+  }
+
+  /* a leaf stands where a branch's name does, past the caret */
+  .notes-list-aside .toc-page li {
+    display: block;
+    padding: 0.1em 0 0.1em 1.1em;
+    border: none;
+  }
+
+  .notes-list-aside .toc-page li.toc-branch {
+    padding-left: 0;
+  }
+
+  .toc-fold {
+    width: 1.1em;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 0.85em;
+  }
+
+  .toc-page li.folded > .toc-fold .ph {
+    transform: rotate(-90deg);
+  }
+
+  .toc-page li.folded > ul,
+  .toc-page li.folded > ol {
+    display: none;
   }
 
   /* a table cell that is a formula: its source is the tooltip */

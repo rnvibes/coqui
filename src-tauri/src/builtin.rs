@@ -1,10 +1,17 @@
-//! Notes that ship with the app. Each is seeded into a vault as an ordinary
-//! note with a fixed id, only when it is missing: the user's edits are never
-//! overwritten, and renaming it does not bring the original back.
+//! Notes that ship with the app. A new vault gets two, the guides: ordinary notes with fixed ids, seeded only when
+//! missing, so the user's edits are never overwritten and renaming one does not bring the original back.
+//!
+//! The app also keeps two notes for itself, never listed and never searched: the settings (`builtin:settings`, written by
+//! the Settings panel) and what new chats start as (`builtin:template-chat`, set at the foot of the Chats panel). They are
+//! where those settings are stored, not something to edit as notes.
+//!
+//! The notes the app makes (a REPL, a day of the journal, an event, a feed, a reference, an annotation) start from
+//! `PREFABS`, which are in code and are never notes. Older vaults hold notes the app used to ship to configure itself
+//! (themes, fonts, panels, thumbnails, templates): `retire` removes those that were never edited.
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::note::{write_note, FieldIn, NoteIn};
+use crate::note::{write_note, FieldIn, NoteIn, NoteOut};
 
 pub struct Builtin {
     pub id: &'static str,
@@ -18,10 +25,7 @@ pub struct Builtin {
     pub tags: &'static [&'static str],
 }
 
-/// The tag that marks a note as a font setting.
-pub const FONT_SETTING_TAG: &str = "font-setting";
-
-/// The icon a shipped note (title `@:/...`) shows in the sidebar unless it names its own: `at` is the fallback for a note of
+/// The icon a shipped note (title `@:/...`) shows in a list unless it names its own: `at` is the fallback for a note of
 /// no particular kind, a template and a style sheet have their own.
 pub const SYSTEM_ICON: &str = "icon:at";
 pub const TEMPLATE_ICON: &str = "icon:file-dashed";
@@ -41,6 +45,29 @@ pub fn default_system_icon(content_type: &str) -> &'static str {
 /// the `icon` field stays an ordinary one, and a user's note cannot pass itself off as a system note.
 pub const SYSTEM_ICON_FIELD: &str = "coqui:system-icon";
 
+/// The note the settings are kept on (see ui/settings.js).
+pub const SETTINGS_ID: &str = "builtin:settings";
+pub const SETTINGS_TITLE: &str = "@:/settings";
+/// The note new chats are cloned from: what they start as.
+pub const CHAT_DEFAULTS_ID: &str = "builtin:template-chat";
+
+/// Whether a note is one the app keeps for itself, never listed or searched: the settings, and the chat defaults.
+pub fn is_hidden(id: &str) -> bool {
+    id == SETTINGS_ID || id == CHAT_DEFAULTS_ID
+}
+
+/// Every note that is the app's data rather than the user's writing, never listed or searched: the settings, the chat
+/// defaults, and each model's note (one with `model-file`). They are changed in Settings, which is a view of them.
+pub fn internal_ids(conn: &Connection) -> Result<std::collections::HashSet<String>, String> {
+    let mut out: std::collections::HashSet<String> = [SETTINGS_ID, CHAT_DEFAULTS_ID].into_iter().map(str::to_string).collect();
+    let mut stmt = conn.prepare("SELECT DISTINCT note_id FROM note_field WHERE name = ?1").map_err(|e| e.to_string())?;
+    for id in stmt.query_map([crate::model_note::FIELD_FILE], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+        out.insert(id.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+/// The notes a new vault starts with.
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "builtin:how-to-write",
@@ -58,17 +85,10 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[],
         tags: &[],
     },
-    Builtin {
-        id: "builtin:settings",
-        title: "@:/settings",
-        content: include_str!("../../examples/settings.rana"),
-        content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "setting"), ("label", "Settings"), ("ui.theme", "@:/ui/styles/tomorrow-day"), ("ui.sidebar-icon-size", "24")],
-        tags: &[],
-    },
-    // The Notes tab of the sidebar: groups for what most note apps offer. Without this note the tab is a flat list.
-    // What a new chat starts as. `New chat` clones it (see template.rs), so editing it sets the model and the
-    // parameters every later chat begins with. The values are the shipped ones, as in `llm::open_chat_in`.
+];
+
+/// The notes the app keeps for itself in every vault (see `is_hidden`), seeded with the guides.
+pub const HIDDEN: &[Builtin] = &[
     Builtin {
         id: "builtin:template-chat",
         title: "@:/template/chat",
@@ -104,9 +124,10 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         tags: &[crate::template::TEMPLATE_TAG, "llm"],
     },
-    // What a new REPL starts as (see repl_note.rs). `prompt` is what is printed before an input: text, or Scheme if it
-    // starts with `(`. `prelude` is Scheme that runs before every input; a definition that works at the prompt is added to
-    // it. Any other field you add is a variable of that name in every input.
+];
+
+/// What the notes the app makes start as (see `prefab`).
+pub const PREFABS: &[Builtin] = &[
     Builtin {
         id: "builtin:template-repl",
         title: "@:/template/repl",
@@ -123,9 +144,6 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         tags: &[crate::template::TEMPLATE_TAG],
     },
-    // The notes the app makes for you, each a template you can edit: what a new one starts as. `{name}` is filled in by
-    // the app when it makes the note (see template.rs); a `{word}` it does not know is left as written.
-    // An annotation: a quote from a file, tagged with the reference it came from (or the file's name).
     Builtin {
         id: "builtin:template-annotation",
         title: "@:/template/annotation",
@@ -134,9 +152,6 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "template"), ("label", "Annotation Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:book-open-text"), ("coqui:captured-path", "{path}")],
         tags: &[crate::template::TEMPLATE_TAG, "annotation", "{reference}"],
     },
-    // A reference: the bibliographic entry of a file, filled in from the file's metadata. Notes tagged `bibtex` are
-    // references; annotations name them by title. The entry's BibTeX fields (`author`, `year`, `bibtex-title`, ...) are
-    // added to whatever this says, so it holds only how a reference starts: its body, its tags, fields of your own.
     Builtin {
         id: "builtin:template-reference",
         title: "@:/template/reference",
@@ -151,7 +166,6 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         tags: &[crate::template::TEMPLATE_TAG, "bibtex"],
     },
-    // A day of the journal. Its title is made by `:journal` (`YYYY/MM/DD`).
     Builtin {
         id: "builtin:template-journal",
         title: "@:/template/journal",
@@ -160,7 +174,6 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "template"), ("label", "Journal Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:notebook")],
         tags: &[crate::template::TEMPLATE_TAG, "Journal"],
     },
-    // An event on the calendar: the day it was made on goes in `scheduled`.
     Builtin {
         id: "builtin:template-event",
         title: "@:/template/event",
@@ -169,8 +182,6 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "template"), ("label", "Event Template"), ("coqui:creates", crate::content_type::NOTE), ("scheduled", "{date}"), ("every", ""), ("until", "")],
         tags: &[crate::template::TEMPLATE_TAG],
     },
-    // A feed to read: its address goes in `url`, and the bar under the note fetches it (see feed.rs). The items it brings
-    // are notes of their own, tagged `feed-item`.
     Builtin {
         id: "builtin:template-feed",
         title: "@:/template/feed",
@@ -179,596 +190,120 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[("coqui:system", "template"), ("label", "Feed Template"), ("coqui:creates", crate::content_type::NOTE), ("icon", "icon:rss"), ("url", "")],
         tags: &[crate::template::TEMPLATE_TAG, "feed"],
     },
-    // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
-    // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
-    Builtin {
-        id: "builtin:font-system",
-        title: "@:/ui/fonts/system",
-        content: include_str!("../../examples/font-system.rana"),
-        content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "font"), ("role", "system"), ("label", "System Font"), ("coqui:system-icon", "icon:text-aa")],
-        tags: &[FONT_SETTING_TAG],
-    },
-    // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
-    // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
-    Builtin {
-        id: "builtin:font-baseline",
-        title: "@:/ui/fonts/baseline",
-        content: include_str!("../../examples/font-baseline.rana"),
-        content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "font"), ("role", "baseline"), ("label", "Baseline Font"), ("coqui:system-icon", "icon:text-aa")],
-        tags: &[FONT_SETTING_TAG],
-    },
-    // One font setting. Empty fields mean "use the theme's font" (`--font-sans`, or `--font-monospace-default` for the
-    // fixed-width one). The page finds these by the `font-setting` tag and reads the role from the `role` field.
-    Builtin {
-        id: "builtin:font-mono",
-        title: "@:/ui/fonts/mono",
-        content: include_str!("../../examples/font-mono.rana"),
-        content_type: crate::content_type::NOTE,
-        fields: &[("coqui:system", "font"), ("role", "mono"), ("label", "Fixed Width Font"), ("coqui:system-icon", "icon:text-aa")],
-        tags: &[FONT_SETTING_TAG],
-    },
-    // Folio and Folio Night: the default pair, set for reading (a serif body, soft ink, every text color at 4.5:1 or more).
-    Builtin {
-        id: "builtin:theme-folio",
-        title: "@:/ui/styles/folio",
-        content: include_str!("../../examples/folio.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Folio")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-folio-night",
-        title: "@:/ui/styles/folio-night",
-        content: include_str!("../../examples/folio-night.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Folio Night")],
-        tags: &[],
-    },
-    // The default theme, light: a `text/css` note marked `coqui:theme`. The page uses it when no other theme is chosen
-    // (`DEFAULT_THEME` in ui/settings.js is this title).
-    Builtin {
-        id: "builtin:theme-default",
-        title: "@:/ui/styles/coqui-default",
-        content: include_str!("../../examples/coqui-default.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Coqui Default")],
-        tags: &[],
-    },
-    // The dark counterpart: the same widgets and type, dark tokens. Chosen in Settings -> Theme.
-    Builtin {
-        id: "builtin:theme-dark",
-        title: "@:/ui/styles/coqui-dark",
-        content: include_str!("../../examples/coqui-dark.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Coqui Dark")],
-        tags: &[],
-    },
-    // Tomorrow, after Chris Kempson's palette: the same widgets and type with its colors, in a day and a night note.
-    Builtin {
-        id: "builtin:theme-tomorrow-day",
-        title: "@:/ui/styles/tomorrow-day",
-        content: include_str!("../../examples/tomorrow-day.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tomorrow Day")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-tomorrow-night",
-        title: "@:/ui/styles/tomorrow-night",
-        content: include_str!("../../examples/tomorrow-night.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tomorrow Night")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-gruvbox-dark",
-        title: "@:/ui/styles/gruvbox-dark",
-        content: include_str!("../../examples/gruvbox-dark.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Gruvbox Dark")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-gruvbox-light",
-        title: "@:/ui/styles/gruvbox-light",
-        content: include_str!("../../examples/gruvbox-light.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Gruvbox Light")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-solarized-dark",
-        title: "@:/ui/styles/solarized-dark",
-        content: include_str!("../../examples/solarized-dark.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Solarized Dark")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-solarized-light",
-        title: "@:/ui/styles/solarized-light",
-        content: include_str!("../../examples/solarized-light.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Solarized Light")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-nord",
-        title: "@:/ui/styles/nord",
-        content: include_str!("../../examples/nord.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Nord")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-dracula",
-        title: "@:/ui/styles/dracula",
-        content: include_str!("../../examples/dracula.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Dracula")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-tokyo-night",
-        title: "@:/ui/styles/tokyo-night",
-        content: include_str!("../../examples/tokyo-night.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Tokyo Night")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-catppuccin-mocha",
-        title: "@:/ui/styles/catppuccin-mocha",
-        content: include_str!("../../examples/catppuccin-mocha.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Catppuccin Mocha")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-catppuccin-latte",
-        title: "@:/ui/styles/catppuccin-latte",
-        content: include_str!("../../examples/catppuccin-latte.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Catppuccin Latte")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-one-dark",
-        title: "@:/ui/styles/one-dark",
-        content: include_str!("../../examples/one-dark.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "One Dark")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-everforest-dark",
-        title: "@:/ui/styles/everforest-dark",
-        content: include_str!("../../examples/everforest-dark.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Everforest Dark")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-everforest-light",
-        title: "@:/ui/styles/everforest-light",
-        content: include_str!("../../examples/everforest-light.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Everforest Light")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-kanagawa",
-        title: "@:/ui/styles/kanagawa",
-        content: include_str!("../../examples/kanagawa.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Kanagawa")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-rose-pine",
-        title: "@:/ui/styles/rose-pine",
-        content: include_str!("../../examples/rose-pine.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Rosé Pine")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-rose-pine-dawn",
-        title: "@:/ui/styles/rose-pine-dawn",
-        content: include_str!("../../examples/rose-pine-dawn.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Rosé Pine Dawn")],
-        tags: &[],
-    },
-    // A hand-written theme in a different spirit: flat black and white, two signal colors, hard shadows. It does not
-    // share the other themes' body, so it is not part of that test.
-    Builtin {
-        id: "builtin:theme-raw-telemetry",
-        title: "@:/ui/styles/raw-telemetry",
-        content: include_str!("../../examples/brutalist.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Raw Telemetry")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-brutalist-concrete",
-        title: "@:/ui/styles/brutalist-concrete",
-        content: include_str!("../../examples/brutalist-concrete.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Concrete Slab")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-brutalist-swiss",
-        title: "@:/ui/styles/brutalist-swiss",
-        content: include_str!("../../examples/brutalist-swiss.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Swiss Grid")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-brutalist-bunker",
-        title: "@:/ui/styles/brutalist-bunker",
-        content: include_str!("../../examples/brutalist-bunker.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Phosphor Bunker")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:theme-brutalist-hazard",
-        title: "@:/ui/styles/brutalist-hazard",
-        content: include_str!("../../examples/brutalist-hazard.css"),
-        content_type: crate::content_type::CSS,
-        fields: &[("coqui:system", "theme"), ("coqui:theme", "true"), ("label", "Hazard Terminal")],
-        tags: &[],
-    },
-    // What `@(note ...)` previews as while it is typed (see thumbnail.rs): the note's text, or the field it names.
-    Builtin {
-        id: "builtin:thumbnail-note",
-        title: "@:/thumbnail/note",
-        content: r#"(lambda (title . rest)
-  (let* ([named (member #:field rest)]
-         [field (if named (cadr named) 'content)]
-         [value (note-field title field)])
-    (cond [value value]
-          [(note-field title) (error! (string-append title " has no field " (if (symbol? field) (symbol->string field) field)))]
-          [else (error! (string-append "there is no note titled " title))])))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "note"), ("show", "hover"), ("locations", "chat editor"), ("label", "Note Thumbnail")],
-        tags: &[],
-    },
-    // What `@(note-field ...)` previews as: the value it reads.
-    Builtin {
-        id: "builtin:thumbnail-note-field",
-        title: "@:/thumbnail/note-field",
-        content: r#"(lambda (title . field)
-  (let ([value (apply note-field title field)])
-    (cond [value value]
-          [(note-field title) (error! (string-append title " has no such field"))]
-          [else (error! (string-append "there is no note titled " title))])))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "note-field"), ("show", "hover"), ("locations", "chat editor"), ("label", "Note Field Thumbnail")],
-        tags: &[],
-    },
-    // What `@(image ...)` previews as: the image, drawn after the call.
-    Builtin {
-        id: "builtin:thumbnail-image",
-        title: "@:/thumbnail/image",
-        content: "image\n",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "image"), ("show", "inline"), ("locations", "chat editor"), ("label", "Image Thumbnail")],
-        tags: &[],
-    },
-    // Thumbnails for `@(chromium:...)` calls: read cached connection/page state without triggering live CDP traffic on keystroke.
-    Builtin {
-        id: "builtin:thumbnail-chromium-read-site",
-        title: "@:/thumbnail/chromium:read-site",
-        content: r#"(lambda rest
-  (let* ([st (__chromium-status)]
-         [conn (cadr (member #:connected st))]
-         [title (cadr (member #:title st))]
-         [url (cadr (member #:url st))])
-    (if conn
-        (string-append "Read site as Rana: " (if title title "") (if url (string-append " (" url ")") ""))
-        "Chromium CDP not connected (will auto-connect if a debuggable browser is running)")))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "chromium:read-site"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Read Site Thumbnail")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:thumbnail-chromium-links",
-        title: "@:/thumbnail/chromium:links",
-        content: r#"(lambda rest
-  (let* ([st (__chromium-status)]
-         [conn (cadr (member #:connected st))]
-         [title (cadr (member #:title st))])
-    (if conn
-        (string-append "Links on: " (if title title "active tab"))
-        "Chromium CDP not connected")))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "chromium:links"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Links Thumbnail")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:thumbnail-chromium-select-element",
-        title: "@:/thumbnail/chromium:select-element",
-        content: r#"(lambda (selector . rest)
-  (let* ([st (__chromium-status)]
-         [conn (cadr (member #:connected st))]
-         [title (cadr (member #:title st))])
-    (if conn
-        (string-append "outerHTML of `" selector "` on " (if title title "active tab"))
-        (string-append "outerHTML of `" selector "` (Chromium not connected)"))))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "chromium:select-element"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Select Element Thumbnail")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:thumbnail-chromium-image-list",
-        title: "@:/thumbnail/chromium:image-list",
-        content: r#"(lambda ()
-  (let* ([imgs (__chromium-cached-images)]
-         [names (map (lambda (i) (cadr (member #:name i))) imgs)])
-    (if (null? names)
-        "List images on the active browser tab"
-        (string-append "Cached images: " (string-join names ", ")))))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "chromium:image-list"), ("show", "hover"), ("locations", "chat editor"), ("label", "Chromium Image List Thumbnail")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:thumbnail-chromium-select-image",
-        title: "@:/thumbnail/chromium:select-image",
-        content: r#"(lambda (name)
-  (if (note-get name)
-      (image name)
-      (string-append "Import browser image `" name "` into vault")))
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "thumbnail"), ("coqui:system", "thumbnail"), ("name", "chromium:select-image"), ("show", "inline"), ("locations", "chat editor"), ("label", "Chromium Select Image Thumbnail")],
-        tags: &[],
-    },
-    // The sidebar, as components (see component/ and docs/UI.design.md). The rail: an icon for each panel beside it, in its `order`.
-    Builtin {
-        id: "builtin:component-rail",
-        title: "@:/component/sidebar/rail",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "rail"), ("locations", "sidebar.collapsed"), ("label", "Sidebar Rail"), ("order", "notes chats library files calendar repl chromium")],
-        tags: &[],
-    },
-    // The Notes panel: the lists under it, in its `order`, with the notes none of them lists first.
-    Builtin {
-        id: "builtin:component-notes",
-        title: "@:/component/sidebar/notes",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-sections"), ("locations", "sidebar.notes"), ("label", "Notes"), ("icon", "notebook"), ("order", "pinned journal calendars media system"), ("exclude-types", "repl chat"), ("exclude-tags", "annotation bibtex")],
-        tags: &[],
-    },
-    // The Files panel.
-    Builtin {
-        id: "builtin:component-files",
-        title: "@:/component/sidebar/files",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "files"), ("locations", "sidebar.files"), ("label", "Files"), ("icon", "folder")],
-        tags: &[],
-    },
-    // The Calendar: a panel in the sidebar (tabs over lists of months, weeks and days) and a view in the main page, one for
-    // each. They are all drawn around the date in focus, which the page keeps (see component/calendar.rs).
-    Builtin {
-        id: "builtin:component-calendar",
-        title: "@:/component/sidebar/calendar",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-tabs"), ("locations", "sidebar.calendar"), ("label", "Calendar"), ("icon", "calendar"), ("order", "month week day")],
-        tags: &[],
-    },
-    // The Browser (Chromium CDP) panel.
-    Builtin {
-        id: "builtin:component-chromium",
-        title: "@:/component/sidebar/chromium",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "chromium-panel"), ("locations", "sidebar.chromium"), ("label", "Browser"), ("icon", "globe")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendar-month",
-        title: "@:/component/sidebar/calendar-month",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-list"), ("locations", "sidebar.calendar.month"), ("label", "Month"), ("unit", "month")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendar-week",
-        title: "@:/component/sidebar/calendar-week",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-list"), ("locations", "sidebar.calendar.week"), ("label", "Week"), ("unit", "week")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendar-day",
-        title: "@:/component/sidebar/calendar-day",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-list"), ("locations", "sidebar.calendar.day"), ("label", "Day"), ("unit", "day")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendar-view-month",
-        title: "@:/component/main/calendar-month",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-view"), ("locations", "main.calendar.month"), ("label", "Month View"), ("unit", "month")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendar-view-week",
-        title: "@:/component/main/calendar-week",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-view"), ("locations", "main.calendar.week"), ("label", "Week View"), ("unit", "week")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendar-view-day",
-        title: "@:/component/main/calendar-day",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "calendar-view"), ("locations", "main.calendar.day"), ("label", "Day View"), ("unit", "day")],
-        tags: &[],
-    },
-    // A list in the Notes panel: what its query finds.
-    Builtin {
-        id: "builtin:component-pinned",
-        title: "@:/component/sidebar/pinned",
-        content: r#"(note-query :tag "pinned")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.pinned"), ("label", "Pinned"), ("icon", "star")],
-        tags: &[],
-    },
-    // The Chats panel, a top-level place of its own.
-    Builtin {
-        id: "builtin:component-chats-panel",
-        title: "@:/component/sidebar/chats-panel",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "chats-panel"), ("locations", "sidebar.chats"), ("label", "Chats"), ("icon", "chat-dots")],
-        tags: &[],
-    },
-    // At the foot of the Chats panel: what new chats are set to. `template` is the note its controls are bound to.
-    Builtin {
-        id: "builtin:component-chat-settings",
-        title: "@:/component/sidebar/chat-settings",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "chat-settings"), ("locations", "sidebar.chats.settings"), ("label", "Chat Settings"), ("icon", "cube"), ("template", crate::llm::CHAT_TEMPLATE)],
-        tags: &[],
-    },
-    // The REPL sidebar panel.
-    Builtin {
-        id: "builtin:component-repl",
-        title: "@:/component/sidebar/repl",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "repl-panel"), ("locations", "sidebar.repl"), ("label", "REPL"), ("icon", "terminal")],
-        tags: &[],
-    },
-    // The Library panel: references, and the annotations made on each.
-    Builtin {
-        id: "builtin:component-library",
-        title: "@:/component/sidebar/library",
-        content: "",
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "library-panel"), ("locations", "sidebar.library"), ("label", "Library"), ("icon", "books")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-journal",
-        title: "@:/component/sidebar/journal",
-        content: r#"(note-query :tag "Journal")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.journal"), ("label", "Journal"), ("icon", "notebook")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-calendars",
-        title: "@:/component/sidebar/calendars",
-        content: r#"(note-query :type "calendar")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.calendars"), ("label", "Calendars"), ("icon", "calendar")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-media",
-        title: "@:/component/sidebar/media",
-        content: r#"(note-query :type "image")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.media"), ("label", "Media"), ("icon", "image")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-system",
-        title: "@:/component/sidebar/system",
-        content: r#"(note-query :system "setting")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.system"), ("label", "System"), ("icon", "gear"), ("open", "false"), ("order", "templates themes fonts components thumbnails")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-templates",
-        title: "@:/component/sidebar/templates",
-        content: r#"(note-query :system "template")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.system.templates"), ("label", "Templates"), ("icon", "copy"), ("open", "false")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-themes",
-        title: "@:/component/sidebar/themes",
-        content: r#"(note-query :system "theme")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.system.themes"), ("label", "Themes"), ("icon", "palette"), ("open", "false")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-fonts",
-        title: "@:/component/sidebar/fonts",
-        content: r#"(note-query :system "font")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.system.fonts"), ("label", "Fonts"), ("icon", "text-aa"), ("open", "false")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-components",
-        title: "@:/component/sidebar/components",
-        content: r#"(note-query :system "component")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.system.components"), ("label", "Components"), ("icon", "puzzle-piece"), ("open", "false")],
-        tags: &[],
-    },
-    Builtin {
-        id: "builtin:component-thumbnails",
-        title: "@:/component/sidebar/thumbnails",
-        content: r#"(note-query :system "thumbnail")
-"#,
-        content_type: crate::content_type::SCHEME,
-        fields: &[("coqui:kind", "component"), ("coqui:system", "component"), ("component", "note-list"), ("locations", "sidebar.notes.system.thumbnails"), ("label", "Thumbnails"), ("icon", "sparkle"), ("open", "false")],
-        tags: &[],
-    },
 ];
+
+/// Every note the app used to ship and no longer does: its id, its title, and the SHA-256 of its text as shipped. See
+/// `retire`.
+pub const RETIRED: &[(&str, &str, &str)] = &[
+    ("builtin:settings", "@:/settings", "be6fd19f5335d96694307bca1ee20d55ba0e84c682e58d16a8e34c08eae43574"),
+    ("builtin:template-repl", "@:/template/repl", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:template-annotation", "@:/template/annotation", "c6bb3be4db0049a7b35ca9b3d3609c7225abc503227bc4086e72b6f8076260d7"),
+    ("builtin:template-reference", "@:/template/reference", "902e1360fbcf28c4bc3a4f688435954facce452b4e3c621c9845ee058e87683b"),
+    ("builtin:template-journal", "@:/template/journal", "924aebd6152715242107c648e84fbc535cb90074cf003e64e32bb945179c6dfe"),
+    ("builtin:template-event", "@:/template/event", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:template-feed", "@:/template/feed", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:font-system", "@:/ui/fonts/system", "50c586d8be475614771685d9864a1c18144a3a71cf176dfc44e7d95b129be57e"),
+    ("builtin:font-baseline", "@:/ui/fonts/baseline", "f4467b0aee30fe1b539ca768505188cfa90a7a4bb353daa054cc15bca01a11bb"),
+    ("builtin:font-mono", "@:/ui/fonts/mono", "f8b267d993367127fe8fd21b3e76032c4540b051f763bcfacebdc31445725b68"),
+    ("builtin:theme-folio", "@:/ui/styles/folio", "07a3135bf39077a57283b32a68816f095dd190c46b7466bb93f1607107a1d1d4"),
+    ("builtin:theme-folio-night", "@:/ui/styles/folio-night", "492d96eed28c1a2b5c7e1fac76e8dbe49e757886b4c295fb7b4b2a4f465cd1d8"),
+    ("builtin:theme-default", "@:/ui/styles/coqui-default", "c5eff5f46d327afb63691a3a6080af433d590a0d9f66a8fdd3febdb732e38e27"),
+    ("builtin:theme-dark", "@:/ui/styles/coqui-dark", "58028bb3e5d9666c04896a9ca0b1d2a41f5d756651a6911a0b885905c7af918f"),
+    ("builtin:theme-tomorrow-day", "@:/ui/styles/tomorrow-day", "28d19be9a4da6872cdc30ad6160f2ebd88e77c23b2012b89e92aa2651c242670"),
+    ("builtin:theme-tomorrow-night", "@:/ui/styles/tomorrow-night", "fab2bcb679fa5251c62afa065afe0d45727c0527de898c371ef98d1c41f406de"),
+    ("builtin:theme-gruvbox-dark", "@:/ui/styles/gruvbox-dark", "b1708422b4512797657e3ec305d55de7830c68ced6b3eda32144376b1e163563"),
+    ("builtin:theme-gruvbox-light", "@:/ui/styles/gruvbox-light", "e532021b382edfcf5c97064f02d3910765fc140323c813dce0f2b1f2ec8303cd"),
+    ("builtin:theme-solarized-dark", "@:/ui/styles/solarized-dark", "30df72b45293669c8e9ac5b4ab6daf54db71ea8971f291b1299e1666a7d442d4"),
+    ("builtin:theme-solarized-light", "@:/ui/styles/solarized-light", "ca9e860b5897263996de1e2a33d8f920781e173eff6bb8f69b706bff9471c3c4"),
+    ("builtin:theme-nord", "@:/ui/styles/nord", "866db09dee1da1b44c2a2ade85d41d6fea477acf1f554c90b0869140a5ba4df0"),
+    ("builtin:theme-dracula", "@:/ui/styles/dracula", "a1e684a1ab0734d998e02ce265d19741f0410065add67a6cee4e7b93a9ab3352"),
+    ("builtin:theme-tokyo-night", "@:/ui/styles/tokyo-night", "fbee240a4d12f87437930669b6ae97786d22da2e6797126ecc23e58c4940aa95"),
+    ("builtin:theme-catppuccin-mocha", "@:/ui/styles/catppuccin-mocha", "33757348c00135d910e4bda49aac0ad1cc09089b5c53c38802b2ad2906c0d62a"),
+    ("builtin:theme-catppuccin-latte", "@:/ui/styles/catppuccin-latte", "45986bae0745ec7713f11dddec8b5dd4236ff3727a5cf41762f02c795c0688d0"),
+    ("builtin:theme-one-dark", "@:/ui/styles/one-dark", "e3c4445ab24f3b01bb236dfa98f84117bf0467b7f6f01d7c861e1e475e820b22"),
+    ("builtin:theme-everforest-dark", "@:/ui/styles/everforest-dark", "ffb854a09fc8118021f03b3e3d0c39e26516dd99a37be1a47778ac449c230397"),
+    ("builtin:theme-everforest-light", "@:/ui/styles/everforest-light", "1b223d15cc3a5f4cbd0befe926ac97308e914f4199ece4a3696534662038a213"),
+    ("builtin:theme-kanagawa", "@:/ui/styles/kanagawa", "bdbb0cbe717c19ac14bb0215c206ee030fb7fb8f1973c4d56a98a5c68f684dfd"),
+    ("builtin:theme-rose-pine", "@:/ui/styles/rose-pine", "69eca5749935bc0d5c65672c15c603e6571a5d931dd6789f4d4b30415ba455ac"),
+    ("builtin:theme-rose-pine-dawn", "@:/ui/styles/rose-pine-dawn", "d0f86a7f0e76a37bda75472018c5e68323ed3ebc8bbc01ccd48b69f277300591"),
+    ("builtin:theme-raw-telemetry", "@:/ui/styles/raw-telemetry", "348658c1a567a142b185b131d4c884a4f1e357601015c5c4b79a1019827fd515"),
+    ("builtin:theme-brutalist-concrete", "@:/ui/styles/brutalist-concrete", "4a1e4a946ccfe145d8eafa252a617cfb290c044d2e8cddd88bb681d125090219"),
+    ("builtin:theme-brutalist-swiss", "@:/ui/styles/brutalist-swiss", "41c64cfea77845a07e789c792208edb7153e8e4d5e5aab3ec7019a0b45bf8412"),
+    ("builtin:theme-brutalist-bunker", "@:/ui/styles/brutalist-bunker", "2eb47b6258abae93c5a97cb574bac30486bcc46a87f6f787031f8622d587ec2e"),
+    ("builtin:theme-brutalist-hazard", "@:/ui/styles/brutalist-hazard", "5940d013f003d0b3edffe8d96ddbb027f3103a7aedcf870a1bf09715e05e9d8f"),
+    ("builtin:thumbnail-note", "@:/thumbnail/note", "328620aabee4f0611df8f95635bb68a0b9ca191e1853b9c1bb38981a00eb652e"),
+    ("builtin:thumbnail-note-field", "@:/thumbnail/note-field", "23e7e8841be5d185ab090b9f5a8db04966d042ed59d313faa07e66f01c92f322"),
+    ("builtin:thumbnail-image", "@:/thumbnail/image", "254eddf15d9534e3b20c55469077aa2f24f167aa4b897a36381d3e251e4829c2"),
+    ("builtin:thumbnail-chromium-read-site", "@:/thumbnail/chromium:read-site", "d2b7cf881e1529392cafb47606f37cf3334ecad3186c68dc5b273f9238175594"),
+    ("builtin:thumbnail-chromium-links", "@:/thumbnail/chromium:links", "a6bd2c50df71ad5b310e1e4924cbec5b013a0c56369c8e75f831ef285e9a6078"),
+    ("builtin:thumbnail-chromium-select-element", "@:/thumbnail/chromium:select-element", "d69984ad6f144c33c9a1f93c40255554cb2dfb795b97cf9558ef531544ec2a76"),
+    ("builtin:thumbnail-chromium-image-list", "@:/thumbnail/chromium:image-list", "8f26ad293a155ff80d2c45f8c380a27f516c763432fe3e87f962d23045d5f1d2"),
+    ("builtin:thumbnail-chromium-select-image", "@:/thumbnail/chromium:select-image", "dafd139ba861cc7eb9e83f4ec22d8c454a78fc772aee31a189f72b83103fb752"),
+    ("builtin:component-files", "@:/component/sidebar/files", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar", "@:/component/sidebar/calendar", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-chromium", "@:/component/sidebar/chromium", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar-month", "@:/component/sidebar/calendar-month", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar-week", "@:/component/sidebar/calendar-week", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar-day", "@:/component/sidebar/calendar-day", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar-view-month", "@:/component/main/calendar-month", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar-view-week", "@:/component/main/calendar-week", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-calendar-view-day", "@:/component/main/calendar-day", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-chats-panel", "@:/component/sidebar/chats-panel", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-chat-settings", "@:/component/sidebar/chat-settings", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-repl", "@:/component/sidebar/repl", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-library", "@:/component/sidebar/library", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-rail", "@:/component/sidebar/rail", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-notes", "@:/component/sidebar/notes", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("builtin:component-pinned", "@:/component/sidebar/pinned", "bddea9142df13a618f53d06a49e63216879b7408ee8824bf4c6a671c4cc554c1"),
+    ("builtin:component-journal", "@:/component/sidebar/journal", "83b1b93172709c238687326cef47017e1d4aa66a01e84fdbda3a07662193f637"),
+    ("builtin:component-calendars", "@:/component/sidebar/calendars", "8722aed9d42696aefc37848f93578fddbf1b3dfad70dc9d90d1500aff3497127"),
+    ("builtin:component-media", "@:/component/sidebar/media", "e10b7c546dc3317fbb3193a519ab9e88481d2ebc1e161d5105c969e96638144e"),
+    ("builtin:component-system", "@:/component/sidebar/system", "996a9fc1782d4368bd05ec30a68aa93a1c8832dc54fd51a462cc3d56a28c598e"),
+    ("builtin:component-templates", "@:/component/sidebar/templates", "cfabcea843a59d3bcb1b3dfa19664497b60d3c4e9932a997cfa58891d69a3604"),
+    ("builtin:component-themes", "@:/component/sidebar/themes", "d57f16d5778c83c6e848eaf366e8dea8d678564811d75f683dd7e1e747e26548"),
+    ("builtin:component-fonts", "@:/component/sidebar/fonts", "c2ae1881c972ad76435946ca2544c68c899ee501b8a78232f3d29485867adf53"),
+    ("builtin:component-components", "@:/component/sidebar/components", "a53aec68e33295d7561f1111f19fbb7e0d495d8909ad2f3a64fa4f2b08641d05"),
+    ("builtin:component-thumbnails", "@:/component/sidebar/thumbnails", "921a2d3bf1c8e5572866c580ac99a52243de74eff696fb7078b313dd069f9263"),
+];
+
+/// The notes the app makes start from these: a clone of one is the new note (see template.rs, which finds them by title
+/// before it looks in the vault). They are in code, never in a vault.
+pub fn prefab(title: &str) -> Option<NoteOut> {
+    PREFABS.iter().find(|b| b.title == title).map(|b| {
+        let n = as_note(b);
+        NoteOut {
+            id: n.id,
+            title: n.title,
+            content: n.content,
+            content_type: n.content_type,
+            media: false,
+            tags: n.tags,
+            fields: n.fields.into_iter().map(|f| crate::note::FieldOut::new(f.name, f.text)).collect(),
+            revision: 0,
+            lock: None,
+        }
+    })
+}
 
 /// The `app_data` key (namespace `builtin`) that records the user deleted this built-in note.
 pub fn deleted_key(id: &str) -> String {
     format!("deleted:{id}")
 }
 
-/// Add any built-in note the vault does not have. A note that already has the
-/// id is left alone, and so is a vault where another note holds the title. One the
-/// user deleted is not brought back: deleting it left a mark in `app_data`.
+/// The `app_data` key (namespace `builtin`) that lists, a title to a line, the retired notes kept because they were edited,
+/// until the page has said so.
+const KEPT_KEY: &str = "retired-kept";
+
+/// The notes `seed` puts in a vault: the guides, and the chat defaults.
+fn seeded() -> impl Iterator<Item = &'static Builtin> {
+    BUILTINS.iter().chain(HIDDEN.iter())
+}
+
+/// Add any built-in note the vault does not have, then retire what the app no longer ships. A note that already has the
+/// id is left alone, and so is a vault where another note holds the title. One the user deleted is not brought back:
+/// deleting it left a mark in `app_data`.
 pub fn seed(conn: &Connection) -> Result<(), String> {
-    for b in BUILTINS {
+    for b in seeded() {
         let have_id: Option<String> = conn
             .query_row("SELECT id FROM notes WHERE id = ?1", [b.id], |r| r.get(0))
             .optional()
@@ -786,65 +321,150 @@ pub fn seed(conn: &Connection) -> Result<(), String> {
         if title_taken.is_some() {
             continue;
         }
-        let mut note = as_note(b);
-        if b.tags.contains(&FONT_SETTING_TAG) {
-            for f in legacy_font_fields(conn, b.fields.iter().find(|(n, _)| *n == "role").map_or("", |(_, r)| r))? {
-                // what an older vault already chose beats the shipped default
-                note.fields.retain(|g| g.name != f.name);
-                note.fields.push(f);
-            }
-        }
-        write_note(conn, &note)?;
+        write_note(conn, &as_note(b))?;
     }
+    retire(conn)?;
     Ok(())
 }
 
-/// The font settings an older vault kept on `@:/settings` (`font.system`, `font.system.size`, and so on), as the fields
-/// of that role's font-setting note. They are copied when the note is first seeded, so nothing already chosen is lost.
-fn legacy_font_fields(conn: &Connection, role: &str) -> Result<Vec<FieldIn>, String> {
-    let Some(id): Option<String> = conn
-        .query_row("SELECT id FROM notes WHERE title = '@:/settings'", [], |r| r.get(0))
+/// Whether a retired note is as the app shipped it: never saved since it was seeded, or holding the shipped text.
+fn unedited(conn: &Connection, id: &str, sha: &str) -> Result<bool, String> {
+    let row: Option<(i64, String)> = conn
+        .query_row("SELECT revision, content FROM notes WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
-        .map_err(|e| e.to_string())?
-    else {
-        return Ok(vec![]);
-    };
-    let Some(settings) = crate::note::load_note(conn, &id)? else { return Ok(vec![]) };
-    let key = format!("font.{role}");
-    let mut out = vec![];
-    for (suffix, name) in [("", "font.family"), (".size", "font.size"), (".line-height", "font.line-height"), (".weight", "font.weight"), (".smoothing", "font.smoothing")] {
-        // the smoothing was one setting, for the fixed-width font only
-        let from = if suffix == ".smoothing" { if role == "mono" { "font.mono.smoothing".to_string() } else { continue } } else { format!("{key}{suffix}") };
-        if let Some(f) = settings.fields.iter().find(|f| f.name == from && !f.text.trim().is_empty()) {
-            out.push(FieldIn { name: name.into(), text: f.text.clone() });
-        }
-    }
-    Ok(out)
+        .map_err(|e| e.to_string())?;
+    Ok(row.is_some_and(|(revision, content)| revision == 0 || crate::import::sha256_hex(content.as_bytes()) == sha))
 }
 
-/// The font-setting notes (those with the `font-setting` tag), for the page to apply.
-pub fn font_settings_in(conn: &Connection) -> Result<Vec<crate::note::NoteOut>, String> {
-    let ids: Vec<String> = conn
-        .prepare("SELECT note_id FROM note_tag WHERE tag = ?1 ORDER BY note_id")
-        .map_err(|e| e.to_string())?
-        .query_map([FONT_SETTING_TAG], |r| r.get(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
+/// Fields only the app's own notes have, which mean nothing on an ordinary one.
+const APP_FIELDS: [&str; 3] = [crate::note::SYSTEM_FIELD, SYSTEM_ICON_FIELD, "coqui:kind"];
+
+/// Make an edited retired note an ordinary one: a new id, its title without `@:/` (made unique), without the fields only
+/// the app's notes have. Returns its new title.
+fn keep_as_ordinary(conn: &Connection, note: &NoteOut) -> Result<String, String> {
+    let base = note.title.trim_start_matches("@:/").to_string();
+    let base = if base.trim().is_empty() { note.id.trim_start_matches("builtin:").to_string() } else { base };
+    crate::note::remove_note(conn, &note.id)?;
+    let title = crate::template::unique_title(conn, &base)?;
+    write_note(
+        conn,
+        &NoteIn {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: title.clone(),
+            content: note.content.clone(),
+            content_type: note.content_type.clone(),
+            tags: note.tags.clone(),
+            fields: note.fields.iter().filter(|f| !APP_FIELDS.contains(&f.name.as_str())).map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect(),
+        },
+    )?;
+    Ok(title)
+}
+
+/// The settings note, made if there is none. An older vault may keep it under another id; it is moved to `SETTINGS_ID`.
+fn settings_note(conn: &Connection) -> Result<NoteOut, String> {
+    if let Some(n) = crate::note::load_note(conn, SETTINGS_ID)? {
+        return Ok(n);
+    }
+    let other: Option<String> = conn
+        .query_row("SELECT id FROM notes WHERE title = ?1", [SETTINGS_TITLE], |r| r.get(0))
+        .optional()
         .map_err(|e| e.to_string())?;
+    let fields = match other.map(|id| crate::note::load_note(conn, &id)).transpose()?.flatten() {
+        Some(old) => {
+            crate::note::remove_note(conn, &old.id)?;
+            old.fields.into_iter().filter(|f| !APP_FIELDS.contains(&f.name.as_str())).map(|f| FieldIn { name: f.name, text: f.text }).collect()
+        }
+        None => vec![],
+    };
+    write_note(conn, &NoteIn { id: SETTINGS_ID.into(), title: SETTINGS_TITLE.into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields })?;
+    crate::note::load_note(conn, SETTINGS_ID)?.ok_or_else(|| "the settings note is gone".to_string())
+}
+
+/// The settings a font note held, as the settings note's `font.<role>.<setting>` fields: those it does not have yet.
+fn font_fields(font: &NoteOut, settings: &NoteOut) -> Vec<FieldIn> {
+    let Some(role) = font.fields.iter().find(|f| f.name == "role").map(|f| f.text.trim().to_string()).filter(|r| !r.is_empty()) else { return vec![] };
     let mut out = vec![];
-    for id in ids {
-        if let Some(n) = crate::note::load_note(conn, &id)? {
-            out.push(n);
+    for prop in ["family", "size", "line-height", "letter-spacing", "weight", "smoothing"] {
+        let name = format!("font.{role}.{prop}");
+        let Some(value) = font.fields.iter().find(|f| f.name == format!("font.{prop}")).map(|f| f.text.trim()).filter(|t| !t.is_empty()) else { continue };
+        if !settings.fields.iter().any(|f| f.name == name) {
+            out.push(FieldIn { name, text: value.to_string() });
         }
     }
-    Ok(out)
+    out
+}
+
+/// Take out of the vault the notes the app no longer ships (`RETIRED`). One as shipped is deleted. One that was edited is
+/// kept as an ordinary note (see `keep_as_ordinary`), and its title is listed for the page to tell (see `retired_kept`).
+/// The settings note is the app's still: its old page goes, its fields stay. A font note's settings are copied onto it
+/// first, so the fonts chosen are kept.
+pub fn retire(conn: &Connection) -> Result<Vec<String>, String> {
+    let present: Vec<&(&str, &str, &str)> = RETIRED
+        .iter()
+        .filter(|(id, _, _)| conn.query_row("SELECT 1 FROM notes WHERE id = ?1", [id], |_| Ok(())).optional().ok().flatten().is_some())
+        .collect();
+    let old_settings = present.iter().any(|(id, _, _)| *id == SETTINGS_ID)
+        || conn.query_row("SELECT 1 FROM notes WHERE title = ?1 AND id != ?2", [SETTINGS_TITLE, SETTINGS_ID], |_| Ok(())).optional().map_err(|e| e.to_string())?.is_some();
+    let mut kept = vec![];
+    if old_settings || present.iter().any(|(id, _, _)| id.starts_with("builtin:font-")) {
+        let settings = settings_note(conn)?;
+        // the page it was, as shipped or as edited: an edited one is kept beside it as an ordinary note
+        if let Some((_, _, sha)) = RETIRED.iter().find(|(id, _, _)| *id == SETTINGS_ID) {
+            if !settings.content.is_empty() && !unedited(conn, SETTINGS_ID, sha)? {
+                let title = crate::template::unique_title(conn, "settings (old page)")?;
+                write_note(conn, &NoteIn { id: uuid::Uuid::new_v4().to_string(), title: title.clone(), content: settings.content.clone(), content_type: settings.content_type.clone(), tags: vec![], fields: vec![] })?;
+                kept.push(title);
+            }
+        }
+        let mut fields: Vec<FieldIn> = settings.fields.iter().filter(|f| !APP_FIELDS.contains(&f.name.as_str()) && f.name != "label").map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
+        for (id, _, _) in present.iter().filter(|(id, _, _)| id.starts_with("builtin:font-")) {
+            if let Some(font) = crate::note::load_note(conn, id)? {
+                let more = font_fields(&font, &settings);
+                fields.extend(more);
+            }
+        }
+        write_note(conn, &NoteIn { id: SETTINGS_ID.into(), title: SETTINGS_TITLE.into(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields })?;
+    }
+    // a delete of a shipped note left a mark, so it would not be seeded again; nothing retired is seeded, so none is needed
+    for (id, _, _) in RETIRED {
+        crate::app_data::delete(conn, crate::app_data::BUILTIN, &deleted_key(id))?;
+    }
+    for (id, _, sha) in present {
+        if *id == SETTINGS_ID {
+            continue;
+        }
+        let Some(note) = crate::note::load_note(conn, id)? else { continue };
+        if unedited(conn, id, sha)? {
+            crate::note::remove_note(conn, id)?;
+        } else {
+            kept.push(keep_as_ordinary(conn, &note)?);
+        }
+    }
+    if !kept.is_empty() {
+        let mut all = crate::app_data::get(conn, crate::app_data::BUILTIN, KEPT_KEY)?.unwrap_or_default();
+        for t in &kept {
+            if !all.is_empty() {
+                all.push('\n');
+            }
+            all.push_str(t);
+        }
+        crate::app_data::set(conn, crate::app_data::BUILTIN, KEPT_KEY, &all)?;
+    }
+    Ok(kept)
+}
+
+/// The retired notes kept because they were edited, by their new titles, once: asking clears the list.
+pub fn take_retired_kept(conn: &Connection) -> Result<Vec<String>, String> {
+    let all = crate::app_data::get(conn, crate::app_data::BUILTIN, KEPT_KEY)?.unwrap_or_default();
+    crate::app_data::delete(conn, crate::app_data::BUILTIN, KEPT_KEY)?;
+    Ok(all.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect())
 }
 
 #[tauri::command(async)]
-pub fn list_font_settings(state: crate::session::VaultState) -> Result<Vec<crate::note::NoteOut>, String> {
+pub fn retired_kept(state: crate::session::VaultState) -> Result<Vec<String>, String> {
     let guard = crate::vault::hold(&state.session);
     let s = guard.as_ref().ok_or_else(crate::note::no_vault)?;
-    font_settings_in(&s.conn)
+    take_retired_kept(&s.conn)
 }
 
 fn as_note(b: &Builtin) -> NoteIn {
@@ -892,14 +512,13 @@ fn restore_one_builtin(conn: &Connection, b: &Builtin, out: &mut Restored) -> Re
 /// stops a deleted note being re-seeded is cleared. A built-in whose title another note holds is skipped, and named.
 pub fn restore(conn: &Connection) -> Result<Restored, String> {
     let mut out = Restored::default();
-    for b in BUILTINS {
+    for b in seeded() {
         restore_one_builtin(conn, b, &mut out)?;
     }
     Ok(out)
 }
 
-/// What a person calls a built-in: its title, the last part of its title (`settings` for `@:/settings`, `folio-night`),
-/// its label (`Folio Night`) and its id, in any case.
+/// What a person calls a built-in: its title, the last part of its title, its label and its id, in any case.
 fn names_of(b: &Builtin) -> Vec<String> {
     let mut names = vec![b.title.to_lowercase(), b.id.to_lowercase(), b.id.trim_start_matches("builtin:").to_lowercase()];
     if let Some(last) = b.title.rsplit('/').next() {
@@ -916,10 +535,10 @@ fn names_of(b: &Builtin) -> Vec<String> {
 pub fn restore_named(conn: &Connection, name: &str) -> Result<Restored, String> {
     let q = name.trim().to_lowercase();
     if q.is_empty() {
-        return Err("restore which note? Give its title, its short name (settings, folio-night) or its label".into());
+        return Err("restore which note? Give its title, such as How to write a note".into());
     }
-    let exact: Vec<&Builtin> = BUILTINS.iter().filter(|b| names_of(b).contains(&q)).collect();
-    let found = if exact.is_empty() { BUILTINS.iter().filter(|b| names_of(b).iter().any(|n| n.contains(&q))).collect() } else { exact };
+    let exact: Vec<&Builtin> = seeded().filter(|b| names_of(b).contains(&q)).collect();
+    let found = if exact.is_empty() { seeded().filter(|b| names_of(b).iter().any(|n| n.contains(&q))).collect() } else { exact };
     match found.as_slice() {
         [] => Err(format!("no initial note is called \"{name}\"")),
         [b] => {
@@ -958,182 +577,159 @@ pub async fn restore_initial_note(state: crate::session::VaultState, name: Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note::{find_note_id, load_note, SYSTEM_FIELD};
-
-    #[test]
-    fn restore_named_puts_back_one_note_by_title_short_name_or_label() {
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        let settings = load_note(&conn, "builtin:settings").unwrap().unwrap();
-        let edit = |content: &str| {
-            write_note(&conn, &NoteIn { id: settings.id.clone(), title: settings.title.clone(), content: content.into(), tags: settings.tags.clone(), fields: vec![], content_type: settings.content_type.clone() }).unwrap();
-        };
-        for name in ["@:/settings", "settings", "Settings", "builtin:settings"] {
-            edit("edited");
-            let r = restore_named(&conn, name).unwrap();
-            assert_eq!(r.restored.len(), 1, "{name}");
-            assert_ne!(load_note(&conn, "builtin:settings").unwrap().unwrap().content, "edited", "{name}");
-        }
-        // a label, and a short name, pick one theme; a part shared by several is refused with the list
-        assert_eq!(restore_named(&conn, "Folio Night").unwrap().restored[0].0, "builtin:theme-folio-night");
-        assert_eq!(restore_named(&conn, "folio-night").unwrap().restored.len(), 1);
-        assert!(restore_named(&conn, "brutalist").unwrap_err().contains("could be any of"));
-        assert!(restore_named(&conn, "no such note").unwrap_err().contains("no initial note"));
-        assert!(restore_named(&conn, "  ").is_err());
-    }
+    use crate::note::{find_note_id, load_note};
 
     fn guide() -> &'static Builtin {
         &BUILTINS[0]
     }
 
+    fn count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap()
+    }
+
+    fn put(conn: &Connection, id: &str, title: &str, content: &str, fields: &[(&str, &str)]) {
+        // as an older app seeded it: straight into the tables, so a `coqui:system` field is allowed
+        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES (?1, ?2, ?3, 'text/vnd.coqui', '2026-01-01', '2026-01-01')", rusqlite::params![id, title, content]).unwrap();
+        for (i, (n, t)) in fields.iter().enumerate() {
+            conn.execute("INSERT INTO note_field (note_id, name, value_type, value_text, ord) VALUES (?1, ?2, 'text', ?3, ?4)", rusqlite::params![id, n, t, i as i64]).unwrap();
+        }
+    }
+
     #[test]
-    fn a_new_vault_gets_the_guide_and_can_open_it_by_title() {
+    fn a_new_vault_has_the_two_guides_and_nothing_else_it_lists() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
+        let titles: Vec<String> = conn.prepare("SELECT title FROM notes ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(titles, ["@:/template/chat", "How to write a note", "How to write scheme"]);
+        assert!(is_hidden(CHAT_DEFAULTS_ID) && is_hidden(SETTINGS_ID) && !is_hidden(guide().id));
         let id = find_note_id(&conn, "How to write a note").unwrap();
-        assert_eq!(id, guide().id);
         assert_eq!(load_note(&conn, &id).unwrap().unwrap().content, guide().content);
-        // a unique prefix works too
         assert_eq!(crate::note::find_note_for_open(&conn, "How to write a").unwrap(), guide().id);
     }
 
     #[test]
-    fn the_default_theme_is_a_css_note_marked_as_a_theme() {
+    fn the_notes_the_app_makes_start_from_prefabs_in_code() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        let theme = BUILTINS.iter().find(|b| b.id == "builtin:theme-default").unwrap();
-        let note = load_note(&conn, theme.id).unwrap().unwrap();
-        assert_eq!(note.content_type, crate::content_type::CSS);
-        assert!(note.fields.iter().any(|f| f.name == "coqui:theme" && f.text == "true"));
-        assert!(note.content.contains(".ui-callout"));
-        assert!(!note.content.contains("prefers-color-scheme"), "light and dark are separate notes");
+        for b in PREFABS {
+            assert!(crate::content_type::is_template(b.content_type), "{}", b.title);
+            assert!(load_note(&conn, b.id).unwrap().is_none(), "{} is not a note", b.title);
+            assert_eq!(prefab(b.title).unwrap().title, b.title);
+            let html = crate::note::render_page(None, b.content, b.content_type, None);
+            assert!(!html.contains("class=\"error\""), "{}: {html}", b.title);
+        }
+        let date: jiff::civil::Date = "2026-11-18".parse().unwrap();
+        let day = crate::journal::open_in(&conn, Some("2026-11-18"), date).unwrap();
+        assert_eq!((day.note.title.as_str(), day.note.tags.clone()), ("2026/11/18", vec!["Journal".to_string()]));
+        assert_eq!(day.note.content, crate::journal::prefab_content(date));
+        let a = crate::template::prefab_in(&conn, "@:/template/annotation", "x", &Default::default()).unwrap();
+        assert!(a.fields.iter().any(|f| f.name == "icon" && f.text == "icon:book-open-text"));
+        assert!(!a.fields.iter().any(|f| f.name == "label"), "a template's label is the template's, not the note's");
+        // a note of the user's with a prefab's title is not what the app makes from
+        let mut found = crate::citation::Citation { entry_type: "book".into(), ..Default::default() };
+        found.set("title", "The Mountain Is You");
+        found.set("author", "Wiest, Brianna");
+        found.set("year", "2020");
+        let title = crate::citation::create_reference(&conn, "/a/b.pdf", &found).unwrap();
+        let r = load_note(&conn, &find_note_id(&conn, &title).unwrap()).unwrap().unwrap();
+        assert_eq!(r.tags, ["bibtex"]);
+        assert!(r.content.contains("| year | <view field=\"year\"/> |"), "{}", r.content);
     }
 
     #[test]
-    fn the_shipped_themes_share_everything_but_their_tokens_and_type() {
+    fn retiring_deletes_what_was_shipped_and_keeps_what_was_edited_as_an_ordinary_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        let (theme, sha) = RETIRED.iter().find(|(id, _, _)| *id == "builtin:theme-nord").map(|(id, _, sha)| (*id, *sha)).unwrap();
+        let _ = sha;
+        // as shipped, by its revision; and edited, by its text
+        put(&conn, theme, "@:/ui/styles/nord", "/* nord */", &[("coqui:system", "theme"), ("coqui:theme", "true")]);
+        put(&conn, "builtin:theme-dracula", "@:/ui/styles/dracula", "/* mine */", &[("coqui:system", "theme"), ("coqui:theme", "true")]);
+        conn.execute("UPDATE notes SET revision = 3 WHERE id = 'builtin:theme-dracula'", []).unwrap();
+        put(&conn, "builtin:component-rail", "@:/component/rail", "", &[("coqui:kind", "component")]);
+        put(&conn, "builtin:settings", "@:/settings", "<script>old page</script>", &[("coqui:system", "setting"), ("label", "Settings"), ("ui.theme", "@:/ui/styles/nord")]);
+        put(&conn, "builtin:font-mono", "@:/ui/fonts/mono", "", &[("coqui:system", "font"), ("role", "mono"), ("font.family", "Menlo, monospace"), ("font.size", "")]);
+        crate::app_data::set(&conn, crate::app_data::BUILTIN, &deleted_key("builtin:theme-kanagawa"), "1").unwrap();
+        seed(&conn).unwrap();
+
+        for id in [theme, "builtin:theme-dracula", "builtin:component-rail", "builtin:font-mono"] {
+            assert!(load_note(&conn, id).unwrap().is_none(), "{id}");
+        }
+        let kept = take_retired_kept(&conn).unwrap();
+        assert_eq!(kept, ["ui/styles/dracula"]);
+        assert!(take_retired_kept(&conn).unwrap().is_empty(), "it is told once");
+        let mine = load_note(&conn, &find_note_id(&conn, "ui/styles/dracula").unwrap()).unwrap().unwrap();
+        assert_eq!(mine.content, "/* mine */");
+        assert!(!crate::note::is_builtin_id(&mine.id));
+        assert_eq!(mine.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["coqui:theme"]);
+        // the settings: the page is gone, the choices stay, and the font chosen is on it now
+        let s = load_note(&conn, SETTINGS_ID).unwrap().unwrap();
+        assert_eq!(s.content, "");
+        let field = |name: &str| s.fields.iter().find(|f| f.name == name).map(|f| f.text.as_str());
+        assert_eq!((field("ui.theme"), field("font.mono.family"), field("font.mono.size"), field("label")), (Some("@:/ui/styles/nord"), Some("Menlo, monospace"), None, None));
+        assert!(crate::app_data::list(&conn, crate::app_data::BUILTIN).unwrap().is_empty(), "no marks are left");
+        // a second open changes nothing
+        let n = count(&conn);
+        seed(&conn).unwrap();
+        assert_eq!(count(&conn), n);
+    }
+
+    #[test]
+    fn settings_kept_under_another_id_are_moved_to_the_settings_note() {
+        let conn = crate::db::open_scratch().unwrap();
+        put(&conn, "old-settings", "@:/settings", "", &[("ui.theme", "@:/ui/styles/nord"), ("ui.sidebar-icon-size", "20")]);
+        seed(&conn).unwrap();
+        assert!(load_note(&conn, "old-settings").unwrap().is_none());
+        let s = load_note(&conn, SETTINGS_ID).unwrap().unwrap();
+        assert_eq!(s.title, SETTINGS_TITLE);
+        assert!(s.fields.iter().any(|f| f.name == "ui.sidebar-icon-size" && f.text == "20"));
+    }
+
+    #[test]
+    fn every_retired_note_has_a_hash_and_none_is_still_shipped() {
+        for (id, title, sha) in RETIRED {
+            assert!(id.starts_with("builtin:") && !title.is_empty() && sha.len() == 64, "{id}");
+            assert!(!seeded().any(|b| b.id == *id), "{id} is seeded still");
+        }
+    }
+
+    #[test]
+    fn restore_named_puts_back_a_guide_by_title_or_short_name() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        let tail = |c: &str| c[c.find("/* 3. Chrome").unwrap()..].to_string();
-        let themes: Vec<_> = BUILTINS.iter().filter(|b| b.id.starts_with("builtin:theme-") && b.id != "builtin:theme-raw-telemetry" && !b.id.starts_with("builtin:theme-brutalist-")).collect();
-        assert_eq!(themes.len(), 21);
-        let base = tail(load_note(&conn, "builtin:theme-default").unwrap().unwrap().content.as_str());
-        for b in themes {
-            let n = load_note(&conn, b.id).unwrap().unwrap();
-            assert_eq!(n.content_type, crate::content_type::CSS, "{}", b.title);
-            assert!(n.fields.iter().any(|f| f.name == "coqui:theme" && f.text == "true"), "{}", b.title);
-            assert!(!n.content.contains("prefers-color-scheme"), "{}: light and dark are separate notes", b.title);
-            assert_eq!(tail(&n.content), base, "{} drifted from the shared sections", b.title);
-            for token in ["--status-info-ink", "--on-status", "--syn-heading", "--accent", "--on-accent"] {
-                assert!(n.content.contains(token), "{} lacks {token}", b.title);
-            }
+        write_note(&conn, &NoteIn { content: "edited".into(), ..as_note(guide()) }).unwrap();
+        for name in ["How to write a note", "how-to-write", "builtin:how-to-write"] {
+            let r = restore_named(&conn, name).unwrap();
+            assert_eq!(r.restored.len(), 1, "{name}");
+            assert_eq!(load_note(&conn, guide().id).unwrap().unwrap().content, guide().content);
         }
-        let scheme = |id: &str| load_note(&conn, id).unwrap().unwrap().content.contains("color-scheme: dark;");
-        assert!(!scheme("builtin:theme-default") && scheme("builtin:theme-dark"));
-        assert!(!scheme("builtin:theme-tomorrow-day") && scheme("builtin:theme-tomorrow-night"));
+        assert!(restore_named(&conn, "how to write").unwrap_err().contains("could be any of"));
+        assert!(restore_named(&conn, "no such note").unwrap_err().contains("no initial note"));
+        assert!(restore_named(&conn, "  ").is_err());
     }
 
     #[test]
     fn restoring_brings_back_deleted_and_edited_builtins_and_clears_the_mark() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        let theme = BUILTINS.iter().find(|b| b.id == "builtin:theme-default").unwrap();
-        crate::note::remove_note(&conn, theme.id).unwrap();
+        crate::note::remove_note(&conn, BUILTINS[1].id).unwrap();
         write_note(&conn, &NoteIn { content: "my own version".into(), ..as_note(guide()) }).unwrap();
         seed(&conn).unwrap();
-        assert!(load_note(&conn, theme.id).unwrap().is_none(), "a delete sticks until a restore");
-
+        assert!(load_note(&conn, BUILTINS[1].id).unwrap().is_none(), "a delete sticks until a restore");
         let r = restore(&conn).unwrap();
-        assert_eq!(r.restored.len(), BUILTINS.len());
+        assert_eq!(r.restored.len(), seeded().count());
         assert!(r.skipped.is_empty());
         assert_eq!(load_note(&conn, guide().id).unwrap().unwrap().content, guide().content);
-        let back = load_note(&conn, theme.id).unwrap().unwrap();
-        assert_eq!(back.content_type, crate::content_type::CSS);
-        assert!(back.fields.iter().any(|f| f.name == "coqui:theme"));
-        // the mark is gone, so a later delete works the same way again
-        let marks: i64 = crate::app_data::list(&conn, crate::app_data::BUILTIN).unwrap().len() as i64;
-        assert_eq!(marks, 0);
+        assert!(load_note(&conn, BUILTINS[1].id).unwrap().is_some());
+        assert!(crate::app_data::list(&conn, crate::app_data::BUILTIN).unwrap().is_empty());
     }
 
     #[test]
     fn restoring_leaves_a_note_that_holds_a_builtins_title_and_names_it() {
         let conn = crate::db::open_scratch().unwrap();
-        write_note(
-            &conn,
-            &NoteIn { id: "mine".into(), title: "How to write a note".into(), content: "x".into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() },
-        )
-        .unwrap();
+        write_note(&conn, &NoteIn { id: "mine".into(), title: "How to write a note".into(), content: "x".into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() }).unwrap();
         let r = restore(&conn).unwrap();
         assert_eq!(r.skipped, vec!["How to write a note".to_string()]);
         assert_eq!(load_note(&conn, "mine").unwrap().unwrap().content, "x");
-    }
-
-    #[test]
-    fn the_font_settings_are_three_tagged_notes_found_by_role() {
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        let notes = font_settings_in(&conn).unwrap();
-        let mut roles: Vec<String> = notes.iter().map(|n| n.fields.iter().find(|f| f.name == "role").unwrap().text.clone()).collect();
-        roles.sort();
-        assert_eq!(roles, ["baseline", "mono", "system"]);
-        assert!(notes.iter().all(|n| n.tags == [FONT_SETTING_TAG]));
-        let size = |role: &str| notes.iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).and_then(|n| n.fields.iter().find(|f| f.name == "font.size")).map(|f| f.text.clone());
-        assert_eq!((size("system"), size("baseline"), size("mono")), (None, None, None), "the shipped fonts leave size to the theme");
-    }
-
-    #[test]
-    fn a_vault_with_old_font_settings_keeps_them_in_the_new_notes() {
-        let conn = crate::db::open_scratch().unwrap();
-        write_note(
-            &conn,
-            &NoteIn {
-                id: "old-settings".into(),
-                title: "@:/settings".into(),
-                content: "".into(),
-                tags: vec![],
-                fields: [("font.baseline", "Georgia, serif"), ("font.baseline.size", "17"), ("font.mono.smoothing", "antialiased"), ("font.system.weight", "")]
-                    .iter()
-                    .map(|(n, t)| FieldIn { name: (*n).into(), text: (*t).into() })
-                    .collect(),
-                content_type: crate::content_type::NOTE.into(),
-            },
-        )
-        .unwrap();
-        seed(&conn).unwrap();
-        let field = |role: &str, name: &str| {
-            font_settings_in(&conn).unwrap().into_iter().find(|n| n.fields.iter().any(|f| f.name == "role" && f.text == role)).and_then(|n| n.fields.into_iter().find(|f| f.name == name)).map(|f| f.text)
-        };
-        assert_eq!(field("baseline", "font.family").as_deref(), Some("Georgia, serif"));
-        assert_eq!(field("baseline", "font.size").as_deref(), Some("17"));
-        assert_eq!(field("mono", "font.smoothing").as_deref(), Some("antialiased"));
-        assert_eq!(field("system", "font.weight"), None, "an empty old value is not copied");
-        assert_eq!(field("system", "font.size"), None, "what the old vault did not choose is left to the theme");
-        assert_eq!(field("baseline", "font.smoothing"), None, "smoothing was for the fixed-width font only");
-    }
-
-    #[test]
-    fn system_notes_have_the_at_icon_and_settings_is_labelled() {
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        let field = |id: &str, name: &str| load_note(&conn, id).unwrap().unwrap().fields.into_iter().find(|f| f.name == name).map(|f| f.text);
-        for b in BUILTINS {
-            let want = if b.tags.contains(&FONT_SETTING_TAG) { Some("icon:text-aa".to_string()) } else if b.title.starts_with("@:/") { Some(default_system_icon(b.content_type).to_string()) } else { None };
-            assert_eq!(field(b.id, SYSTEM_ICON_FIELD), want, "{}", b.title);
-            // `icon` is an ordinary field: a shipped note has one only to hand it to the notes made from it (the annotation template)
-            let own = b.fields.iter().find(|(n, _)| *n == "icon").map(|(_, t)| t.to_string());
-            assert_eq!(field(b.id, "icon"), own, "{}", b.title);
-        }
-        assert_eq!(field("builtin:settings", "label").as_deref(), Some("Settings"));
-        assert_eq!(field("builtin:settings", "ui.theme").as_deref(), Some("@:/ui/styles/tomorrow-day"));
-    }
-
-    #[test]
-    fn raw_telemetry_is_a_seeded_theme_note() {
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        let n = load_note(&conn, "builtin:theme-raw-telemetry").unwrap().unwrap();
-        assert_eq!(n.content_type, crate::content_type::CSS);
-        assert!(n.fields.iter().any(|f| f.name == "coqui:theme" && f.text == "true"));
-        assert!(n.content.contains("--current-bg") && n.content.contains(".ui-callout"));
     }
 
     #[test]
@@ -1150,11 +746,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
         let (resolved, dangling): (i64, i64) = conn
-            .query_row(
-                "SELECT count(dst_id), count(*) - count(dst_id) FROM note_edge WHERE src_id = ?1",
-                [guide().id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .query_row("SELECT count(dst_id), count(*) - count(dst_id) FROM note_edge WHERE src_id = ?1", [guide().id], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         // four links name the guide itself (two as tags, two in double brackets) and one names a note that does not exist;
         // the URL is not an edge, and the examples inside code tags are not links
@@ -1165,14 +757,9 @@ mod tests {
     fn seeding_again_changes_nothing_and_keeps_the_users_edits() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        write_note(
-            &conn,
-            &NoteIn { id: guide().id.into(), title: "How to write a note".into(), content: "my own version".into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() },
-        )
-        .unwrap();
+        write_note(&conn, &NoteIn { content: "my own version".into(), ..as_note(guide()) }).unwrap();
         seed(&conn).unwrap();
-        let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, BUILTINS.len() as i64);
+        assert_eq!(count(&conn), seeded().count() as i64);
         assert_eq!(load_note(&conn, guide().id).unwrap().unwrap().content, "my own version");
     }
 
@@ -1180,28 +767,18 @@ mod tests {
     fn a_renamed_guide_is_not_brought_back() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        write_note(
-            &conn,
-            &NoteIn { id: guide().id.into(), title: "Note cheat sheet".into(), content: guide().content.into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() },
-        )
-        .unwrap();
+        write_note(&conn, &NoteIn { title: "Note cheat sheet".into(), ..as_note(guide()) }).unwrap();
         seed(&conn).unwrap();
-        let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, BUILTINS.len() as i64);
+        assert_eq!(count(&conn), seeded().count() as i64);
         assert!(find_note_id(&conn, "How to write a note").is_err());
     }
 
     #[test]
     fn a_note_that_already_has_the_title_is_left_alone() {
         let conn = crate::db::open_scratch().unwrap();
-        write_note(
-            &conn,
-            &NoteIn { id: "mine".into(), title: "How to write a note".into(), content: "mine".into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() },
-        )
-        .unwrap();
+        write_note(&conn, &NoteIn { id: "mine".into(), title: "How to write a note".into(), content: "mine".into(), tags: vec![], fields: vec![], content_type: crate::content_type::NOTE.into() }).unwrap();
         seed(&conn).unwrap();
-        let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, BUILTINS.len() as i64);
+        assert_eq!(count(&conn), seeded().count() as i64);
         assert_eq!(load_note(&conn, "mine").unwrap().unwrap().content, "mine");
     }
 
@@ -1210,11 +787,9 @@ mod tests {
         let p = crate::markup::parse_full(guide().content);
         assert!(p.errors.is_empty(), "{:?}", p.errors);
         let html = crate::node::to_html(&p.tree);
-        // examples inside code tags and backticks are text, never live tags
         assert!(html.contains("&lt;view note=&quot;Dose table&quot;/&gt;"));
         assert!(html.contains("<code>&lt;link to=&quot;No such note yet&quot;/&gt;</code>"));
         assert!(!html.contains("<view"));
-        // the live examples are real links
         assert!(html.contains("<a data-target=\"How to write a note\">this guide</a>"));
         assert!(html.contains("<a href=\"https://example.com\">a website</a>"));
         assert!(html.contains("<th>You type</th>"));
@@ -1228,97 +803,15 @@ mod tests {
     fn only_the_app_sets_coqui_system() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        let kind = |id: &str| load_note(&conn, id).unwrap().unwrap().fields.iter().find(|f| f.name == SYSTEM_FIELD).map(|f| f.text.clone());
-        assert_eq!(kind("builtin:settings").as_deref(), Some("setting"));
-        assert_eq!(kind("builtin:component-notes").as_deref(), Some("component"));
-        assert_eq!(kind("builtin:font-mono").as_deref(), Some("font"));
-        assert_eq!(kind("builtin:template-chat").as_deref(), Some("template"));
-        assert_eq!(kind("builtin:thumbnail-note").as_deref(), Some("thumbnail"));
-        // a user's save that carries it is refused, and the note is not stored
-        let mine = NoteIn { id: "mine".into(), title: "Mine".into(), content: "x".into(), tags: vec![], fields: vec![FieldIn { name: SYSTEM_FIELD.into(), text: "theme".into() }], content_type: crate::content_type::NOTE.into() };
+        let kind = |id: &str| load_note(&conn, id).unwrap().unwrap().fields.iter().find(|f| f.name == crate::note::SYSTEM_FIELD).map(|f| f.text.clone());
+        assert_eq!(kind(CHAT_DEFAULTS_ID).as_deref(), Some("template"));
+        let mine = NoteIn { id: "mine".into(), title: "Mine".into(), content: "x".into(), tags: vec![], fields: vec![FieldIn { name: crate::note::SYSTEM_FIELD.into(), text: "theme".into() }], content_type: crate::content_type::NOTE.into() };
         assert!(write_note(&conn, &mine).unwrap_err().contains("coqui:system"));
         assert!(load_note(&conn, "mine").unwrap().is_none());
-        // forced into the database anyway, it is not shown and not found
         conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('forced', 'Forced', 'x', 'text/vnd.coqui', '2026-01-01', '2026-01-01')", []).unwrap();
         conn.execute("INSERT INTO note_field (note_id, name, value_type, value_text) VALUES ('forced', 'coqui:system', 'text', 'theme')", []).unwrap();
         assert_eq!(kind("forced"), None);
-        let found: i64 = conn.query_row("SELECT count(*) FROM notes n WHERE n.id = 'forced' AND (n.id LIKE 'builtin:%' AND EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = 'coqui:system'))", [], |r| r.get(0)).unwrap();
-        assert_eq!(found, 0);
-        // a copy of a system note is an ordinary note
-        let copy = crate::note::clone_note(&conn, "builtin:settings", "My settings").unwrap();
+        let copy = crate::note::clone_note(&conn, CHAT_DEFAULTS_ID, "My chat").unwrap();
         assert_eq!(kind(&copy), None);
-    }
-
-    #[test]
-    fn the_shipped_templates_make_the_journal_and_reference_notes_and_a_damaged_one_falls_back() {
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        let date: jiff::civil::Date = "2026-11-18".parse().unwrap();
-        // a day of the journal: the template's tags and text, `:journal`'s own title
-        let day = crate::journal::open_in(&conn, Some("2026-11-18"), date).unwrap();
-        assert_eq!((day.note.title.as_str(), day.saved, day.note.tags.clone()), ("2026/11/18", false, vec!["Journal".to_string()]));
-        assert_eq!(day.note.content, crate::journal::prefab_content(date), "the shipped template makes what the built-in prefab did");
-        // your own journal template changes the next day's note
-        let t = load_note(&conn, "builtin:template-journal").unwrap().unwrap();
-        let edit = |content: &str| NoteIn { id: t.id.clone(), title: t.title.clone(), content: content.into(), content_type: t.content_type.clone(), tags: t.tags.clone(), fields: t.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() };
-        write_note(&conn, &edit("# {heading}\n\n## Plan\n\n<interstitial-log date=\"{date}\"/>\n")).unwrap();
-        assert!(crate::journal::open_in(&conn, Some("2026-11-19"), date).unwrap().note.content.starts_with("# November 19 2026\n\n## Plan"));
-        // a template without the log is damaged: the built-in prefab is used
-        write_note(&conn, &edit("nothing here")).unwrap();
-        assert_eq!(crate::journal::open_in(&conn, Some("2026-11-20"), date).unwrap().note.content, crate::journal::prefab_content("2026-11-20".parse().unwrap()));
-
-        // a reference: bibtex tag, the entry's own fields by their BibTeX names, the table
-        let mut found = crate::citation::Citation { entry_type: "book".into(), ..Default::default() };
-        found.set("title", "The Mountain Is You");
-        found.set("author", "Wiest, Brianna");
-        found.set("year", "2020");
-        let title = crate::citation::create_reference(&conn, "/a/b.pdf", &found).unwrap();
-        assert_eq!(title, "wiest2020");
-        let r = load_note(&conn, &crate::note::find_note_id(&conn, &title).unwrap()).unwrap().unwrap();
-        assert_eq!(r.tags, ["bibtex"]);
-        let mut names: Vec<&str> = r.fields.iter().map(|f| f.name.as_str()).collect();
-        names.sort();
-        assert_eq!(names, ["author", "bibtex-title", "coqui:captured-path", "entrytype", "year"], "no field stands for what is missing");
-        assert!(r.content.contains("| year | <view field=\"year\"/> |"), "{}", r.content);
-        // your reference template can add a tag
-        let rt = load_note(&conn, "builtin:template-reference").unwrap().unwrap();
-        write_note(&conn, &NoteIn { id: rt.id.clone(), title: rt.title.clone(), content: rt.content.clone(), content_type: rt.content_type.clone(), tags: vec!["template".into(), "bibtex".into(), "to-read".into()], fields: rt.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect() }).unwrap();
-        let mut other = found.clone();
-        other.set("title", "Other");
-        let t2 = crate::citation::create_reference(&conn, "/c/d.pdf", &other).unwrap();
-        assert_eq!(t2, "wiest2020a");
-        assert_eq!(load_note(&conn, &crate::note::find_note_id(&conn, &t2).unwrap()).unwrap().unwrap().tags, ["bibtex", "to-read"]);
-    }
-
-    #[test]
-    fn shipped_notes_have_a_title_case_label_and_an_icon_for_their_kind() {
-        let conn = crate::db::open_scratch().unwrap();
-        seed(&conn).unwrap();
-        for b in BUILTINS.iter().filter(|b| b.title.starts_with("@:/")) {
-            let n = load_note(&conn, b.id).unwrap().unwrap();
-            let label = n.fields.iter().find(|f| f.name == "label").map(|f| f.text.as_str()).unwrap_or("");
-            assert!(!label.is_empty() && label.split(' ').all(|w| w.chars().next().is_some_and(|c| c.is_uppercase())), "{}: label \"{label}\" is not Title Case", b.title);
-        }
-        let icon = |id: &str| load_note(&conn, id).unwrap().unwrap().fields.into_iter().find(|f| f.name == SYSTEM_ICON_FIELD).map(|f| f.text);
-        assert_eq!(icon("builtin:template-journal").as_deref(), Some("icon:file-dashed"));
-        assert_eq!(icon("builtin:template-chat").as_deref(), Some("icon:file-dashed"));
-        assert_eq!(icon("builtin:theme-dark").as_deref(), Some("icon:palette"));
-        assert_eq!(icon("builtin:settings").as_deref(), Some("icon:at"));
-        assert_eq!(icon("builtin:font-mono").as_deref(), Some("icon:text-aa"));
-        // an annotation made from its template shows an open book; the template's own icon is the dashed file
-        let a = crate::template::prefab_in(&conn, "@:/template/annotation", "x", &Default::default()).unwrap();
-        assert!(a.fields.iter().any(|f| f.name == "icon" && f.text == "icon:book-open-text"));
-        let icon_of = |template: &str| crate::template::prefab_in(&conn, template, "x", &Default::default()).unwrap().fields.into_iter().find(|f| f.name == "icon").map(|f| f.text);
-        assert_eq!(icon_of("@:/template/journal").as_deref(), Some("icon:notebook"));
-        assert_eq!(icon_of("@:/template/chat").as_deref(), Some("icon:chat-dots"));
-        assert!(!a.fields.iter().any(|f| f.name == "label"), "a template's label is the template's, not the note's");
-    }
-
-    #[test]
-    fn no_shipped_template_shows_an_error_when_it_is_viewed() {
-        for b in BUILTINS.iter().filter(|b| crate::content_type::is_template(b.content_type)) {
-            let html = crate::note::render_page(None, b.content, b.content_type, None);
-            assert!(!html.contains("class=\"error\""), "{}: {html}", b.title);
-        }
     }
 }

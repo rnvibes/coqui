@@ -136,6 +136,7 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     add_column(conn, "note_field", "value_wall_start", "TEXT")?;
     add_column(conn, "note_field", "value_wall_end", "TEXT")?;
     settle_times(conn)?;
+    crate::search::init(conn)?;
     if from.is_none() {
         before_formats(conn)?;
     }

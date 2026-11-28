@@ -100,13 +100,7 @@ fn old_references_are_brought_up_to_bibtex_names_once() {
         "| Field | Value |\n|---|---|\n| title | <view field=\"bibtex-title\"/> |",
     );
     old("r2", "untitled", &[("bibtex-type", "misc"), ("bibtex-title", "Untitled"), ("bibtex-authors", "Anonymous"), ("bibtex-year", "n.d.")], "My own words about it.");
-    // the shipped template had the old fields too
-    let t = load_note(&conn, "builtin:template-reference").unwrap().unwrap();
-    let mut tf: Vec<FieldIn> = t.fields.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }).collect();
-    tf.push(FieldIn { name: "bibtex-authors".into(), text: "{authors}".into() });
-    write_note(&conn, &NoteIn { id: t.id.clone(), title: t.title.clone(), content: t.content.clone(), content_type: t.content_type.clone(), tags: t.tags.clone(), fields: tf }).unwrap();
-
-    assert_eq!(migrate(&conn).unwrap(), 3);
+    assert_eq!(migrate(&conn).unwrap(), 2);
     let r1 = fields_of(&conn, "bhagat2003");
     for want in [("entrytype", "article"), ("author", "Bhagat, E. and Floury, J."), ("year", "2003"), ("journal", "Social Text"), ("doi", "10.1000/x1"), ("bibtex-title", "On Occupy"), ("coqui:captured-path", "/a.pdf")] {
         assert!(r1.contains(&(want.0.into(), want.1.into())), "{want:?} in {r1:?}");
@@ -117,8 +111,6 @@ fn old_references_are_brought_up_to_bibtex_names_once() {
     let r2 = fields_of(&conn, "untitled");
     assert_eq!(r2, [("entrytype".to_string(), "misc".to_string())], "the placeholders were never data");
     assert_eq!(load_note(&conn, "r2").unwrap().unwrap().content, "My own words about it.", "a body you wrote is kept");
-    let tmpl = fields_of(&conn, "@:/template/reference");
-    assert!(!tmpl.iter().any(|(n, _)| n == "bibtex-authors") && tmpl.contains(&("entrytype".into(), "{entrytype}".into())), "{tmpl:?}");
     // and once is enough
     assert_eq!(migrate(&conn).unwrap(), 0);
 }

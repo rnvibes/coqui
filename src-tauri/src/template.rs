@@ -147,10 +147,18 @@ pub fn title_of(conn: &Connection, template: &NoteOut, vars: &Vars, now: jiff::T
     Ok(Some(title))
 }
 
+/// The template titled `title`: the app's own (a prefab, see `builtin::PREFABS`), else a note of the user's.
+pub fn load_template(conn: &Connection, title: &str) -> Result<NoteOut, String> {
+    if let Some(p) = crate::builtin::prefab(title) {
+        return Ok(p);
+    }
+    let id = find_note_id(conn, title)?;
+    load_note(conn, &id)?.ok_or_else(|| format!("no template titled \"{title}\""))
+}
+
 /// `title_of` for the template titled `template`: the title a note made from it gets now, before it is made unique.
 pub fn title_for(conn: &Connection, template: &str) -> Result<Option<String>, String> {
-    let id = find_note_id(conn, template)?;
-    let template = load_note(conn, &id)?.ok_or_else(|| format!("no template titled \"{template}\""))?;
+    let template = load_template(conn, template)?;
     title_of(conn, &template, &Vars::new(), jiff::Timestamp::now())
 }
 
@@ -172,8 +180,7 @@ pub fn unique_title(conn: &Connection, base: &str) -> Result<String, String> {
 /// What the template titled `template` would make, not written: `None` when there is no such template or it cannot be
 /// cloned. Callers that have a built-in way to make the note use it then, so a damaged template never stops the feature.
 pub fn prefab_in(conn: &Connection, template: &str, title: &str, vars: &Vars) -> Option<NoteIn> {
-    let id = find_note_id(conn, template).ok()?;
-    let template = load_note(conn, &id).ok()??;
+    let template = load_template(conn, template).ok()?;
     // a title that cannot be worked out leaves the title empty for the caller to ask for
     let title = match title.trim() {
         "" => title_of(conn, &template, vars, jiff::Timestamp::now()).ok().flatten().and_then(|t| unique_title(conn, &t).ok()).unwrap_or_default(),
@@ -192,8 +199,7 @@ pub fn fill_template(state: crate::session::VaultState, template: String, title:
 
 /// Write the clone of the template titled `template` as a new note called `title`, and return it.
 pub fn new_from_template_in(conn: &Connection, template: &str, title: &str) -> Result<NoteOut, String> {
-    let template_id = find_note_id(conn, template)?;
-    let template = load_note(conn, &template_id)?.ok_or_else(|| format!("no template titled \"{template}\""))?;
+    let template = load_template(conn, template)?;
     let id = uuid::Uuid::new_v4().to_string();
     // no title given: the template's own, made unique
     let title = match title.trim() {

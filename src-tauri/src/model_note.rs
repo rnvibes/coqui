@@ -731,6 +731,45 @@ pub fn model_unload(state: crate::session::VaultState, note_id: String) -> Resul
     Ok(status(&c.path))
 }
 
+/// A model's note as Settings shows it: the note, whether its file is where it says, and how it is in memory.
+#[derive(serde::Serialize)]
+pub struct Listed {
+    pub note: NoteOut,
+    /// Its file is there.
+    pub found: bool,
+    /// `unloaded`, `loading`, `loaded`, `busy`, or why it failed.
+    pub status: String,
+    /// A model that answers, as opposed to a projector or one that only embeds.
+    pub chats: bool,
+}
+
+/// Every model's note, by title.
+pub fn models_in(conn: &Connection) -> Result<Vec<Listed>, String> {
+    let ids: Vec<String> = conn
+        .prepare("SELECT n.id FROM notes n WHERE EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?1) ORDER BY lower(n.title), n.title")
+        .map_err(|e| e.to_string())?
+        .query_map([FIELD_FILE], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(note) = load_note(conn, &id)? else { continue };
+        let path = full_path(plain(&note, FIELD_PATH)).unwrap_or_default();
+        let found = !path.is_empty() && Path::new(&path).is_file();
+        let chats = cannot_chat(&note).is_none();
+        out.push(Listed { status: if path.is_empty() { "unloaded".into() } else { status(&path) }, found, chats, note });
+    }
+    Ok(out)
+}
+
+#[tauri::command(async)]
+pub fn model_list(state: crate::session::VaultState) -> Result<Vec<Listed>, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
+    models_in(&session.conn)
+}
+
 /// A chat was opened: a model that says `lazy-load: false` is loaded now. A chat with no model is not an error here.
 #[tauri::command(async)]
 pub fn model_prepare(state: crate::session::VaultState, note_id: String) {
@@ -796,6 +835,27 @@ pub mod tests {
 
     fn settled(conn: &Connection, id: &str) -> NoteOut {
         with_settings(conn, &load_note(conn, id).unwrap().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn models_are_listed_for_settings_and_are_not_the_users_notes() {
+        let conn = vault();
+        let dir = Dir::new();
+        let id = import(&conn, &chat_model(&dir, "g.gguf")).unwrap();
+        let eye = import(&conn, &dir.file("eye.gguf", &[("general.name", t("Gemma")), ("general.type", t("mmproj"))])).unwrap();
+        let listed = models_in(&conn).unwrap();
+        let row = |id: &str| listed.iter().find(|m| m.note.id == id).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(row(&id).found && row(&id).chats && row(&id).status == "unloaded");
+        assert!(!row(&eye).chats, "a projector does not answer");
+        // gone from where it was, it says so
+        std::fs::remove_file(dir.0.join("g.gguf")).unwrap();
+        assert!(!models_in(&conn).unwrap().iter().find(|m| m.note.id == id).unwrap().found);
+        // they are the app's data: not in the Notes panel, nor found by search
+        let internal = crate::builtin::internal_ids(&conn).unwrap();
+        assert!(internal.contains(&id) && internal.contains(&eye));
+        assert!(!crate::notes_panel::list_in(&conn, true, true).unwrap().iter().any(|n| n.id == id));
+        assert!(!crate::search::search_in(&conn, "Gemma", 10).unwrap().iter().any(|h| h.id == id || h.id == eye));
     }
 
     #[test]

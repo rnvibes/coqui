@@ -577,7 +577,7 @@ pub fn note_label(id: String, title: String) -> String {
     label_of(&id, &title)
 }
 
-fn label_of(id: &str, title: &str) -> String {
+pub(crate) fn label_of(id: &str, title: &str) -> String {
     let title = title.trim();
     if title.is_empty() {
         format!("Untitled ({})", id.chars().take(8).collect::<String>())
@@ -586,7 +586,6 @@ fn label_of(id: &str, title: &str) -> String {
     }
 }
 
-pub const LABEL_FIELD: &str = "label";
 
 fn display_label(id: &str, title: &str, custom_label: Option<&str>) -> String {
     if let Some(custom) = custom_label.map(str::trim).filter(|s| !s.is_empty()) {
@@ -644,10 +643,11 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
 pub fn list_notes(state: crate::session::VaultState) -> Result<Vec<NoteRef>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
-    list_notes_in(&session.conn)
+    // what the app keeps for itself (the settings, the chat defaults, the models) is not the page's to list
+    let internal = crate::builtin::internal_ids(&session.conn)?;
+    Ok(list_notes_in(&session.conn)?.into_iter().filter(|n| !internal.contains(&n.id)).collect())
 }
 
-pub const THEME_FIELD: &str = "coqui:theme";
 /// Marks a note the app ships, with its kind as the value (`setting`, `sidebar`, `font`, `theme`). Only the app sets it,
 /// and only on its own notes (a built-in's id starts `builtin:`): a save that carries it from anywhere else is refused,
 /// and a note that has it without being one of the app's own is shown without it and is not found by `:system`.
@@ -655,42 +655,6 @@ pub const SYSTEM_FIELD: &str = "coqui:system";
 
 pub fn is_builtin_id(id: &str) -> bool {
     id.starts_with("builtin:")
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct ThemeRef {
-    pub id: String,
-    pub title: String,
-    pub label: String,
-}
-
-/// Every `text/css` note whose `coqui:theme` field is true, sorted by display label.
-pub fn list_themes_in(conn: &Connection) -> Result<Vec<ThemeRef>, String> {
-    let sql = "SELECT n.id, n.title, COALESCE(NULLIF(trim(lbl.value_text), ''), n.title) AS label
-               FROM notes n
-               JOIN note_field f ON f.note_id = n.id
-               LEFT JOIN note_field lbl ON lbl.note_id = n.id AND lbl.name = ?3
-               WHERE n.content_type = ?1
-                 AND f.name = ?2
-                 AND ((f.value_type = 'boolean' AND f.value_bool = 1)
-                   OR (f.value_type = 'text' AND lower(trim(f.value_text)) = 'true'))
-               GROUP BY n.id
-               ORDER BY lower(label), label, n.id";
-    conn.prepare(sql)
-        .map_err(|e| e.to_string())?
-        .query_map([crate::content_type::CSS, THEME_FIELD, LABEL_FIELD], |r| {
-            Ok(ThemeRef { id: r.get(0)?, title: r.get(1)?, label: r.get(2)? })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn list_themes(state: crate::session::VaultState) -> Result<Vec<ThemeRef>, String> {
-    let guard = crate::vault::hold(&state.session);
-    let session = guard.as_ref().ok_or_else(no_vault)?;
-    list_themes_in(&session.conn)
 }
 
 /// The note with this title, exactly: titles are unique and case-sensitive.
@@ -872,7 +836,7 @@ pub fn delete_row(conn: &Connection, id: &str) -> Result<(), String> {
     if removed == 0 {
         return Err("that note is gone".into());
     }
-    if crate::builtin::BUILTINS.iter().any(|b| b.id == id) {
+    if crate::builtin::BUILTINS.iter().chain(crate::builtin::HIDDEN).any(|b| b.id == id) {
         crate::app_data::set(conn, crate::app_data::BUILTIN, &crate::builtin::deleted_key(id), "1")?;
     }
     Ok(())
