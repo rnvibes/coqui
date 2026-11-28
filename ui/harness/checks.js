@@ -1237,6 +1237,16 @@ export async function runChecks() {
   replBox().value = '';
   replBox().dispatchEvent(new Event('input', { bubbles: true }));
   check('repl: and shrinks again when it is cleared', replBox().offsetHeight < boxLine * 2, replBox().offsetHeight);
+  {
+    const font = (q) => { const c = getComputedStyle($(q)); return [c.fontFamily, c.fontSize, c.lineHeight, c.fontWeight].join(' | '); };
+    const root = getComputedStyle(document.documentElement);
+    check(
+      'repl: the log, the prompt and what is typed are all the Code font as Settings has it, its size and spacing too',
+      font('#note-view.repl-note pre') === font('#note-view .repl-prompt') && font('#note-view .repl-input') === font('#note-view .repl-prompt') &&
+        getComputedStyle(replBox()).fontSize === root.getPropertyValue('--font-mono-size').trim(),
+      { log: font('#note-view.repl-note pre'), prompt: font('#note-view .repl-prompt'), input: font('#note-view .repl-input') },
+    );
+  }
   replBox().value = '(car 1)';
   key(replBox(), 'Enter');
   await wait(400);

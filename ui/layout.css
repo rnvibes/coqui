@@ -2018,12 +2018,22 @@
   }
 
   /* a REPL note reads like a terminal: one monospace page of what was typed and answered, the prompt on the line after
-     the last answer, no boxes. Anywhere on the page is the input (see note.js). */
+     the last answer, no boxes. Anywhere on the page is the input (see note.js). All of it is the Code font as Settings
+     has it, its size, spacing and weight too, so the prompt is set like the log above it */
   #note-view.repl-note:not([hidden]) {
     display: flex;
     flex-direction: column;
     font-family: var(--font-mono);
     cursor: text;
+  }
+
+  /* the log and the prompt, not the header above them, which is the note's like any other */
+  #note-view.repl-note > note > :is(.note-body, footer) {
+    font-size: var(--font-mono-size, 1rem);
+    line-height: var(--font-mono-line-height, normal);
+    letter-spacing: var(--font-mono-letter-spacing, normal);
+    font-weight: var(--font-mono-weight, 400);
+    -webkit-font-smoothing: var(--font-mono-smoothing, auto);
   }
 
   /* a long line wraps at the edge, at a space where there is one and in the middle of a word where there is not, and
