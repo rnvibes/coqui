@@ -156,7 +156,10 @@ pub fn search_in(conn: &Connection, typed: &str, limit: usize) -> Result<Vec<Hit
         .collect::<Result<_, _>>()
         .map_err(err)?;
     let words: Vec<String> = typed.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    // what the app keeps for itself (the settings, the models) is never found
+    let internal = crate::builtin::internal_ids(conn)?;
     rows.into_iter()
+        .filter(|(id, _, _)| !internal.contains(id))
         .map(|(id, title, content)| {
             Ok(Hit {
                 label: crate::note::label_of(&id, &title),

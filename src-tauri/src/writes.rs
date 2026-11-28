@@ -185,8 +185,7 @@ fn create(conn: &Connection, title: &str, edit: &Edit) -> Result<NoteIn, String>
     let id = uuid::Uuid::new_v4().to_string();
     let mut note = match from {
         Some(t) => {
-            let tid = crate::note::find_note_id(conn, t)?;
-            let template = load_note(conn, &tid)?.ok_or_else(|| format!("no template titled \"{t}\""))?;
+            let template = crate::template::load_template(conn, t)?;
             crate::template::clone_of(&template, &id, title)?
         }
         None => NoteIn { id, title: title.to_string(), content: String::new(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![] },

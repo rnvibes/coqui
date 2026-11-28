@@ -255,28 +255,35 @@ test('settings fields merge, update, and clear cleanly while preserving other fi
   ]);
 });
 
-test('font-setting notes ask for custom properties by role, and an empty field asks for nothing', async () => {
-  const { fontVars, FONT_ROLES, isFontSetting } = await import('../settings.js');
+test('settings are the theme picked, its palette and fonts, with what the note lacks taken from the theme', async () => {
+  const { settingsVars, themeFields, themeById, themeIdOf, firstFontName, FONT_ROLES, DEFAULT_THEME } = await import('../settings.js');
+  const { THEMES } = await import('../themes.js');
   assert.deepEqual(Object.keys(FONT_ROLES), ['system', 'baseline', 'mono']);
-  const note = (role, fields) => ({ tags: ['font-setting'], fields: [{ name: 'role', text: role }, ...Object.entries(fields).map(([name, text]) => ({ name, text }))] });
-  assert.deepEqual(fontVars([note('baseline', { 'font.family': 'Georgia, serif', 'font.size': '17', 'font.line-height': '1.6', 'font.weight': '300' })]), {
-    '--font-baseline': 'Georgia, serif',
-    '--font-baseline-size': '17px',
-    '--font-baseline-line-height': '1.6',
-    '--font-baseline-weight': '300',
-  });
-  // empty means the theme's font: nothing is set, so --font-sans and --font-monospace-default show through
-  assert.deepEqual(fontVars([note('system', { 'font.family': '', 'font.size': ' ' }), note('mono', {})]), {});
-  assert.deepEqual(fontVars([note('mono', { 'font.smoothing': 'antialiased', 'font.size': '13px' })]), { '--font-mono-smoothing': 'antialiased', '--font-mono-size': '13px' });
-  assert.deepEqual(fontVars([note('baseline', { 'font.letter-spacing': '-0.2' }), note('system', { 'font.letter-spacing': '0.05em' })]), { '--font-baseline-letter-spacing': '-0.2px', '--font-system-letter-spacing': '0.05em' });
-  // smoothing is the fixed-width font's only; a note with no known role is ignored
-  assert.deepEqual(fontVars([note('system', { 'font.smoothing': 'none' }), note('weird', { 'font.family': 'x' }), { fields: [] }]), {});
-  assert.equal(isFontSetting({ tags: ['font-setting', 'x'] }), true);
-  const { firstFontName } = await import('../settings.js');
+  assert.equal(THEMES.length, 21);
+  assert.ok(!THEMES.some((t) => /brutalist|telemetry/.test(t.id)), 'the brutalist themes are gone');
+  for (const t of THEMES) {
+    assert.ok(t.colors.accent && t.colors['bg-surface'] && t.colors['text-main'], t.id);
+    assert.ok(t.fonts.system.family && t.fonts.baseline.family && t.fonts.mono.family, t.id);
+  }
+  // nothing chosen is the default theme
+  const none = settingsVars([]);
+  assert.equal(none.theme.id, DEFAULT_THEME);
+  assert.equal(none.vars['--accent'], themeById(DEFAULT_THEME).colors.accent);
+  // picking a theme puts all of it on the note; one color changed after is that color only
+  const nord = themeById('nord');
+  const fields = Object.entries(themeFields(nord)).filter(([, v]) => v).map(([name, text]) => ({ name, text }));
+  assert.ok(fields.some((f) => f.name === 'color.accent') && fields.some((f) => f.name === 'font.mono.family'));
+  const mine = settingsVars([...fields.filter((f) => f.name !== 'color.accent'), { name: 'color.accent', text: '#ff0000' }, { name: 'font.baseline.size', text: '18' }]);
+  assert.equal(mine.vars['--accent'], '#ff0000');
+  assert.equal(mine.vars['--bg-surface'], nord.colors['bg-surface']);
+  assert.equal(mine.vars['--font-baseline-size'], '18px');
+  assert.equal(mine.theme.scheme, 'dark');
+  // an older vault named a theme note
+  assert.equal(themeIdOf(new Map([['ui.theme', '@:/ui/styles/dracula']])), 'dracula');
+  assert.equal(themeIdOf(new Map([['ui.theme', '@:/ui/styles/brutalist-swiss']])), DEFAULT_THEME);
   assert.equal(firstFontName('"SF Mono", "JetBrains Mono", Menlo'), 'SF Mono');
   assert.equal(firstFontName(' Charter, serif'), 'Charter');
   assert.equal(firstFontName('system-ui, sans-serif'), 'System UI');
-  assert.equal(isFontSetting({ tags: ['x'] }), false);
 });
 
 test('appendQuoteContent appends a new quote after <hr />', async () => {
@@ -286,19 +293,6 @@ test('appendQuoteContent appends a new quote after <hr />', async () => {
     `> First quote\n\nMy note\n\n<hr />\n\n${quoteOf('Second quote')}`,
   );
   assert.equal(appendQuoteContent('', 'Only quote'), quoteOf('Only quote'));
-});
-
-test('isThemeNote requires text/css and coqui:theme = true', async () => {
-  const { isThemeNote, THEME_FIELD, THEME_KEY, mergeSettingFields } = await import('../settings.js');
-  assert.equal(isThemeNote({ content_type: 'text/css', fields: [{ name: THEME_FIELD, text: 'true' }] }), true);
-  assert.equal(isThemeNote({ content_type: 'text/css', fields: [{ name: THEME_FIELD, text: ' TRUE ' }] }), true);
-  assert.equal(isThemeNote({ content_type: 'text/css', fields: [] }), false);
-  assert.equal(isThemeNote({ content_type: 'text/css', fields: [{ name: THEME_FIELD, text: 'false' }] }), false);
-  assert.equal(isThemeNote({ content_type: 'text/vnd.coqui', fields: [{ name: THEME_FIELD, text: 'true' }] }), false);
-
-  const merged = mergeSettingFields([], { [THEME_KEY]: 'Warm Paper' });
-  assert.deepEqual(merged, [{ name: 'ui.theme', text: 'Warm Paper' }]);
-  assert.deepEqual(mergeSettingFields(merged, { [THEME_KEY]: '' }), []);
 });
 
 test('callsIn finds the closed @(...) calls, and not one in code or escaped', async () => {

@@ -53,9 +53,10 @@ pub fn list_in(conn: &Connection, by_title: bool, system: bool) -> Result<Vec<Li
             }
         }
     }
+    let internal = crate::builtin::internal_ids(conn)?;
     let mut out = Vec::new();
     for n in refs {
-        if hidden.contains(&n.id) {
+        if hidden.contains(&n.id) || internal.contains(&n.id) {
             continue;
         }
         let is_system = crate::search::is_system(conn, &n.id, &n.title)?;
@@ -92,11 +93,13 @@ pub fn tocs_in(conn: &Connection) -> Result<Vec<Toc>, String> {
         .prepare("SELECT n.id, n.title FROM notes n JOIN note_tag t ON t.note_id = n.id WHERE t.tag = ?1 ORDER BY lower(n.title), n.title")
         .map_err(err)?;
     let rows = stmt.query_map([TOC_TAG], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
-    rows.map(|r| {
-        let (id, title) = r.map_err(err)?;
-        Ok(Toc { label: crate::note::label_of(&id, &title), id, title })
-    })
-    .collect()
+    let internal = crate::builtin::internal_ids(conn)?;
+    rows.filter(|r| !r.as_ref().is_ok_and(|(id, _)| internal.contains(id)))
+        .map(|r| {
+            let (id, title) = r.map_err(err)?;
+            Ok(Toc { label: crate::note::label_of(&id, &title), id, title })
+        })
+        .collect()
 }
 
 #[tauri::command(async)]
@@ -142,8 +145,10 @@ mod tests {
         let titles = |by_title, system| list_in(&conn, by_title, system).unwrap().into_iter().map(|n| n.title).collect::<Vec<_>>();
         assert_eq!(titles(false, false), ["Beta", "Alpha"]);
         assert_eq!(titles(true, false), ["Alpha", "Beta"]);
+        // the app's own notes show only when asked for, and what it keeps for itself (the settings, the chat defaults) never
+        put(&conn, "s", "@:/mine", crate::content_type::NOTE, &[]);
         let all = titles(true, true);
-        assert!(all.len() > 10 && all.iter().any(|t| t.starts_with("@:/")), "{all:?}");
+        assert_eq!(all, ["@:/mine", "Alpha", "Beta", "How to write a note", "How to write scheme"]);
         assert!(!all.contains(&"A chat".to_string()) && !all.contains(&"A quote".to_string()));
     }
 

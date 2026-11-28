@@ -140,7 +140,7 @@ export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, e
     try {
       created = await call('new_from_template', { template: '@:/template/repl', title: '' });
     } catch (e) {
-      return setMessage(`Could not make a REPL: ${e} (its template is @:/template/repl; :restore-initial-notes brings it back)`);
+      return setMessage(`Could not make a REPL: ${e}`);
     }
     await showLoaded(created);
     void refreshSidebar();

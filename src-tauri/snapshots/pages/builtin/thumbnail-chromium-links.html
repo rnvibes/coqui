@@ -1,8 +1,0 @@
-<pre><code class="language-scheme">(lambda rest
-  (let* ([st (__chromium-status)]
-         [conn (cadr (member #:connected st))]
-         [title (cadr (member #:title st))])
-    (if conn
-        (string-append &quot;Links on: &quot; (if title title &quot;active tab&quot;))
-        &quot;Chromium CDP not connected&quot;)))
-</code></pre>

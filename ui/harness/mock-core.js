@@ -137,9 +137,10 @@ const handlers = {
     M.notes.clear();
     return { mode: 'scratch', path: null };
   },
-  list_font_settings: () => [],
+  retired_kept: () => [],
   list_notes: () => {
-    const all = [...M.notes.values()];
+    // what the app keeps for itself (the settings, the chat defaults) is never listed, as in the backend
+    const all = [...M.notes.values()].filter((n) => n.id !== 'builtin:settings' && n.id !== 'builtin:template-chat' && !n.fields.some((f) => f.name === 'model-file'));
     const iconOf = (n) => {
       const f = n.fields?.find((x) => x.name === 'icon');
       const v = f?.text?.trim();
@@ -173,7 +174,7 @@ const handlers = {
     const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     if (!words.length) return [];
     const has = (n) => words.every((w) => `${n.title} ${n.content} ${(n.tags || []).join(' ')}`.toLowerCase().includes(w));
-    return [...M.notes.values()].filter(has).map((n) => {
+    return [...M.notes.values()].filter((n) => has(n) && n.id !== 'builtin:settings' && !n.fields.some((f) => f.name === 'model-file')).map((n) => {
       const flat = n.content.replace(/\s+/g, ' ');
       const at = flat.toLowerCase().indexOf(words[0]);
       const snippet = at < 0 ? '' : `${flat.slice(Math.max(0, at - 20), at)}\u0002${flat.slice(at, at + words[0].length)}\u0003${flat.slice(at + words[0].length, at + 80)}`;
@@ -420,6 +421,15 @@ const handlers = {
     M.notes.set(id, n);
     return n;
   },
+  // a note with `model-file` is a model's, as the app has it
+  model_list: () =>
+    [...M.notes.values()]
+      .filter((n) => n.fields.some((f) => f.name === 'model-file'))
+      .sort((a, b) => a.title.localeCompare(b.title))
+      .map((n) => {
+        const caps = n.fields.find((f) => f.name === 'capabilities')?.text || 'chat';
+        return { note: structuredClone(n), found: !n.fields.some((f) => f.name === 'path' && f.text.includes('gone')), status: M.models?.[n.id] ?? 'unloaded', chats: caps.includes('chat') || !/embed|projector/.test(caps) };
+      }),
   model_status: ({ noteId }) => M.models?.[noteId] ?? 'unloaded',
   model_load: ({ noteId }) => ((M.models ||= {})[noteId] = 'loaded'),
   model_unload: ({ noteId }) => ((M.models ||= {})[noteId] = 'unloaded'),

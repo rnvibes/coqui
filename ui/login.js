@@ -3,7 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { startAurora } from './aurora.js';
 import { showBackups } from './backups.js';
 import { el, icon } from './dom.js';
-import { setThemeCss } from './settings.js';
+import { applySettings } from './settings.js';
 
 let stopAurora = null;
 
@@ -39,8 +39,8 @@ function compactPath(path) {
  * with known vaults, passphrase unlock, safe mode, New, Open file, and Backups.
  */
 export async function showLogin(root, onOpened, selected = null, notice = '') {
-  // Clear any vault theme left over from a previously locked session.
-  setThemeCss('');
+  // The login screen has the default theme, not the one a vault locked a moment ago chose.
+  applySettings([]);
   if (stopAurora) {
     stopAurora();
     stopAurora = null;

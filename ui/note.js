@@ -35,7 +35,7 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
-import { SETTINGS_TITLE, applySettings, isFontSetting, loadFontSettings, loadSettings, nameDefaultFonts, refreshThemeIfActive } from './settings.js';
+import { SETTINGS_ID, SETTINGS_TITLE, applySettings, loadSettings } from './settings.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -192,6 +192,7 @@ export function showNote(root, status, onLock, notice = '') {
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
     onNewChat: () => enqueue(() => newChat()),
+    onAddModel: () => enqueue(() => setupModel()),
     setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
@@ -242,9 +243,7 @@ export function showNote(root, status, onLock, notice = '') {
 
   /** A note that holds a setting was saved (from its editor, or by a control on another note's page): apply it now. */
   function appliedSetting(saved) {
-    if (saved.title === SETTINGS_TITLE) applySettings(saved.fields);
-    if (isFontSetting(saved)) void loadFontSettings();
-    refreshThemeIfActive(saved);
+    if (saved.id === SETTINGS_ID || saved.title === SETTINGS_TITLE) applySettings(saved.fields);
   }
 
   /** This note was changed in the vault under us: take the saved version. */
@@ -649,7 +648,6 @@ export function showNote(root, status, onLock, notice = '') {
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
     addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
     wireUiWidgets(target);
-    nameDefaultFonts(target);
     wireCalendars(target, {
       getNote: () => ({ ...note, everSaved }),
       call,
@@ -1818,4 +1816,10 @@ export function showNote(root, status, onLock, notice = '') {
   refreshSidebar();
   void loadSettings();
   if (notice) setMessage(notice);
+  // the notes the app used to ship that you had edited are kept as your own: say so, once
+  void call('retired_kept').then((kept) => {
+    if (Array.isArray(kept) && kept.length) {
+      setMessage(`The app no longer keeps its themes, fonts and panels as notes. Kept as your own, because you edited them: ${kept.join(', ')}`);
+    }
+  }, () => {});
 }

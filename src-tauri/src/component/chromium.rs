@@ -13,9 +13,6 @@ impl CQComponent for ChromiumPanel {
         "chromium-panel"
     }
 
-    fn params(&self) -> &'static [&'static str] {
-        &["icon", "port"]
-    }
 
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let status = crate::chromium::manager().status();

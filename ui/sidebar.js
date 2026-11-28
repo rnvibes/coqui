@@ -1,5 +1,5 @@
 // The sidebar: the rail of panels, and the panel it opens. The rail and the Notes panel are the app's own (see
-// notes-panel.js); every other panel is drawn from components (see src-tauri/src/component and docs/UI.design.md) as a
+// notes-panel.js), and so is Settings (settings-panel.js); every other panel is drawn from components (see src-tauri/src/component and docs/UI.design.md) as a
 // page, `draw_component(location)`, such as `sidebar.files`. What the user can do in a drawn page is said by `data-*`
 // attributes, and acted on here: `data-panel` opens a panel, `data-fold` folds the sidebar, `a[data-id]` opens a note.
 // What the user changes in a place (a list folded, the panel open) is that place's own, kept by its location.
@@ -9,6 +9,8 @@ import { openCreateEventModal } from './calendar.js';
 import { handleChromiumClick, mountChromiumSelect } from './chromium.js';
 import { libraryAdd } from './library-add.js';
 import { createNotesPanel } from './notes-panel.js';
+import { createSettingsPanel } from './settings-panel.js';
+import { askConfirm } from './dialogs.js';
 import { el, icon } from './dom.js';
 
 const STATE_KEY = 'coqui.sidebar';
@@ -24,7 +26,10 @@ export const PANELS = [
   { location: 'sidebar.calendar', label: 'Calendar', icon: 'calendar' },
   { location: 'sidebar.repl', label: 'REPL', icon: 'terminal' },
   { location: 'sidebar.chromium', label: 'Browser', icon: 'globe' },
+  // at the foot of the rail, above the fold control
+  { location: 'sidebar.settings', label: 'Settings', icon: 'gear-six', foot: true },
 ];
+const SETTINGS = 'sidebar.settings';
 const CALENDAR = 'sidebar.calendar';
 
 /** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
@@ -83,7 +88,7 @@ export function markCurrent(root, id) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, onNewChat, setMessage }) {
+export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
   const state = loadSidebarState();
   // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
   // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
@@ -92,24 +97,35 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   let library = null;
   let ticket = 0;
   const notes = createNotesPanel({ call, state, save: () => saveSidebarState(state), decorate, getCurrentId, setMessage });
+  const settings = createSettingsPanel({
+    call,
+    setMessage,
+    confirm: (heading, text, label) => {
+      const dialogEl = getDialog?.();
+      return dialogEl ? askConfirm(dialogEl, heading, text, label) : Promise.resolve(false);
+    },
+    onAddModel,
+  });
 
   // the rail: an icon for each panel, and the control that folds the sidebar
   const railNav = el('nav', '', { className: 'rail' });
   const railPanels = el('div', '', { className: 'rail-panels' });
+  const railFoot = el('div', '', { className: 'rail-foot' });
   for (const p of PANELS) {
     const a = el('a', '', { href: '#', className: 'rail-panel', title: p.label });
     a.setAttribute('role', 'button');
     a.setAttribute('aria-label', p.label);
     a.dataset.panel = p.location;
     a.append(icon(p.icon));
-    railPanels.append(a);
+    (p.foot ? railFoot : railPanels).append(a);
   }
   const foldControl = el('a', '', { href: '#', className: 'rail-fold', title: 'Fold the sidebar' });
   foldControl.setAttribute('role', 'button');
   foldControl.setAttribute('aria-label', 'Fold the sidebar');
   foldControl.dataset.fold = '';
   foldControl.append(icon('sidebar-simple'));
-  railNav.append(railPanels, foldControl);
+  railFoot.append(foldControl);
+  railNav.append(railPanels, railFoot);
   rail.replaceChildren(railNav);
 
   const paintRail = () => {
@@ -222,6 +238,10 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     if (state.panel === NOTES) {
       if (panel.firstChild !== notes.root || panel.childNodes.length !== 1) panel.replaceChildren(notes.root);
       return notes.refresh();
+    }
+    if (state.panel === SETTINGS) {
+      if (panel.firstChild !== settings.root || panel.childNodes.length !== 1) panel.replaceChildren(settings.root);
+      return settings.refresh();
     }
     let html;
     try {

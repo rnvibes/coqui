@@ -46,9 +46,6 @@ impl CQComponent for ChatsPanel {
     fn name(&self) -> &'static str {
         "chats-panel"
     }
-    fn params(&self) -> &'static [&'static str] {
-        &["icon"]
-    }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let new_btn = Node::el_attrs(
             "a",
@@ -196,9 +193,6 @@ impl CQComponent for ChatSettings {
     fn name(&self) -> &'static str {
         "chat-settings"
     }
-    fn params(&self) -> &'static [&'static str] {
-        &["icon", "template"]
-    }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let conn = cx.scene.conn;
         let title = cx.param("template").unwrap_or(crate::llm::CHAT_TEMPLATE);
@@ -304,9 +298,6 @@ fn annotation_list(cx: &Cx, notes: &[(String, String)]) -> Node {
 impl CQComponent for LibraryPanel {
     fn name(&self) -> &'static str {
         "library-panel"
-    }
-    fn params(&self) -> &'static [&'static str] {
-        &["icon"]
     }
     fn draw(&self, cx: &Cx) -> Result<Node, String> {
         let references = Self::references(cx)?;

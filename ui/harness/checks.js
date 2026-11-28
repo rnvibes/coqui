@@ -315,8 +315,86 @@ export async function runChecks() {
   // the sidebar: a rail with an icon for each panel, Notes first and open; one panel is shown beside it
   const rail = () => $$('aside .rail [data-panel]').map((a) => `${a.dataset.panel}:${a.getAttribute('aria-pressed')}`);
   const pages = () => [!!$('aside .aside-panel .notes-list-aside'), !!$('aside .aside-panel div.file-explorer')];
-  const railOf = (open) => JSON.stringify(['notes', 'chats', 'library', 'files', 'calendar', 'repl', 'chromium'].map((p) => `sidebar.${p}:${p === open}`));
+  const railOf = (open) => JSON.stringify(['notes', 'chats', 'library', 'files', 'calendar', 'repl', 'chromium', 'settings'].map((p) => `sidebar.${p}:${p === open}`));
   check('aside: the rail has every panel, Notes first and open, its panel shown', JSON.stringify(rail()) === railOf('notes') && JSON.stringify(pages()) === '[true,false]', { rail: rail(), pages: pages() });
+
+  // Settings: the gear at the foot of the rail; a theme picked is saved, all of it, on the settings note and applied
+  {
+    check('settings: the gear is at the foot of the rail, above the fold control', !!$('aside .rail .rail-foot [data-panel="sidebar.settings"] .ph-gear-six') && !!$('aside .rail .rail-foot [data-fold]'));
+    panel('settings');
+    await wait(150);
+    const pick = () => $('aside .settings-panel select[data-setting="theme"]');
+    check('settings: the gear opens Settings, on the default theme', JSON.stringify(rail()) === railOf('settings') && pick()?.value === 'folio', { rail: rail(), html: $('aside .aside-panel')?.innerHTML.slice(0, 300) });
+    const accent = () => document.documentElement.style.getPropertyValue('--accent');
+    pick().value = 'nord';
+    pick().dispatchEvent(new Event('change'));
+    await wait(200);
+    const kept = M().notes.get('builtin:settings');
+    const field = (name) => kept?.fields.find((f) => f.name === name)?.text;
+    check('settings: a theme picked puts its colors and fonts on the settings note and on the page', field('theme') === 'nord' && field('color.accent') === '#88c0d0' && !!field('font.mono.family') && accent() === '#88c0d0' && document.documentElement.dataset.scheme === 'dark', { fields: kept?.fields?.slice(0, 5), accent: accent() });
+    const swatch = $('aside .settings-panel input[type=color][data-color="accent"]');
+    swatch.value = '#ff0000';
+    swatch.dispatchEvent(new Event('change'));
+    await wait(150);
+    check('settings: one color changed is that color only', M().notes.get('builtin:settings').fields.find((f) => f.name === 'color.accent')?.text === '#ff0000' && accent() === '#ff0000' && field('color.bg-surface') === '#2e3440');
+    panel('notes');
+    await wait(150);
+    check('settings: the settings note is not in the Notes panel', !$$('aside .notes-panel a[data-id]').some((a) => a.dataset.id === 'builtin:settings'));
+    panel('settings');
+    await wait(150);
+    // back to the default, for the checks after
+    pick().value = 'folio';
+    pick().dispatchEvent(new Event('change'));
+    await wait(150);
+
+    // Models: what new chats start with, and each model, as the fields the app reads off their notes
+    const f = (name, text) => ({ name, text });
+    M().notes.set('builtin:template-chat', { id: 'builtin:template-chat', title: '@:/template/chat', content: '', content_type: 'vnd.note-template', tags: [], revision: 0, fields: [f('model', ''), f('system-prompt', 'Be brief.'), f('thinking', 'on'), f('context-window', ''), f('max-tokens', '')] });
+    M().notes.set('model-g', { id: 'model-g', title: 'Gemma', content: '', content_type: 'text/x-rana', tags: [], revision: 0, fields: [f('model-file', 'gemma.gguf'), f('path', '/m/gemma.gguf'), f('capabilities', 'chat vision'), f('quantization', 'Q4_K_M'), f('file-size', '5000000000'), f('temperature', '0.7'), f('lazy-load', 'true')] });
+    M().notes.set('model-e', { id: 'model-e', title: 'Embedder', content: '', content_type: 'text/x-rana', tags: [], revision: 0, fields: [f('model-file', 'e.gguf'), f('path', '/m/gone/e.gguf'), f('capabilities', 'embed')] });
+    panel('notes');
+    await wait(150);
+    check("models: a model's note is not in the Notes panel", !$$('aside .notes-panel a[data-id]').some((a) => a.dataset.id.startsWith('model-')));
+    panel('settings');
+    await wait(200);
+    const card = (id) => $(`aside .settings-models details[data-model="${id}"]`);
+    const defaults = $('aside .settings-chat-defaults select[data-field="model"]');
+    check(
+      'models: Settings lists each model with its state, and only one that answers can start new chats',
+      !!card('model-g') && !!card('model-e') && card('model-e').textContent.includes('file missing') && card('model-g').textContent.includes('unloaded') &&
+        JSON.stringify([...(defaults?.options || [])].map((o) => o.value)) === JSON.stringify(['', 'Gemma']),
+      { html: $('aside .settings-models')?.innerHTML.slice(0, 400) },
+    );
+    defaults.value = 'Gemma';
+    defaults.dispatchEvent(new Event('change'));
+    await wait(120);
+    const chatField = (name) => M().notes.get('builtin:template-chat').fields.find((x) => x.name === name)?.text;
+    check("models: picking a model for new chats sets the chat defaults' model", chatField('model') === 'Gemma');
+    card('model-g').open = true;
+    const temp = card('model-g').querySelector('input[data-field="temperature"]');
+    temp.value = '0.4';
+    temp.dispatchEvent(new Event('change'));
+    await wait(120);
+    const modelField = (id, name) => M().notes.get(id).fields.find((x) => x.name === name)?.text;
+    check("models: a setting changed is that field of the model's note", !!temp && modelField('model-g', 'temperature') === '0.4' && modelField('model-g', 'quantization') === 'Q4_K_M');
+    check(
+      'models: no field the app does not read is offered, nor a way to open the note',
+      !card('model-g').querySelector('input[data-field="quantization"], input[data-field="model-file"]') && !/open as note/i.test(card('model-g').textContent),
+    );
+    const load = [...card('model-g').querySelectorAll('button')].find((b) => b.textContent === 'Load');
+    load?.click();
+    await wait(200);
+    check(
+      'models: Load loads it, and the card stays open',
+      !!load && card('model-g')?.textContent.includes('loaded') && card('model-g')?.open && [...card('model-g').querySelectorAll('button')].some((b) => b.textContent === 'Unload'),
+    );
+    check('models: one whose file is missing cannot be loaded', ![...card('model-e').querySelectorAll('button')].some((b) => b.textContent === 'Load'));
+    // as they were, for the checks after
+    for (const id of ['model-g', 'model-e', 'builtin:template-chat']) M().notes.delete(id);
+    M().models = {};
+    panel('notes');
+    await wait(100);
+  }
   panel('files');
   await wait(80);
   check('aside: Files shows its own panel in place of Notes', JSON.stringify(rail()) === railOf('files') && JSON.stringify(pages()) === '[false,true]', { rail: rail(), pages: pages() });

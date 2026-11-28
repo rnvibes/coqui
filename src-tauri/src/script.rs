@@ -1234,8 +1234,6 @@ impl Drop for Acting {
 enum Job {
     Begin { global_sources: Vec<String>, reply: Sender<Msg> },
     Eval { source: String, acts: bool, reply: Sender<Msg> },
-    /// Run a component's note: its value as `{"notes": [ids]}` when it is a list of notes, else `{"text": ...}` or a page.
-    EvalComponent { source: String, reply: Sender<Msg> },
     /// As `Eval`, but the result is the value Steel holds, written as Steel writes it: no page, no unquoting.
     Inspect { setup: String, source: String, acts: bool, reply: Sender<Msg> },
     /// Call the function a tag was defined with: the body as nodes, then the attributes as keywords.
@@ -1260,10 +1258,6 @@ const PROMPT_PRELUDE: &str = r##"
   (__edit "rename-field" (__target n) (__field-name from) (__field-name to)))
 (define (coqui:append content #:note [n *self*]) (__edit "append" (__target n) "" content))
 (define (coqui:make-note content . opts) (__make-note content opts))
-;; (def-thumbnail note :show 'hover :locations '(chat editor) (lambda (title . rest) ...)): the note @:/thumbnail/note
-(define-syntax def-thumbnail
-  (syntax-rules ()
-    ((_ name . rest) (__def-thumbnail 'name 'rest))))
 (define (__opt x) (if x (if (string? x) x (number->string x)) ""))
 (define (chat prompt #:note [n #f] #:new-note [nn #f] #:max-tokens [mt #f] #:context-window [cw #f] #:system-prompt [sp #f] #:model [m #f] #:thinking [th 'unset])
   (list 'chat-handle
@@ -1407,78 +1401,6 @@ fn make_note(content: String, opts: Vec<SteelVal>) -> steel::rvals::Result<Strin
     let title = answer.recv().map_err(|_| fail("make-note: the script was stopped".into()))?.map_err(|e| fail(format!("make-note: {e}")))?;
     let _ = tx.send(Msg::Edit(Request { target: Target::Title(title.clone()), edit: Edit::Create { content, content_type, from, tags, fields } }));
     Ok(title)
-}
-
-/// `(__def-thumbnail 'name '(:show hover :locations (chat editor) (lambda ...)))`: makes the note `@:/thumbnail/name`, the
-/// thumbnail of calls of `name` (see thumbnail.rs), with the function as its text. A note of that title that is there
-/// already is the thumbnail to edit, and is left as it is: what is given here never writes over it.
-fn define_thumbnail(name: SteelVal, rest: SteelVal) -> steel::rvals::Result<String> {
-    use crate::thumbnail::{KIND, KIND_FIELD, LOCATIONS_FIELD, NAME_FIELD, SHOW_FIELD, TITLE_PREFIX};
-    let fail = |m: String| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::Generic, m);
-    // a quoted value, as `'(chat editor)` is written inside what is quoted already, is the value
-    let unquote = |v: &SteelVal| match v {
-        SteelVal::ListV(l) if l.len() == 2 && matches!(l.iter().next(), Some(SteelVal::SymbolV(q)) if q.as_str() == "quote") => l.iter().nth(1).cloned().unwrap_or(SteelVal::Void),
-        other => other.clone(),
-    };
-    let word = |v: &SteelVal| match v {
-        SteelVal::StringV(s) => Some(s.to_string()),
-        SteelVal::SymbolV(s) => Some(s.strip_prefix("#:").unwrap_or(s.as_str()).to_string()),
-        _ => None,
-    };
-    let name = word(&name).ok_or_else(|| fail(format!("def-thumbnail: a name first, like note, not {name}")))?;
-    let items: Vec<SteelVal> = match rest {
-        SteelVal::ListV(l) => l.iter().cloned().collect(),
-        other => vec![other],
-    };
-    let (mut show, mut places, mut body) = ("hover".to_string(), "chat".to_string(), None);
-    let mut i = 0;
-    while i < items.len() {
-        let key = match &items[i] {
-            SteelVal::SymbolV(k) if k.starts_with("#:") => k[2..].to_string(),
-            other => {
-                if i + 1 != items.len() {
-                    return Err(fail(format!("def-thumbnail: the function comes last, after :show and :locations, not {other}")));
-                }
-                body = Some(other.to_string());
-                break;
-            }
-        };
-        let value = items.get(i + 1).map(unquote).ok_or_else(|| fail(format!("def-thumbnail: :{key} needs a value")))?;
-        i += 2;
-        match key.as_str() {
-            "show" => show = word(&value).ok_or_else(|| fail(format!("def-thumbnail: :show is hover or inline, not {value}")))?,
-            "locations" => {
-                let list: Vec<SteelVal> = match &value {
-                    SteelVal::ListV(l) => l.iter().cloned().collect(),
-                    other => vec![other.clone()],
-                };
-                let words: Option<Vec<String>> = list.iter().map(word).collect();
-                places = words.ok_or_else(|| fail(format!("def-thumbnail: :locations lists where it previews, like '(chat editor), not {value}")))?.join(" ");
-            }
-            other => return Err(fail(format!("def-thumbnail: :{other} is not one of its keywords: :show and :locations"))),
-        }
-    }
-    if show != "hover" && show != "inline" {
-        return Err(fail(format!("def-thumbnail: :show is hover or inline, not {show}")));
-    }
-    let body = body.ok_or_else(|| fail("def-thumbnail: the function comes last, as (lambda (title . rest) ...)".into()))?;
-    let title = format!("{TITLE_PREFIX}{name}");
-    if load_note_by_title(&title).is_some() {
-        return Ok(format!("{title} is there already: edit that note to change the thumbnail"));
-    }
-    let text = |s: &str| SteelVal::StringV(s.into());
-    let key = |k: &str| SteelVal::SymbolV(format!("#:{k}").into());
-    make_note(
-        format!("{body}\n"),
-        vec![
-            key("title"), text(&title),
-            key("type"), text("scheme"),
-            key(KIND_FIELD), text(KIND),
-            key(NAME_FIELD), text(&name),
-            key(SHOW_FIELD), text(&show),
-            key(LOCATIONS_FIELD), text(&places),
-        ],
-    )
 }
 
 /// `(__edit kind target field value)`: queue a write. Text is written as it is, anything else as the prompt prints it; a
@@ -3203,7 +3125,6 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
             }
             Job::Begin { reply, .. }
             | Job::Eval { reply, .. }
-            | Job::EvalComponent { reply, .. }
             | Job::Inspect { reply, .. }
             | Job::Expand { reply, .. } => reply.clone(),
         };
@@ -3242,33 +3163,12 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
                 }
                 None => Err("the scripts of this page were stopped".into()),
             },
-            Job::EvalComponent { source, .. } => match engine.as_mut() {
-                Some(e) => run(e, COMPONENT_PRELUDE).and_then(|_| run(e, &crate::dialect::rewrite(&source))).and_then(|v| {
-                    let ids = e.call_function_by_name_with_args("__component-notes", vec![v.clone()]).map_err(|err| err.to_string())?;
-                    let text = |s: String| serde_json::json!({ "text": s }).to_string();
-                    Ok(match ids {
-                        SteelVal::ListV(ids) => {
-                            let ids: Vec<String> = ids.iter().map(|i| match i {
-                                SteelVal::StringV(s) => s.to_string(),
-                                other => other.to_string(),
-                            }).collect();
-                            Shown::Text(serde_json::json!({ "notes": ids }).to_string())
-                        }
-                        _ => match shown(v) {
-                            Shown::Text(t) => Shown::Text(text(t)),
-                            page => page,
-                        },
-                    })
-                }),
-                None => Err("the scripts of this page were stopped".into()),
-            },
             Job::Inspect { setup, source, acts, .. } => match engine.as_mut() {
                 Some(e) => {
                     // only this engine, which is used once and then let go, can ask for writes
                     e.register_fn("__edit", edit_request);
                     e.register_fn("__chat", chat_request);
                     e.register_fn("__make-note", make_note);
-                    e.register_fn("__def-thumbnail", define_thumbnail);
                     e.register_fn("__chat_get", |id: String| {
                         let (kind, text) = crate::chat_jobs::report(&id);
                         vec![kind.to_string(), text]
@@ -3848,48 +3748,6 @@ fn eval_with(setup: &str, source: &str, vault: &dyn Vault, scope: Option<&str>, 
     }
     session.acts = acts;
     session.eval(source)
-}
-
-/// What a component's note gives when its text is run: the notes it found, or what any script shows.
-#[derive(Debug)]
-pub enum Given {
-    Notes(Vec<String>),
-    Shown(Shown),
-}
-
-/// Turns what a component's note gives into note ids, when it is a list of notes.
-const COMPONENT_PRELUDE: &str = r##"
-(define (__all-notes? v) (cond [(null? v) #t] [(__note? (car v)) (__all-notes? (cdr v))] [else #f]))
-(define (__component-notes v) (if (and (list? v) (__all-notes? v)) (map __note-id v) #f))
-"##;
-
-/// Run the text of a component's note (see component/): a list of notes, as `(note-query :tag "pinned")` gives, is
-/// those notes; anything else is shown as a script's value is.
-pub fn eval_component(source: &str, vault: &dyn Vault, scope: Option<&str>) -> Result<Given, String> {
-    run_component(&mut Session::new(vault, scope), source)
-}
-
-/// Run the texts of several component notes, `(note id, text)`, each for its own note, as `eval_component` does.
-pub fn eval_components(scripts: &[(String, String)], vault: &dyn Vault) -> Vec<Result<Given, String>> {
-    scripts.iter().map(|(id, source)| eval_component(source, vault, Some(id))).collect()
-}
-
-fn run_component(session: &mut Session, source: &str) -> Result<Given, String> {
-    let worker = session.engine()?;
-    let source = source.to_string();
-    let (out, gave_up) = session.exchange(&worker, move |reply| Job::EvalComponent { source, reply });
-    session.worker_after(gave_up);
-    match out? {
-        Shown::Text(json) => {
-            let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            match (v.get("notes"), v.get("text")) {
-                (Some(ids), _) => Ok(Given::Notes(serde_json::from_value(ids.clone()).map_err(|e| e.to_string())?)),
-                (_, Some(t)) => Ok(Given::Shown(Shown::Text(t.as_str().unwrap_or_default().to_string()))),
-                _ => Err("a component's script gave nothing readable".into()),
-            }
-        }
-        page => Ok(Given::Shown(page)),
-    }
 }
 
 fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
