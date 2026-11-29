@@ -78,7 +78,7 @@ function render(content, contentType, noteId) {
       out += `<a data-target="${esc(m[1])}" ${missing ? 'class="missing"' : 'href="#"'}>${esc(m[1])}</a>`;
     } else if (m[2] === 'path') {
       const marks = noteId ? ` data-import-at="${m.index}" data-import-note="${noteId}"` : '';
-      out += `<img src="media://localhost/file/${encodeURIComponent(m[4])}"${marks} alt="${esc(m[5] || '')}"${m[6] ? ` width="${esc(m[6])}"` : ''}>`;
+      out += `<img src="media://localhost/file/${encodeURIComponent(m[4])}"${marks} alt="${esc(m[5] || '')}"${m[6] ? ` style="width: ${esc(/^\d+(\.\d+)?$/.test(m[6]) ? `${m[6]}px` : m[6])}"` : ''}>`;
     } else {
       const media = byTitle(m[4]);
       const field = (n) => media && media.fields.find((f) => f.name === n)?.text;

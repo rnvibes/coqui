@@ -344,8 +344,8 @@ The functions: `h1` to `h6`, `p`, `div`, `span`, `section`, `article`, `ul`, `ol
   one. With an `http`, `https` or `mailto` address it is a web link. The label defaults to the
   target.
 - `(image "Title")` is the image kept in that note, as `<image note="Title"/>` writes it, and `(image :path "~/a.png")`
-  a file on disk. Nothing is fetched from the web: import a picture into a note first. `:alt`, `:width`, `:height`
-  and `:title` are kept. `(audio "Title")` and `(audio :path "~/a.wav")` are a sound the same way, and take `:loop` and `:muted`.
+  a file on disk. Nothing is fetched from the web: import a picture into a note first. `:alt` and `:title` are kept,
+  and `:width` and `:height` are CSS as the tag takes them (`"320"` is pixels, `"50%"` or `"40vh"` what they say). `(audio "Title")` and `(audio :path "~/a.wav")` are a sound the same way, and take `:loop` and `:muted`.
 - `:open #t` makes a bare attribute, and `#f` leaves it out. `br`, `hr` and `img` take no
   content.
 - Text is always escaped, and every call is checked: an unknown attribute, an event handler

@@ -90,8 +90,10 @@ A link to a note that does not exist shows in italics and starts that note when 
 
 ### image
 
-`<image path="~/Pictures/diagram.png" alt="A diagram"/>` is a file on your computer. `width`, `height` and
-`title` work too. Nothing is shown from the web, so there is no `src`: a picture from a website is saved, and kept
+`<image path="~/Pictures/diagram.png" alt="A diagram"/>` is a file on your computer. `title` works too, and so do
+`width` and `height`, which are CSS: `width="300"` is 300 pixels, and `width="50%"`, `height="12rem"`, `height="40vh"`,
+`width="auto"` or `width="calc(100% - 2rem)"` are what they say. Give one and the other follows the picture's shape;
+give both and it is drawn at that size. They work the same on `<image note="…"/>`. Nothing is shown from the web, so there is no `src`: a picture from a website is saved, and kept
 in the vault as a note.
 
 `<image note="diagram.png"/>` shows an image kept in the vault as a note, by its title. It is a link to that note, so

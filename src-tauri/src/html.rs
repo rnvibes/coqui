@@ -217,6 +217,7 @@ fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
     };
     let mut path = None;
     let mut kept: Vec<(String, String)> = Vec::new();
+    let (mut width, mut height) = (None, None);
     for (name, value) in attrs {
         match name.as_str() {
             "note" => title = Some(value),
@@ -224,7 +225,10 @@ fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
             "src" => return fail(format!("({tag}) shows nothing from the web: import it into a note, and give that note's title")),
             "alt" if tag == "image" => kept.push((name, value)),
             "loop" | "muted" if tag == "audio" => kept.push((name, value)),
-            "width" | "height" | "title" => kept.push((name, value)),
+            // its size, as CSS has it, as `<image width="50%">` takes it (see rana's size_style)
+            "width" => width = Some(value),
+            "height" => height = Some(value),
+            "title" => kept.push((name, value)),
             other => return fail(format!("({tag}) has no attribute `{other}`")),
         }
     }
@@ -251,6 +255,11 @@ fn media(tag: &str, args: &[SteelVal]) -> SteelResult<NodeVal> {
         out.push(("controls".into(), String::new()));
     }
     out.extend(kept);
+    match rana::node::size_style(width.as_deref(), height.as_deref()) {
+        Ok(style) if style.is_empty() => {}
+        Ok(style) => out.push(("style".into(), style)),
+        Err(why) => return fail(format!("({tag}): {why}")),
+    }
     count(1)?;
     let element = if tag == "image" { "img" } else { tag };
     Ok(NodeVal(Node::Element { tag: element.into(), attrs: out, children: vec![] }))
@@ -518,6 +527,16 @@ mod tests {
         assert!(img("media://localhost/note/x").is_ok());
         let image = |k: &str, v: &str| media("image", &[SteelVal::SymbolV(format!("#:{k}").into()), SteelVal::StringV(v.into())]);
         assert!(image("src", "https://example.com/a.png").unwrap_err().to_string().contains("import it into a note"));
+    }
+
+    #[test]
+    fn an_images_size_is_css_as_the_tag_takes_it() {
+        use crate::node::to_html;
+        let s = |v: &str| SteelVal::StringV(v.into());
+        let k = |v: &str| SteelVal::SymbolV(format!("#:{v}").into());
+        let NodeVal(node) = media("image", &[k("note"), s("Pic"), k("width"), s("320"), k("height"), s("40vh")]).unwrap();
+        assert_eq!(to_html(&node), r#"<img data-note-image="Pic" alt="" style="width: 320px; height: 40vh">"#);
+        assert!(media("image", &[k("note"), s("Pic"), k("width"), s("url(x)")]).is_err());
     }
 
     #[test]

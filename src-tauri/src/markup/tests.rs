@@ -767,7 +767,11 @@ fn media_from_a_path_on_disk() {
     let file = dir.join("coqui-media-test.png");
     std::fs::write(&file, b"x").unwrap();
     let p = file.to_string_lossy();
-    assert_eq!(html(&format!("<image path=\"{p}\" alt=\"A\" width=\"10\"/>")), format!("<p><img src=\"{}\" data-import-at=\"0\" alt=\"A\" width=\"10\"></p>", crate::media::file_url(&p)));
+    assert_eq!(html(&format!("<image path=\"{p}\" alt=\"A\" width=\"10\"/>")), format!("<p><img src=\"{}\" data-import-at=\"0\" alt=\"A\" style=\"width: 10px\"></p>", crate::media::file_url(&p)));
+    // a size is CSS: a bare number is pixels, and a length, a percentage or auto is what it says
+    assert_eq!(html("<image note=\"Pic\" width=\"50%\" height=\"12rem\"/>"), "<p><img data-note-image=\"Pic\" alt=\"\" style=\"width: 50%; height: 12rem\"></p>");
+    assert!(html(&format!("<video path=\"{p}\" height=\"auto\"/>")).contains("style=\"height: auto\""));
+    assert_eq!(errors("<image note=\"Pic\" width=\"url(x)\"/>").len(), 1);
     assert_eq!(html(&format!("<audio path=\"{p}\"/>")), format!("<p><audio src=\"{}\" controls=\"\"></audio></p>", crate::media::file_url(&p)));
     assert!(html(&format!("<video path=\"{p}\" loop/>")).contains("loop"));
     assert_eq!(errors(&format!("<image path=\"{p}\" src=\"x.png\"/>")).len(), 1);

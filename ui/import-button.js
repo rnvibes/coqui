@@ -9,11 +9,11 @@ export function addImportButtons(target, onImport) {
   for (const img of target.querySelectorAll('img[data-import-at][data-import-note]')) {
     const box = el('span', '', { className: 'importable' });
     // a width in percent is of the page, not of the box that now holds the image: the box takes it, and the image fills the box
-    const width = img.getAttribute('width') || '';
+    // (the size is the image's style: `<image width="50%">` is `width: 50%`, and a height given with it is kept as asked)
+    const width = img.style.width;
     if (width.endsWith('%')) {
       box.style.width = width;
       img.style.width = '100%';
-      img.removeAttribute('height'); // a height beside a percent width would squash the picture
     }
     img.replaceWith(box);
     const button = el('button', '', { type: 'button', className: 'import-image', title: 'Keep this image in the vault' });
