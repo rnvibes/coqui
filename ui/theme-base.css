@@ -37,10 +37,16 @@ aside {
 :is(#note-view, .settings-preview) h1,
 :is(#note-view, .settings-preview) h2,
 :is(#note-view, .settings-preview) h3,
-:is(#note-view, .settings-preview) h4 {
+:is(#note-view, .settings-preview) h4,
+:is(#note-view, .settings-preview) h5,
+:is(#note-view, .settings-preview) h6 {
   font-weight: 600;
   line-height: 1.25;
-  margin: 0.15em 0;
+  margin: 1em 0 0.2em;
+}
+
+:is(#note-view, .settings-preview) :is(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 0.45em;
 }
 
 :is(#note-view, .settings-preview) h1 { font-size: 1.6em; }
@@ -49,6 +55,15 @@ aside {
 :is(#note-view, .settings-preview) h4 { font-size: 1em; color: var(--text-muted); }
 
 :is(#note-view, .settings-preview) p { margin: 0.7em 0; }
+:is(#note-view, .settings-preview) :is(h1, h2, h3, h4, h5, h6) + p { margin-top: 0; }
+:is(#note-view, .settings-preview) p:has(+ :is(ul, ol)) { margin-bottom: 0.2em; }
+
+:is(#note-view, .settings-preview) :is(ul, ol) { margin: 0.2em 0 0.7em; }
+:is(#note-view, .settings-preview) li > :is(ul, ol) { margin: 0; }
+:is(#note-view, .settings-preview) li > p:first-child { margin-top: 0; }
+:is(#note-view, .settings-preview) li > p:last-child { margin-bottom: 0; }
+
+:is(#note-view .note-body, .settings-preview) > :first-child { margin-top: 0; }
 
 :is(#note-view, .settings-preview) blockquote {
   margin: 1em 0;
