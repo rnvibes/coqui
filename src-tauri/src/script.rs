@@ -4425,7 +4425,8 @@ mod tests {
         for (source, why) in [
             ("(provide a)\n(define a nope)", "nope"),
             ("(provide foo bar)\n(define (bar) 1)\n(define foo (car (list)))", "car"),
-            ("(provide foo)\n(def-xml foo :renders (lambda (b) b))", "foo"),
+            // a library may use def-xml (see dialect_template::library); one that gets it wrong is still broken
+            ("(provide foo)\n(def-xml foo :colour \"red\")", "colour"),
         ] {
             let mut lib = note("w", "w", vec![]);
             lib.content_type = crate::content_type::SCHEME.into();
