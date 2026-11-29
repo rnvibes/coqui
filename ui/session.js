@@ -187,6 +187,22 @@ export async function showSession(root) {
   async function shortcutSettings() {
     let status = await invoke('capture_status');
     modal.replaceChildren(el('h2', 'Quick Capture'));
+    // ⌥C: a hotkey the system gives to Coqui alone, so it needs no permission
+    const hotkeyLabel = el('label', '', { className: 'shortcut-switch' });
+    const hotkey = el('input', '', { type: 'checkbox', checked: status.hotkey });
+    hotkeyLabel.append(hotkey, el('span', '⌥C from any app'));
+    const hotkeyFeedback = el('p');
+    const paintHotkey = () => {
+      hotkeyFeedback.textContent = status.hotkey_error
+        ? status.hotkey_error
+        : status.hotkey ? '⌥C opens capture; pressed again in capture, it goes to Coqui. ⌥C no longer types ç.' : '⌥C types ç as usual.';
+    };
+    hotkey.onchange = async () => {
+      try { status = await invoke('capture_hotkey', { enabled: hotkey.checked }); paintHotkey(); }
+      catch (e) { hotkeyFeedback.textContent = String(e); }
+    };
+    modal.append(hotkeyLabel, hotkeyFeedback);
+    paintHotkey();
     const label = el('label', '', { className: 'shortcut-switch' });
     const enabled = el('input', '', { type: 'checkbox', checked: status.enabled, disabled: !status.supported });
     label.append(enabled, el('span', 'Double-tap Option outside Coqui'));
@@ -199,7 +215,7 @@ export async function showSession(root) {
     };
     const retry = el('button', 'Retry', { type: 'button' });
     const update = async () => {
-      try { status = await invoke('capture_shortcut', { enabled: enabled.checked }); paint(); }
+      try { status = await invoke('capture_shortcut', { enabled: enabled.checked }); paint(); paintHotkey(); }
       catch (e) { feedback.textContent = String(e); }
     };
     enabled.onchange = update;

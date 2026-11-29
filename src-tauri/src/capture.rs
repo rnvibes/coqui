@@ -1,15 +1,28 @@
-//! Quick capture is a reusable floating webview over the existing note editor. The native listener observes only
-//! modifier transitions and whether a key intervened; it never reads or stores typed characters.
+//! Quick capture is a reusable floating webview over the existing note editor. It is opened from anywhere by ⌥C, a
+//! hotkey registered with the system (so no other app sees it, and no permission is asked), or by double-tapping Option.
+//! The double-Option listener observes only modifier transitions and whether a key intervened; it never reads or stores
+//! typed characters.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 #[derive(Default)]
 pub struct CaptureState {
+    /// Double-tap Option, from any app.
     pub enabled: AtomicBool,
     pub listening: AtomicBool,
     starting: AtomicBool,
     previous: AtomicI32,
+    /// ⌥C, from any app: whether it is wanted, and why it could not be had.
+    hotkey: AtomicBool,
+    hotkey_error: Mutex<Option<String>>,
+}
+
+impl CaptureState {
+    /// Whether a shortcut can open capture with no window shown, so closing the main window keeps Coqui running.
+    pub fn keeps_running(&self) -> bool { self.enabled.load(Ordering::SeqCst) || self.hotkey.load(Ordering::SeqCst) }
 }
 
 #[derive(serde::Serialize)]
@@ -18,6 +31,71 @@ pub struct Status {
     listening: bool,
     permission: bool,
     supported: bool,
+    hotkey: bool,
+    hotkey_error: Option<String>,
+}
+
+/// What is kept in quick-capture.json. It once held only whether double-Option was on.
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+#[serde(default)]
+struct Saved {
+    option: bool,
+    hotkey: bool,
+}
+
+impl Default for Saved {
+    fn default() -> Self { Saved { option: false, hotkey: true } }
+}
+
+impl Saved {
+    fn read(text: &str) -> Saved {
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(serde_json::Value::Bool(option)) => Saved { option, ..Saved::default() },
+            Ok(value) => serde_json::from_value(value).unwrap_or_default(),
+            Err(_) => Saved::default(),
+        }
+    }
+}
+
+fn settings_path<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
+    let path = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    Ok(path.join("quick-capture.json"))
+}
+
+fn save<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let state = app.state::<CaptureState>();
+    let saved = Saved { option: state.enabled.load(Ordering::SeqCst), hotkey: state.hotkey.load(Ordering::SeqCst) };
+    std::fs::write(settings_path(app)?, serde_json::to_string(&saved).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// ⌥C: Option and the key where C is on a US keyboard.
+pub fn hotkey() -> Shortcut { Shortcut::new(Some(Modifiers::ALT), Code::KeyC) }
+
+/// Take ⌥C from the system, or give it back. What went wrong is kept for the settings dialog.
+fn set_hotkey<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    let state = app.state::<CaptureState>();
+    state.hotkey.store(on, Ordering::SeqCst);
+    let shortcuts = app.global_shortcut();
+    let held = shortcuts.is_registered(hotkey());
+    let result = match (on, held) {
+        (true, false) => shortcuts.register(hotkey()).map_err(|e| format!("⌥C could not be taken: {e}. Another app may have it.")),
+        (false, true) => shortcuts.unregister(hotkey()).map_err(|e| e.to_string()),
+        _ => Ok(()),
+    };
+    *state.hotkey_error.lock().unwrap_or_else(|e| e.into_inner()) = result.err();
+}
+
+/// ⌥C was pressed. From anywhere it opens capture; pressed again in capture, it puts the draft away and goes to Coqui.
+pub fn hotkey_pressed<R: Runtime>(app: &AppHandle<R>) {
+    let in_capture = app.get_webview_window("capture").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    if !in_capture { let _ = open(app); return; }
+    app.state::<CaptureState>().previous.store(0, Ordering::SeqCst); // Coqui comes to the front, not the app before it
+    let _ = hide(app);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
 }
 
 #[derive(Default)]
@@ -45,25 +123,39 @@ impl OptionGesture {
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
-    let enabled = app.path().app_config_dir().ok().and_then(|p| std::fs::read_to_string(p.join("quick-capture.json")).ok())
-        .and_then(|s| serde_json::from_str::<bool>(&s).ok()).unwrap_or(false);
-    app.state::<CaptureState>().enabled.store(enabled, Ordering::SeqCst);
-    if enabled { start_listener(app); }
+    let saved = app.path().app_config_dir().ok().and_then(|p| std::fs::read_to_string(p.join("quick-capture.json")).ok())
+        .map(|s| Saved::read(&s)).unwrap_or_default();
+    app.state::<CaptureState>().enabled.store(saved.option && cfg!(target_os = "macos"), Ordering::SeqCst);
+    if saved.option { start_listener(app); }
+    set_hotkey(app, saved.hotkey);
 }
 
 #[tauri::command]
 pub fn capture_status<R: Runtime>(_app: AppHandle<R>, state: State<CaptureState>) -> Status {
-    Status { enabled: state.enabled.load(Ordering::SeqCst), listening: state.listening.load(Ordering::SeqCst), permission: permission(false), supported: cfg!(target_os = "macos") }
+    Status {
+        enabled: state.enabled.load(Ordering::SeqCst),
+        listening: state.listening.load(Ordering::SeqCst),
+        permission: permission(false),
+        supported: cfg!(target_os = "macos"),
+        hotkey: state.hotkey.load(Ordering::SeqCst),
+        hotkey_error: state.hotkey_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+    }
 }
 
 #[tauri::command]
 pub fn capture_shortcut<R: Runtime>(app: AppHandle<R>, state: State<CaptureState>, enabled: bool) -> Result<Status, String> {
     if !cfg!(target_os = "macos") { return Err("double-Option capture is available on macOS".into()); }
-    let path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    std::fs::write(path.join("quick-capture.json"), enabled.to_string()).map_err(|e| e.to_string())?;
     state.enabled.store(enabled, Ordering::SeqCst);
+    save(&app)?;
     if enabled { permission(true); start_listener(&app); }
+    Ok(capture_status(app.clone(), app.state::<CaptureState>()))
+}
+
+/// Turn ⌥C on or off.
+#[tauri::command]
+pub fn capture_hotkey<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<Status, String> {
+    set_hotkey(&app, enabled);
+    save(&app)?;
     Ok(capture_status(app.clone(), app.state::<CaptureState>()))
 }
 
@@ -264,6 +356,14 @@ mod mac {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn saved_settings_read_the_old_form_and_have_the_hotkey_on_by_default() {
+        assert_eq!(Saved::read("true"), Saved { option: true, hotkey: true });
+        assert_eq!(Saved::read("false"), Saved { option: false, hotkey: true });
+        assert_eq!(Saved::read(r#"{"option":false,"hotkey":false}"#), Saved { option: false, hotkey: false });
+        assert_eq!(Saved::read(r#"{"option":true}"#), Saved { option: true, hotkey: true });
+        assert_eq!(Saved::read("not json"), Saved::default());
+    }
     #[test]
     fn two_complete_short_option_taps_trigger_once() {
         let t = Instant::now();

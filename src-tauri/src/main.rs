@@ -169,6 +169,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             capture::capture_hide,
             capture::capture_status,
             capture::capture_shortcut,
+            capture::capture_hotkey,
             content_type::content_types,
             fonts::system_fonts,
             citation::ensure_citation,
@@ -317,7 +318,7 @@ fn main() {
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    if window.state::<capture::CaptureState>().enabled.load(std::sync::atomic::Ordering::SeqCst) { let _ = window.hide(); }
+                    if window.state::<capture::CaptureState>().keeps_running() { let _ = window.hide(); }
                     else { session::request_quit(window.app_handle()); }
                 }
             }
@@ -332,6 +333,9 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _, event| {
+            if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed { capture::hotkey_pressed(app); }
+        }).build())
         // served off the main thread: an image from the vault may wait for it, and the window must not
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
