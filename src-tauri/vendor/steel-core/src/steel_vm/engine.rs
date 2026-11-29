@@ -1850,9 +1850,15 @@ impl Engine {
                 .compiler
                 .write()
                 .compile_executable(exprs, Some(path))
-        })?;
+        });
 
-        self.run_raw_program(program)
+        // COQUI: see `forget_modules_since`
+        let known = self.module_paths();
+        let result = program.and_then(|program| self.run_raw_program(program));
+        if result.is_err() {
+            self.forget_modules_since(&known);
+        }
+        result
     }
 
     pub(crate) fn run_raw_program_from_exprs(
@@ -1874,14 +1880,39 @@ impl Engine {
         #[cfg(feature = "biased")]
         QueueHandle::register_thread();
 
+        // COQUI: see `forget_modules_since`
+        let known = self.module_paths();
         let program = self.with_sources_guard(|| {
             self.virtual_machine
                 .compiler
                 .write()
                 .compile_executable(exprs, None)
-        })?;
+        });
 
-        self.run_raw_program(program)
+        let result = program.and_then(|program| self.run_raw_program(program));
+        if result.is_err() {
+            self.forget_modules_since(&known);
+        }
+        result
+    }
+
+    /// COQUI: the modules compiled so far.
+    fn module_paths(&self) -> std::collections::HashSet<PathBuf> {
+        self.virtual_machine.compiler.read().module_manager.modules().keys().cloned().collect()
+    }
+
+    /// COQUI: forget the modules a failed program compiled. A module whose body failed, compiling or
+    /// running, is otherwise kept as if it loaded, and a second `require` of it fails on its missing
+    /// values instead of saying what is wrong with it. Forgotten, it is compiled again, and fails again
+    /// the same way.
+    fn forget_modules_since(&mut self, known: &std::collections::HashSet<PathBuf>) {
+        let mut compiler = self.virtual_machine.compiler.write();
+        let manager = &mut compiler.module_manager;
+        let new: Vec<PathBuf> = manager.modules().keys().filter(|p| !known.contains(*p)).cloned().collect();
+        for path in new {
+            manager.modules_mut().remove(&path);
+            manager.file_metadata.remove(&path);
+        }
     }
 
     pub fn raw_program_to_executable(
@@ -1953,7 +1984,21 @@ impl Engine {
 
         self.gc_shadowed_roots();
 
-        self.virtual_machine.run_executable(&executable)
+        let result = self.virtual_machine.run_executable(&executable);
+
+        // COQUI: a program that fails part way leaves names the compiler gave a slot to but that
+        // were never defined: the defines after the failure did not run. A later program that uses
+        // one of them looks past the end of the globals, and the thread panics. Give each a slot.
+        #[cfg(not(feature = "sync"))]
+        if result.is_err() {
+            let names = self.virtual_machine.compiler.read().symbol_map.len();
+            let env = &mut self.virtual_machine.global_env;
+            if env.len() < names {
+                env.repl_define_idx(names - 1, SteelVal::Void);
+            }
+        }
+
+        result
     }
 
     fn gc_shadowed_roots(&mut self) {

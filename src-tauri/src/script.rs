@@ -3683,7 +3683,11 @@ impl<'v> Session<'v> {
                     // a note the asker may not see is not there
                     let _ = reply.send(id.filter(|id| self.vault.visible(id)).and_then(|id| self.vault.note_data(&id)));
                 }
-                Err(_) => return (Err(self.stop(&rx)), true),
+                // the worker's thread ended without answering: it panicked, so its engine is gone
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return (Err("the script engine stopped; try again".into()), true);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return (Err(self.stop(&rx)), true),
             }
         }
     }
@@ -4380,6 +4384,35 @@ mod tests {
         assert!(run("(require \"Nowhere\")").unwrap_err().contains("no Scheme note"));
         assert!(run("(require \"/etc/passwd\")").unwrap_err().contains("no Scheme note"));
         assert!(run("(triple 4)").is_err(), "nothing is imported without a require");
+    }
+
+    /// A library that fails, compiling or running, is an error where the require stands, and the page's other
+    /// scripts still run, even one that uses what the library would have defined.
+    #[test]
+    fn a_broken_library_fails_alone() {
+        for (source, why) in [
+            ("(provide a)\n(define a nope)", "nope"),
+            ("(provide foo bar)\n(define (bar) 1)\n(define foo (car (list)))", "car"),
+            ("(provide foo)\n(def-xml foo :renders (lambda (b) b))", "foo"),
+        ] {
+            let mut lib = note("w", "w", vec![]);
+            lib.content_type = crate::content_type::SCHEME.into();
+            lib.content = source.into();
+            let v = Notes(vec![lib]);
+            let mut session = Session::new(&v, None);
+            text(session.eval("(define (pre x) (+ x 1))")).unwrap();
+            let r = text(session.eval("(require \"w\")"));
+            assert!(r.as_ref().is_err_and(|e| e.contains(why)), "{source}: {r:?}");
+            // before anything else is defined, so nothing has grown the globals past what the library left
+            let used = text(session.eval("(bar)"));
+            assert!(used.as_ref().is_err_and(|e| !e.contains("too long") && !e.contains("stopped")), "{source}: {used:?}");
+            // a second require says again what is wrong
+            let again = text(session.eval("(require \"w\")"));
+            assert!(again.as_ref().is_err_and(|e| e.contains(why)), "{source}: {again:?}");
+            assert_eq!(text(session.eval("(pre 2)")).unwrap(), "3", "{source}");
+            assert_eq!(text(session.eval("(define b 4) (* b 2)")).unwrap(), "8", "{source}");
+        }
+        assert_eq!(run_plain("(+ 1 2)").unwrap(), "3");
     }
 
     #[test]
