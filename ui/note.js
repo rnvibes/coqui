@@ -49,6 +49,7 @@ import { createEvents } from './events.js';
 import { wireDisplay } from './display.js';
 import { createNoteRepl } from './note-repl.js';
 import { createNoteChat } from './note-chat.js';
+import { openPasteImageModal } from './chat-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
@@ -1064,6 +1065,44 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     }
   }
 
+  let stagingPastedImage = false;
+  async function pasteImageAsNote(file = null) {
+    if (capture || stagingPastedImage) return;
+    if (mode === 'edit' && !stage.current) return;
+    if (dialogEl.open || document.querySelector('dialog[open]')) return;
+    stagingPastedImage = true;
+    try {
+      let prep = null;
+      if (file) {
+        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+        prep = await call('prepare_pasted_image', { mime: file.type || 'image/png', bytes });
+      } else {
+        prep = await call('prepare_clipboard_image');
+      }
+      if (!prep || capture || (mode === 'edit' && !stage.current) || dialogEl.open || document.querySelector('dialog[open]')) return;
+      openPasteImageModal(prep, {
+        call,
+        setMessage,
+        onSaved: (title, createdNew, saved) => {
+          if (createdNew) void refreshSidebar();
+          enqueue(async () => {
+            if (saved) {
+              syncFromEditor();
+              if (!(await save())) return;
+              await showLoaded(saved);
+            } else {
+              await openNote(title);
+            }
+          });
+        },
+      });
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      stagingPastedImage = false;
+    }
+  }
+
   function makeEditor() {
     const blockNonInsert = (e) => {
       // Undo and Redo from the menu are asked for by name, not typed: they are the editor's in any Vim mode
@@ -1774,8 +1813,27 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
       });
     }
   };
+  const onDocumentPaste = (e) => {
+    if (e.defaultPrevented || capture) return;
+    if (mode === 'edit' && !stage.current) return;
+    if (dialogEl.open || document.querySelector('dialog[open]')) return;
+    const items = [...(e.clipboardData?.items || [])];
+    const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+    const file = imgItem?.getAsFile() || [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+    if (file) {
+      e.preventDefault();
+      void pasteImageAsNote(file);
+      return;
+    }
+    const plain = e.clipboardData?.getData('text/plain') || '';
+    if (!plain) {
+      e.preventDefault();
+      void pasteImageAsNote(null);
+    }
+  };
   document.addEventListener('keydown', onEscape, true);
   document.addEventListener('keydown', onKey);
+  document.addEventListener('paste', onDocumentPaste);
   stageEl.addEventListener('scroll', onScroll);
   viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
   // A menu item pressed while a dialog is open is ignored; otherwise it takes its place in the queue.
@@ -1828,7 +1886,8 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     ['delete-note', fromMenu(deleteNote)],
     ['delete-vault', fromMenu(deleteVault)],
     ['paste-image', fromMenu(async () => {
-      if (mode === 'edit' && view) await insertClipboardImage(view, null);
+      if (mode === 'edit' && view && !stage.current) await insertClipboardImage(view, null);
+      else await pasteImageAsNote(null);
     })],
     // what goes on in the vault
     ['repl:chat', ({ payload }) => enqueue(() => repl.onReplChat(payload))],
@@ -1854,6 +1913,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     chat.dropLlmComposer();
     document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('paste', onDocumentPaste);
     document.removeEventListener('click', onExternalLink);
     document.removeEventListener('auxclick', onExternalLink);
     viewEl.removeEventListener('scroll', onScroll);
@@ -1900,6 +1960,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
       return ok;
     }),
     setBusy: (busy) => { savingCapture = busy; setEditable(!busy); for (const button of toolbar.querySelectorAll('button')) button.disabled = busy; },
+    pasteImage: (file = null) => pasteImageAsNote(file),
     dispose: () => teardown?.(),
   };
 }

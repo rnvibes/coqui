@@ -1805,5 +1805,78 @@ export async function runChecks() {
   for (const id of ['np-old', 'np-new', 'np-chat', 'np-toc']) M().notes.delete(id);
   }
 
+  // pasting an image outside note edit mode stages it in the modal and views the saved image note on close
+  {
+    const fireImagePaste = (target) => {
+      const file = new File([new Uint8Array([137, 80, 78, 71])], 'clip.png', { type: 'image/png' });
+      const ev = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+          files: [file],
+          getData: () => '',
+        },
+      });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+    const fireTextPaste = (target, text) => {
+      const ev = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'clipboardData', {
+        value: { items: [], files: [], getData: (t) => (t === 'text/plain' ? text : '') },
+      });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    // view mode: paste -> staging modal -> save -> views the new image note
+    seed('VP', 'View Paste Host', 'just reading');
+    await openByTitle('View Paste Host');
+    await wait(150);
+    const evView = fireImagePaste(document.body);
+    await wait(200);
+    const modal1 = $('dialog.paste-image-modal');
+    check('paste image: view mode opens the staging modal', Boolean(evView.defaultPrevented && modal1?.open), { prevented: evView.defaultPrevented, open: modal1?.open });
+    if (modal1) {
+      const titleInput = modal1.querySelector('input[name="title"]');
+      titleInput.value = 'Pasted From View.png';
+      modal1.querySelector('button.paste-image-save-btn').click();
+      await wait(250);
+    }
+    check('paste image: saving the staging modal views the new image note', !$('dialog.paste-image-modal') && !editing() && title() === 'Pasted From View.png' && Boolean($('#note-view img')), { title: title(), editing: editing(), modal: Boolean($('dialog.paste-image-modal')) });
+
+    // REPL mode: text paste is left alone, image paste opens the staging modal and views the saved image note
+    await emit('new-repl');
+    await wait(250);
+    const replInput = $('textarea.repl-input');
+    const evReplText = fireTextPaste(replInput || document.body, '(+ 1 2)');
+    await wait(100);
+    check('paste image: plain text paste in REPL is not intercepted', !evReplText.defaultPrevented && !$('dialog.paste-image-modal'), { prevented: evReplText.defaultPrevented });
+    const evReplImg = fireImagePaste(replInput || document.body);
+    await wait(200);
+    const modal2 = $('dialog.paste-image-modal');
+    check('paste image: image paste in REPL opens the staging modal', Boolean(evReplImg.defaultPrevented && modal2?.open), { prevented: evReplImg.defaultPrevented, open: modal2?.open });
+    if (modal2) {
+      const titleInput = modal2.querySelector('input[name="title"]');
+      titleInput.value = 'Pasted From Repl.png';
+      modal2.querySelector('button.paste-image-save-btn').click();
+      await wait(250);
+    }
+    check('paste image: saving from REPL views the new image note', !$('dialog.paste-image-modal') && !editing() && title() === 'Pasted From Repl.png' && Boolean($('#note-view img')), { title: title(), editing: editing() });
+
+    // edit mode: document paste does NOT open the staging modal (note editor keeps its own flow)
+    await openByTitle('View Paste Host');
+    await wait(150);
+    key(document.body, 'i');
+    await wait(150);
+    fireImagePaste(document.body);
+    await wait(200);
+    check('paste image: edit mode does not open the staging modal', editing() && !$('dialog.paste-image-modal'), { editing: editing(), modal: Boolean($('dialog.paste-image-modal')) });
+    key(document.body, 'Escape');
+    await wait(40);
+    key(document.body, 'Escape');
+    await wait(200);
+  }
+
   return out;
 }

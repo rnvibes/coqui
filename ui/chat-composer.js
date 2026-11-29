@@ -31,7 +31,10 @@ export function saveChatVimPref(enabled) {
  */
 export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage }) {
   const existing = document.querySelector('dialog.paste-image-modal');
-  if (existing) existing.close();
+  if (existing) {
+    existing.close();
+    existing.remove();
+  }
 
   const dialog = el('dialog', '', { className: 'paste-image-modal' });
   const form = el('form', '', { className: 'paste-image-form' });
@@ -82,6 +85,7 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
     const useExistingBtn = el('button', `Use existing "${prep.existing_title}"`, { type: 'button' });
     useExistingBtn.addEventListener('click', () => {
       dialog.close();
+      dialog.remove();
       onSaved(prep.existing_title, false);
     });
     existingNotice.append(el('span', 'This exact image is already in the vault. '), useExistingBtn);
@@ -177,7 +181,7 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
       });
       dialog.close();
       dialog.remove();
-      onSaved(saved.title, true);
+      onSaved(saved.title, true, saved);
     } catch (err) {
       saveBtn.disabled = false;
       errorBox.textContent = String(err);

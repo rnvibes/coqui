@@ -231,6 +231,24 @@ export async function showSession(root) {
   window.addEventListener('message', (event) => {
     if (event.origin === location.origin && event.data?.type === 'coqui:vault-changed') void refresh();
   });
+  document.addEventListener('paste', (e) => {
+    if (e.defaultPrevented || modal.open || document.querySelector('dialog[open]')) return;
+    const pasteImage = state.active && frames.get(state.active)?.contentWindow?.coquiPage?.pasteImage;
+    if (!pasteImage) return;
+    const items = [...(e.clipboardData?.items || [])];
+    const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+    const file = imgItem?.getAsFile() || [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+    if (file) {
+      e.preventDefault();
+      void pasteImage(file);
+      return;
+    }
+    const plain = e.clipboardData?.getData('text/plain') || '';
+    if (!plain) {
+      e.preventDefault();
+      void pasteImage(null);
+    }
+  });
   await refresh();
   if (!state.tabs.length && !state.capture_launch) await fresh();
 }
