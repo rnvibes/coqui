@@ -21,6 +21,8 @@ pub struct Listed {
     /// The address of the image note the note shows as its icon, if it shows one.
     pub icon_src: Option<String>,
     pub media: bool,
+    /// Locked with a password of its own (see `NoteRef::locked`).
+    pub locked: bool,
     pub modified: String,
     /// One of the app's own notes (see `search::is_system`).
     pub system: bool,
@@ -67,7 +69,7 @@ pub fn list_in(conn: &Connection, by_title: bool, system: bool) -> Result<Vec<Li
             },
             None => (None, None),
         };
-        out.push(Listed { modified: modified.remove(&n.id).unwrap_or_default(), system: is_system, id: n.id, title: n.title, label: n.label, icon, icon_src, media: n.media });
+        out.push(Listed { modified: modified.remove(&n.id).unwrap_or_default(), system: is_system, id: n.id, title: n.title, label: n.label, icon, icon_src, media: n.media, locked: n.locked });
     }
     if !by_title {
         // newest first; `list_notes_in` already ordered by label, which breaks ties
@@ -147,6 +149,18 @@ mod tests {
         let all = titles(true, true);
         assert_eq!(all, ["@:/mine", "Alpha", "Beta", "How to write a note", "How to write scheme"]);
         assert!(!all.contains(&"A chat".to_string()) && !all.contains(&"A quote".to_string()));
+    }
+
+    #[test]
+    fn a_locked_note_is_listed_and_found_as_locked() {
+        let conn = crate::db::open_scratch().unwrap();
+        put(&conn, "o", "Open diary", crate::content_type::NOTE, &[]);
+        put(&conn, "l", "Locked diary", crate::content_type::NOTE, &[]);
+        conn.execute("UPDATE notes SET content_type = ?1 WHERE id = 'l'", [crate::content_type::ENCRYPTED]).unwrap();
+        let listed: Vec<(String, bool)> = list_in(&conn, true, false).unwrap().into_iter().map(|n| (n.title, n.locked)).collect();
+        assert_eq!(listed, [("Locked diary".to_string(), true), ("Open diary".to_string(), false)]);
+        let found: Vec<(String, bool)> = crate::search::search_in(&conn, "diary", 10).unwrap().into_iter().map(|h| (h.title, h.locked)).collect();
+        assert!(found.contains(&("Locked diary".to_string(), true)) && found.contains(&("Open diary".to_string(), false)), "{found:?}");
     }
 
     #[test]

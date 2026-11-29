@@ -137,6 +137,8 @@ pub struct Hit {
     /// Some of the note's text around the first word found, with the words found between `\u{2}` and `\u{3}`.
     pub snippet: String,
     pub system: bool,
+    /// Locked with a password of its own (see `NoteRef::locked`).
+    pub locked: bool,
 }
 
 /// Up to `limit` notes matching `typed`, the best first: a word in the title counts most, then tags, fields and text.
@@ -144,14 +146,14 @@ pub fn search_in(conn: &Connection, typed: &str, limit: usize) -> Result<Vec<Hit
     let Some(expr) = match_expr(typed) else { return Ok(Vec::new()) };
     flush(conn)?;
     let err = |e: rusqlite::Error| e.to_string();
-    let rows: Vec<(String, String, String)> = conn
+    let rows: Vec<(String, String, String, String)> = conn
         .prepare(
-            "SELECT k.note_id, n.title, n.content FROM note_search s \
+            "SELECT k.note_id, n.title, n.content, n.content_type FROM note_search s \
              JOIN note_search_key k ON k.n = s.rowid JOIN notes n ON n.id = k.note_id \
              WHERE note_search MATCH ?1 ORDER BY bm25(note_search, 10.0, 1.0, 5.0, 2.0) LIMIT ?2",
         )
         .map_err(err)?
-        .query_map(rusqlite::params![expr, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map(rusqlite::params![expr, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?
         .collect::<Result<_, _>>()
         .map_err(err)?;
@@ -159,9 +161,10 @@ pub fn search_in(conn: &Connection, typed: &str, limit: usize) -> Result<Vec<Hit
     // what the app keeps for itself (the settings, the models) is never found
     let internal = crate::builtin::internal_ids(conn)?;
     rows.into_iter()
-        .filter(|(id, _, _)| !internal.contains(id))
-        .map(|(id, title, content)| {
+        .filter(|(id, _, _, _)| !internal.contains(id))
+        .map(|(id, title, content, ty)| {
             Ok(Hit {
+                locked: ty == crate::content_type::ENCRYPTED,
                 label: crate::note::label_of(&id, &title),
                 system: is_system(conn, &id, &title)?,
                 snippet: snippet(&content, &words),

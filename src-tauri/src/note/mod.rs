@@ -569,6 +569,8 @@ pub struct NoteRef {
     pub media: bool,
     /// The id of the image note named by this note's `icon` field, if it exists and is an image.
     pub icon: Option<String>,
+    /// Locked with a password of its own: a list blurs its title until pointed at.
+    pub locked: bool,
 }
 
 /// How a note is named where it has no title to show: used for the sidebar and for tags that point back.
@@ -632,7 +634,7 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
                 _ => None,
             }
         };
-        Ok(NoteRef { label: display_label(&id, &title, custom_label.as_deref()), media: crate::content_type::is_media(&ty), id, title, icon })
+        Ok(NoteRef { label: display_label(&id, &title, custom_label.as_deref()), media: crate::content_type::is_media(&ty), locked: ty == crate::content_type::ENCRYPTED, id, title, icon })
     })
     .map_err(|e| e.to_string())?
     .collect::<Result<_, _>>()

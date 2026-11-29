@@ -173,7 +173,7 @@ const handlers = {
   notes_panel_list: ({ byTitle }) => {
     const all = handlers.list_notes().filter((n) => !/^vnd\.note-(chat|repl)$/.test(M.notes.get(n.id).content_type));
     const at = (n) => M.notes.get(n.id).modified || '';
-    const listed = all.map((n) => ({ ...n, icon: n.icon?.startsWith('icon:') ? n.icon.slice(5) : null, icon_src: null, modified: at(n), system: false }));
+    const listed = all.map((n) => ({ ...n, icon: n.icon?.startsWith('icon:') ? n.icon.slice(5) : null, icon_src: null, modified: at(n), system: false, locked: Boolean(M.notes.get(n.id).sealed) }));
     return byTitle ? listed : listed.sort((a, b) => at(b).localeCompare(at(a)));
   },
   notes_panel_search: ({ text }) => {
@@ -184,7 +184,7 @@ const handlers = {
       const flat = n.content.replace(/\s+/g, ' ');
       const at = flat.toLowerCase().indexOf(words[0]);
       const snippet = at < 0 ? '' : `${flat.slice(Math.max(0, at - 20), at)}\u0002${flat.slice(at, at + words[0].length)}\u0003${flat.slice(at + words[0].length, at + 80)}`;
-      return { id: n.id, title: n.title, label: n.title, snippet, system: false };
+      return { id: n.id, title: n.title, label: n.title, snippet, system: false, locked: Boolean(n.sealed) };
     });
   },
   notes_panel_tocs: () => [...M.notes.values()].filter((n) => (n.tags || []).includes('TOC')).map((n) => ({ id: n.id, title: n.title, label: n.title })),

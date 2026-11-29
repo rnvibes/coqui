@@ -1754,6 +1754,22 @@ export async function runChecks() {
   await wait(120);
   const newest = listedNotes();
   check('notes panel: newest change first', newest.indexOf('Apple pie') < newest.indexOf('Older soup'), newest);
+  // a locked note's title is a fixed row of bullets against eyes over a shoulder, and the title when its row is pointed at
+  M().notes.set('np-locked', { id: 'np-locked', title: 'Locked diary', content: 'kept', content_type: 'text/vnd.coqui', tags: [], fields: [], modified: '2026-11-30T00:00:00Z', sealed: { password: 'x', open: false } });
+  $('aside .notes-order').click();
+  await wait(120);
+  $('aside .notes-order').click();
+  await wait(120);
+  const linkOf = (id) => $$('aside .notes-panel-body a[data-id]').find((a) => a.dataset.id === id);
+  const lockedLink = linkOf('np-locked');
+  const mask = lockedLink?.querySelector('.locked-mask');
+  const label = lockedLink?.querySelector('.locked-label');
+  const clip = label && getComputedStyle(label).clipPath;
+  check(
+    "notes panel: a locked note's title shows as [●●●●●●], and is still there for a screen reader",
+    mask?.textContent === '[●●●●●●]' && mask.getAttribute('aria-hidden') === 'true' && label?.textContent === 'Locked diary' && clip === 'inset(50%)' && linkOf('np-new').textContent === 'Apple pie',
+    { mask: mask?.textContent, clip },
+  );
   const searchBox = $('aside .notes-search');
   const typeIn = async (text) => {
     searchBox.value = text;
@@ -1802,7 +1818,7 @@ export async function runChecks() {
   check('notes panel: a search with a table of contents open finds the notes in it', JSON.stringify(inToc) === '["Apple pie"]', inToc);
   key(searchBox, 'Escape');
   await show('all');
-  for (const id of ['np-old', 'np-new', 'np-chat', 'np-toc']) M().notes.delete(id);
+  for (const id of ['np-old', 'np-new', 'np-chat', 'np-toc', 'np-locked']) M().notes.delete(id);
   }
 
   // pasting an image outside note edit mode stages it in the modal and views the saved image note on close

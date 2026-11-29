@@ -1377,6 +1377,31 @@
     padding: 0.5rem 0.6rem 0;
   }
 
+  /* a locked note's title: bullets against eyes over a shoulder, and the title while the row is pointed at or the link
+     has focus. The title stays in the page for a screen reader. */
+  .notes-panel a.locked-title .locked-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .notes-panel li:hover > a.locked-title .locked-label,
+  .notes-panel a.locked-title:focus-visible .locked-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .notes-panel li:hover > a.locked-title .locked-mask,
+  .notes-panel a.locked-title:focus-visible .locked-mask {
+    display: none;
+  }
+
   .notes-search {
     width: 100%;
     box-sizing: border-box;

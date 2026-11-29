@@ -31,12 +31,21 @@ export function branchPath(li) {
   return names.join('/');
 }
 
+/** What a locked note's title shows in a list: the bullets of a password field, as many whatever the title. */
+export const LOCKED_MASK = '[●●●●●●]';
+
 function noteItem(n) {
   const li = el('li', '');
   if (n.icon_src) li.append(el('img', '', { className: 'note-icon', src: n.icon_src, alt: '' }));
   else li.append(icon(n.icon || (n.media ? 'image' : 'note')));
-  const a = el('a', n.label, { href: '#' });
+  const a = el('a', n.locked ? '' : n.label, { href: '#' });
   a.dataset.id = n.id;
+  if (n.locked) {
+    // a locked note's title is a row of bullets, always as many, until pointed at: it is known, but not to whoever is
+    // looking over a shoulder. A screen reader reads the title.
+    a.classList.add('locked-title');
+    a.append(el('span', LOCKED_MASK, { className: 'locked-mask', ariaHidden: 'true' }), el('span', n.label, { className: 'locked-label' }));
+  }
   li.append(' ', a);
   if (n.system) li.classList.add('system');
   return li;
