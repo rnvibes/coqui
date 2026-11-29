@@ -1185,6 +1185,14 @@ fn builtin_ui_primitives_render_in_pure_rust() {
         "<details class=\"ui-callout ui-callout-info\" open=\"\"><summary class=\"ui-callout-title\"><span class=\"ui-callout-icon\">ℹ</span><strong>Info</strong></summary><div class=\"ui-callout-body\"><p>Details inside.</p></div></details>"
     );
 
+    // An icon named `ph-…` is that Phosphor icon; a name with anything else in it is only text
+    assert_eq!(
+        resolved("<callout type=\"tip\" icon=\"ph-lightbulb\" title=\"Idea\">\nTry it.\n</callout>"),
+        "<aside class=\"ui-callout ui-callout-tip\"><div class=\"ui-callout-title\"><span class=\"ui-callout-icon\"><span class=\"ph ph-lightbulb\"></span></span><strong>Idea</strong></div><div class=\"ui-callout-body\"><p>Try it.</p></div></aside>"
+    );
+    assert!(resolved("<badge icon=\"ph-star\">New</badge>").contains("<span class=\"ui-badge-icon\"><span class=\"ph ph-star\"></span></span>"));
+    assert!(resolved("<callout icon=\"ph-Bad name\">\nx\n</callout>").contains("<span class=\"ui-callout-icon\">ph-Bad name</span>"));
+
     // Well, Card, Banner, Quote
     assert_eq!(resolved("<well>\nInset text\n</well>"), "<div class=\"ui-well\"><p>Inset text</p></div>");
     assert_eq!(

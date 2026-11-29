@@ -54,6 +54,19 @@ fn clean_ident(s: &str, fallback: &str) -> String {
     }
 }
 
+/// What an `icon="…"` draws, in a `span` of class `class`: `ph-NAME` is the Phosphor icon of that name
+/// (`icon="ph-lightbulb"`, as phosphoricons.com names it, in its regular weight); anything else is the text itself.
+fn icon_span(class: &str, icon: &str) -> Node {
+    let phosphor = icon
+        .strip_prefix("ph-")
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+    let kid = match phosphor {
+        Some(n) => Node::el_attrs("span", vec![("class", format!("ph ph-{n}"))], vec![]),
+        None => Node::text(icon),
+    };
+    Node::el_attrs("span", vec![("class", class.into())], vec![kid])
+}
+
 pub(super) fn expand(
     name: &str,
     attrs: &[(String, String)],
@@ -91,11 +104,7 @@ pub(super) fn expand(
                 vec![("class", "ui-callout-body".into())],
                 std::mem::take(children),
             );
-            let icon_node = Node::el_attrs(
-                "span",
-                vec![("class", "ui-callout-icon".into())],
-                vec![Node::text(icon)],
-            );
+            let icon_node = icon_span("ui-callout-icon", icon);
             if fold {
                 let summary_label = title.map(str::to_string).unwrap_or_else(|| capitalize(&kind));
                 let summary = Node::el_attrs(
@@ -170,11 +179,7 @@ pub(super) fn expand(
             let title = attr(attrs, "title");
             let mut banner_kids = Vec::new();
             if let Some(ic) = icon {
-                banner_kids.push(Node::el_attrs(
-                    "span",
-                    vec![("class", "ui-banner-icon".into())],
-                    vec![Node::text(ic)],
-                ));
+                banner_kids.push(icon_span("ui-banner-icon", ic));
             }
             let mut content_kids = Vec::new();
             if let Some(t) = title {
@@ -360,11 +365,7 @@ pub(super) fn expand(
             }
             let mut kids = Vec::new();
             if let Some(ic) = icon {
-                kids.push(Node::el_attrs(
-                    "span",
-                    vec![("class", "ui-badge-icon".into())],
-                    vec![Node::text(ic)],
-                ));
+                kids.push(icon_span("ui-badge-icon", ic));
             }
             let mut body_kids = std::mem::take(children);
             if body_kids.is_empty() {
