@@ -62,6 +62,35 @@ exist, is an error that says so; a path such as `/etc/passwd` is the same error,
 gets an engine of its own. The note is read as the script's audience may read it. Global script declarations cannot
 `require` yet.
 
+### Tags and styles from a library
+
+A library can give tags and styles as well as functions, so the code lives in one note and the prose in another. A
+`def` with a template, a `def-xml` or a `def-css` whose name the library `provide`s is a tag, or a style rule, of every note
+that requires it:
+
+```
+; the note nursing-413-widgets, type Scheme
+(provide spo2 aox)
+(def (spo2 v) @{**${v}**})
+(def (aox [place #f] [person #f] [time #f]) @{oriented to ${(if place "place " "")}${(if person "person " "")}${(if time "time" "")}})
+```
+
+```
+# Nursing and Ethics
+A patient with <spo2 v="93"/>, <aox place person time="false"/>, needs further assessment.
+
+@(require "nursing-413-widgets")
+```
+
+- **Anywhere in the note.** `@(require "Title")` can stand on any line. It runs before anything else on the page, so a tag
+  above it, and a call before it, use what it gives.
+- **The title is written out.** `@(require (string-append ...))` is not looked up ahead: what a note uses is there to read.
+- **What it does not `provide` stays in it**, tags and styles too.
+- **One tag, one library.** Two libraries that give the same tag are an error at the second `require`, naming both.
+- **`true` and `false`.** A tag's attributes are text. Where a parameter's default is `#t` or `#f`, `"true"` and `"false"`
+  are booleans, and an attribute written bare (`place`) is true.
+- A tag's name is lowercase letters, digits and `-`: `<aox>`, not `<AOx>`.
+
 ## The language
 
 Scheme writes a call as `(function argument ...)`: `(+ 1 2)` is 3. A few things are enough to
@@ -184,8 +213,9 @@ All of these show the same:
 - Braces in the text come in pairs (`{{Note}}`, `$x_{1}$`); one alone is `\{` or `\}`, and `\${` is not an expression. An
   `@(...)` in the text runs on the page, where the parameters are not known, so use `${...}` for those.
 - Links in the text are links of the note, and follow a rename.
-- The tag comes from a `def` with named parameters at the top of a `<script>`, and not of a library (`require` gives the
-  function). Other forms, such as `(def (f . rest) @{...})`, are functions only. A name of a built-in tag is an error.
+- The tag comes from a `def` with named parameters at the top of a `<script>`, or of a library that `provide`s it (see
+  *Tags and styles from a library*). Other forms, such as `(def (f . rest) @{...})`, are functions only. A name of a
+  built-in tag is an error.
 
 ## Previews: thumbnails
 

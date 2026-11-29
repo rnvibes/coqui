@@ -541,11 +541,16 @@ const PRELUDE: &str = r##"
            (if (null? free)
                (__markup-error name "it was given too much")
                (__markup-given name params (cdr args) (cons (cons (car free) (list (car args))) given))))]))
+;; a tag's attribute is text: "true" and "false" (and an attribute written bare) are a boolean when the default is one
+(define (__markup-flag v default)
+  (if (and default (string? v) (member v '("true" "false" "")) (boolean? (default)))
+      (not (equal? v "false"))
+      v))
 (define (__markup-args name params defaults args)
   (let ([given (__markup-given name params args '())])
     (map (lambda (p default)
            (let ([g (assoc p given)])
-             (cond [g (cadr g)]
+             (cond [g (__markup-flag (cadr g) default)]
                    [default (default)]
                    [else (__markup-error name (string-append "it needs :" (symbol->string p)))])))
          params defaults)))
@@ -1789,6 +1794,14 @@ fn define_tag(name: SteelVal, opts: Vec<SteelVal>) -> steel::rvals::Result<Steel
         let _ = tx.send(Msg::Defined(tag, name, inline));
     }
     Ok(renders)
+}
+
+/// Run `f` with no page to tell: what it defines stays where it was defined.
+fn quietly<T>(f: impl FnOnce() -> T) -> T {
+    let page = CURRENT.with(|c| c.borrow_mut().take());
+    let out = f();
+    CURRENT.with(|c| *c.borrow_mut() = page);
+    out
 }
 
 /// A `def` with a template in its body: the tag of the function's name, if it can be one. A name that no tag can have
@@ -3060,6 +3073,9 @@ fn template() -> Result<Engine, String> {
     built.register_fn("__def-markup-tag", define_markup_tag);
     built.register_fn("__def-tool", define_tool);
     built.register_fn("__def-css", define_css);
+    // what a library defines and does not `provide`: checked as it would be, and given to no page
+    built.register_fn("__def-xml-private", |name: SteelVal, opts: Vec<SteelVal>| quietly(|| define_tag(name, opts)));
+    built.register_fn("__def-css-private", |name: SteelVal, opts: Vec<SteelVal>| quietly(|| define_css(name, opts)));
     built.register_fn("__cell", |id: String, key: String| cell(id, key));
     built.register_fn("__label", label);
     built.register_fn("__edges", edges_of);
@@ -3387,6 +3403,8 @@ pub struct Session<'v> {
     tags: std::collections::HashMap<String, (String, bool)>,
     /// Tags the script now running is defining.
     defining: Vec<(String, String, bool)>,
+    /// The tags the last script run defined, by name.
+    last_defined: Vec<String>,
     /// The style rules the note's scripts wrote: the class, and its declarations.
     styles: Vec<(String, String)>,
     /// Tools declared via `def-tool`.
@@ -3427,6 +3445,7 @@ impl<'v> Session<'v> {
             controller: None,
             tags: Default::default(),
             defining: Vec::new(),
+            last_defined: Vec::new(),
             styles: Vec::new(),
             tools: Vec::new(),
             edits: Vec::new(),
@@ -3457,6 +3476,7 @@ impl<'v> Session<'v> {
             controller: None,
             tags: global.tags.clone(),
             defining: Vec::new(),
+            last_defined: Vec::new(),
             styles: global.styles.clone(),
             tools: global.tools.clone(),
             edits: Vec::new(),
@@ -3519,10 +3539,17 @@ impl<'v> Session<'v> {
         let (source, acts) = (source.to_string(), self.acts);
         let (out, gave_up) = self.exchange(&worker, move |reply| Job::Eval { source, acts, reply });
         self.worker_after(gave_up);
+        self.last_defined.clear();
         for (tag, func, inline) in self.defining.drain(..) {
+            self.last_defined.push(tag.clone());
             self.tags.insert(tag, (func, inline));
         }
         out
+    }
+
+    /// The tags the last `eval` defined.
+    pub fn last_defined(&self) -> &[String] {
+        &self.last_defined
     }
 
     /// Run `source` and give back the value Steel sees, as Steel writes it (`"hi"` keeps its quotes, a node is not drawn).
@@ -3565,6 +3592,11 @@ impl<'v> Session<'v> {
     /// Whether a script of this page has defined this tag.
     pub fn defines(&self, tag: &str) -> bool {
         self.tags.contains_key(tag)
+    }
+
+    /// Whether the tag is a `def` with a template, whose parameters are named.
+    pub fn is_template(&self, tag: &str) -> bool {
+        self.tags.get(tag).is_some_and(|(func, _)| func.starts_with("__tag:"))
     }
 
     pub fn is_inline(&self, tag: &str) -> bool {

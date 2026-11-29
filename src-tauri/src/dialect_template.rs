@@ -148,16 +148,107 @@ fn newlines(src: &str) -> String {
 }
 
 /// The templates of some Scheme as calls, and the definitions at its top that hold one as definitions of a tag too.
-/// In a library (`require`) it is the function alone: what a library gives is what it `provide`s.
+/// In a library (`require`) it is the function alone; `library` makes a tag of what the library `provide`s.
 pub fn expand(src: &str, library: bool) -> Cow<'_, str> {
     if !src.contains("@{") {
         return Cow::Borrowed(src);
     }
-    Cow::Owned(expand_at(src, Some(library)))
+    Cow::Owned(expand_at(src, Some(library), &[], &mut Vec::new()))
 }
 
-/// `library` is none inside an expression, which is at the top of nothing.
-fn expand_at(src: &str, library: Option<bool>) -> String {
+/// A note that others `require`, made ready for Steel. What a library gives is what it `provide`s, tags and styles too:
+///
+/// - a `def` with a template whose name it provides is a tag wherever the library is required, as it would be in the
+///   note's own script; one it does not provide is a function of the library alone;
+/// - `def-xml` and `def-css`, which a library cannot use as the forms they are elsewhere, are written as the calls they
+///   stand for. One whose name the library provides defines its tag or its style rule in the note that requires it; one it
+///   does not provide is checked, and defines nothing outside.
+///
+/// Lines never move: what is added goes on a line of its own after the last.
+pub fn library(src: &str) -> String {
+    let provided = provided(src);
+    let src = library_forms(src, &provided);
+    let mut tags = Vec::new();
+    let mut out = if src.contains("@{") { expand_at(&src, Some(true), &provided, &mut tags) } else { src };
+    if !tags.is_empty() {
+        // the function a tag calls, which a note can only reach if the library gives it
+        let names: Vec<String> = tags.iter().map(|t| format!("__tag:{t}")).collect();
+        out.push_str(&format!("\n(provide {})", names.join(" ")));
+    }
+    out
+}
+
+/// The lists at the top of some Scheme: where each starts, and just past where it ends.
+fn top_forms(src: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = skip(src, 0);
+    while i < src.len() {
+        let list = src[i..].starts_with('(');
+        let Some(end) = (if list { close(src, i) } else { datum(src, i) }) else { break };
+        if list {
+            out.push((i, end));
+        }
+        i = skip(src, end.max(i + 1));
+    }
+    out
+}
+
+/// The data inside the list from `start` to `end`.
+fn words(src: &str, start: usize, end: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut at = skip(src, start + 1);
+    while at < end - 1 {
+        let Some(e) = datum(src, at) else { break };
+        out.push(&src[at..e]);
+        at = skip(src, e);
+    }
+    out
+}
+
+fn is_name(w: &str) -> bool {
+    !w.is_empty() && !w.starts_with(['(', '[', ':', '#', '"', '@', '%', '\'', '`', ',', ')', ']', ';']) && w != "."
+}
+
+/// The names a library gives, from the `(provide ...)` forms at its top.
+pub fn provided(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (start, end) in top_forms(src) {
+        let w = words(src, start, end);
+        if w.first() == Some(&"provide") {
+            out.extend(w[1..].iter().filter(|n| is_name(n)).map(|n| n.to_string()));
+        }
+    }
+    out
+}
+
+/// `(def-xml name ...)` and `(def-css name ...)` at the top of a library, as the calls they stand for.
+fn library_forms(src: &str, provided: &[String]) -> String {
+    if !src.contains("(def-xml") && !src.contains("(def-css") {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len() + 64);
+    let mut last = 0;
+    for (start, end) in top_forms(src) {
+        let w = words(src, start, end);
+        let (Some(&head), Some(&name)) = (w.first(), w.get(1)) else { continue };
+        if !matches!(head, "def-xml" | "def-css") || !is_name(name) {
+            continue;
+        }
+        let name_end = name.as_ptr() as usize - src.as_ptr() as usize + name.len();
+        let private = if provided.iter().any(|p| p == name) { "" } else { "-private" };
+        out.push_str(&src[last..start]);
+        out.push_str(&format!("(define {name} (__{head}{private} '{name} (list"));
+        out.push_str(&src[name_end..end]);
+        out.push_str("))");
+        last = end;
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
+/// `library` is none inside an expression, which is at the top of nothing. In a library, a definition whose name is in
+/// `provided` is a tag, and its name is added to `tags`.
+fn expand_at(src: &str, library: Option<bool>, provided: &[String], tags: &mut Vec<String>) -> String {
     let mut out = String::with_capacity(src.len() + 64);
     let (mut i, mut depth) = (0usize, 0usize);
     while i < src.len() {
@@ -178,7 +269,7 @@ fn expand_at(src: &str, library: Option<bool>) -> String {
                     }
                     Piece::Hole(r) => {
                         out.push_str("(begin ");
-                        out.push_str(&expand_at(&rest[r.clone()], None));
+                        out.push_str(&expand_at(&rest[r.clone()], None, &[], &mut Vec::new()));
                         out.push(')');
                     }
                 }
@@ -197,16 +288,20 @@ fn expand_at(src: &str, library: Option<bool>) -> String {
             if let Some(d) = definition(src, i) {
                 let names: Vec<&str> = d.params.iter().map(|p| p.0).collect();
                 // a comment in it would hide the bracket
-                let thunk = |v: &str| format!("(lambda () {}{})", expand_at(v, None), if v.contains(';') { "\n" } else { "" });
+                let thunk = |v: &str| format!("(lambda () {}{})", expand_at(v, None, &[], &mut Vec::new()), if v.contains(';') { "\n" } else { "" });
                 let defaults: Vec<String> = d.params.iter().map(|p| p.1.map_or("#f".into(), thunk)).collect();
                 let lines = newlines(&src[i..d.body.start]);
                 let defaults = defaults.join(" ");
                 let lines = "\n".repeat(lines.len().saturating_sub(defaults.matches('\n').count()));
                 let (name, names) = (d.name, names.join(" "));
+                let given = library == Some(true) && provided.iter().any(|p| p == name);
+                if given {
+                    tags.push(name.to_string());
+                }
                 out.push_str(&format!(
                     "(define __tag:{name} (__markup-fn '{name} '({names}) {} (list {defaults}) (lambda (_ {names}){lines}{}))) (define {name} (__markup-call __tag:{name}))",
-                    if library == Some(true) { "'library" } else if d.inline { "#t" } else { "#f" },
-                    expand_at(&src[d.body.clone()], None),
+                    if library == Some(true) && !given { "'library" } else if d.inline { "#t" } else { "#f" },
+                    expand_at(&src[d.body.clone()], None, &[], &mut Vec::new()),
                 ));
                 i = d.end;
                 continue;

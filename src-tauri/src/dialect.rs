@@ -81,7 +81,7 @@ pub fn rewrite_library(src: &str) -> String {
 
 fn rewrite_as(src: &str, library: bool) -> String {
     let src = unprettify(src);
-    let src = crate::dialect_template::expand(&src, library);
+    let src = if library { std::borrow::Cow::Owned(crate::dialect_template::library(&src)) } else { crate::dialect_template::expand(&src, false) };
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len() + 8);
     let mut i = 0;

@@ -1611,3 +1611,97 @@ fn a_function_of_a_library_is_not_a_tag() {
     let lib = crate::dialect::rewrite_library("(def (c t) @{x ${t}})");
     assert!(lib.contains("'library"), "{lib}");
 }
+
+// ---- libraries: tags and styles a note requires -------------------------------------------------------------------
+
+struct LibVault(Vec<(&'static str, &'static str, &'static str)>);
+
+impl Vault for LibVault {
+    fn load(&self, title: &str) -> Option<Loaded> {
+        let (t, c, ty) = self.0.iter().find(|(t, _, _)| *t == title)?;
+        Some(Loaded { id: format!("id-{t}"), content: c.to_string(), content_type: ty.to_string() })
+    }
+    fn value(&self, id: &str, prop: &str) -> Option<String> {
+        let title = id.strip_prefix("id-")?;
+        let (t, c, ty) = self.0.iter().find(|(t, _, _)| *t == title)?;
+        Some(match prop {
+            "id" => id.to_string(),
+            "title" => t.to_string(),
+            "content" => c.to_string(),
+            "content_type" => ty.to_string(),
+            _ => String::new(),
+        })
+    }
+}
+
+const WIDGETS: &str = "(provide spo2 aox big)\n(def (spo2 v) @{**${v}**})\n(def (aox [place #f] [person #f] [time #f]) @{${(if place \"P\" \"-\")}${(if person \"Q\" \"-\")}${(if time \"T\" \"-\")}})\n(def (hidden v) @{_${v}_})\n(def-xml big :tag \"big-box\" :renders %(div _))\n(def-xml small-box :renders %(span _))\n(def-css fine :selector \".fine\" :color \"gray\")";
+
+fn with_widgets(src: &str) -> String {
+    let v = LibVault(vec![("widgets", WIDGETS, crate::content_type::SCHEME), ("more", "(provide spo2)\n(def (spo2 v) @{${v}!})", crate::content_type::SCHEME)]);
+    let mut t = parse(src);
+    resolve(&mut t, &v, None, &mut Vec::new());
+    to_html(&t)
+}
+
+#[test]
+fn a_tag_a_library_provides_is_a_tag_of_the_note_that_requires_it_wherever_the_require_stands() {
+    for src in [
+        "@(require \"widgets\")\n\n<spo2 v=\"93\"/>",
+        "<spo2 v=\"93\"/>\n\n@(require \"widgets\")",
+        "@(spo2 \"93\")\n\n@(require \"widgets\")",
+        "A reading of <spo2 v=\"93\"/> today. @(require \"widgets\")",
+    ] {
+        let h = with_widgets(src);
+        assert!(h.contains("<strong>93</strong>"), "{src}: {h}");
+        assert!(!h.contains("error"), "{src}: {h}");
+    }
+}
+
+#[test]
+fn what_a_library_does_not_provide_stays_in_it() {
+    let h = with_widgets("@(require \"widgets\")\n\n<hidden v=\"x\"/>");
+    assert!(!h.contains("<em>"), "a function it keeps is not a tag: {h}");
+    assert!(with_widgets("@(require \"widgets\")\n\n<small-box>hi</small-box>").contains("<p>hi</p>"), "nor is a def-xml it keeps");
+    assert!(with_widgets("@(require \"widgets\") @(hidden \"x\")").contains("error"));
+}
+
+#[test]
+fn a_def_xml_a_library_provides_is_a_tag_too() {
+    let h = with_widgets("@(require \"widgets\")\n\n<big-box>hi</big-box>");
+    assert!(h.contains("<div class=\"big-box\">"), "{h}");
+}
+
+#[test]
+fn two_libraries_may_not_give_one_tag() {
+    let h = with_widgets("@(require \"widgets\")\n@(require \"more\")\n\n<spo2 v=\"1\"/>");
+    assert!(h.contains("&lt;spo2&gt; is given by both &quot;widgets&quot; and &quot;more&quot;"), "{h}");
+}
+
+#[test]
+fn a_require_names_its_library_as_written() {
+    assert_eq!(super::passes::required_title("(require \"nursing-413-widgets\")").as_deref(), Some("nursing-413-widgets"));
+    assert_eq!(super::passes::required_title(" (require  \"a \\\"b\\\"\" ) ").as_deref(), Some("a \"b\""));
+    for computed in ["(require (string-append \"wid\" \"gets\"))", "(require x)", "(require \"a\" \"b\")", "(required \"a\")", "(if x (require \"a\"))"] {
+        assert_eq!(super::passes::required_title(computed), None, "{computed}");
+    }
+    let h = with_widgets("<spo2 v=\"93\"/>\n\n@(require (string-append \"wid\" \"gets\"))");
+    assert!(h.contains("error") && !h.contains("<strong>"), "a title made by an expression is not looked up: {h}");
+}
+
+#[test]
+fn true_and_false_in_a_tag_are_booleans_where_the_default_is_one() {
+    let h = with_widgets("@(require \"widgets\")\n\n<aox place person time=\"false\"/>");
+    assert!(h.contains("PQ-"), "{h}");
+    let h = with_widgets("@(require \"widgets\")\n\n<aox place=\"false\" time=\"true\"/>");
+    assert!(h.contains("--T"), "{h}");
+}
+
+#[test]
+fn the_library_example_in_scripts_md_shows_as_it_says() {
+    let lib = "(provide spo2 aox)\n(def (spo2 v) @{**${v}**})\n(def (aox [place #f] [person #f] [time #f]) @{oriented to ${(if place \"place \" \"\")}${(if person \"person \" \"\")}${(if time \"time\" \"\")}})";
+    let v = LibVault(vec![("nursing-413-widgets", lib, crate::content_type::SCHEME)]);
+    let mut t = parse("# Nursing and Ethics\nA patient with <spo2 v=\"93\"/>, <aox place person time=\"false\"/>, needs further assessment.\n\n@(require \"nursing-413-widgets\")");
+    resolve(&mut t, &v, None, &mut Vec::new());
+    let h = to_html(&t);
+    assert!(h.contains("A patient with <strong>93</strong>, oriented to place person , needs"), "{h}");
+}

@@ -173,6 +173,9 @@ pub(super) fn record_loop() {
 /// note uses is stripped and its body kept.
 pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) {
     let mut session = crate::script::Session::new(vault, scope);
+    if !vault.safe_mode() {
+        require_first(node, &mut session, &mut Vec::new());
+    }
     walk(node, vault, scope, stack, &mut session);
     expand_custom(node, &mut session, vault, scope, stack, &mut Vec::new());
     split_paragraphs(node);
@@ -514,8 +517,12 @@ fn expand_custom(
                     // `block.rs` parsed the body as blocks; unwrap a single `<p>` so an inline tag stays inline
                     unwrap_single_p(&mut body);
                 }
-                let given: Vec<(String, String)> =
+                let mut given: Vec<(String, String)> =
                     attrs.iter().filter_map(|(k, v)| k.strip_prefix("x:").map(|n| (n.to_string(), v.clone()))).collect();
+                if session.is_template(&name) {
+                    // an attribute written bare (`<aox place/>`) is given, as "", which a boolean parameter reads as true
+                    given.extend(attrs.iter().filter_map(|(k, _)| k.strip_prefix("flag:").map(|n| (n.to_string(), String::new()))));
+                }
                 match session.expand(&name, given, body) {
                     Ok(crate::script::Shown::Page(mut page)) => {
                         // what the tag shows may hold views, scripts and tags of its own
@@ -636,6 +643,61 @@ fn draft_box(result: Result<crate::script::Shown, String>, at: &str, scope: Opti
         Err(why) => Node::el_attrs("div", vec![("class", "error".to_string())], vec![Node::text(why)]),
     };
     Node::el_attrs("div", attrs, vec![inside])
+}
+
+/// The title in `(require "Title")`, when that is all the script is. A title made by an expression is not one.
+pub(crate) fn required_title(source: &str) -> Option<String> {
+    let rest = source.trim().strip_prefix("(require")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix('"')?;
+    let mut title = String::new();
+    let mut chars = rest.char_indices();
+    loop {
+        match chars.next()? {
+            (_, '\\') => title.push(chars.next()?.1),
+            (i, '"') => return (rest[i + 1..].trim() == ")").then_some(title),
+            (_, c) => title.push(c),
+        }
+    }
+}
+
+/// Run the note's `@(require "Title")`s before anything else, wherever they stand, so what they give is there for the
+/// whole note: a tag above the line that requires it, and a call before it. Each leaves nothing on the page, or why it
+/// failed. Two libraries may not give one tag: the second says so. `given` is each tag, and the title that gave it.
+fn require_first(node: &mut Node, session: &mut crate::script::Session, given: &mut Vec<(String, String)>) {
+    let Node::Element { tag, attrs, children } = node else {
+        if let Node::Fragment(children) = node {
+            children.iter_mut().for_each(|c| require_first(c, session, given));
+        }
+        return;
+    };
+    if tag != "note-script" {
+        children.iter_mut().for_each(|c| require_first(c, session, given));
+        return;
+    }
+    if attrs.iter().any(|(k, _)| k == "disabled" || k == "draft") || attrs.iter().all(|(k, v)| !(k == "inline" && v == "1")) {
+        // only `@(...)`: a `<script>` runs its requires in its own place, as it always has
+        return;
+    }
+    let source = attrs.iter().find(|(k, _)| k == "source").map(|(_, v)| v.clone()).unwrap_or_default();
+    let Some(title) = required_title(&source) else { return };
+    let failed = match session.eval(&source) {
+        Err(why) => Some(why),
+        Ok(_) => session
+            .last_defined()
+            .iter()
+            .find_map(|t| given.iter().find(|(g, from)| g == t && *from != title).map(|(_, from)| format!("<{t}> is given by both \"{from}\" and \"{title}\"")))
+            .or_else(|| {
+                given.extend(session.last_defined().iter().map(|t| (t.clone(), title.clone())));
+                None
+            }),
+    };
+    *node = match failed {
+        None => Node::Fragment(vec![]),
+        Some(why) => Node::el_attrs("span", vec![("class", "error".to_string())], vec![Node::text(why)]),
+    };
 }
 
 fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>, session: &mut crate::script::Session) {
