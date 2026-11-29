@@ -106,11 +106,22 @@ export const askRemove = (dialog, title, act) =>
     act,
   });
 
+/**
+ * The switch that opens and locks a note: on (in the theme's accent) is unlocked. `name` is what a screen reader says it does.
+ * It is a button, so Enter in the password box presses it as before.
+ */
+const lockSwitch = (name, on, type = 'button') => {
+  const b = el('button', '', { type, className: 'lock-switch', role: 'switch', title: name });
+  b.setAttribute('aria-label', name);
+  b.setAttribute('aria-checked', String(on));
+  return b;
+};
+
 /** What stands in the place of a locked note's text. `unlock(password)` opens it, or throws why not. */
 export function buildUnlock(unlock) {
   const form = el('form', '', { className: 'note-locked' });
   const { input, row } = passwordBox('Password', 'note-password');
-  const go = el('button', 'Unlock', { type: 'submit' });
+  const go = lockSwitch('Unlock', false, 'submit');
   const said = el('p', '', { role: 'alert' });
   row.append(' ', go);
   form.append(el('p', 'This note is locked.'), row, said);
@@ -119,12 +130,14 @@ export function buildUnlock(unlock) {
     if (go.disabled || !input.value) return;
     const password = typed(input);
     go.disabled = true;
+    go.setAttribute('aria-checked', 'true'); // slides over while it is tried, and back if it is refused
     said.textContent = 'Unlocking…';
     try {
       await unlock(password);
       said.textContent = '';
     } catch (why) {
       said.textContent = String(why);
+      go.setAttribute('aria-checked', 'false');
     }
     input.value = '';
     go.disabled = false;
@@ -135,9 +148,12 @@ export function buildUnlock(unlock) {
 
 /** The bar over a note that is open. */
 export function buildOpenBar(onLock) {
-  const bar = el('p', 'Unlocked. ', { className: 'note-open' });
-  const lock = el('button', 'Lock now', { type: 'button' });
-  lock.addEventListener('click', onLock);
+  const bar = el('p', 'Unlocked ', { className: 'note-open' });
+  const lock = lockSwitch('Lock now', true);
+  lock.addEventListener('click', () => {
+    lock.setAttribute('aria-checked', 'false');
+    onLock();
+  });
   bar.append(lock);
   return bar;
 }
