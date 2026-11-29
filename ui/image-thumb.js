@@ -11,6 +11,8 @@ export function addImageThumbs(target, call) {
     if (img.dataset.thumb) continue;
     img.dataset.thumb = '1';
     img.classList.add('image-thumb');
+    // a size the tag gives (`<image note="…" width="90%"/>`, drawn as its style) is the size it is shown at, not a thumbnail's
+    if (img.style.width || img.style.height) img.classList.add('sized');
     img.tabIndex = 0;
     img.setAttribute('role', 'button');
     const open = (e) => {

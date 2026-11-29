@@ -2526,6 +2526,12 @@
     vertical-align: bottom;
   }
 
+  /* given a width or a height, it is that size: only the page's width holds it in */
+  img.image-thumb.sized {
+    max-width: 100%;
+    max-height: none;
+  }
+
   img.image-thumb:hover,
   img.image-thumb:focus-visible {
     border-color: var(--border-strong);

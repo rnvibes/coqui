@@ -897,6 +897,9 @@ mod tests {
         // after: shown from the vault, with no button; and the tag is an edge, so the media note knows where it is used
         let after = render_page(Some(&conn), &out.content, crate::content_type::NOTE, Some("src"));
         assert!(after.contains(&format!("src=\"{}\"", crate::media::note_url(&media.id))) && after.contains("alt=\"a pic\"") && !after.contains("data-import"), "{after}");
+        // its size, as CSS, reaches the page
+        let sized = render_page(Some(&conn), "<image note=\"pic.png\" width=\"90%\"/>", crate::content_type::NOTE, Some("src"));
+        assert!(sized.contains("style=\"width: 90%\""), "{sized}");
         let used_by: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = 'src' AND dst_id = ?1", [&media.id], |r| r.get(0)).unwrap();
         assert_eq!(used_by, 1);
         // the file on disk is untouched
