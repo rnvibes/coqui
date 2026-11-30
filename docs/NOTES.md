@@ -449,11 +449,14 @@ If a template is deleted or damaged (a journal without its `<interstitial-log/>`
 
 ## Locking a note
 
-Any Rana, Markdown or plain text note of yours can have a password of its own, besides the vault's. **Encrypt Note…**, in the menu at the
+Any Rana, Markdown or plain text note of yours, or an image kept in the vault, can have a password of its own, besides the vault's. **Encrypt Note…**, in the menu at the
 top right of the note (it shows with the pointer there), **File ▸ Lock Note…** or `:lock-note` asks for one, and the note becomes an encrypted one (its type is `vnd.note-encrypted`).
 
 - **What is locked** is its text, its type and its fields. Its title, tags and `coqui:` fields stay readable. An image it shows
-  is a note of its own, and is not locked, unless it is in a keyring (below).
+  is a note of its own, and is not locked unless it is locked itself, or is in a keyring (below).
+- **A locked image**, shown in another note, stands there as its name and a box for its password (and, when a keyring
+  locks it, the keyring's name): its password there unlocks it, and the note shows the image. Its picture, caption and
+  description are locked, and the hash that finds the same picture on import is dropped until the lock is taken off.
 - **The password is not kept anywhere.** If you forget it, the note is lost, even with the vault open.
 - **Unlocking** a note opens that one, to read and edit as ever; each save is encrypted. It is locked again by **Lock now**
   (`:lock-now`), after ten minutes with nothing done, or when the vault is closed.

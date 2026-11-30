@@ -43,7 +43,7 @@ impl crate::markup::Vault for ConnVault<'_> {
     }
 
     fn sealed_image(&self, id: &str) -> bool {
-        crate::locked::is_image_member(self.conn, id)
+        crate::locked::is_sealed_image(self.conn, id)
     }
 
     fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {

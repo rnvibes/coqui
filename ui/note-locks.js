@@ -7,7 +7,7 @@ const LOCKABLE = ['text/vnd.coqui', 'text/markdown', 'text/plain']; // as locked
 export const KEYRING = 'vnd.note-keyring';
 
 /** Whether a note's page is kept with it for exports: not a keyring's, nor a member's, which an export cannot open. */
-export const keepsPage = (n) => !n.keyring && n.content_type !== KEYRING;
+export const keepsPage = (n) => !n.keyring && n.content_type !== KEYRING && !n.media;
 
 export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl, call, enqueue, save, syncFromEditor, putOnPage, showInView, cancelPaint, refreshSidebar, setMessage }) {
   // Opened one by one, and locked again by hand, after a while with nothing done, or with the vault.
@@ -118,7 +118,7 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
         ['Remove Lock…', 'lock-open', () => enqueue(removeLock)],
       ];
     }
-    const lockable = getEverSaved() && !note.media && LOCKABLE.includes(note.content_type) && !note.title.startsWith('@:/');
+    const lockable = getEverSaved() && (note.media || LOCKABLE.includes(note.content_type)) && !note.title.startsWith('@:/');
     return lockable ? [['Encrypt Note…', 'lock', () => enqueue(lockNote)]] : [];
   }
 

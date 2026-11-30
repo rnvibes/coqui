@@ -159,6 +159,46 @@ export function buildUnlock(unlock) {
   return form;
 }
 
+/**
+ * What stands in a page in the place of an image of a keyring that is locked: its name, the keyring's, and the box to unlock
+ * the keyring there. `unlock(password)` opens it, or throws why not; the page is then drawn again, with the image.
+ */
+export function buildInlineUnlock({ title, keyring, unlock }) {
+  const form = el('form', '', { className: 'note-locked-inline' });
+  const head = el('p', '', { className: 'note-locked-inline-head' });
+  head.append(el('span', title, { className: 'note-locked-inline-title' }));
+  if (keyring) {
+    const badge = el('span', '', { className: 'note-locked-inline-ring', title: `Locked with the keyring “${keyring}”` });
+    badge.append(el('span', '', { className: 'ph ph-keyhole', ariaHidden: 'true' }), keyring);
+    head.append(badge);
+  }
+  const input = el('input', '', { type: 'password', autocomplete: 'off', required: true });
+  input.setAttribute('aria-label', keyring ? `Password of the keyring “${keyring}”` : `Password of “${title}”`);
+  const go = lockSwitch('Unlock', false, 'submit');
+  const row = el('p', '', { className: 'note-locked-inline-row' });
+  row.append(input, go);
+  const said = el('p', '', { role: 'alert', className: 'note-locked-inline-said' });
+  form.append(head, row, said);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (go.disabled || !input.value) return;
+    const password = typed(input);
+    go.disabled = true;
+    go.setAttribute('aria-checked', 'true');
+    said.textContent = '';
+    try {
+      await unlock(password);
+    } catch (why) {
+      said.textContent = String(why);
+      go.setAttribute('aria-checked', 'false');
+      input.value = '';
+      go.disabled = false;
+      if (form.isConnected) input.focus();
+    }
+  });
+  return form;
+}
+
 /** The bar over a note that is open. */
 export function buildOpenBar(onLock) {
   const bar = el('p', 'Unlocked ', { className: 'note-open' });

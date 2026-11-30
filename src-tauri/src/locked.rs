@@ -321,9 +321,9 @@ fn keyring_of(conn: &Connection, tags: &[String]) -> Result<Option<Ring>, String
     Ok(found.pop())
 }
 
-/// Whether a locked note is an image in a keyring: so a page can show it in its place, and the media scheme serve it while
-/// the keyring is unlocked.
-pub fn is_image_member(conn: &Connection, id: &str) -> bool {
+/// Whether a locked note is an image, locked with its own password or in a keyring: so a page can show it in its place,
+/// and the media scheme serve it while it is open.
+pub fn is_sealed_image(conn: &Connection, id: &str) -> bool {
     block(conn, id).is_ok_and(|b| b.image)
 }
 
@@ -415,7 +415,7 @@ fn make_keyring(conn: &Connection, title: &str, by: &Key) -> Result<(String, Key
 
 /// A note that is not locked joins a keyring: it is written locked with the keyring's key, its text never written plain.
 fn join(conn: &Connection, note: &NoteIn, key: &Key, ring: &str) -> Result<Saved, String> {
-    may_lock(&note.id, &note.title, &note.content_type, &note.fields, true)?;
+    may_lock(&note.id, &note.title, &note.content_type, &note.fields)?;
     conn.execute_batch("PRAGMA secure_delete = ON").map_err(|e| e.to_string())?;
     let scope = Scope::begin(conn)?;
     // an image's bytes go into the lock with it, and its hash, which would say which image it is, goes
@@ -455,11 +455,10 @@ fn leave(conn: &Connection, note: &NoteIn, inner: &Inner) -> Result<Saved, Strin
     Ok(saved)
 }
 
-/// What may be locked: a Rana, Markdown or plain text note, and in a keyring an image too.
-fn may_lock(id: &str, title: &str, content_type: &str, fields: &[FieldIn], in_keyring: bool) -> Result<(), String> {
-    let image = in_keyring && crate::content_type::is_media(content_type);
-    if ![types::NOTE, types::MARKDOWN, types::PLAIN].contains(&content_type) && !image {
-        return Err(if in_keyring { "only a Rana, Markdown or plain text note, or an image, can be in a keyring" } else { "only a Rana, Markdown or plain text note can be locked" }.into());
+/// What may be locked, with a password of its own or in a keyring: a Rana, Markdown or plain text note, or an image.
+fn may_lock(id: &str, title: &str, content_type: &str, fields: &[FieldIn]) -> Result<(), String> {
+    if ![types::NOTE, types::MARKDOWN, types::PLAIN].contains(&content_type) && !crate::content_type::is_media(content_type) {
+        return Err("only a Rana, Markdown or plain text note, or an image, can be locked".into());
     }
     if crate::note::is_builtin_id(id) || title.starts_with("@:/") {
         return Err("a note of the app's cannot be locked".into());
@@ -472,7 +471,7 @@ fn may_lock(id: &str, title: &str, content_type: &str, fields: &[FieldIn], in_ke
 
 /// Write a note as a locked one. The drawn page it had is of what it said before, so it goes.
 fn seal(conn: &Connection, note: &NoteIn, key: &Key, ring: Option<&str>, image: Option<&[u8]>) -> Result<Saved, String> {
-    may_lock(&note.id, &note.title, &note.content_type, &note.fields, ring.is_some())?;
+    may_lock(&note.id, &note.title, &note.content_type, &note.fields)?;
     let (outer, inner): (Vec<FieldIn>, Vec<FieldIn>) = note.fields.iter().filter(|f| !f.name.trim().is_empty()).cloned().partition(|f| crate::mcp::is_app_field(&f.name));
     // a name that is a note's own property is refused in a locked note too
     if let Some(f) = inner.iter().find(|f| crate::note::RESERVED.contains(&f.name.trim())) {
@@ -507,30 +506,31 @@ fn lock(conn: &Connection, id: &str, base: i64, key: &Key) -> Result<(), String>
         return Err("this note is locked already".into());
     }
     let note = NoteIn { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: fields_in(note.fields) };
-    may_lock(id, &note.title, &note.content_type, &note.fields, false)?;
+    may_lock(id, &note.title, &note.content_type, &note.fields)?;
     // what was written is written over in the file, and not only let go
     conn.execute_batch("PRAGMA secure_delete = ON").map_err(|e| e.to_string())?;
     let before = crate::deps::touch(conn, id)?;
     let scope = Scope::begin(conn)?;
-    scope.execute("UPDATE notes SET content = '', content_type = ?1, data = x'' WHERE id = ?2", [types::ENCRYPTED, id]).map_err(|e| e.to_string())?;
+    // an image's bytes go into the lock, and its hash, which would say which image it is, goes
+    let image = crate::import::image_of(&scope, id)?.map(|(_, bytes)| bytes);
+    scope.execute("UPDATE notes SET content = '', content_type = ?1, data = x'', data_hash = NULL WHERE id = ?2", [types::ENCRYPTED, id]).map_err(|e| e.to_string())?;
     // what its scripts read and linked to
     scope.execute("DELETE FROM note_dep WHERE src_id = ?1", [id]).map_err(|e| e.to_string())?;
     scope.execute("DELETE FROM note_edge WHERE src_id = ?1", [id]).map_err(|e| e.to_string())?;
-    seal(&scope, &note, key, None, None)?;
+    seal(&scope, &note, key, None, image.as_deref())?;
     scope.commit()?;
     refreshed(conn, id, before);
     Ok(())
 }
 
 /// Make a locked note an ordinary one again.
+/// An image is its picture again, with its hash, as one that leaves a keyring is.
 fn unlock(conn: &Connection, id: &str, key: &Key) -> Result<(), String> {
     let block = block(conn, id)?;
+    let inner = key.inner(&block).ok_or(WRONG)?;
     let note = load_note(conn, id)?.and_then(|n| opened(n, &block, key)).ok_or(WRONG)?;
     let before = crate::deps::touch(conn, id)?;
-    let scope = Scope::begin(conn)?;
-    scope.execute("UPDATE notes SET content_type = ?1, data = NULL WHERE id = ?2", [&note.content_type, id]).map_err(|e| e.to_string())?;
-    write_note(&scope, &NoteIn { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: fields_in(note.fields) })?;
-    scope.commit()?;
+    leave(conn, &NoteIn { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields: fields_in(note.fields) }, &inner)?;
     refreshed(conn, id, before);
     Ok(())
 }
@@ -564,8 +564,9 @@ fn keep_page(session: &Session, id: &str, revision: i64, html: &str, text: &str,
         return Ok(false);
     }
     let mut block = block(conn, id)?;
-    if block.ring.is_some() {
-        // an export's reader opens a note with its own password, which a keyring's member has not
+    if block.ring.is_some() || block.image {
+        // an export's reader opens a note with its own password, which a keyring's member has not; and an image's page is
+        // the image, which an export does not carry
         return Ok(false);
     }
     let key = session.open_key(id, &block).ok_or(LOCKED)?;

@@ -1,7 +1,7 @@
 import { showBackups } from './backups.js';
 import { showExport } from './html-export.js';
 import { importFiles } from './import-files.js';
-import { askKeyring, buildOpenBar, buildUnlock } from './locked.js';
+import { askKeyring, buildInlineUnlock, buildOpenBar, buildUnlock } from './locked.js';
 import { createNoteLocks, keepsPage } from './note-locks.js';
 import { isBlankDraft } from './draft.js';
 import { mergeNotes, sameNote } from './note-merge.js';
@@ -814,6 +814,28 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   const paintHeaderTitle = () => noteHeader.setTitle(note.title.trim(), noteIcon(note));
 
+  /**
+   * An image of a keyring that is locked stands in the page as the box to unlock the keyring there (docs/KEYRING.design.md):
+   * its name, the keyring's, and the password. Unlocked, the page is drawn again, with the image.
+   */
+  async function unlockInPlace(ticket) {
+    for (const mark of [...bodyEl.querySelectorAll('img[data-locked-note]')]) {
+      const id = mark.dataset.lockedNote;
+      const n = await call('get_note', { id }).catch(() => null);
+      if (ticket !== paintTicket) return; // a newer paint has started
+      if (!n || n.lock !== 'locked' || !mark.isConnected) continue;
+      mark.replaceWith(buildInlineUnlock({
+        title: n.title,
+        keyring: n.keyring,
+        unlock: async (password) => {
+          const opened = await call('lock_open', { noteId: id, password });
+          locks.opened(opened.id);
+          enqueue(() => paintView());
+        },
+      }));
+    }
+  }
+
   let paintTicket = 0;
   async function paintView() {
     const ticket = ++paintTicket;
@@ -828,6 +850,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         const drawing = performance.now();
         bodyEl.innerHTML = html;
         decorate(bodyEl);
+        void unlockInPlace(ticket);
         // how long showing it took here, and in all, for Settings ▸ Vault ▸ Performance (perf.rs); never waited for
         const done = performance.now();
         call('performance_shown', { drawUs: Math.round((done - drawing) * 1000), totalUs: Math.round((done - asked) * 1000) }).catch(() => {});

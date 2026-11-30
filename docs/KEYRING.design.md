@@ -46,8 +46,14 @@ Last updated 2026-11-30.
   that address gave for good.
 - **A note that shows it** (`<image note="…"/>`) shows it from that address, so a page outside the keyring shows it only
   while the keyring is unlocked. Its alt text is its title, since its caption is locked with it.
+- **While it is locked, the page shows a box in its place**: the image's name, a badge with the keyring's name when a
+  keyring locks it, and a password box with the lock switch. The password there (the keyring's, or the image's own)
+  unlocks it, and the page is drawn again with the image. (The *Locked image* picture is what the address gives wherever no page puts the box.)
+- A text note that is locked, shown in another page, still says *Locked note*: its text is never shown outside its
+  own page, locked or open, so a box to unlock it there would show nothing more.
 - **Leaving** makes it its picture again, with its hash, so importing the same picture finds it once more.
-- An image is locked only in a keyring: *Encrypt Note…* stays for text.
+- **An image can also be locked with a password of its own** (*Encrypt Note…*), the same way: its bytes sealed, its hash
+  dropped, served only while it is open. *Remove Lock…* makes it its picture again.
 - What the webview showed of the picture before it joined may stay in this computer's memory until Coqui is closed, as
   text that was open may.
 

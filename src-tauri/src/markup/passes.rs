@@ -600,7 +600,8 @@ fn note_image(tag: &str, attrs: &[(String, String)], vault: &dyn Vault) -> Node 
         None => problem("missing", format!("no image note titled \"{title}\" yet")),
         // an image in a keyring: its caption is locked with it, so it is named by its title
         Some(l) if tag == "img" && l.content_type == crate::content_type::ENCRYPTED && vault.sealed_image(&l.id) => {
-            let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::sealed_url(&l.id)), ("data-note-id".into(), l.id.clone())];
+            // `data-locked-note`: the page puts the box to unlock its keyring in its place while the keyring is locked
+            let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::sealed_url(&l.id)), ("data-note-id".into(), l.id.clone()), ("data-locked-note".into(), l.id.clone())];
             for (k, v) in attrs.iter().filter(|(k, _)| k != key) {
                 out.push((k.clone(), if k == "alt" && v.is_empty() { title.to_string() } else { v.clone() }));
             }

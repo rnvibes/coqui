@@ -411,7 +411,7 @@ fn an_image_given_a_keyrings_tag_is_locked_with_it_bytes_and_hash_and_all() {
     s.save(&image_note("Wound", &[RING], &[("caption", "left heel, day 3")])).unwrap();
     let all = everything(&s.conn);
     assert!(!all.contains("CANARY-picture-bytes") && !all.contains(&crate::import::sha256_hex(PICTURE)) && !all.contains("left heel"), "{all}");
-    assert!(is_image_member(&s.conn, "Wound"));
+    assert!(is_sealed_image(&s.conn, "Wound"));
     assert_eq!(crate::import::image_of(&s.conn, "Wound").unwrap(), None, "never served at the address a page keeps for good");
     let n = s.note("Wound").unwrap().unwrap();
     assert_eq!((n.media, n.content_type.as_str(), n.lock), (true, "image/png", Some("open")));
@@ -444,11 +444,24 @@ fn an_image_that_leaves_its_keyring_is_its_picture_again_hash_and_all() {
 }
 
 #[test]
-fn an_image_is_locked_only_in_a_keyring() {
-    let s = session();
+fn an_image_can_be_locked_with_a_password_of_its_own_and_unlocked_again() {
+    let mut s = session();
     picture(&s.conn, "Wound");
     let base = load_note(&s.conn, "Wound").unwrap().unwrap().revision;
-    assert!(lock(&s.conn, "Wound", base, &Key::new(PASSWORD).unwrap()).unwrap_err().contains("only a Rana"));
+    let key = Key::new(PASSWORD).unwrap();
+    lock(&s.conn, "Wound", base, &key).unwrap();
+    let all = everything(&s.conn);
+    assert!(!all.contains("CANARY-picture-bytes") && !all.contains(&crate::import::sha256_hex(PICTURE)), "{all}");
+    assert!(is_sealed_image(&s.conn, "Wound"), "a page shows it from the address that is never kept");
+    assert_eq!(s.sealed_image("Wound"), None, "not while it is locked");
+    s.open.add("Wound", again(&key));
+    assert_eq!(s.sealed_image("Wound"), Some(("image/png".to_string(), PICTURE.to_vec())));
+    let page = render_page(Some(&s.conn), "<image note=\"Wound\"/>", types::NOTE, None);
+    assert!(page.contains("data-locked-note=\"Wound\"") && !page.contains("/note/"), "{page}");
+    unlock(&s.conn, "Wound", &key).unwrap();
+    assert_eq!(crate::import::image_of(&s.conn, "Wound").unwrap(), Some(("image/png".to_string(), PICTURE.to_vec())));
+    let hash: Option<String> = s.conn.query_row("SELECT data_hash FROM notes WHERE id = 'Wound'", [], |r| r.get(0)).unwrap();
+    assert_eq!(hash.as_deref(), Some(crate::import::sha256_hex(PICTURE).as_str()));
 }
 
 #[test]
@@ -458,4 +471,5 @@ fn a_page_shows_a_member_image_from_the_address_that_is_never_kept() {
     s.save(&image_note("Wound", &[RING], &[])).unwrap();
     let page = render_page(Some(&s.conn), "<image note=\"Wound\"/>", types::NOTE, None);
     assert!(page.contains(&crate::media::sealed_url(&load_note(&s.conn, "Wound").unwrap().unwrap().id)) && !page.contains("/note/"), "{page}");
+    assert!(page.contains("data-locked-note=\"Wound\""), "marked, for the page to put the box to unlock it in its place: {page}");
 }

@@ -1081,7 +1081,28 @@ export async function runChecks() {
     await removeTag('Clinic');
     await escEsc();
     await wait(300);
-    for (const id of ['KA', 'KB', ring.id]) M().notes.delete(id);
+    // an image of the keyring, shown in another note while the keyring is locked: the box to unlock it there
+    M().notes.set('KI', { id: 'KI', title: 'Wound photo', content: '', content_type: 'image/png', media: true, tags: ['Clinic'], fields: [], sealed: { ring: ring.id } });
+    seed('KN', 'Ward round', 'Seen today:\n\n<image note="Wound photo"/>');
+    await command('open Ward round');
+    await wait(400);
+    const inline = () => $('#note-view .note-locked-inline');
+    check("keyring: a locked image stands as its name, its keyring's, and the box to unlock it", inline()?.textContent.includes('Wound photo') && !!inline()?.querySelector('.ph-keyhole') && inline()?.textContent.includes('Clinic'), inline()?.textContent);
+    inline().querySelector('input').value = 'ward password';
+    inline().requestSubmit();
+    await wait(600);
+    check('keyring: unlocked there, the page shows the image', !inline() && !!$('#note-view img[data-locked-note="KI"]') && ring.ring.open, $('#note-view').innerHTML.slice(0, 200));
+    // an image locked with a password of its own: the same box, with no keyring's name, and its own password
+    M().notes.set('KP', { id: 'KP', title: 'Own photo', content: '', content_type: 'image/png', media: true, tags: [], fields: [], sealed: { password: 'photo password', open: false } });
+    seed('KO', 'Own round', '<image note="Own photo"/>');
+    await command('open Own round');
+    await wait(400);
+    check('locked: an image locked with its own password stands as its name and the box, with no keyring', inline()?.textContent.includes('Own photo') && !inline()?.querySelector('.note-locked-inline-ring'), inline()?.innerHTML);
+    inline().querySelector('input').value = 'photo password';
+    inline().requestSubmit();
+    await wait(600);
+    check('locked: its own password there shows the image', !inline() && !!$('#note-view img[data-locked-note="KP"]') && M().notes.get('KP').sealed.open, $('#note-view').innerHTML.slice(0, 200));
+    for (const id of ['KA', 'KB', 'KI', 'KN', 'KP', 'KO', ring.id]) M().notes.delete(id);
     await command('open Changed');
     await wait(200);
   }

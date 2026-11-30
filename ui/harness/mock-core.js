@@ -98,7 +98,7 @@ function render(content, contentType, noteId) {
     } else {
       const media = byTitle(m[4]);
       const field = (n) => media && media.fields.find((f) => f.name === n)?.text;
-      out += media && media.media ? `<img src="media://localhost/note/${media.id}" alt="${esc(m[5] || field('caption') || m[4])}"${field('caption') ? ` title="${esc(field('caption'))}"` : ''}${field('description') ? ` aria-label="${esc(field('description'))}"` : ''}>` : `<span class="missing">no image note titled "${esc(m[4])}" yet</span>`;
+      out += media && media.media && media.sealed ? `<img src="media://localhost/sealed/${media.id}" data-note-id="${media.id}" data-locked-note="${media.id}" alt="${esc(m[5] || m[4])}">` : media && media.media ? `<img src="media://localhost/note/${media.id}" alt="${esc(m[5] || field('caption') || m[4])}"${field('caption') ? ` title="${esc(field('caption'))}"` : ''}${field('description') ? ` aria-label="${esc(field('description'))}"` : ''}>` : `<span class="missing">no image note titled "${esc(m[4])}" yet</span>`;
     }
     last = m.index + m[0].length;
   }

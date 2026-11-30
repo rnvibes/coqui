@@ -3463,6 +3463,54 @@
     padding: 1rem 0;
   }
 
+  /* an image of a keyring that is locked, in a page: a frame where the image would be, with its name, the keyring's, and
+     the box to unlock the keyring there */
+  .note-locked-inline {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    box-sizing: border-box;
+    min-width: min(22rem, 100%);
+    min-height: 10rem;
+    padding: 1rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    vertical-align: middle;
+  }
+
+  .note-locked-inline p {
+    margin: 0;
+  }
+
+  .note-locked-inline-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
+  .note-locked-inline-ring {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2em;
+    padding: 0 0.35em;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    font-size: 0.85em;
+  }
+
+  .note-locked-inline-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .note-locked-inline-said:empty {
+    display: none;
+  }
+
   /* the switch that opens and locks a note: a knob in a sunken channel that fills with the theme's accent when it is
      unlocked. Sized in em from its own font size, so all of it scales together */
   .lock-switch {
