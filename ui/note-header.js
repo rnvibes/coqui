@@ -64,7 +64,7 @@ export function noteIcon({ id, media, fields }) {
  * and all header icon buttons in a single row inside `<note-header-menu>` on its right. It is shown while the pointer is
  * on the header, or once it has been on the text for a while, until it leaves the note.
  */
-export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null }) {
+export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null, onWysiwyg = null }) {
   const slot = el('div', '', { className: 'note-bar-slot' });
   const headerMenu = el('note-header-menu');
   const menu = createNoteMenu(menuItems);
@@ -89,7 +89,12 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
     headerMenu.append(capture, transfer, shortcut);
   }
 
-  headerMenu.append(menu.el);
+  // WYSIWYG mode (docs/WYSIWYG.md): only for a note written in Rana, so hidden for the rest
+  const wysiwyg = el('button', '', { type: 'button', className: 'note-header-btn note-wysiwyg', title: 'Write in WYSIWYG mode (A)', ariaLabel: 'Write in WYSIWYG mode', hidden: true });
+  wysiwyg.append(icon('eye'));
+  if (onWysiwyg) wysiwyg.addEventListener('click', () => onWysiwyg());
+
+  headerMenu.append(wysiwyg, menu.el);
   bar.append(title, slot, headerMenu);
   host.append(bar);
 
@@ -119,6 +124,10 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
       title.replaceChildren(icon(iconName), ` ${text}`);
       title.title = text;
       title.hidden = !text;
+    },
+    /** Whether the note on the page can be written in WYSIWYG mode. */
+    setCanWysiwyg(can) {
+      wysiwyg.hidden = !onWysiwyg || !can;
     },
     setCanTransfer(canTransfer) {
       if (transfer) transfer.disabled = !canTransfer;

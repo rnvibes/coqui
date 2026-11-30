@@ -2586,6 +2586,51 @@
     color: transparent !important;
   }
 
+  /* Scheme mode, inside an @( that is still open: the cursor is a ( (see ui/wysiwyg.js) */
+  .cm-editor.cm-scheme-mode .cm-cursor-primary {
+    border-left-color: transparent !important;
+  }
+
+  .cm-editor.cm-scheme-mode .cm-cursor-primary::after {
+    content: '(';
+    position: absolute;
+    left: -0.3em;
+    top: 0;
+    line-height: 1;
+    font-weight: bold;
+    color: var(--accent);
+  }
+
+  /* a script's parentheses, coloured by how deep they are (mid tones, read on light and dark; a theme may set --rainbow-0 to -4); one with nothing to close is an error's colour */
+  .cm-rainbow-0, .cm-rainbow-0 * { color: var(--rainbow-0, #d0743c) !important; }
+  .cm-rainbow-1, .cm-rainbow-1 * { color: var(--rainbow-1, #3b82c4) !important; }
+  .cm-rainbow-2, .cm-rainbow-2 * { color: var(--rainbow-2, #a05cc8) !important; }
+  .cm-rainbow-3, .cm-rainbow-3 * { color: var(--rainbow-3, #2f9e6b) !important; }
+  .cm-rainbow-4, .cm-rainbow-4 * { color: var(--rainbow-4, #c9a227) !important; }
+  .cm-rainbow { font-weight: bold; }
+  .cm-rainbow-stray, .cm-rainbow-stray * { color: var(--error, #c33) !important; text-decoration: underline wavy; }
+
+  /* WYSIWYG mode: the blocks that are done, drawn as the page above the one being written */
+  .cm-wysiwyg .wysiwyg-page {
+    font-family: var(--font-baseline);
+    font-size: var(--font-baseline-size, 1rem);
+    line-height: var(--font-baseline-line-height, normal);
+    letter-spacing: var(--font-baseline-letter-spacing, normal);
+    font-weight: var(--font-baseline-weight, 400);
+    white-space: normal;
+    cursor: text;
+    padding-bottom: 0.4em;
+  }
+
+  .note-edit-toolbar .note-wysiwyg-toggle[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+  }
+
+  .cm-wysiwyg .wysiwyg-page :is(input, button, select, textarea) {
+    pointer-events: none;
+  }
+
   /* five lines high, the full width beside the buttons; a longer message scrolls inside it */
   .llm-composer-editor .cm-editor {
     height: 8.5rem;

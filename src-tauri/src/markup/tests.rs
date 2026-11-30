@@ -1705,3 +1705,12 @@ fn the_library_example_in_scripts_md_shows_as_it_says() {
     let h = to_html(&t);
     assert!(h.contains("A patient with <strong>93</strong>, oriented to place person , needs"), "{h}");
 }
+
+/// The editor counts in UTF-16, so the start of the open block is given that way: an emoji before it is two, not four.
+#[test]
+fn open_block_counts_as_the_editor_does() {
+    let none = HashSet::new();
+    assert_eq!(super::open_block("# 🐸\nText", &none), "# 🐸\n".encode_utf16().count());
+    assert_eq!(super::open_block("# 🐸\nText", &none), 5);
+    assert_eq!(super::open_block("Paragraph\n\n", &none), 11);
+}

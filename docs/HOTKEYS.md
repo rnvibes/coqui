@@ -11,6 +11,17 @@ Vim's insert mode.
 - Only in view mode, and only when the focus is not in a field, the editor or a dialog.
 - Not with Cmd, Ctrl or Alt held.
 
+## `A`: view to WYSIWYG
+
+In view mode, press `A` to write in WYSIWYG mode: the editor, with the blocks that are done drawn as the page and the
+cursor at the end ([WYSIWYG.md](WYSIWYG.md)). The eye in the note bar does the same; `:wysiwyg` toggles it.
+
+## Lists and Scheme in the editor
+
+In a list item, Enter starts the next item with the same marks, Tab and Shift-Tab go a level in and out, and Enter in an
+empty item goes a level out (at the top, out of the list). Inside an open `@(`, Enter is a newline and the cursor is a
+`(`. See [WYSIWYG.md](WYSIWYG.md#lists).
+
 ## Esc Esc: edit to view
 
 Press Esc twice quickly (within 400 ms) in the editor. The note is saved and the
@@ -56,7 +67,7 @@ become their symbols, or the reverse:
 
 | Keys | Where | Does |
 |---|---|---|
-| `:` | view | open a command line: `:w` (save), `:c` / `:close`, `:saveas`, `:lock`, `:backups` (the copies kept of your vaults, see [NOTES.md](NOTES.md#vaults)), `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:restore name` (just one of them: `:restore settings`, `:restore folio-night`, `:restore Folio Night`), `:open Title`, `:journal [date]`, `:repl` (a new REPL, see [REPL.md](REPL.md)), `:mcp [on\|off\|rw\|ro]` |
+| `:` | view | open a command line: `:w` (save), `:c` / `:close`, `:saveas`, `:lock`, `:backups` (the copies kept of your vaults, see [NOTES.md](NOTES.md#vaults)), `:restore-initial-notes` (puts the notes that ship with the app back as shipped, deleted or edited), `:restore name` (just one of them: `:restore settings`, `:restore folio-night`, `:restore Folio Night`), `:open Title`, `:journal [date]`, `:repl` (a new REPL, see [REPL.md](REPL.md)), `:wysiwyg` (see [WYSIWYG.md](WYSIWYG.md)), `:mcp [on\|off\|rw\|ro]` |
 | `:w`, `:saveas`, `:lock`, `:backups`, `:open Title`, `:journal [date]`, `:mcp [on\|off\|rw\|ro]` | editor (Vim) | the same commands |
 | Esc | command line | close it |
 | Cmd+N | anywhere | new note, in the editor, cursor on the title |

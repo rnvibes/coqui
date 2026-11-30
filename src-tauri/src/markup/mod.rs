@@ -47,6 +47,13 @@ pub fn parse_full(src: &str) -> Parsed {
     rana::markup::parse_full_with(src, &options(None))
 }
 
+/// Where the block still being written at the end of `src` begins (see `rana::markup::open_block_with`), counted as the
+/// editor counts, in UTF-16 code units: the editor shows what is before it as a page and the rest as text.
+pub fn open_block(src: &str, global_inline: &HashSet<String>) -> usize {
+    let at = rana::markup::open_block_with(src, &options(Some(global_inline)));
+    src[..at].encode_utf16().count()
+}
+
 /// The page, with any errors listed above it, knowing which global custom tags are inline.
 pub fn parse_with_inline(src: &str, global_inline: &HashSet<String>) -> Node {
     rana::markup::parse_with(src, &options(Some(global_inline)))

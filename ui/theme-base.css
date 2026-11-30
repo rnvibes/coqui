@@ -34,51 +34,51 @@ aside {
   max-width: var(--measure, 46rem); /* a reading measure, set by `--measure` in a theme; widgets that want more can say so */
 }
 
-:is(#note-view, .settings-preview) h1,
-:is(#note-view, .settings-preview) h2,
-:is(#note-view, .settings-preview) h3,
-:is(#note-view, .settings-preview) h4,
-:is(#note-view, .settings-preview) h5,
-:is(#note-view, .settings-preview) h6 {
+:is(#note-view, .settings-preview, .wysiwyg-page) h1,
+:is(#note-view, .settings-preview, .wysiwyg-page) h2,
+:is(#note-view, .settings-preview, .wysiwyg-page) h3,
+:is(#note-view, .settings-preview, .wysiwyg-page) h4,
+:is(#note-view, .settings-preview, .wysiwyg-page) h5,
+:is(#note-view, .settings-preview, .wysiwyg-page) h6 {
   font-weight: 600;
   line-height: 1.25;
   margin: 1em 0 0.2em;
 }
 
-:is(#note-view, .settings-preview) :is(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6) {
+:is(#note-view, .settings-preview, .wysiwyg-page) :is(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6) {
   margin-top: 0.45em;
 }
 
-:is(#note-view, .settings-preview) h1 { font-size: 1.6em; }
-:is(#note-view, .settings-preview) h2 { font-size: 1.3em; }
-:is(#note-view, .settings-preview) h3 { font-size: 1.1em; }
-:is(#note-view, .settings-preview) h4 { font-size: 1em; color: var(--text-muted); }
+:is(#note-view, .settings-preview, .wysiwyg-page) h1 { font-size: 1.6em; }
+:is(#note-view, .settings-preview, .wysiwyg-page) h2 { font-size: 1.3em; }
+:is(#note-view, .settings-preview, .wysiwyg-page) h3 { font-size: 1.1em; }
+:is(#note-view, .settings-preview, .wysiwyg-page) h4 { font-size: 1em; color: var(--text-muted); }
 
-:is(#note-view, .settings-preview) p { margin: 0.7em 0; }
-:is(#note-view, .settings-preview) :is(h1, h2, h3, h4, h5, h6) + p { margin-top: 0; }
-:is(#note-view, .settings-preview) p:has(+ :is(ul, ol)) { margin-bottom: 0.2em; }
+:is(#note-view, .settings-preview, .wysiwyg-page) p { margin: 0.7em 0; }
+:is(#note-view, .settings-preview, .wysiwyg-page) :is(h1, h2, h3, h4, h5, h6) + p { margin-top: 0; }
+:is(#note-view, .settings-preview, .wysiwyg-page) p:has(+ :is(ul, ol)) { margin-bottom: 0.2em; }
 
-:is(#note-view, .settings-preview) :is(ul, ol) { margin: 0.2em 0 0.7em; }
-:is(#note-view, .settings-preview) li > :is(ul, ol) { margin: 0; }
-:is(#note-view, .settings-preview) li > p:first-child { margin-top: 0; }
-:is(#note-view, .settings-preview) li > p:last-child { margin-bottom: 0; }
+:is(#note-view, .settings-preview, .wysiwyg-page) :is(ul, ol) { margin: 0.2em 0 0.7em; }
+:is(#note-view, .settings-preview, .wysiwyg-page) li > :is(ul, ol) { margin: 0; }
+:is(#note-view, .settings-preview, .wysiwyg-page) li > p:first-child { margin-top: 0; }
+:is(#note-view, .settings-preview, .wysiwyg-page) li > p:last-child { margin-bottom: 0; }
 
-:is(#note-view .note-body, .settings-preview) > :first-child { margin-top: 0; }
+:is(#note-view .note-body, .settings-preview, .wysiwyg-page) > :first-child { margin-top: 0; }
 
-:is(#note-view, .settings-preview) blockquote {
+:is(#note-view, .settings-preview, .wysiwyg-page) blockquote {
   margin: 1em 0;
   padding: 0.1em 1em;
   border-left: 3px solid var(--border-subtle);
   color: var(--text-muted);
 }
 
-:is(#note-view, .settings-preview) code {
+:is(#note-view, .settings-preview, .wysiwyg-page) code {
   padding: 0.1em 0.35em;
   border-radius: var(--radius-small);
   background: var(--bg-hatch);
 }
 
-:is(#note-view, .settings-preview) pre {
+:is(#note-view, .settings-preview, .wysiwyg-page) pre {
   padding: 0.8em 1em;
   border: 1px solid var(--border-faint);
   border-radius: var(--radius);
@@ -86,23 +86,23 @@ aside {
   overflow-x: auto;
 }
 
-:is(#note-view, .settings-preview) pre code {
+:is(#note-view, .settings-preview, .wysiwyg-page) pre code {
   padding: 0;
   background: none;
 }
 
-:is(#note-view, .settings-preview) hr {
+:is(#note-view, .settings-preview, .wysiwyg-page) hr {
   border: 0;
   border-top: 1px solid var(--border-faint);
   margin: 1.5em 0;
 }
 
-:is(#note-view, .settings-preview) table {
+:is(#note-view, .settings-preview, .wysiwyg-page) table {
   border-collapse: collapse;
   margin: 1em 0;
 }
 
-:is(#note-view, .settings-preview) th {
+:is(#note-view, .settings-preview, .wysiwyg-page) th {
   text-align: left;
   font-weight: 600;
   font-size: 0.8em;
@@ -111,13 +111,13 @@ aside {
   color: var(--text-muted);
 }
 
-:is(#note-view, .settings-preview) th,
-:is(#note-view, .settings-preview) td {
+:is(#note-view, .settings-preview, .wysiwyg-page) th,
+:is(#note-view, .settings-preview, .wysiwyg-page) td {
   padding: 0.4em 0.8em;
   border-bottom: 1px solid var(--border-faint);
 }
 
-:is(#note-view, .settings-preview) a {
+:is(#note-view, .settings-preview, .wysiwyg-page) a {
   color: var(--accent);
   text-underline-offset: 0.15em;
 }

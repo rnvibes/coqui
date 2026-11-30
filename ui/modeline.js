@@ -247,7 +247,7 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
 
   const paintModeline = function paintModeline() {
     refresh();
-    const { note, mode, vimMode, scratch, vaultName = '', view, stage, stageEl, viewEl, side } = getState();
+    const { note, mode, vimMode, wysiwyg, scratch, vaultName = '', view, stage, stageEl, viewEl, side } = getState();
     if (stage?.current) {
       host.dataset.mode = 'stage';
       const left = [
@@ -284,6 +284,7 @@ export function createModeline({ host, getState, refresh = () => {}, onToggleMod
         action: 'toggle-mode',
         title: mode === 'edit' ? 'Return to view mode (Esc Esc)' : 'Switch to edit mode (i)',
       },
+      ...(mode === 'edit' && wysiwyg ? [{ kind: 'submode', text: 'WYSIWYG', title: 'Blocks that are done are drawn as the page (:wysiwyg to leave)' }] : []),
       { kind: 'title', text: title, title },
       ...note.tags.map((tag) => ({ kind: 'tag', text: tag })),
     ];

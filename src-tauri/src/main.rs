@@ -276,6 +276,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             builtin::retired_kept,
             note::get_note,
             note::render,
+            note::open_block,
             repl_note::repl_prompt,
             repl_note::repl_run,
             note::clone_note_command,

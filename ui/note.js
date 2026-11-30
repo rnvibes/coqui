@@ -57,6 +57,7 @@ import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
 import { findAgain, openFind, selectedText } from './editor-find.js';
+import { listKeys, schemeInput, wysiwyg as wysiwygMode } from './wysiwyg.js';
 
 let teardown = null;
 
@@ -86,6 +87,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   // the app opens on a blank note: nothing is kept until it has something in it (see `isBlank`)
   const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' }; // see putOnPage
   let mode = 'view'; // 'view' or 'edit'
+  const RANA = 'text/vnd.coqui'; // a note written in Rana, the one type WYSIWYG mode is for
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
   let vaultPath = status.path || null; // where the open vault is saved, once it is
@@ -159,6 +161,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     viewEl,
     textEl: bodyEl,
     menuItems: () => locks.noteMenuItems(),
+    onWysiwyg: () => enqueue(toggleWysiwyg),
     sessionActions: inSession ? {
       onCapture: () => postSessionAction('capture'),
       onTransfer: () => postSessionAction('transfer'),
@@ -321,6 +324,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   /** The page in view mode, drawn again: how every way back to the view ends. */
   async function showInView({ sidebar: refreshList = true } = {}) {
     mode = 'view';
+    if (wysiwyg) setWysiwyg(false);
     setEditable(false);
     editEl.hidden = true;
     viewEl.hidden = false;
@@ -456,6 +460,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
       note,
       mode,
       vimMode,
+      wysiwyg,
       scratch,
       vaultName: vaultPath ? vaultPath.split(/[\\/]/).pop() : (scratch ? 'scratch' : ''),
       view,
@@ -504,7 +509,11 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   const paintFields = () => fieldsEditor.paint();
 
   // ---- toolbar ------------------------------------------------------------
-  const { applyFormat } = buildEditToolbar(toolbar, () => view);
+  const { applyFormat, toolbarButton } = buildEditToolbar(toolbar, () => view);
+  // WYSIWYG mode in and out, at the end of the toolbar; pressed while it is on
+  toolbarButton({ icon: 'ph-eye', title: 'WYSIWYG mode' }, 'WYSIWYG mode: the blocks that are done drawn as the page (:wysiwyg)', () => enqueue(toggleWysiwyg));
+  const wysiwygButton = toolbar.lastElementChild;
+  wysiwygButton.classList.add('note-wysiwyg-toggle');
 
   // Extract: the selection becomes a note of its own (in a modal, tagged with this note), and is replaced here
   // by a transclusion of it. Only the new note is saved; this one is saved as it always is.
@@ -823,6 +832,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     }
     paintLlmComposer();
     noteHeader.paint(note.id);
+    noteHeader.setCanWysiwyg(note.content_type === RANA && !note.media && note.lock !== 'locked' && !capture);
     paintHeaderTitle();
     paintChatHeader();
     void paintChatSide();
@@ -1078,6 +1088,47 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   const language = new Compartment();
   const editable = new Compartment();
   const setup = new Compartment(); // see setEditorText
+  const writing = new Compartment(); // WYSIWYG mode, when it is on
+  let wysiwyg = false;
+
+  /** WYSIWYG mode (docs/WYSIWYG.md): the blocks that are done are the page, drawn by the backend; the one being written is text. */
+  const wysiwygExtension = () =>
+    wysiwygMode({
+      openBlock: (content) => call('open_block', { content }),
+      render: (content) => call('render', { content, contentType: note.content_type, noteId: note.id }),
+      decorate: drawnOnly,
+    });
+
+  /** A page drawn in the editor is to be read: what the view draws by itself, with its controls off. */
+  function drawnOnly(target) {
+    scopeMedia(target);
+    renderMath(target, katex.render);
+    highlightBlocks(target);
+    renderCharts(target);
+    for (const input of target.querySelectorAll('input, select, textarea, button')) input.disabled = true;
+  }
+
+  function setWysiwyg(on) {
+    wysiwyg = on;
+    if (!view) return;
+    view.dispatch({ effects: writing.reconfigure(on ? wysiwygExtension() : []) });
+    if (on) {
+      // the writing is at the end, as at a prompt
+      view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+      view.focus();
+      if (vimMode !== 'insert') Vim.handleKey(getCM(view), 'i', 'user');
+    }
+    wysiwygButton.setAttribute('aria-pressed', String(on));
+    paintModeline();
+  }
+
+  /** `:wysiwyg` and `A`: into WYSIWYG mode from the view, and in the editor, in or out of it. */
+  function toggleWysiwyg() {
+    if (mode === 'edit' && wysiwyg) return setWysiwyg(false);
+    if (note.media || note.content_type !== RANA) return setMessage('WYSIWYG mode is for notes written in Rana.');
+    if (mode !== 'edit') enterEdit();
+    if (mode === 'edit') setWysiwyg(true);
+  }
   function setLanguage() {
     if (view) view.dispatch({ effects: language.reconfigure(languageFor(note.content_type)) });
   }
@@ -1189,6 +1240,9 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
         EditorState.transactionFilter.of((transaction) => savingCapture && transaction.docChanged ? [] : transaction),
         editable.of(EditorView.editable.of(mode === 'edit')),
         language.of(languageFor(note.content_type)),
+        listKeys(),
+        schemeInput(),
+        writing.of(wysiwyg ? wysiwygExtension() : []),
         Prec.highest(
           EditorView.domEventHandlers({
             beforeinput: blockNonInsert,
@@ -1756,6 +1810,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     { name: 'chat', short: 'chat', run: () => newChat() },
     { name: 'model-setup', short: 'model-setup', run: () => setupModel() },
     { name: 'repl', short: 'repl', run: () => openRepl() },
+    { name: 'wysiwyg', short: 'wy', run: () => toggleWysiwyg() },
     { name: 'mcp', short: 'mcp', run: (args) => mcpCommand(args[0] || '') },
   ];
 
@@ -1814,6 +1869,9 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     if (e.key === 'i') {
       e.preventDefault();
       enterEdit();
+    } else if (e.key === 'A') {
+      e.preventDefault();
+      toggleWysiwyg();
     } else if (e.key === ':') {
       e.preventDefault();
       openCmd();

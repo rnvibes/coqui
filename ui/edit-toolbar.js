@@ -34,5 +34,5 @@ export function buildEditToolbar(toolbar, getView) {
   for (const fmt of INLINE_FORMATS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
   for (const fmt of INLINE_WIDGETS) toolbarButton(fmt, formatTitle(fmt), applyFormat);
   for (const w of BLOCK_WIDGETS) toolbarButton(w, widgetTitle(w), applyBlockWidget);
-  return { applyFormat };
+  return { applyFormat, toolbarButton };
 }

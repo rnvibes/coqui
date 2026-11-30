@@ -478,7 +478,7 @@ in a cell or a heading, a blank line in a paragraph) is refused by name. The tab
 
 ### Highlighting in the editor
 
-The editor colours a note of type Rana with Lezer grammars in `ui/lang/`: `markup.grammar` for the markup and `scheme.grammar` for the dialect. The Scheme grammar is used inside `<script>` bodies, and the inside of a bold, italic, underline or struck span is read again so formats nest. `markup-tokens.js` holds what patterns cannot say: marks that depend on the start of the line, formats that need a closer, raw bodies that end at their closing tag. It is a second, simpler reading of the markup, only for colour: the Rust parser decides what a note means. After a change to a `.grammar` file, run `pnpm grammar`; the generated `*-parser.js` files are committed.
+The editor colours a note of type Rana with Lezer grammars in `ui/lang/`: `markup.grammar` for the markup and `scheme.grammar` for the dialect. The Scheme grammar is used inside `<script>` bodies, and the inside of a bold, italic, underline or struck span is read again so formats nest. `markup-tokens.js` holds what patterns cannot say: marks that depend on the start of the line, formats that need a closer, raw bodies that end at their closing tag. It is a second, simpler reading of the markup, only for colour: the Rust parser decides what a note means. After a change to a `.grammar` file, run `pnpm grammar`; the generated `*-parser.js` files are committed. A script's parentheses are coloured by depth, and the editor has a WYSIWYG mode that draws the blocks that are done (docs/WYSIWYG.md); where a block ends is asked of the Rust parser (`open_block_with`), never of these grammars.
 
 ### Scripts and JavaScript
 

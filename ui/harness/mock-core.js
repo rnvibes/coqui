@@ -384,6 +384,21 @@ const handlers = {
     return { revision, modified: 'now', title, content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
+  // where the block being written starts, as rana's open_block reads it, for headings, list items and paragraphs only
+  open_block: ({ content }) => {
+    const probe = `${content}\uE000`;
+    let start = 0;
+    let inPara = false;
+    let pos = 0;
+    for (const line of probe.split('\n')) {
+      const item = /^\s*[*+]+[ \t]/.test(line);
+      if (line.trim() === '') inPara = false;
+      else if (/^#{1,6} /.test(line) || item) (start = pos), (inPara = item);
+      else if (!inPara) (start = pos), (inPara = true);
+      pos += line.length + 1;
+    }
+    return Math.min(start, content.length);
+  },
   delete_note: ({ noteId }) => {
     if (!M.notes.delete(noteId)) throw 'that note is gone';
   },

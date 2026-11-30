@@ -334,6 +334,22 @@ pub async fn render(state: crate::session::VaultState, content: String, content_
     .map_err(|e| e.to_string())
 }
 
+/// Where the block still being written at the end of `content` begins, for the editor's WYSIWYG mode (docs/WYSIWYG.md):
+/// the text before it is drawn as a page, the rest stays text. Nothing is run or kept.
+#[tauri::command]
+pub async fn open_block(state: crate::session::VaultState, content: String) -> Result<usize, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use crate::markup::Vault;
+        let guard = crate::vault::hold(&session);
+        let global = guard.as_ref().map(|s| ConnVault::new(&s.conn).with_safe_mode(s.safe_mode).global_scripts());
+        let inline = global.as_ref().map(|g| g.inline_tags.clone()).unwrap_or_default();
+        crate::markup::open_block(&content, &inline)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// The page of a locked note that is open. Nothing of it is kept.
 fn open_page(conn: &Connection, note: super::NoteOut, content: &str, content_type: &str, safe_mode: bool) -> String {
     use crate::markup::Vault;
