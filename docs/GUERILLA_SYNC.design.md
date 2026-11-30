@@ -6,26 +6,26 @@ encryption and permissions intact.
 **Status words.** *Built*: it exists. *Decided*: agreed, not built. *Leaning*: preferred, not agreed. *Open*: needs an
 answer. *Possible*: worth keeping in mind.
 
-Last updated 2026-11-29.
+Last updated 2026-11-30.
 
 ## 1. Principles
 
-### 1.1 Sync and Give are two acts (Decided)
+### 1.1 Sync and Offer are two acts (Decided)
 
 Possession is the permission: handing someone vault data is the agreement, and nothing else records it. There are no
 accounts, follows or contact lists. One bundle format serves two acts:
 
 - **Sync** goes to the user's own devices. It carries everything: full history, sync receipts, device keys.
-- **Give** goes to someone else, who owns the copy from then on. It carries the present state only. History is
+- **Offer** goes to someone else, who owns the copy once they Accept it. It carries the present state only. History is
   compacted away, no device keys or receipts go with it, and locked notes stay locked: the recipient reads one only if
   they know its password.
 
 The layers stay as they are. The vault passphrase opens the vault; a locked note's own password opens that note.
 
-A gift cannot be taken back, so the moment of giving says so.
+An offer cannot be taken back, so the moment of offering says so.
 
 **Why.** A full history would hand over what a note said before it was locked, and when and where every device synced.
-Once given, a copy can be attacked offline for as long as the recipient likes, so a Give carries no more than the present.
+Once offered, a copy can be attacked offline for as long as the recipient likes, so an Offer carries no more than the present.
 
 ### 1.2 Anonymous identity (Decided)
 
@@ -108,20 +108,105 @@ Each with the leaning:
 2. **A restored backup** starts a new device feed; the old one is never rewound.
 3. **Two notes with one title**, made offline: both are kept, one with a suffix, and flagged. Links by id later.
 4. **A rename** travels as one operation, and each device rewrites its links itself.
-5. **Text** merges three ways, with a visible conflict block. A text CRDT later if needed.
+5. **Text** merges character by character, as a CRDT (Decided; see 7.1). A three-way merge is kept only for an Offer that
+   comes back.
 6. **Volatile values** (a click counter) are last writer wins, with no history and no receipt.
 7. **What a newer Coqui wrote** is held, not applied, until this Coqui is updated.
 8. **Sync has its own door**, with its own audited rules.
 9. **A locked note** travels as ciphertext. A conflict keeps both, to be merged once the note is open.
 
-## 8. Containment: received notes are code
+### 7.1 Decided
+
+- **Text is a CRDT, character by character.** Leaning: an event log in the manner of Eg-walker (Gentle and Kleppmann,
+  2024), with Loro or a library like it for text. The note's text stays plain text in SQLite, which search, scripts and
+  the editor read; the merge structure exists only while concurrent edits are merged. A merge can leave a markup error,
+  which shows above the page as any error does; nothing is lost.
+- **Tags** are an add-wins set; **fields** and **titles** are last-writer-wins registers. **A rename** is one operation,
+  and each device rewrites its own links.
+- **Rules that span the vault are not CRDTs.** Unique titles and links are put right after a merge.
+- **A deleted note stays deleted.** Deleting leaves a tombstone: the note's id, the device and the time. It is never
+  compacted away. Anything for that id that arrives later, by any Sync, is skipped, and the skip is logged. A delete
+  wins over an edit made at the same time elsewhere. Bringing a note back is an operation of its own, which lifts its
+  tombstone.
+- **Merges are logged, silently.** No message, no toast: what a sync did goes into the vault's log (section 7.2).
+
+### 7.2 The vault's log (Decided)
+
+- **A note per session:** from opening a vault to closing it, or quitting the app. Every sync in that session, and what
+  it changed (a receipt per sync, the notes it touched, what it skipped), is written there as it happens.
+- **Never two.** Before making a session's note, the app looks for one: if the vault already keeps a log, its notes are
+  used, and none is made beside it. A window reopened, or an app restarted after a crash, finds the session's note
+  rather than starting another. (Nothing in the app keeps such a log today; whether a vault already holds a note meant
+  as one is checked when this is built.)
+- **Titled `@:/log/YYYY/MM/DD-HH:MM`** (Decided), for when the session began, in local time: `@:/log/2026/11/30-09:31`.
+  Two sessions begun in one minute add the seconds (`-09:31:07`). As the journal's notes are `@:/journal/...`, it is one
+  of the app's own notes, out of the Notes list unless those are shown, and out of reach of an MCP client. Tagged `Log`,
+  written by the app alone. Sorted by title, the sessions are in order of time.
+
+## 8. Offer and Accept
+
+### 8.1 What an Offer holds
+
+- **A set of notes** (Decided): one note, a selection, a tag, a query, or the whole vault. Offering the whole vault is
+  still an Offer, not a Sync: no history, no device keys, no log.
+- **A private note is never offered** (Decided). `coqui:permissions` of `none` or `private` means private everywhere, as
+  it already does for HTML export. A locked note can be offered, and stays locked.
+- **It is made whole before it leaves** (Leaning). What its notes need comes with them, and the user is shown what was
+  added: every library they `require` (the titles are written out, so the list is exact), every note they
+  `transclude`, every image they show. Links are not followed: a link to a note that was not offered arrives as a
+  promise, as a link to a missing note is.
+- **The file** is a vault of its own, with a passphrase chosen for it and told to the recipient some other way. It
+  holds the notes as they are now, and a manifest: when it was made, its fingerprint, and for each note the id it had and
+  a fingerprint of its text, by which a note that comes back is known. Nothing names the user or a device.
+
+### 8.2 Offers wait in a queue (Decided)
+
+- An Offer that arrives (a file opened, dropped, or carried in by a transport) joins a queue of offers. It is not a note,
+  and it is not in the user's vault: nothing in it is searched, queried, read by a script, shared with a model or
+  given to MCP until it is accepted.
+- **Accept the whole Offer**, in one act, or **select** the notes to accept from it.
+- **Selecting** lists the Offer's notes and previews each one, with no script run. A locked note has no preview, and
+  cannot be unlocked until it is accepted.
+- What a selected note needs comes with it (Leaning), so nothing accepted arrives half-working.
+- **The queue is kept in a DMZ** (Leaning): a temporary vault of the app's own, `.<vault-name>-dmz.db`, managed by
+  Coqui alone. It holds everything between arriving and being accepted: the queue of offers, their previews, the Sync
+  bundles still being checked (signatures, hash chains, the hostile parsing), and an Offer being made before it is
+  written out. Coqui can change the DMZ as it likes; the user's vault changes only through the writer, when something is
+  accepted or merged. A malformed Offer can spoil the DMZ, never the vault.
+
+### 8.4 The Sync panel (Decided)
+
+- **A section of the sidebar's rail, named Sync**, with an icon that reads as syncing: a refresh, such as Phosphor's
+  `arrows-clockwise`.
+- **Its panel lists the offers like an inbox:** one row per Offer, newest first, from whatever sources they came by.
+  A row says where it came from (a file, a shared folder, a device nearby, a radio), when it arrived, how many notes it
+  holds, how many of those are locked, and whether it brings code. It names no sender, since there is none to name.
+- **Opening a row** shows the Offer: accept it whole, or select notes from it (section 8.2). An Offer accepted or
+  dropped leaves the list.
+
+### 8.3 What Accept does (Decided)
+
+- **Accept means accept.** An accepted note runs as the user's own, scripts and all, and so does code accepted with it.
+  Accepting is the consent; nothing asks again.
+- **Each note becomes the user's own:** a new id, its `coqui:` fields stripped, `coqui:origin` stamped with the Offer's
+  fingerprint and the time, as a feed's items are marked. Tags and other fields come as they are. A locked note comes
+  as ciphertext, still under the password it was offered with.
+- **A title already taken is suffixed**, never asked about. Notes accepted together that link to each other keep their
+  links, renamed alike.
+- **A note that comes back** (its fingerprint is one of the user's own notes) is merged three ways, against the version
+  that was offered.
+- **A note the user deleted** comes back only as a new note; its tombstone still keeps the old one from returning by
+  Sync.
+- Accepting is an ordinary write: it reaches the user's own devices by Sync, and the session's log records it.
+- Declining is doing nothing. The Offer can be dropped from the queue; the user's vault is untouched.
+
+## 9. Containment: received notes are code
 
 - **Every incoming change goes through the writer** (Decided).
-- **A Give opens as a guest vault of its own**, never merged into the user's (Leaning). It starts with its powers off: no
-  shell, no Chromium, no chat tools, no MCP, no global scripts, and if the user likes, no scripts at all. Taking a note
-  into one's own vault is an explicit act, note by note, through the writer, with its `coqui:` fields stripped and
-  `coqui:origin` stamped, as a feed's items are.
-- **Code lives in Scheme notes.** A note's prose uses it with `@(require "Title")`, which a guest vault can refuse.
+- **Nothing offered runs until it is accepted** (Decided). An Offer waits in the queue, outside the vault, and its
+  previews run no script (section 8.2). Accepting is the consent (section 8.3).
+- **Code lives in Scheme notes.** A note's prose uses it with `@(require "Title")`, so an Offer can say which code it
+  brings.
   - A library's provided tags (a `def` with a template, `def-xml`) and styles (`def-css`) are the requiring note's
     (Built).
   - `@(require "Title")` stands anywhere in the note, with its title written out, and runs before the rest of the
@@ -129,14 +214,14 @@ Each with the leaning:
   - A library that fails to load is an error where its require stands, and nothing else breaks (Built).
   - `<script>` goes, once definitions have this home (Decided).
 
-## 9. Locked notes
+## 10. Locked notes
 
 - A locked note's title shows as `[●●●●●●]` in the Notes list and in search results, the same six bullets whatever
   the title, and its title while its row is pointed at (Built). It is against eyes over a shoulder: the title itself is
   plain to anyone who opens the vault.
-- Argon2id in place of PBKDF2 for both layers, since a given copy can be guessed at offline (Possible).
+- Argon2id in place of PBKDF2 for both layers, since an offered copy can be guessed at offline (Possible).
 
-## 10. A sphinx (Possible)
+## 11. A sphinx (Possible)
 
 A note guarded by a chat that asks a riddle.
 
@@ -146,10 +231,14 @@ A note guarded by a chat that asks a riddle.
   normalized text, through Argon2id. The sphinx asks and hints; the check is an unlock. It works with no model at all,
   and it is only as strong as the answer is hard to guess.
 
-## 11. Open questions
+## 12. Open questions
 
 1. The merge leanings of section 7.
-2. A guest vault for a Give, and which of its powers can be turned on.
+2. The DMZ (8.2): what key encrypts it (one derived from the vault's, so opening the vault opens it), where it lives
+   (beside the vault file, or in the app's data folder), how long it lasts (until it is empty, or until the vault
+   closes), and what a scratch vault, which has no file, does. When an Offer's passphrase is asked for (when it joins
+   the queue, or when it is opened). Whether the Sync panel also shows
+   the state of the user's own devices, or only offers.
 3. The DHT.
 4. How much metadata a dead-drop folder, or a thin pipe, may show.
 5. Whether `on-sync` hooks exist. A script that arrived by sync must not be able to run on arrival.
