@@ -2164,6 +2164,85 @@
     flex-direction: column;
   }
 
+  /* an independent image note fits to the window without scrolling until clicked to expand to actual size */
+  #note-view.media-note:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 1rem !important;
+  }
+
+  #note-view.media-note > note {
+    max-width: none !important;
+    width: 100%;
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  #note-view.media-note > note > .note-body {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  #note-view.media-note > note > .note-body > p {
+    margin: 0 !important;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #note-view.media-note > note > .note-body img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    cursor: zoom-in;
+  }
+
+  #note-view.media-note > note > footer {
+    min-height: 0;
+  }
+
+  #note-view.media-note.media-expanded:not([hidden]) {
+    overflow: auto;
+  }
+
+  #note-view.media-note.media-expanded > note {
+    flex: 1 0 auto;
+    height: auto;
+    min-width: 100%;
+    width: max-content;
+  }
+
+  #note-view.media-note.media-expanded > note > .note-body {
+    flex: 1 0 auto;
+    min-height: auto;
+    overflow: visible;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+
+  #note-view.media-note.media-expanded > note > .note-body > p {
+    width: auto;
+    height: auto;
+    display: block;
+  }
+
+  #note-view.media-note.media-expanded > note > .note-body img {
+    max-width: none;
+    max-height: none;
+    cursor: zoom-out;
+  }
+
   /* a REPL note reads like a terminal: one monospace page of what was typed and answered, the prompt on the line after
      the last answer, no boxes. Anywhere on the page is the input (see note.js). All of it is the Code font as Settings
      has it, its size, spacing and weight too, so the prompt is set like the log above it */

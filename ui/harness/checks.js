@@ -1884,6 +1884,12 @@ export async function runChecks() {
       await wait(250);
     }
     check('paste image: saving the staging modal views the new image note', !$('dialog.paste-image-modal') && !editing() && title() === 'Pasted From View.png' && Boolean($('#note-view img')), { title: title(), editing: editing(), modal: Boolean($('dialog.paste-image-modal')) });
+    const mediaImg = $('#note-view img');
+    check('image note: fits to window by default and toggles actual size on click', $('#note-view').classList.contains('media-note') && !$('#note-view').classList.contains('media-expanded'), { classes: $('#note-view').className });
+    mediaImg?.click();
+    check('image note: clicking expands to actual size', $('#note-view').classList.contains('media-expanded'), { classes: $('#note-view').className });
+    mediaImg?.click();
+    check('image note: clicking again returns to fit-to-window', !$('#note-view').classList.contains('media-expanded'), { classes: $('#note-view').className });
 
     // REPL mode: text paste is left alone, image paste opens the staging modal and views the saved image note
     await emit('new-repl');

@@ -795,6 +795,32 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     }
   }
 
+    const isMedia = Boolean(note.media && note.lock !== 'locked');
+    viewEl.classList.toggle('media-note', isMedia);
+    viewEl.classList.remove('media-expanded');
+    if (isMedia) {
+      const img = bodyEl.querySelector('img');
+      if (img) {
+        img.tabIndex = 0;
+        img.setAttribute('role', 'button');
+        img.title = 'Click to view actual size';
+        const toggle = () => {
+          const expanded = viewEl.classList.toggle('media-expanded');
+          img.title = expanded ? 'Click to fit to window' : 'Click to view actual size';
+          if (!expanded) {
+            viewEl.scrollTop = 0;
+            viewEl.scrollLeft = 0;
+          }
+        };
+        img.addEventListener('click', toggle);
+        img.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggle();
+          }
+        });
+      }
+    }
   // A feed note: the bar under it fetches the feed. The backend does the fetching and writes what is new as notes; this page
   // reads the feed note again, which says when it was fetched and how it went.
   function paintFeedBar() {
