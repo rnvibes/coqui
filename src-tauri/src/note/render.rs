@@ -404,6 +404,9 @@ pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCach
             drop(timed);
             let timed = crate::perf::time(conn, "render: parse");
             let mut tree = if content_type == crate::content_type::REPL {
+                // drawn in its session's environment: what the session defined is there for the log (docs/REPL.md)
+                let sourced = note_id.map(|id| crate::repl_note::page_source(conn, id, content));
+                let content = sourced.as_deref().unwrap_or(content);
                 // Keep the REPL note clean: route markup diagnostics to `@:/tmp/log/repl` instead of printing them in the page.
                 let parsed = crate::markup::parse_full_with_inline(content, &global.inline_tags);
                 if !parsed.errors.is_empty() {

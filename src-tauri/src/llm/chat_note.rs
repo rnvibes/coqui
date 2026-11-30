@@ -25,6 +25,14 @@ pub fn chat_title_now() -> String {
     format!("Chat {}", now.strftime("%Y-%m-%d-%H:%M"))
 }
 
+/// What a chat a REPL owns is called: `Chat-REPL-YYYY-MM-DD-HH:MM`, made unique by the caller.
+pub fn repl_chat_title_now() -> String {
+    format!("Chat-REPL-{}", jiff::Zoned::now().strftime("%Y-%m-%d-%H:%M"))
+}
+
+/// The tag every chat a REPL owns has, beside `llm`: what kind of chat it is. Which REPL owns it is `repl.owner`.
+pub const REPL_TAG: &str = "repl";
+
 /// Open (or create) the `Chat YYYY-MM-DD-HH:MM` note with `vnd.coqui-llm` and default chat fields.
 pub fn open_chat_in(conn: &Connection) -> Result<NoteOut, String> {
     // the chat template's `coqui:title` says how a new chat is titled; without one (or if it fails) it is `Chat <time>`
@@ -89,7 +97,8 @@ pub fn is_nearly_full(conn: &Connection, chat: &NoteOut) -> bool {
 }
 
 /// A new chat note, always a fresh one: a clone of the chat template (or the shipped values, if it is gone), titled `title`
-/// or as the template's `coqui:title` says (made unique), and set to what `overrides` give.
+/// or as the template's `coqui:title` says (made unique), and set to what `overrides` give. One a REPL owns (`owner`) is
+/// `Chat-REPL-...` (made unique), tagged `repl`, and has the REPL's id in `repl.owner`.
 pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverrides, owner: Option<&str>) -> Result<NoteOut, String> {
     let title = match title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(given) => {
@@ -98,6 +107,7 @@ pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverr
             }
             given.to_string()
         }
+        None if owner.is_some() => crate::template::unique_title(conn, &repl_chat_title_now())?,
         None => {
             let base = crate::template::title_for(conn, CHAT_TEMPLATE).ok().flatten().unwrap_or_else(chat_title_now);
             crate::template::unique_title(conn, &base)?
@@ -127,7 +137,11 @@ pub fn new_chat_in(conn: &Connection, title: Option<&str>, overrides: &ChatOverr
     if let Some(o) = owner {
         set(FIELD_OWNER, o.to_string());
     }
-    write_note(conn, &NoteIn { id: made.id.clone(), title: made.title.clone(), content: made.content.clone(), content_type: made.content_type.clone(), tags: made.tags.clone(), fields })?;
+    let mut tags = made.tags.clone();
+    if owner.is_some() && !tags.iter().any(|t| t == REPL_TAG) {
+        tags.push(REPL_TAG.to_string());
+    }
+    write_note(conn, &NoteIn { id: made.id.clone(), title: made.title.clone(), content: made.content.clone(), content_type: made.content_type.clone(), tags, fields })?;
     load_note(conn, &made.id)?.ok_or_else(|| "chat note is gone".to_string())
 }
 

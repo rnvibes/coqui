@@ -2286,6 +2286,24 @@
     overflow-wrap: anywhere;
   }
 
+  /* an input, as the log keeps it (docs/REPL.md): a command line, after a mark that stands for the prompt */
+  #note-view.repl-note pre:has(> code.language-rana-in) {
+    display: flex;
+    gap: 0.6ch;
+    margin-top: 0.6em;
+    color: var(--text-muted);
+  }
+
+  #note-view.repl-note pre:has(> code.language-rana-in)::before {
+    content: '›';
+    color: var(--accent);
+    font-weight: bold;
+  }
+
+  #note-view.repl-note .note-body > .repl-cleared {
+    display: none;
+  }
+
   .feed-bar {
     display: flex;
     align-items: center;
@@ -4326,8 +4344,8 @@
     padding: 0.25rem 0;
   }
 
-  /* A reference in the Library: its annotations fold under it. */
-  .side-list li:has(> details) {
+  /* A reference in the Library: its annotations fold under it; a REPL session, its chats. */
+  :is(.side-list, .repl-sessions) li:has(> details) {
     display: block;
     padding: 0;
   }

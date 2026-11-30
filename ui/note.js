@@ -1495,7 +1495,10 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
       return showBlank();
     }
     const name = note.title ? `“${note.title}”` : 'this note';
-    if (!(await confirmDialog(`Delete ${name}?`, 'It, its tags and its fields will be gone, and this cannot be undone.', 'Delete note'))) return;
+    // a REPL session takes the chats it owns with it (docs/REPL.md): say which
+    const owned = repl.isReplNote() ? await call('repl_owned_chats', { id: note.id }).catch(() => []) : [];
+    const also = owned.length ? ` So will the ${owned.length === 1 ? 'chat' : `${owned.length} chats`} it owns: ${owned.map((t) => `“${t}”`).join(', ')}.` : '';
+    if (!(await confirmDialog(`Delete ${name}?`, `It, its tags and its fields will be gone, and this cannot be undone.${also}`, 'Delete note'))) return;
     try {
       await call('delete_note', { noteId: note.id });
     } catch (e) {

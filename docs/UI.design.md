@@ -26,7 +26,7 @@ So every part of the interface is built in code, and a feature is built once:
   (`THUMBNAILS` in `src-tauri/src/thumbnail.rs`). `def-thumbnail` is gone.
 - **What the app makes** (a REPL, a day of the journal, an event, a feed, a reference, an annotation) starts from a
   prefab in code (`PREFABS` in `src-tauri/src/builtin.rs`). A template note of the user's still works for notes the
-  user makes from it (`:new`, `coqui:make-note :from`); the app never reads one to decide what it makes.
+  user makes from it (`:new`); the app never reads one to decide what it makes.
 
 ## Where settings are kept
 

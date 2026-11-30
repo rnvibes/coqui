@@ -859,11 +859,25 @@ pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Delete a note. A REPL session takes the chats it owns with it (docs/REPL.md), as a working directory its files: they
+/// are its, and listed nowhere else.
 #[tauri::command(async)]
 pub fn delete_note(state: crate::session::VaultState, note_id: String) -> Result<(), String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
-    remove_note(&session.conn, &note_id)
+    delete_with_owned(&session.conn, &note_id)
+}
+
+pub fn delete_with_owned(conn: &Connection, id: &str) -> Result<(), String> {
+    let owned = match load_note(conn, id)? {
+        Some(n) if crate::content_type::is_repl(&n.content_type) => crate::repl_note::owned_chats(conn, id)?,
+        _ => Vec::new(),
+    };
+    remove_note(conn, id)?;
+    for (chat, _) in owned {
+        remove_note(conn, &chat)?;
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]

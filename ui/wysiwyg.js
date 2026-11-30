@@ -198,6 +198,13 @@ export const RAINBOW = 5;
  * characters and templates are stepped over. A closer with nothing open has depth -1.
  */
 export function parenDepths(text) {
+  return scanParens(text).marks;
+}
+
+/** How many parentheses and brackets are still open at the end of Scheme source `text`: 0 when it is whole. */
+export const openParens = (text) => scanParens(text).depth;
+
+function scanParens(text) {
   const out = [];
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
@@ -217,7 +224,7 @@ export function parenDepths(text) {
     } else if (c === '(' || c === '[') out.push([i, depth++]);
     else if (c === ')' || c === ']') out.push([i, depth > 0 ? --depth : -1]);
   }
-  return out;
+  return { marks: out, depth };
 }
 
 /** The stretches of the document that are Scheme: script bodies, closed `@(...)`s, the open one, or all of a Scheme note. */

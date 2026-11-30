@@ -30,7 +30,12 @@ const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
  */
 function render(content, contentType, noteId) {
   // the real renderer draws a `<code>` block as <pre><code> (backtick fences are inline code in Rana, not blocks)
-  if (contentType === 'vnd.note-repl') return content.replace(/<code>\n([\s\S]*?)\n<\/code>/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`);
+  // and an input, in its ```rana-in fence, as a code block of that language
+  if (contentType === 'vnd.note-repl') {
+    return content
+      .replace(/<code>\n([\s\S]*?)\n<\/code>/g, (_, b) => `<pre><code>${esc(b)}</code></pre>`)
+      .replace(/(`{3,})rana-in\n([\s\S]*?)\n\1/g, (_, f, b) => `<pre><code class="language-rana-in">${esc(b)}</code></pre>`);
+  }
   if (contentType && contentType.startsWith('image/') && noteId) return `<p><img src="media://localhost/note/${noteId}" alt=""></p>`;
   // a table of contents: its `*` lines as nested lists, `[[Title]]` as links
   if (noteId && (M.notes.get(noteId)?.tags || []).includes('TOC')) {
@@ -544,10 +549,30 @@ const handlers = {
     return n;
   },
   repl_prompt: ({ id }) => M.notes.get(id)?.fields.find((x) => x.name === 'prompt')?.text ?? 'rana> ',
+  // what the box needs: every session's inputs, read from their logs as the backend does, and the names this one defined
+  repl_session: ({ id }) => {
+    const inputs = (n) => [...(n.content || '').matchAll(/(`{3,})rana-in\n([\s\S]*?)\n\1/g)].map((m) => m[2]);
+    const repls = [...M.notes.values()].filter((n) => n.content_type === 'vnd.note-repl');
+    const history = [...repls.filter((n) => n.id !== id), ...repls.filter((n) => n.id === id)].flatMap(inputs);
+    const prelude = M.notes.get(id)?.fields.find((x) => x.name === 'prelude')?.text ?? '';
+    const names = [...prelude.matchAll(/\((?:define|def)\s+\(?([^\s()]+)/g)].map((m) => m[1]);
+    return { history, names };
+  },
+  repl_owned_chats: () => [],
   repl_run: ({ id, input, lastNote }) => {
     const n = M.notes.get(id);
     if (!n) throw 'no such note';
     if (input.includes('(car')) throw 'Error: car expects a pair';
+    // the input goes in first, as typed, as the backend logs it
+    const fence = '```';
+    n.content = [n.content.trim(), `${fence}rana-in\n${input}\n${fence}`].filter(Boolean).join('\n\n');
+    // a definition gives nothing, and is kept in the prelude
+    if (/^\((?:define|def)\s/.test(input.trim())) {
+      const prelude = n.fields.find((x) => x.name === 'prelude');
+      if (prelude) prelude.text = `${prelude.text}\n${input}`;
+      n.revision += 1;
+      return { note: n, notice: null, chat: null };
+    }
     // a chat is started, or a status asked after: said above the prompt, not logged
     if (input.startsWith('(chat')) {
       // the question stays in the log as a quote, as the backend writes it

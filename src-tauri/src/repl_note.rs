@@ -129,6 +129,21 @@ fn header(note: &NoteOut, now: jiff::Timestamp, last_note: Option<&str>) -> Resu
     Ok(out)
 }
 
+/// The source a REPL note is drawn from: its log, after its session's environment (docs/REPL.md). The header and the
+/// prelude go first as a script that shows nothing, so what the session defined is there when the log is drawn: a tag made
+/// with `def-xml` is expanded in what was logged, and a `def-css` rule styles it. A prelude that could close the script
+/// early is left out, and the log is drawn as it is.
+pub fn page_source(conn: &Connection, id: &str, content: &str) -> String {
+    let Ok(note) = load_repl(conn, id) else { return content.to_string() };
+    let prelude = field(&note, PRELUDE);
+    if prelude.trim().is_empty() || prelude.to_ascii_lowercase().contains("</script") {
+        return content.to_string();
+    }
+    let Ok(header) = header(&note, jiff::Timestamp::now(), None) else { return content.to_string() };
+    // the last form is a definition, so the script's value is nothing and it shows nothing
+    format!("<script>\n{header}{prelude}\n(define __repl-page #t)\n</script>\n\n{content}")
+}
+
 fn field<'a>(note: &'a NoteOut, name: &str) -> &'a str {
     note.fields.iter().find(|f| f.name == name).map(|f| f.text.as_str()).unwrap_or("")
 }
@@ -301,11 +316,45 @@ fn code_block(body: &str) -> String {
     pieces.iter().map(|p| format!("<code>\n{p}\n</code>")).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The log with its oldest entries dropped until it is no more than `cap` bytes: it is cut where a value's block starts.
+/// What an input is called in the log's fences: ```` ```rana-in ````, drawn as `<code class="language-rana-in">`.
+pub const INPUT_LANG: &str = "rana-in";
+
+/// The input as the log keeps it, as a terminal shows the command above what it gave: a fence of its own kind, longer than
+/// any run of backticks in it, so it holds the input as typed.
+fn input_block(input: &str) -> String {
+    let longest = input.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{INPUT_LANG}\n{input}\n{fence}")
+}
+
+/// The inputs a log holds, oldest first: what was run, as it was typed.
+pub fn inputs_of(log: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut lines = log.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let ticks = line.bytes().take_while(|&b| b == b'`').count();
+        if ticks < 3 || &line[ticks..] != INPUT_LANG {
+            continue;
+        }
+        let mut body: Vec<&str> = Vec::new();
+        for l in lines.by_ref() {
+            if l.len() >= ticks && l.bytes().all(|b| b == b'`') {
+                break;
+            }
+            body.push(l);
+        }
+        out.push(body.join("\n"));
+    }
+    out
+}
+
+/// The log with its oldest entries dropped until it is no more than `cap` bytes: it is cut where an input or a value's
+/// block starts.
 pub fn trim_log(log: &str, cap: usize) -> String {
     let mut at = 0;
     while log.len() - at > cap {
-        match log[at + 1..].find("\n\n<code>") {
+        let next = [log[at + 1..].find("\n\n<code>"), log[at + 1..].find(&format!("\n\n```"))].into_iter().flatten().min();
+        match next {
             Some(i) => at += 1 + i + 2,
             None => return String::new(),
         }
@@ -347,27 +396,27 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     run_input_full(conn, id, input, last_note, now).map(|o| o.note)
 }
 
-/// The chat a `(chat ...)` call is for: the note it names (which must be a chat); else, with `:new-note`, a new one; else the
-/// chat this REPL last made (`repl.owner`), and a new one if there is none or it is nearly full. A chat this REPL makes is
-/// stamped with its id, so the next question goes there.
+/// The chat a `(chat ...)` call is for: one this REPL owns (docs/REPL.md). With `:new-note #t`, a new one; else the chat it
+/// last made (`repl.owner`), and a new one if there is none or it is nearly full. The REPL is read-only, so it asks in no chat
+/// of yours (`:note`), and names none (`:new-note "Title"`): a chat it makes is `Chat-REPL-...`, tagged `repl`.
 fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> Result<crate::chat_jobs::ChatRequest, String> {
-    let (chat, reused, rolled_over) = match &call.note {
-        Some(title) => {
-            let found = note::find_note_id(conn, title).and_then(|cid| note::load_note(conn, &cid)?.ok_or_else(|| "that note is gone".to_string()))?;
-            if !crate::content_type::is_llm(&found.content_type) {
-                return Err(format!("\"{title}\" is not a chat"));
-            }
-            (found, true, false)
-        }
-        None if call.new_chat => (crate::llm::new_chat_in(conn, call.title.as_deref(), &call.overrides, Some(repl_id))?, false, false),
-        None => match crate::llm::owned_chat(conn, repl_id)? {
+    if call.note.is_some() {
+        return Err("chat: :note asks in a chat this REPL does not own, and the REPL is read-only; (chat \"...\") asks in its own".into());
+    }
+    if call.title.is_some() {
+        return Err("chat: a chat this REPL makes is named for it (Chat-REPL-...); give :new-note #t for another".into());
+    }
+    let (chat, reused, rolled_over) = if call.new_chat {
+        (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, false)
+    } else {
+        match crate::llm::owned_chat(conn, repl_id)? {
             Some(owned) if crate::llm::is_nearly_full(conn, &owned) => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, true),
             Some(owned) if !call.overrides.is_empty() => {
-                return Err(format!("this REPL already has the chat \"{}\": give :new-note to start another with these settings", owned.title));
+                return Err(format!("this REPL already has the chat \"{}\": give :new-note #t to start another with these settings", owned.title));
             }
             Some(owned) => (owned, true, false),
             None => (crate::llm::new_chat_in(conn, None, &call.overrides, Some(repl_id))?, false, false),
-        },
+        }
     };
     Ok(crate::chat_jobs::ChatRequest { handle: call.handle, chat_note_id: chat.id, chat_note_title: chat.title, prompt: call.prompt, repl_note_id: repl_id.to_string(), reused, rolled_over, thinking: call.thinking })
 }
@@ -376,7 +425,7 @@ fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> 
 /// kept in the prelude. A definition that cannot be tried on its own (it uses what an earlier one defined) is taken as not.
 fn starts_work(conn: &Connection, id: &str, setup: &str, form: &str) -> bool {
     match crate::script::inspect(setup, form, &note::ConnVault::new(conn), Some(id)) {
-        Ok(d) => !d.edits.is_empty() || !d.chats.is_empty(),
+        Ok(d) => !d.chats.is_empty(),
         // trying it must not act again, so one that acts is one that is refused
         Err(e) => e.contains(crate::script::MAY_NOT_ACT),
     }
@@ -449,6 +498,16 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
         return Err("nothing to run".into());
     }
     let note = load_repl(conn, id)?;
+    // `(reset)`: the session starts again, with nothing it defined (docs/REPL.md). The log stays: it is a record
+    if input.trim() == "(reset)" {
+        let mut out = as_in(&note);
+        let had = top_forms(field(&note, PRELUDE)).iter().filter(|f| is_definition(f)).count();
+        out.fields.retain(|f| f.name != PRELUDE);
+        let said = format!("the session starts again: {had} definition{} gone", if had == 1 { " is" } else { "s are" });
+        out.content = add_entry(&out.content, &format!("{}\n\n{}", input_block(input), code_block(&said)));
+        note::write_note_refreshing(conn, &out)?;
+        return Ok(Outcome { note: load_repl(conn, id)?, notice: None, chats: Vec::new(), events: Vec::new() });
+    }
     let setup = format!("{}{}\n", header(&note, now, last_note)?, field(&note, PRELUDE));
 
     let mut after = String::new();
@@ -471,8 +530,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
             after = text;
         }
         Some(Ok(done)) => {
-            let worked = !done.edits.is_empty() || !done.chats.is_empty() || done.acted;
-            crate::writes::apply(conn, done.edits)?;
+            let worked = !done.chats.is_empty() || done.acted;
             events = done.events;
             for call in done.chats {
                 chats.push(chat_for(conn, id, call)?);
@@ -530,11 +588,13 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     // the input may have written to this very note: add to it as it is now
     let current = load_repl(conn, id)?;
     let mut out = as_in(&current);
-    // the log holds what an input gave and nothing else: no echo of the input, no prompt. A value is a block that shows it
-    // as it is; a page, or Rana, is written as it is for the page to draw. An input that gave nothing adds nothing.
-    let mut entry = String::new();
+    // the log reads as a terminal does: the input as typed, in a fence of its own (its inputs are the history, see
+    // docs/REPL.md), then what it gave. A value is a block that shows it as it is; a page, or Rana, is written as it is for
+    // the page to draw. An input that gave nothing has its input alone.
+    let mut entry = input_block(input);
     if !printed.trim().is_empty() {
-        entry = code_block(&printed);
+        entry.push_str("\n\n");
+        entry.push_str(&code_block(&printed));
     }
     if !body.is_empty() {
         if !entry.is_empty() {
@@ -556,9 +616,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
         }
         entry.push_str(&quoted(&chat.prompt));
     }
-    if !entry.is_empty() {
-        out.content = add_entry(&out.content, &entry);
-    }
+    out.content = add_entry(&out.content, &entry);
     if !keep.is_empty() {
         let mut prelude = field(&current, PRELUDE).to_string();
         for form in keep {
@@ -590,6 +648,73 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
         });
     }
     Ok(Outcome { note: load_repl(conn, id)?, notice, chats, events })
+}
+
+/// What the box of a REPL needs: the inputs of every REPL session, oldest first (the last `HISTORY_CAP`), for Up, Down and
+/// Ctrl-R, and the names this session defined, for Tab.
+#[derive(serde::Serialize)]
+pub struct Session {
+    pub history: Vec<String>,
+    pub names: Vec<String>,
+}
+
+/// How many inputs the history keeps.
+pub const HISTORY_CAP: usize = 1000;
+
+pub fn session_of(conn: &Connection, id: &str) -> Result<Session, String> {
+    let note = load_repl(conn, id)?;
+    let mut stmt = conn
+        .prepare("SELECT id, content FROM notes WHERE content_type = ?1 ORDER BY modified ASC")
+        .map_err(|e| e.to_string())?;
+    let logs: Vec<(String, String)> = stmt
+        .query_map([crate::content_type::REPL], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    let mut history: Vec<String> = Vec::new();
+    // this session's own inputs last, so Up finds them first
+    for (_, log) in logs.iter().filter(|(n, _)| n != id).chain(logs.iter().filter(|(n, _)| n == id)) {
+        for input in inputs_of(log) {
+            if history.last() != Some(&input) {
+                history.push(input);
+            }
+        }
+    }
+    let skip = history.len().saturating_sub(HISTORY_CAP);
+    history.drain(..skip);
+    let mut names: Vec<String> = top_forms(field(&note, PRELUDE)).iter().filter(|f| is_definition(f)).filter_map(|f| defined_name(f)).collect();
+    names.sort();
+    names.dedup();
+    Ok(Session { history, names })
+}
+
+#[tauri::command(async)]
+pub fn repl_session(state: crate::session::VaultState, id: String) -> Result<Session, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    session_of(&session.conn, &id)
+}
+
+/// The chats REPL `id` owns (`repl.owner`), oldest first: id and title.
+pub fn owned_chats(conn: &Connection, id: &str) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT n.id, n.title FROM notes n JOIN note_field f ON f.note_id = n.id
+             WHERE n.content_type = ?1 AND f.name = ?2 AND f.value_text = ?3 ORDER BY n.created ASC, n.title ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![crate::content_type::LLM, crate::llm::FIELD_OWNER, id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    Ok(rows.flatten().collect())
+}
+
+/// The titles of the chats REPL `id` owns, for the page to name when it asks before deleting the session.
+#[tauri::command(async)]
+pub fn repl_owned_chats(state: crate::session::VaultState, id: String) -> Result<Vec<String>, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    Ok(owned_chats(&session.conn, &id)?.into_iter().map(|(_, t)| t).collect())
 }
 
 /// The prompt of a REPL note, for the page to show before the box.
@@ -644,6 +769,31 @@ pub fn repl_run<R: tauri::Runtime>(
 }
 
 #[cfg(test)]
+/// The log as the tests read it: what the inputs gave, without the inputs (`inputs_of` is tested on its own).
+pub(crate) fn given(log: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut rest = log;
+    while !rest.is_empty() {
+        let (entry, after) = rest.split_once("\n\n").unwrap_or((rest, ""));
+        rest = after;
+        if entry.starts_with("```") && entry.lines().next().is_some_and(|l| l.ends_with(INPUT_LANG)) {
+            // an input block runs to its closing fence, which may be past a blank line in the input
+            let fence: String = entry.chars().take_while(|&c| c == '`').collect();
+            let mut block = entry.to_string();
+            while !block.lines().skip(1).any(|l| l == fence) && !rest.is_empty() {
+                let (more, after) = rest.split_once("\n\n").unwrap_or((rest, ""));
+                block = format!("{block}\n\n{more}");
+                rest = after;
+            }
+            continue;
+        }
+        out.push(entry);
+    }
+    out.join("\n\n")
+}
+
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -669,12 +819,125 @@ mod tests {
         note::write_note(conn, &n).unwrap();
     }
 
+    fn without_inputs(mut n: NoteOut) -> NoteOut {
+        n.content = given(&n.content);
+        n
+    }
+
     fn run(conn: &Connection, input: &str) -> NoteOut {
-        run_input(conn, "r", input, None, now()).unwrap()
+        without_inputs(run_input(conn, "r", input, None, now()).unwrap())
     }
 
     fn events_of(conn: &Connection, input: &str) -> Result<(Vec<crate::events::Event>, String), String> {
-        run_input_full(conn, "r", input, None, now()).map(|o| (o.events, o.note.content))
+        run_input_full(conn, "r", input, None, now()).map(|o| (o.events, given(&o.note.content)))
+    }
+
+    /// The log keeps each input above what it gave, in a fence of its own, and gives them back as typed: the history.
+    #[test]
+    fn inputs_are_logged_as_typed_and_read_back() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        for input in ["(+ 1 2)", "(define x 5)", "(string-append \"a ``` b\"\n  \"c\")", "**bold**"] {
+            run_input(&conn, "r", input, None, now()).unwrap();
+        }
+        assert!(run_input(&conn, "r", "(car '())", None, now()).is_err());
+        let log = load_repl(&conn, "r").unwrap().content;
+        assert!(log.starts_with("```rana-in\n(+ 1 2)\n```\n\n<code>\n3\n</code>"), "{log}");
+        assert!(log.contains("````rana-in\n(string-append"), "a longer fence holds backticks: {log}");
+        assert_eq!(inputs_of(&log), vec!["(+ 1 2)", "(define x 5)", "(string-append \"a ``` b\"\n  \"c\")", "**bold**"], "a failed input is not one");
+        assert_eq!(given(&log), "<code>\n3\n</code>\n\n<code>\na ``` bc\n</code>\n\n**bold**");
+    }
+
+    /// `(reset)` takes away what the session defined and says how much; the log stays.
+    #[test]
+    fn reset_starts_the_session_again() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        run(&conn, "(define x 5)");
+        run(&conn, "(define (twice n) (* 2 n))");
+        assert!(run(&conn, "(twice x)").content.ends_with("<code>\n10\n</code>"));
+        let n = run(&conn, "(reset)");
+        assert!(n.content.ends_with("<code>\nthe session starts again: 2 definitions are gone\n</code>"), "{}", n.content);
+        assert!(n.content.contains("<code>\n10\n</code>"), "the log stays");
+        assert_eq!(field(&load_repl(&conn, "r").unwrap(), PRELUDE), "");
+        assert!(run_input(&conn, "r", "(twice x)", None, now()).is_err(), "twice is gone");
+    }
+
+    /// Deleting a session deletes the chats it owns, and nothing else.
+    #[test]
+    fn deleting_a_session_takes_its_chats_with_it() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl_as(&conn, "gone");
+        repl_as(&conn, "kept");
+        let a = full(&conn, "gone", "(chat \"one\")").unwrap().chats.remove(0);
+        let b = full(&conn, "gone", "(chat \"two\" :new-note #t)").unwrap().chats.remove(0);
+        let other = full(&conn, "kept", "(chat \"three\")").unwrap().chats.remove(0);
+        let mine = crate::llm::new_chat_in(&conn, Some("Mine"), &Default::default(), None).unwrap();
+        assert_eq!(owned_chats(&conn, "gone").unwrap().into_iter().map(|(_, t)| t).collect::<Vec<_>>(), vec![a.chat_note_title.clone(), b.chat_note_title.clone()]);
+        note::delete_with_owned(&conn, "gone").unwrap();
+        for gone in ["gone", &a.chat_note_id, &b.chat_note_id] {
+            assert!(note::load_note(&conn, gone).unwrap().is_none(), "{gone}");
+        }
+        for kept in ["kept", &other.chat_note_id, &mine.id] {
+            assert!(note::load_note(&conn, kept).unwrap().is_some(), "{kept}");
+        }
+    }
+
+    /// The history is every session's inputs, this one's last, and the names are what this session defined.
+    #[test]
+    fn a_session_gives_the_history_of_every_repl_and_its_own_names() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        let other = NoteIn { id: "r2".into(), title: "REPL 2".into(), content: String::new(), content_type: crate::content_type::REPL.into(), tags: vec![], fields: vec![] };
+        note::write_note(&conn, &other).unwrap();
+        run_input(&conn, "r2", "(+ 40 2)", None, now()).unwrap();
+        run_input(&conn, "r2", "(define elsewhere 1)", None, now()).unwrap();
+        for input in ["(define (twice x) (* 2 x))", "(twice 4)", "(twice 4)", "(def-xml red-text :tag \"red\" :renders %(span _))"] {
+            run_input(&conn, "r", input, None, now()).unwrap();
+        }
+        let s = session_of(&conn, "r").unwrap();
+        assert_eq!(s.history, vec!["(+ 40 2)", "(define elsewhere 1)", "(define (twice x) (* 2 x))", "(twice 4)", "(def-xml red-text :tag \"red\" :renders %(span _))"], "the same input twice in a row is one");
+        assert_eq!(s.names, vec!["red-text", "twice"], "only this session's");
+    }
+
+    /// A tag the session defined is there when its log is drawn: try it out in the REPL, and only there.
+    #[test]
+    fn the_log_is_drawn_with_what_the_session_defined() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        repl(&conn, &[]);
+        run(&conn, "(def-xml red-text :tag \"red\" :inline #t :renders %(span :style \"color: red\" _))");
+        let log = run(&conn, "Some <red>hot</red> words").content;
+        let html = crate::note::render_page(Some(&conn), &log, crate::content_type::REPL, Some("r"));
+        assert!(html.contains("color: red") && html.contains("hot"), "{html}");
+        assert!(!html.contains("__repl-page") && !html.contains("define"), "the environment shows nothing: {html}");
+        // and nowhere else: a note with the same text has no such tag
+        let elsewhere = crate::note::render_page(Some(&conn), "Some <red>hot</red> words", crate::content_type::NOTE, None);
+        assert!(!elsewhere.contains("color: red"), "{elsewhere}");
+    }
+
+    /// The REPL reads the vault and changes nothing in it: every write says so, and the input fails as a whole.
+    #[test]
+    fn the_repl_is_read_only() {
+        let conn = crate::db::open_scratch().unwrap();
+        repl(&conn, &[]);
+        plain(&conn, "o", "Other", "as it was", crate::content_type::NOTE);
+        for (input, name) in [
+            ("(coqui:write \"changed\" :note \"Other\")", "coqui:write"),
+            ("(coqui:append \"!\" :note \"Other\")", "coqui:append"),
+            ("(coqui:write-field 7 :n :note \"Other\")", "coqui:write-field"),
+            ("(coqui:rename-field :a :b :note \"Other\")", "coqui:rename-field"),
+            ("(coqui:make-note \"x\" :title \"New\")", "coqui:make-note"),
+        ] {
+            let e = run_input(&conn, "r", input, None, now()).unwrap_err();
+            assert!(e.contains(name) && e.contains("read-only"), "{input}: {e}");
+        }
+        let other = note::load_note(&conn, "o").unwrap().unwrap();
+        assert_eq!(other.content, "as it was");
+        assert!(other.fields.is_empty());
+        assert!(note::find_note_id(&conn, "New").is_err(), "no note is made");
+        assert_eq!(load_repl(&conn, "r").unwrap().content, "", "and nothing is logged");
     }
 
     #[test]
@@ -944,23 +1207,6 @@ mod tests {
     }
 
     #[test]
-    fn writes_are_applied_at_once_to_this_note_and_others() {
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[]);
-        plain(&conn, "o", "Other", "x", crate::content_type::NOTE);
-        run(&conn, "(coqui:append \"!\" :note \"Other\")");
-        run(&conn, "(coqui:write-field 7 :n :note \"Other\")");
-        let o = note::load_note(&conn, "o").unwrap().unwrap();
-        assert_eq!(o.content, "x!");
-        assert_eq!(field(&o, "n"), "7");
-        // a write to the REPL note itself changes its fields, and the entry is still added
-        let n = run(&conn, "(coqui:write-field 3 :dose)");
-        assert_eq!(field(&n, "dose"), "3");
-        assert_eq!(n.content, "", "a write gives nothing, so the log has nothing");
-        assert!(run(&conn, "(* dose 2)").content.ends_with("<code>\n6\n</code>"), "and the next input sees it");
-    }
-
-    #[test]
     fn last_note_is_the_note_that_was_open_before() {
         let conn = crate::db::open_scratch().unwrap();
         repl(&conn, &[]);
@@ -986,7 +1232,10 @@ mod tests {
     }
 
     fn full(conn: &Connection, id: &str, input: &str) -> Result<Outcome, String> {
-        run_input_full(conn, id, input, None, now())
+        run_input_full(conn, id, input, None, now()).map(|mut o| {
+            o.note = without_inputs(o.note);
+            o
+        })
     }
 
     #[test]
@@ -994,39 +1243,39 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
         repl_as(&conn, "rc1");
-        let out = full(&conn, "rc1", "(chat \"How do I create a note?\" :max-tokens 64 :new-note \"Q and A\")").unwrap();
+        let out = full(&conn, "rc1", "(chat \"How do I create a note?\" :max-tokens 64)").unwrap();
         assert_eq!(out.note.content, "> How do I create a note?", "the handle is not logged, the question is");
         assert_eq!(out.chats.len(), 1);
         let req = &out.chats[0];
-        assert_eq!((req.prompt.as_str(), req.chat_note_title.as_str(), req.repl_note_id.as_str()), ("How do I create a note?", "Q and A", "rc1"));
+        assert_eq!((req.prompt.as_str(), req.repl_note_id.as_str()), ("How do I create a note?", "rc1"));
+        // a chat the REPL makes is its own: named for it, tagged repl, and saying whose it is
+        assert!(req.chat_note_title.starts_with("Chat-REPL-20"), "{}", req.chat_note_title);
         let chat = note::load_note(&conn, &req.chat_note_id).unwrap().unwrap();
+        assert!(chat.tags.iter().any(|t| t == "repl") && chat.tags.iter().any(|t| t == "llm"), "{:?}", chat.tags);
+        assert_eq!(field(&chat, "repl.owner"), "rc1");
         assert_eq!(chat.content_type, crate::content_type::LLM);
         assert_eq!(field(&chat, "max-tokens"), "64", "what the call gave is what the chat is set to");
         assert_eq!(crate::model_note::setting(&conn, &chat, "context-window").unwrap(), "32768", "and the rest is the template's");
-        assert!(out.notice.as_deref().unwrap().contains("chat started in \"Q and A\""), "{:?}", out.notice);
-        // without a title, the template's makes one, and a second chat gets another
+        assert!(out.notice.as_deref().unwrap().contains(&format!("chat started in \"{}\"", req.chat_note_title)), "{:?}", out.notice);
+        // :new-note starts another, named the same way and kept apart, in the same minute too
         let a = full(&conn, "rc1", "(chat \"one\" :new-note #t)").unwrap().chats.remove(0);
         let b = full(&conn, "rc1", "(chat \"two\" :new-note #t)").unwrap().chats.remove(0);
-        assert!(a.chat_note_title.starts_with("Chat 20") && a.chat_note_id != b.chat_note_id && a.chat_note_title != b.chat_note_title);
+        assert!(a.chat_note_title.starts_with("Chat-REPL-") && a.chat_note_id != b.chat_note_id && a.chat_note_title != b.chat_note_title);
     }
 
     #[test]
-    fn a_chat_can_continue_a_chat_that_exists_and_says_what_it_cannot_do() {
+    fn a_chat_asks_only_in_a_chat_the_repl_owns_and_says_what_it_cannot_do() {
         let conn = crate::db::open_scratch().unwrap();
         crate::builtin::seed(&conn).unwrap();
         repl_as(&conn, "rc2");
-        plain(&conn, "p", "Prose", "", crate::content_type::NOTE);
-        let first = full(&conn, "rc2", "(chat \"one\" :new-note \"Talk\")").unwrap().chats.remove(0);
-        let again = full(&conn, "rc2", "(chat \"two\" :note \"Talk\")").unwrap().chats.remove(0);
-        assert_eq!(again.chat_note_id, first.chat_note_id);
+        // a chat of yours is not asked in, and a chat the REPL makes is not named by you: the REPL is read-only
+        crate::llm::new_chat_in(&conn, Some("Talk"), &Default::default(), None).unwrap();
         let e = |src: &str| full(&conn, "rc2", src).unwrap_err();
-        assert!(e("(chat \"x\" :note \"Prose\")").contains("not a chat"));
-        assert!(e("(chat \"x\" :note \"Talk\" :max-tokens 5)").contains("belong to its note"));
-        assert!(e("(chat \"x\" :new-note \"Talk\")").contains("already a note titled"));
-        assert!(e("(chat \"x\" :note \"Talk\" :new-note #t)").contains("belong to its note"));
+        assert!(e("(chat \"two\" :note \"Talk\")").contains("does not own"));
+        assert!(e("(chat \"x\" :new-note \"Mine\")").contains("named for it"));
+        assert!(note::find_note_id(&conn, "Mine").is_err(), "nothing is made");
         assert!(e("(chat \"  \")").contains("prompt is empty"));
         assert!(e("(chat \"x\" :max-tokens 0)").contains("whole number"));
-        assert!(e("(chat \"x\" :note \"Nowhere\")").len() > 0);
     }
 
     #[test]
@@ -1047,13 +1296,12 @@ mod tests {
         let other = full(&conn, "own2", "(chat \"hi\")").unwrap().chats.remove(0);
         assert_ne!(other.chat_note_id, first.chat_note_id);
         // :new-note starts another, which is then the one asked in
-        let fresh = full(&conn, "own1", "(chat \"new\" :new-note \"Fresh\")").unwrap().chats.remove(0);
+        let fresh = full(&conn, "own1", "(chat \"new\" :new-note #t)").unwrap().chats.remove(0);
         assert_ne!(fresh.chat_note_id, first.chat_note_id);
-        assert_eq!(fresh.chat_note_title, "Fresh");
         assert_eq!(full(&conn, "own1", "(chat \"again\")").unwrap().chats[0].chat_note_id, fresh.chat_note_id);
         // settings are for a new chat: on one that exists they are an error that says what to do
         let e = full(&conn, "own1", "(chat \"x\" :max-tokens 5)").unwrap_err();
-        assert!(e.contains("already has the chat \"Fresh\"") && e.contains(":new-note"), "{e}");
+        assert!(e.contains(&format!("already has the chat \"{}\"", fresh.chat_note_title)) && e.contains(":new-note #t"), "{e}");
         assert_eq!(full(&conn, "own1", "(chat \"x\" :new-note #t :max-tokens 5)").unwrap().chats.len(), 1);
         // a chat that was deleted is made again
         let gone = full(&conn, "own2", "(chat \"hi\")").unwrap().chats.remove(0);
@@ -1078,10 +1326,6 @@ mod tests {
         // it is not a setting of the note: the note still says what the template said
         let chat = note::load_note(&conn, &first.chat_note_id).unwrap().unwrap();
         assert_eq!(field(&chat, "thinking"), "on");
-        // and it is allowed where the other settings are not: on a chat that exists, and with :note
-        assert_eq!(full(&conn, "th1", "(chat \"x\" :note (note-title \"REPL th1\") :thinking #f)").is_err(), true, "REPL th1 is not a chat");
-        let named = full(&conn, "th1", &format!("(chat \"x\" :note \"{}\" :thinking #f)", first.chat_note_title)).unwrap().chats.remove(0);
-        assert_eq!(named.thinking, Some(false));
         // a new chat takes the template's default for the note, and the turn says its own
         let fresh = full(&conn, "th1", "(chat \"new\" :new-note #t :thinking #f)").unwrap().chats.remove(0);
         assert_eq!(fresh.thinking, Some(false));
@@ -1174,7 +1418,7 @@ mod tests {
         append_result(&conn, "rc6", "   ").unwrap();
         run_input_full(&conn, "rc6", "(+ 1 2)", None, now()).unwrap();
         append_result(&conn, "rc6", "Second **answer**").unwrap();
-        assert_eq!(note::load_note(&conn, "rc6").unwrap().unwrap().content, "# Hello\n\nUse `:new`.\n\n<code>\n3\n</code>\n\nSecond **answer**");
+        assert_eq!(note::load_note(&conn, "rc6").unwrap().unwrap().content, "# Hello\n\nUse `:new`.\n\n```rana-in\n(+ 1 2)\n```\n\n<code>\n3\n</code>\n\nSecond **answer**");
         assert!(append_result(&conn, "nope", "x").is_err());
     }
 
@@ -1217,79 +1461,6 @@ mod tests {
         let n = run(&conn, "(let loop ([i 0]) (if (< i 150000) (begin (display \"0123456789\") (loop (+ i 1))) 0))");
         assert!(n.content.contains("more than 1000 KB printed"), "{}", &n.content[n.content.len().saturating_sub(200)..]);
         assert!(n.content.len() < 1_100_000, "{}", n.content.len());
-    }
-
-    #[test]
-    fn make_note_makes_a_note_with_a_title_tags_and_fields_and_gives_the_title() {
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[]);
-        let n = run(&conn, "(coqui:make-note \"Versions of the forest\" :title \"The forest of ages\" :tags '(:forest :ages) :power 9001 :brand \"Bayer\" :zip \"04462\")");
-        assert_eq!(n.content, "<code>\nThe forest of ages\n</code>", "it gives the title");
-        let made = note::load_note(&conn, &note::find_note_id(&conn, "The forest of ages").unwrap()).unwrap().unwrap();
-        assert_eq!(made.content, "Versions of the forest");
-        assert_eq!(made.content_type, crate::content_type::NOTE);
-        assert_eq!(made.tags, vec!["ages".to_string(), "forest".to_string()]);
-        let get = |name: &str| made.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
-        assert_eq!((get("power").as_deref(), get("brand").as_deref(), get("zip").as_deref()), (Some("9001"), Some("Bayer"), Some("04462")), "a number keeps its type, and a string that looks like one stays text (its leading zero is kept)");
-        // tags may be strings too, or one tag alone
-        run(&conn, "(coqui:make-note \"x\" :title \"T2\" :tags '(\"a\" \"b\"))");
-        run(&conn, "(coqui:make-note \"x\" :title \"T3\" :tags :solo)");
-        let tags_of = |t: &str| note::load_note(&conn, &note::find_note_id(&conn, t).unwrap()).unwrap().unwrap().tags;
-        assert_eq!((tags_of("T2"), tags_of("T3")), (vec!["a".to_string(), "b".to_string()], vec!["solo".to_string()]));
-    }
-
-    #[test]
-    fn a_note_made_with_no_title_is_the_next_free_note_and_one_input_cannot_take_a_title_twice() {
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[]);
-        let n = run(&conn, "(begin (display (coqui:make-note \"a\")) (display \" \") (display (coqui:make-note \"b\")))");
-        assert!(n.content.ends_with("<code>\nNote Note/1\n</code>"), "{}", n.content);
-        assert!(run(&conn, "(display (coqui:make-note \"c\"))").content.ends_with("<code>\nNote/2\n</code>"));
-        // a title that is given and taken, in the vault or earlier in the same input, is an error, and nothing is made
-        let e = run_input(&conn, "r", "(coqui:make-note \"d\" :title \"Note\")", None, now()).unwrap_err();
-        assert!(e.contains("already exists"), "{e}");
-        let e = run_input(&conn, "r", "(begin (coqui:make-note \"d\" :title \"Z\") (coqui:make-note \"e\" :title \"Z\"))", None, now()).unwrap_err();
-        assert!(e.contains("already exists"), "{e}");
-        assert!(note::find_note_id(&conn, "Z").is_err(), "all or nothing");
-    }
-
-    #[test]
-    fn a_note_made_can_be_written_to_later_in_the_same_input_and_nothing_is_made_if_the_input_fails() {
-        let conn = crate::db::open_scratch().unwrap();
-        repl(&conn, &[]);
-        run(&conn, "(coqui:append \" and more\" :note (coqui:make-note \"first\" :title \"Fresh\"))");
-        assert_eq!(note::load_note(&conn, &note::find_note_id(&conn, "Fresh").unwrap()).unwrap().unwrap().content, "first and more");
-        run(&conn, "(begin (coqui:make-note \"x\" :title \"Also\") (coqui:write-field 5 :n :note \"Also\"))");
-        let also = note::load_note(&conn, &note::find_note_id(&conn, "Also").unwrap()).unwrap().unwrap();
-        assert!(also.fields.iter().any(|f| f.name == "n" && f.text == "5"));
-        assert!(run_input(&conn, "r", "(begin (coqui:make-note \"x\" :title \"Doomed\") (car '()))", None, now()).is_err());
-        assert!(note::find_note_id(&conn, "Doomed").is_err());
-    }
-
-    #[test]
-    fn make_note_takes_a_type_and_a_template_and_says_what_it_cannot_do() {
-        let conn = crate::db::open_scratch().unwrap();
-        crate::builtin::seed(&conn).unwrap();
-        repl(&conn, &[]);
-        run(&conn, "(coqui:make-note \"plain words\" :title \"P\" :type \"plain\")");
-        assert_eq!(note::load_note(&conn, &note::find_note_id(&conn, "P").unwrap()).unwrap().unwrap().content_type, crate::content_type::PLAIN);
-        // a template: its fields come first and what is given goes over them; the template's own bookkeeping stays behind
-        run(&conn, "(coqui:make-note \"\" :title \"Standup\" :from \"@:/template/event\" :scheduled \"2026-11-20\" :tags '(:meeting))");
-        let ev = note::load_note(&conn, &note::find_note_id(&conn, "Standup").unwrap()).unwrap().unwrap();
-        let get = |name: &str| ev.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
-        assert_eq!(get("scheduled").as_deref(), Some("2026-11-20"));
-        assert!(ev.fields.iter().any(|f| f.name == "every") && get("coqui:creates").is_none() && get("label").is_none());
-        assert_eq!(ev.tags, vec!["meeting".to_string()], "the `template` tag is not copied");
-        let e = |src: &str| run_input(&conn, "r", src, None, now()).unwrap_err();
-        assert!(e("(coqui:make-note \"x\" :type \"nonsense\")").contains("no note type"));
-        assert!(e("(coqui:make-note \"x\" :type \"image\")").contains("image"));
-        assert!(e("(coqui:make-note \"x\" :from \"Nowhere\")").len() > 0);
-        assert!(e("(coqui:make-note \"x\" :from \"Standup\")").contains("not a template"));
-        assert!(e("(coqui:make-note \"x\" :title \"Q\" :title2)").contains("needs a value"));
-        assert!(e("(coqui:make-note \"x\" 5)").contains("a keyword"));
-        assert!(e("(coqui:make-note \"x\" :title 5)").contains("text in quotes"));
-        assert!(e("(coqui:make-note \"x\" :title \"R\" :tags '(5))").contains("a tag is a name"));
-        assert!(e("(coqui:make-note \"x\" :title \"S\" :id 5)").contains("built-in note property"));
     }
 
     #[test]

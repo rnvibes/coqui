@@ -78,7 +78,8 @@ aside {
   background: var(--bg-hatch);
 }
 
-:is(#note-view, .settings-preview, .wysiwyg-page) pre {
+/* a REPL's log is a terminal's page, not boxes: its blocks are drawn by layout.css (#note-view.repl-note pre) */
+:is(#note-view:not(.repl-note), .settings-preview, .wysiwyg-page) pre {
   padding: 0.8em 1em;
   border: 1px solid var(--border-faint);
   border-radius: var(--radius);

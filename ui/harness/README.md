@@ -13,6 +13,7 @@ Then open one of:
 - `http://localhost:1430/harness/run.html?suite=recording`: 24 steps through the everyday flows, compared with `expected.json`
 
 - `http://localhost:1430/harness/run.html?suite=wysiwyg`: WYSIWYG mode, the list keys and Scheme mode (see `docs/WYSIWYG.md`)
+- `http://localhost:1430/harness/run.html?suite=repl`: the REPL's box as a terminal's: Enter that waits for the parentheses, Tab, Ctrl-C, Ctrl-L, and every session's history with Ctrl-R (see `docs/REPL.md`)
 - `http://localhost:1430/harness/run.html?suite=fuzz&seed=7&steps=80`: a seeded run of random actions (type, retitle, tag, save, open, delete, extract, switch tabs), with the fake backend sometimes slow or failing; after each one the page must still make sense. The same seed and steps replay the same run, so a failure comes with its seed. A suite takes a few seconds per ten steps
 
 Results are on the right of the page. `window.__harness` holds them for a script (`done`, `failed`).

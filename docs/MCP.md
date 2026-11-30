@@ -62,7 +62,7 @@ a script run for the whole vault (`coqui:global-script-decl`), or change one tha
 scripts, which run when you view that note; drawing a page changes no note. Renaming a note rewrites the links to it
 in your other notes, the ones you did not share too.
 
-Each call is written whole or not at all: an edit that cannot be done in full changes nothing. A client's writes are checked and applied as a script's are (`coqui:write`), with the rules above on top. There is no undo for what a client writes or deletes, beyond the vault's backups (see [NOTES.md](NOTES.md#vaults)). A note you are reading when a client deletes it is taken off the page, with a message saying so; one you are editing stays, and saving it makes it again.
+Each call is written whole or not at all: an edit that cannot be done in full changes nothing. A client's writes are checked and applied by the vault's one writer (`writes.rs`), with the rules above on top. There is no undo for what a client writes or deletes, beyond the vault's backups (see [NOTES.md](NOTES.md#vaults)). A note you are reading when a client deletes it is taken off the page, with a message saying so; one you are editing stays, and saving it makes it again.
 
 Each write is said in the modeline for a few seconds, in the accent color: `MCP created “Groceries”`, `MCP added to …`, `MCP edited …`, `MCP deleted …`. Pressing it opens the note (not a deleted one); the pointer on it keeps it there.
 

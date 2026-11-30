@@ -202,7 +202,9 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
 
     // a value is a block that shows it as it is; the real renderer draws it as code, and `*` in it is not italics
     let out = run("(+ 1 2 3)").unwrap();
-    assert_eq!(out["note"]["content"], "<code>\n6\n</code>");
+    // the input first, as typed, as a terminal shows the command above what it gave
+    assert_eq!(out["note"]["content"], "```rana-in\n(+ 1 2 3)\n```\n\n<code>\n6\n</code>");
+    assert!(drawn(out["note"]["content"].as_str().unwrap()).contains(r#"<code class="language-rana-in">(+ 1 2 3)</code>"#));
     assert!(out["notice"].is_null() && out["chat"].is_null());
     let text = run("\"a *star* [[Link]]\"").unwrap()["note"]["content"].as_str().unwrap().to_string();
     let html = drawn(&text);
@@ -222,9 +224,9 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
     assert_eq!(ok("get_note", json!({ "id": id }))["content"], text);
 
     // a chat whose model is not there: the job runs for real until it looks for the file
-    let out = run("(chat \"hello there\" :new-note \"Hi chat\" :model \"/no/such-model.gguf\")").unwrap();
-    assert!(out["chat"]["handle"].is_string() && out["chat"]["title"] == "Hi chat", "{out}");
-    let asked = format!("{text}\n\n> hello there");
+    let out = run("(chat \"hello there\" :new-note #t :model \"/no/such-model.gguf\")").unwrap();
+    assert!(out["chat"]["handle"].is_string() && out["chat"]["title"].as_str().is_some_and(|t| t.starts_with("Chat-REPL-")), "{out}");
+    let asked = format!("{text}\n\n```rana-in\n(chat \"hello there\" :new-note #t :model \"/no/such-model.gguf\")\n```\n\n> hello there");
     assert_eq!(out["note"]["content"], asked, "the handle is not logged, the question is");
     let handle = out["chat"]["handle"].as_str().unwrap().to_string();
     let mut told = Vec::new();
@@ -241,14 +243,14 @@ fn a_repl_runs_through_the_real_commands_and_a_chat_that_cannot_find_its_model_s
     }
     assert_eq!(told.first().map(String::as_str), Some("queued"));
     // the chat note is a real chat, with what was asked in it
-    let chat = ok("open_note", json!({ "title": "Hi chat" }));
+    let chat = ok("open_note", json!({ "title": out["chat"]["title"].as_str().unwrap() }));
     assert_eq!(chat["content_type"], "vnd.note-chat");
     assert!(chat["content"].as_str().unwrap().contains("hello there"), "{chat}");
     assert!(chat["fields"].as_array().unwrap().iter().any(|f| f["name"] == "model" && f["text"] == "/no/such-model.gguf"));
-    // and `get` says what happened, as a notice and not as a log entry; `why` gives the reason
+    // and `get` says what happened, as a notice and not as a value in the log (only the input is there); `why` gives the reason
     let got = run("(get *last-chat*)").unwrap();
     assert_eq!(got["notice"], "model-not-found");
-    assert_eq!(got["note"]["content"], asked);
+    assert_eq!(got["note"]["content"], format!("{asked}\n\n```rana-in\n(get *last-chat*)\n```"));
     let why = run("(why *last-chat*)").unwrap();
     assert!(why["note"]["content"].as_str().unwrap().contains("model file not found"), "{why}");
 }

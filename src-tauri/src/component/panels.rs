@@ -61,10 +61,15 @@ impl CQComponent for ChatsPanel {
         let mut stmt = cx
             .scene
             .conn
-            .prepare("SELECT id, title FROM notes WHERE content_type = ?1 ORDER BY modified DESC, title COLLATE NOCASE ASC")
+            // a chat a REPL owns is listed under its REPL session (component/repl.rs), not here
+            .prepare(
+                "SELECT id, title FROM notes WHERE content_type = ?1
+                   AND id NOT IN (SELECT note_id FROM note_field WHERE name = ?2)
+                 ORDER BY modified DESC, title COLLATE NOCASE ASC",
+            )
             .map_err(|e| e.to_string())?;
         let chats: Vec<(String, String)> = stmt
-            .query_map(params![crate::content_type::LLM], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map(params![crate::content_type::LLM, crate::llm::FIELD_OWNER], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| e.to_string())?
             .flatten()
             .collect();

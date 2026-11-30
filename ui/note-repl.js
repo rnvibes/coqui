@@ -11,7 +11,9 @@ import { buildReplComposer } from './repl-composer.js';
  */
 export function mergeRuns(bodyEl) {
   if (!bodyEl) return;
-  const same = (a, b) => a.tagName === b.tagName && a.className === b.className;
+  // an input is a line of its own, after its prompt mark: it is never run together, with another input or with a value
+  const inner = (n) => n.querySelector(':scope > code')?.className ?? '';
+  const same = (a, b) => a.tagName === b.tagName && a.className === b.className && inner(a) === inner(b) && !inner(a).includes('language-rana-in');
   let prev = null;
   for (const node of [...bodyEl.childNodes]) {
     if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) continue; // the space between blocks
@@ -40,6 +42,9 @@ export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, e
   // by note, so the up arrow still finds it after the page repaints. `lastTitle` is the note that was open before.
   const isReplNote = () => note.content_type === 'vnd.note-repl';
   const replHistory = new Map();
+  const replNames = new Map(); // what each session defined, for Tab
+  const replLoaded = new Set(); // the sessions whose history and names have been read from the vault
+  const replCleared = new Map(); // how many of the page's blocks Ctrl-L put out of sight, by session
   let activeReplComposer = null;
   let lastTitle = null;
 
@@ -50,14 +55,30 @@ export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, e
     const isRepl = getMode() === 'view' && !stage.current && isReplNote();
     viewEl.classList.toggle('repl-note', isRepl);
     if (!isRepl) return;
-    mergeRuns(viewEl.querySelector('.note-body'));
+    const body = viewEl.querySelector('.note-body');
+    mergeRuns(body);
+    // Ctrl-L: what was on the screen stays in the log, out of sight, as a terminal's clear leaves its scrollback
+    [...(body?.children ?? [])].slice(0, replCleared.get(note.id) ?? 0).forEach((n) => n.classList.add('repl-cleared'));
     if (!replHistory.has(note.id)) replHistory.set(note.id, []);
+    if (!replNames.has(note.id)) replNames.set(note.id, []);
+    const id = note.id;
     activeReplComposer = buildReplComposer({
-      getPrompt: () => call('repl_prompt', { id: note.id, lastNote: lastTitle }),
-      history: replHistory.get(note.id),
+      getPrompt: () => call('repl_prompt', { id, lastNote: lastTitle }),
+      history: replHistory.get(id),
+      names: replNames.get(id),
       onSubmit: (text) => enqueue(() => runRepl(text)),
+      onClear: () => {
+        replCleared.set(id, body?.children.length ?? 0);
+        [...(body?.children ?? [])].forEach((n) => n.classList.add('repl-cleared'));
+        viewEl.scrollTop = 0;
+      },
     });
     footerEl.append(activeReplComposer.el);
+    // the history is every session's inputs, read from their logs once; then this page adds to it as it runs
+    if (!replLoaded.has(id)) {
+      replLoaded.add(id);
+      void readSession(id, { history: true });
+    }
     showChatNotice(); // a chat still going on is said again when the page is drawn again
   }
 
@@ -132,6 +153,20 @@ export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, e
     activeReplComposer.focus();
   });
 
+  /** What the box needs from the vault: the inputs of every session (once), and the names this one has defined. */
+  async function readSession(id, { history = false } = {}) {
+    try {
+      const s = await call('repl_session', { id });
+      if (history) {
+        replHistory.get(id)?.splice(0, Infinity, ...s.history);
+        if (note.id === id) activeReplComposer?.setHistory(s.history);
+      }
+      replNames.get(id)?.splice(0, Infinity, ...s.names);
+    } catch {
+      // without it the box still runs inputs: Up and Tab just know less
+    }
+  }
+
   /** Run an input. Gives nothing when it worked, or the reason it did not (the box shows it and keeps the input). */
   async function runRepl(text) {
     syncFromEditor();
@@ -146,6 +181,7 @@ export function createNoteRepl({ note, getMode, stage, viewEl, footerEl, call, e
     }
     applySaved(result.note);
     setMessage('');
+    void readSession(note.id); // what it defined is there for Tab
     await paintView();
     paintModeline();
     void refreshSidebar();

@@ -1043,7 +1043,8 @@ export async function runChecks() {
     button('Cancel').click();
     await wait(100);
     // a note is edited with i, or Edit ▸ Edit Note: the header has no button for it
-    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button').length === 1);
+    // (beside the menu is the WYSIWYG toggle, docs/WYSIWYG.md, which is about writing, not a button to edit)
+    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button:not(.note-wysiwyg)').length === 1);
     key(document.body, 'i');
     await wait(200);
     check('note header: i edits the note', editing());
@@ -1229,7 +1230,8 @@ export async function runChecks() {
   key(replBox(), 'Enter');
   await wait(400);
   // what the log holds, a value a line (values one after another are drawn as one block: see the check below)
-  const logged = () => $$('#note-view pre').flatMap((p) => p.textContent.split('\n')).filter((l) => l.trim());
+  // (each input is logged too, a line of its own above what it gave: this reads the values)
+  const logged = () => $$('#note-view pre:not(:has(> code.language-rana-in))').flatMap((p) => p.textContent.split('\n')).filter((l) => l.trim());
   check('repl: Enter runs the input and the log gets just its result', JSON.stringify(logged()) === '["3"]', logged());
   check('repl: the box is empty and ready again', replBox() && replBox().value === '' && !replBox().disabled, replBox()?.value);
   replBox().value = '*last-note*';
@@ -1237,11 +1239,12 @@ export async function runChecks() {
   await wait(400);
   check('repl: *last-note* is the note that was open before', JSON.stringify(logged()) === '["3","Previous"]', logged());
   {
-    const pres = () => $$('#note-view .note-body > pre').map((p) => p.textContent);
+    const pres = () => $$('#note-view .note-body > pre:not(:has(> code.language-rana-in))').map((p) => p.textContent);
+    const inputs = () => $$('#note-view .note-body > pre:has(> code.language-rana-in)').map((p) => p.textContent);
     const log = [...M().notes.values()].find((n) => n.content_type === 'vnd.note-repl')?.content || '';
     check(
-      'repl: values given one after another are one block on the page, a line each, while the log keeps a block each',
-      JSON.stringify(pres()) === JSON.stringify(['3\nPrevious']) && (log.match(/<code>/g) || []).length === 2,
+      'repl: each input is a line of its own above what it gave, and the values a block each',
+      JSON.stringify(inputs()) === JSON.stringify(['(+ 1 2)', '*last-note*']) && JSON.stringify(pres()) === JSON.stringify(['3', 'Previous']) && (log.match(/<code>/g) || []).length === 2,
       { pres: pres(), log },
     );
   }

@@ -984,10 +984,12 @@ mod tests {
         };
         crate::note::write_note(&conn, &repl).unwrap();
         let after_read = crate::repl_note::run_input(&conn, "repl-chromium", "@(chromium:read-site)", None, jiff::Timestamp::now()).unwrap();
-        assert!(!after_read.content.contains("@(chromium:read-site)"), "should not keep @(...) call: {}", after_read.content);
+        // the input is logged as typed (in a fence, verbatim); what it gave is the literal, not the call
+        let shown = crate::repl_note::given(&after_read.content);
+        assert!(!shown.contains("@(chromium:read-site)"), "should not keep @(...) call: {shown}");
         assert!(after_read.content.contains("# Maine Notes") && after_read.content.contains("## Coast") && after_read.content.contains("**shore**"), "{}", after_read.content);
         let after_img = crate::repl_note::run_input(&conn, "repl-chromium", r#"@(chromium:select-image "some.png")"#, None, jiff::Timestamp::now()).unwrap();
-        assert!(!after_img.content.contains("@(chromium:select-image"), "{}", after_img.content);
+        assert!(!crate::repl_note::given(&after_img.content).contains("@(chromium:select-image"), "{}", after_img.content);
         assert!(after_img.content.contains(r#"<image note="some.png"/>"#), "{}", after_img.content);
 
         // @(chromium:screenshot) imports a screenshot note and attaches it in chat & REPL
