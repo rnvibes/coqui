@@ -779,10 +779,15 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     noteHeader.paint(note.id);
     paintHeaderTitle();
     paintChatHeader();
+        const asked = performance.now();
     void paintChatSide();
     paintReplComposer();
+        const drawing = performance.now();
     paintFeedBar();
     void paintModelBar();
+        // how long showing it took here, and in all, for Settings ▸ Vault ▸ Performance (perf.rs); never waited for
+        const done = performance.now();
+        call('performance_shown', { drawUs: Math.round((done - drawing) * 1000), totalUs: Math.round((done - asked) * 1000) }).catch(() => {});
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
@@ -1741,6 +1746,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     closeCmd();
     enqueue(() => runCommand(text));
   });
+    { name: 'performance', short: 'performance', run: () => sidebar.settings('performance') },
   cmdInput.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeCmd();
   });

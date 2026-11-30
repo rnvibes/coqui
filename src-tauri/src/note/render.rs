@@ -310,6 +310,7 @@ pub async fn render(state: crate::session::VaultState, content: String, content_
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);
+        let _timed = guard.as_ref().map(|s| crate::perf::time(&s.conn, "render"));
         let safe_mode = guard.as_ref().is_some_and(|s| s.safe_mode);
         if let (Some(s), Some(draft)) = (guard.as_ref(), draft) {
             let note = super::NoteOut {
@@ -378,10 +379,14 @@ pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCach
         let img = crate::node::Node::el_attrs("img", vec![("src", crate::media::note_url(id)), ("alt", String::new())], vec![]);
         return crate::node::to_html(&crate::node::Node::el("p", vec![img]));
     }
+    // each part is timed for Settings ▸ Vault ▸ Performance (perf.rs): each timer ends where it is dropped
     let tree = match vault {
         Some((conn, pages)) => {
             let vault = ConnVault::with_pages(conn, pages).with_safe_mode(safe_mode);
+            let timed = crate::perf::time(conn, "render: globals");
             let global = vault.global_scripts();
+            drop(timed);
+            let timed = crate::perf::time(conn, "render: parse");
             let mut tree = if content_type == crate::content_type::REPL {
                 // Keep the REPL note clean: route markup diagnostics to `@:/tmp/log/repl` instead of printing them in the page.
                 let parsed = crate::markup::parse_full_with_inline(content, &global.inline_tags);
@@ -392,11 +397,17 @@ pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCach
             } else {
                 crate::content_type::page_with_inline(content, content_type, &global.inline_tags)
             };
+            drop(timed);
             // the note being shown counts as already included, so it cannot include itself
             let mut stack = crate::markup::root_stack(note_id);
+            let timed = crate::perf::time(conn, "render: scripts");
             resolve(&mut tree, &vault, note_id, &mut stack);
+            drop(timed);
+            let timed = crate::perf::time(conn, "render: links");
             mark_links(&mut tree, &|t| matches!(super::resolve(conn, t), Ok(Some(_))));
-            tree
+            drop(timed);
+            let _timed = crate::perf::time(conn, "render: html");
+            return crate::node::to_html(&tree);
         }
         None => {
             let mut tree = crate::content_type::page(content, content_type);

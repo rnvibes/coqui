@@ -18,7 +18,7 @@ tauri = { version = "2", features = ["test"] }
 tauri = { version = "2", features = [] }
 percent-encoding = "2"
 tauri-plugin-dialog = "2"
-rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
+rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl", "functions", "trace"] }
 jiff = { version = "0.2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

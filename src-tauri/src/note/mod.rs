@@ -466,6 +466,7 @@ pub async fn save_note(state: crate::session::VaultState, note: NoteIn, base: Op
     let (saved, before) = tauri::async_runtime::spawn_blocking(move || {
         let guard = crate::vault::hold(&session);
         let s = guard.as_ref().ok_or_else(no_vault)?;
+        let _timed = crate::perf::time(&s.conn, "save");
         if let Some(base) = base {
             unchanged_since(&s.conn, &note.id, base)?;
         }
@@ -556,6 +557,7 @@ pub fn clone_note_command(state: crate::session::VaultState, id: String, title: 
 pub fn get_note(state: crate::session::VaultState, id: String) -> Result<Option<NoteOut>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    let _timed = crate::perf::time(&session.conn, "get note");
     session.note(&id)
 }
 
@@ -645,6 +647,7 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
 pub fn list_notes(state: crate::session::VaultState) -> Result<Vec<NoteRef>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    let _timed = crate::perf::time(&session.conn, "list notes");
     // what the app keeps for itself (the settings, the chat defaults, the models) is not the page's to list
     let internal = crate::builtin::internal_ids(&session.conn)?;
     Ok(list_notes_in(&session.conn)?.into_iter().filter(|n| !internal.contains(&n.id)).collect())
@@ -716,6 +719,7 @@ pub fn find_note_for_open(conn: &Connection, title: &str) -> Result<String, Stri
 pub fn open_note(state: crate::session::VaultState, title: String) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    let _timed = crate::perf::time(&session.conn, "open note");
     let id = find_note_for_open(&session.conn, &title)?;
     session.note(&id)?.ok_or_else(|| "that note is gone".to_string())
 }

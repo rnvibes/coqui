@@ -922,6 +922,30 @@ export async function runChecks() {
   await wait(200);
   check('backups: restoring says where', !$('dialog').open && message().startsWith('Restored as /tmp/mock.vault.db') && dropped() === 0, message());
 
+  // :performance is a page of Settings, in the main area: an overview of what is felt, and details folded under it
+  {
+    localStorage.removeItem('coqui.performance-details');
+    await command('performance');
+    await wait(500);
+    const page = () => $('[data-settings-page="performance"]');
+    const tiles = () => $$('.perf-tile').map((t) => t.textContent);
+    const more = () => $('.perf-details');
+    const outside = (selector) => $$(selector).filter((e) => !more()?.contains(e));
+    check('performance: :performance shows its page under Settings ▸ Vault', Boolean(page()) && page().textContent.includes('Vault') && $('.settings-menu-item[aria-current="page"]')?.textContent === 'Performance', page()?.textContent.slice(0, 200));
+    check('performance: the figures of the vault now, and what is felt', tiles().some((t) => t.startsWith('Notes1,475')) && tiles().some((t) => t.startsWith('Show note p95')) && tiles().some((t) => t.includes('Search p95')), tiles());
+    check('performance: the overview draws growth, scaling and time charts', outside('.perf-chart').length === 4 && outside('.perf-chart svg').length === 4, outside('.perf-chart').length);
+    check('performance: the overview is of felt commands only', !outside('.perf-table').some((t) => t.textContent.includes('Open vault') || t.textContent.includes('Parse')), outside('.perf-table').map((t) => t.textContent));
+    check('performance: details are folded at first', Boolean(more()) && !more().open, more()?.open);
+    more().open = true;
+    await wait(400);
+    check('performance: details show render in its parts, opening, and the slowest statements', more().textContent.includes('Scripts and includes') && more().textContent.includes('Open vault') && Boolean($('.perf-statements tbody td', more())?.textContent.startsWith('SELECT n.id')) && $$('.perf-chart svg', more()).length === 2, more().textContent.slice(0, 200));
+    check('performance: other commands are in the details', more().textContent.includes('Load note'), more().textContent.slice(0, 300));
+    more().open = false;
+    localStorage.removeItem('coqui.performance-details');
+    panel('notes');
+    await wait(200);
+  }
+
   // a note locked with a password: the dialog, the box in its place, its page, and nothing of it left behind
   {
     seed('L', 'Diary', 'my secret words');

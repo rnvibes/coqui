@@ -389,6 +389,7 @@ pub async fn lock_open(state: crate::session::VaultState, note_id: String, passw
     let salt = salt(&state, &note_id).await?;
     let key = key(Zeroizing::new(password), Some(salt)).await?;
     with_session(&state, move |s| {
+        let _timed = crate::perf::time(&s.conn, "open locked note");
         let block = block(&s.conn, &note_id)?;
         if key.salt != block.salt || key.inner(&block).is_none() {
             return Err(WRONG.into());

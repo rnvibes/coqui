@@ -44,6 +44,13 @@ pub struct AppState {
 /// for good, as `lock().unwrap()` would for every later call: a transaction the panic left open is rolled back, so nothing
 /// half done is kept or joined by the next write, and the vault is used as it is.
 pub fn hold(vault: &Mutex<Option<Session>>) -> MutexGuard<'_, Option<Session>> {
+    let guard = take(vault);
+    // what this thread now runs is counted for this vault (perf.rs)
+    if let Some(s) = guard.as_ref() { crate::perf::working_in(&s.conn); }
+    guard
+}
+
+fn take(vault: &Mutex<Option<Session>>) -> MutexGuard<'_, Option<Session>> {
     vault.lock().unwrap_or_else(|poisoned| {
         let guard = poisoned.into_inner();
         if let Some(s) = guard.as_ref() {
@@ -161,6 +168,7 @@ pub fn status(state: crate::session::VaultState) -> Status {
 
 /// Open another vault, or none: the only way the open vault changes. What its scripts ran in goes with it.
 fn switch(open: &mut Option<Session>, to: Option<Session>) -> Option<Session> {
+    if let Some(closing) = open.as_ref() { crate::perf::closing(&closing.conn); }
     let before = std::mem::replace(open, to);
     crate::script::forget_vault();
     crate::model_note::forget();
@@ -190,6 +198,7 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
             Err(std::sync::TryLockError::WouldBlock) => None,
         };
         if let Some(session) = free {
+            if let Some(s) = session.as_ref() { crate::perf::closing(&s.conn); }
             if let Some(warning) = back_up_open(app, &session) {
                 eprintln!("{warning}");
             }
@@ -239,6 +248,7 @@ fn bring_up_to_date(conn: &Connection, no_backup: Option<&str>) -> Result<(), St
 #[tauri::command(async)]
 pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultState, path: String, passphrase: String, safe_mode: Option<bool>) -> Result<Status, String> {
     crate::session::check_destination(&app, &state.session, Some(Path::new(&path)))?;
+    let started = std::time::Instant::now();
     let p = PathBuf::from(&path);
     crate::session::ensure_unique_path(&app, &p, &state.session)?;
     let mut session = crate::vault::hold(&state.session);
@@ -251,6 +261,8 @@ pub fn unlock_vault<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultS
     // as it was left, before anything below changes it
     let opening = back_up(&app, &conn, &p);
     bring_up_to_date(&conn, opening.as_deref())?;
+    crate::perf::opened(&conn);
+    crate::perf::took(&conn, "open vault", started.elapsed());
     switch(&mut session, Some(Session { conn, path: Some(p), pages: Default::default(), last_viewed_file: None, safe_mode: safe_mode.unwrap_or(false), open: Default::default() }));
     let status = Status { warning: opening.or(closing), ..status_of(&session) };
     drop(session);
@@ -272,6 +284,7 @@ pub fn save_scratch<R: Runtime>(app: AppHandle<R>, state: crate::session::VaultS
         _ => return Err("only a scratch vault can be saved this way".into()),
     }
     let conn = db::open_vault(&p, &passphrase)?;
+    crate::perf::opened(&conn);
     let last_viewed_file = session.as_mut().and_then(|s| s.last_viewed_file.take());
     switch(&mut session, Some(Session { conn, path: Some(p.clone()), pages: Default::default(), last_viewed_file, safe_mode: false, open: Default::default() }));
     remember(&app, &p)?;

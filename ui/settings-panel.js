@@ -5,6 +5,7 @@
 import { el } from './dom.js';
 import { THEMES } from './themes.js';
 import { createModels, stateBadge } from './settings-models.js';
+import { performancePage } from './performance-page.js';
 import {
   AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY,
   applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf,
@@ -34,6 +35,7 @@ const SMOOTHING = [['', 'Automatic'], ['antialiased', 'Antialiased'], ['none', '
 export const MENU = [
   { label: 'Appearance', pages: [['theme', 'Theme'], ['palette', 'Palette'], ['fonts', 'Fonts'], ['sidebar', 'Sidebar']] },
   { label: 'Chat', pages: [['new-chats', 'New chats'], ['models', 'Models']] },
+  { label: 'Vault', pages: [['performance', 'Performance']] },
 ];
 const PAGE_KEY = 'coqui.settings-page';
 
@@ -189,6 +191,8 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
 
   /** What each page holds: its controls, as nodes. */
   const PAGES = {
+    // how this vault grows and how long things take in it (performance-page.js)
+    performance: () => [performancePage({ call })],
     theme: () => {
       const t = theme();
       const pick = select(THEMES.map((x) => [x.id, `${x.label}${x.scheme === 'dark' ? ' (dark)' : ''}`]), t.id);

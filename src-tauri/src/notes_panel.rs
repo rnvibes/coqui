@@ -105,6 +105,8 @@ pub fn tocs_in(conn: &Connection) -> Result<Vec<Toc>, String> {
 pub fn notes_panel_list(state: crate::session::VaultState, by_title: bool, system: bool) -> Result<Vec<Listed>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    crate::perf::daily(&session.conn);
+    let _timed = crate::perf::time(&session.conn, "notes panel");
     list_in(&session.conn, by_title, system)
 }
 
@@ -112,6 +114,7 @@ pub fn notes_panel_list(state: crate::session::VaultState, by_title: bool, syste
 pub fn notes_panel_search(state: crate::session::VaultState, text: String) -> Result<Vec<crate::search::Hit>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    let _timed = crate::perf::time(&session.conn, "search");
     crate::search::search_in(&session.conn, &text, 200)
 }
 

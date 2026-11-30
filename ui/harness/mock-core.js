@@ -100,6 +100,30 @@ const handlers = {
   list_vaults: () => [],
   list_backups: () => [{ vault: '/v/My notes.vault.db', folder: '/b', backups: [{ file: '/b/1', made: '2026-11-24T14:30:05Z', bytes: 3400000 }, { file: '/b/2', made: '2026-11-23T09:00:00Z', bytes: 900 }] }],
   restore_backup: () => null,
+  performance_shown: () => {},
+  // forty days of a vault growing by about 25 notes a day, search slowing a little with it
+  performance_report: ({ build }) => {
+    M.performanceAsked = build;
+    const day = (i) => new Date(Date.now() - (39 - i) * 86400000).toLocaleDateString('en-CA');
+    const snapshots = Array.from({ length: 40 }, (_, i) => ({
+      at: `${day(i)}T12:00:00Z`, reason: 'open', build: 'release', version: '0.1.0', notes: 500 + i * 25, images: 40 + i, locked: 3, tags: 60, links: 900 + i * 40, fields: 2000,
+      text_bytes: (500 + i * 25) * 3000, image_bytes: (40 + i) * 200000, db_bytes: 30000000 + i * 400000, free_bytes: 1200000, wal_bytes: 4000000, index_bytes: 4000000 + i * 60000,
+    }));
+    const part = (i, name, mean) => ({ day: day(i), name, build: 'release', warm: true, count: 50, total_us: 50 * mean, max_us: mean * 4, p50_us: mean, p95_us: mean * 2 });
+    const daily = snapshots.flatMap((s, i) => [
+      { day: day(i), name: 'show note', build: 'release', warm: true, count: 50, total_us: 50 * 6000, max_us: 30000, p50_us: 5000, p95_us: 9000 + i * 50 },
+      part(i, 'render: parse', 400), part(i, 'render: scripts', 1500 + i * 20), part(i, 'render: links', 200), part(i, 'render: html', 300), part(i, 'draw', 2500),
+      part(i, 'get note', 250),
+      { day: day(i), name: 'search', build: 'release', warm: true, count: 30, total_us: 30 * (900 + i * 40), max_us: 9000 + i * 100, p50_us: 700 + i * 30, p95_us: 2000 + i * 80 },
+      { day: day(i), name: 'save', build: 'release', warm: true, count: 80, total_us: 80 * 3000, max_us: 15000, p50_us: 2500, p95_us: 5600 },
+      { day: day(i), name: 'open vault', build: 'release', warm: false, count: 1, total_us: 900000, max_us: 900000, p50_us: 905000, p95_us: 905000 },
+    ]);
+    const statements = [
+      { shape: 'SELECT n.id, n.title FROM note_search s JOIN notes n ON n.rowid = s.rowid WHERE note_search MATCH ?1 ORDER BY rank LIMIT ?2', count: 1200, total_us: 2400000, max_us: 12000, p50_us: 1400, p95_us: 4500 },
+      { shape: 'UPDATE notes SET content = ?1, revision = revision + ? WHERE id = ?2', count: 3200, total_us: 900000, max_us: 4000, p50_us: 181, p95_us: 724 },
+    ];
+    return { build: 'release', showing: build || 'release', version: '0.1.0', open_seconds: 600, now: snapshots.at(-1), snapshots, daily, statements, store_bytes: 98304 };
+  },
   // a locked note is `sealed: { password }` here; its text is kept as it is, and shown to the page only while it is `open`
   lock_note: ({ noteId, password }) => {
     if ([...password].length < 8) throw 'a password needs at least 8 characters';

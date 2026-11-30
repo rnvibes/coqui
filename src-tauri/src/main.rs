@@ -69,6 +69,7 @@ mod wiring;
 mod vault;
 mod session;
 mod capture;
+mod perf;
 mod instance;
 
 /// The standard menu plus File ▸ New Note (Cmd+N), which tells the page to start a note.
@@ -170,6 +171,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             capture::capture_status,
             capture::capture_shortcut,
             capture::capture_hotkey,
+            perf::performance_report,
+            perf::performance_shown,
             content_type::content_types,
             fonts::system_fonts,
             citation::ensure_citation,
@@ -357,6 +360,7 @@ fn main() {
                 Err(e) => return Err(std::io::Error::other(e).into()),
                 Ok(true) => {}
             }
+            if let Ok(dir) = app.path().app_data_dir() { perf::init(dir); }
             capture::init(app.handle());
             if quick { capture::open(app.handle()).map_err(std::io::Error::other)?; }
             else if let Some(window) = app.get_webview_window("main") { window.show()?; }

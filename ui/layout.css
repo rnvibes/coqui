@@ -1129,6 +1129,128 @@
     font-size: 0.9em;
   }
 
+  /* Settings ▸ Vault ▸ Performance (performance-page.js): controls, a row of figures, then charts and tables as wide as
+     the page */
+  .perf-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1rem;
+    margin: 0 0 1rem;
+  }
+
+  .perf-control {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--text-muted);
+  }
+
+  .perf-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.6rem;
+    margin: 0 0 1.2rem;
+  }
+
+  .perf-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border-faint);
+    border-radius: var(--radius, 8px);
+    background: color-mix(in srgb, var(--text-main) 3%, var(--bg-surface));
+  }
+
+  .perf-tile-label {
+    font-size: 0.8em;
+    color: var(--text-muted);
+  }
+
+  .perf-tile-value {
+    font-size: 1.35em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .perf-tile-note {
+    font-size: 0.8em;
+    color: var(--text-muted);
+  }
+
+  .settings-page .perf-section {
+    max-width: none;
+  }
+
+  .perf-chart {
+    margin: 0.4rem 0 1rem;
+  }
+
+  .perf-hint,
+  .perf-empty {
+    color: var(--text-muted);
+    max-width: 44rem;
+  }
+
+  .perf-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .perf-table th,
+  .perf-table td {
+    padding: 0.3rem 0.6rem;
+    border-bottom: 1px solid var(--border-faint);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .perf-table th:first-child,
+  .perf-table td:first-child {
+    text-align: left;
+  }
+
+  .perf-table th {
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .perf-statements .perf-shape {
+    max-width: 0;
+    width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .perf-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .perf-details {
+    margin: 1.5rem 0 1rem;
+    border-top: 1px solid var(--border-faint);
+    padding-top: 0.6rem;
+  }
+
+  .perf-details > summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding: 0.2rem 0;
+  }
+
+  .perf-details[open] > summary {
+    color: var(--text-main);
+  }
+
+  .perf-shape code {
+    font-family: var(--font-code, ui-monospace, monospace);
+    font-size: 0.9em;
+  }
+
   .settings-reset {
     margin-top: 0.5rem;
   }

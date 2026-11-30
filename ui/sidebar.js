@@ -325,6 +325,15 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     },
     /** Mark the note being read in the open panel, without drawing it again. */
     markCurrent: () => (state.panel === NOTES ? notes.markCurrent() : markCurrent(panel, getCurrentId())),
+    /** Open Settings at `page` (a page of its menu), its page in the main area. */
+    settings: async (page) => {
+      state.panel = SETTINGS;
+      state.folded = false;
+      saveSidebarState(state);
+      paintRail();
+      await refresh();
+      await settings.show(page);
+    },
     /** Open the Notes panel with the search box ready. */
     search: async () => {
       if (state.panel !== NOTES || state.folded) {
