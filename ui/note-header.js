@@ -50,9 +50,10 @@ export function createNoteMenu(items) {
 const ICON_NAME = /^[a-z0-9-]+$/;
 
 /** The Phosphor icon of a note, chosen as the sidebar chooses it (`list_notes_in`). One whose icon is a picture has the plain one. */
-export function noteIcon({ id, media, fields }) {
+export function noteIcon({ id, media, fields, content_type: type }) {
   const field = (name) => fields.find((f) => f.name === name)?.text.trim();
   if (field('coqui:kind') === 'component') return 'puzzle-piece';
+  if (type === 'vnd.note-keyring') return 'keyhole'; // a keyring is marked so in every list (docs/KEYRING.design.md)
   const given = (id?.startsWith('builtin:') ? field('coqui:system-icon') : undefined) ?? field('icon') ?? '';
   const name = given.startsWith('icon:') ? given.slice(5).trim() : '';
   if (ICON_NAME.test(name)) return name;

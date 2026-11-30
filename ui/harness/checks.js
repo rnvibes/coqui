@@ -1011,6 +1011,81 @@ export async function runChecks() {
     await wait(200);
   }
 
+  // a keyring: made with :keyring, joined by its tag, locked and opened as one (docs/KEYRING.design.md)
+  {
+    const boxes = () => $$('dialog input[type=password]');
+    const fill = (...values) => values.forEach((v, i) => (boxes()[i].value = v));
+    const press = async (label, ms = 300) => {
+      button(label).click();
+      await wait(ms);
+    };
+    const tagBox = () => $$('#note-edit input[type=text]').find((i) => i.placeholder.startsWith('Press enter'));
+    const addTag = async (t) => {
+      tagBox().value = t;
+      key(tagBox(), 'Enter');
+      await wait(50);
+    };
+    const removeTag = async (t) => {
+      $$('#note-edit button').find((b) => b.title === `Remove ${t}`).click();
+      await wait(50);
+    };
+    const edit = async (name) => {
+      await command(`open ${name}`);
+      await wait(200);
+      key(document.body, 'i');
+      await wait(150);
+    };
+    await command('keyring Clinic');
+    await wait(150);
+    check('keyring: :keyring asks for its password twice', boxes().length === 2 && $('dialog').textContent.includes('Clinic'), $('dialog')?.textContent);
+    fill('ward password', 'ward password');
+    await press('Make keyring', 800);
+    const ring = byTitleIn('Clinic');
+    check('keyring: made, unlocked, and on the page', ring?.content_type === 'vnd.note-keyring' && ring.ring?.open && $('.note-header-title').textContent.includes('Clinic'), ring);
+    seed('KA', 'Ward A', 'first patient');
+    seed('KB', 'Ward B', 'second patient');
+    for (const name of ['Ward A', 'Ward B']) {
+      await edit(name);
+      await addTag('Clinic');
+      await escEsc();
+      await wait(500);
+    }
+    check('keyring: a note given its tag joins it', M().notes.get('KA').sealed?.ring === ring.id && M().notes.get('KB').sealed?.ring === ring.id, [M().notes.get('KA').sealed, M().notes.get('KB').sealed]);
+    check('keyring: a member is open while its keyring is, with the bar to lock it', view().includes('second patient') && !!button('Lock now'), view());
+    await press('Lock now', 400);
+    check('keyring: locking one member locks the keyring', view().includes('This note is locked') && !ring.ring.open, view());
+    await command('open Ward A');
+    await wait(200);
+    check('keyring: and every member of it', view().includes('This note is locked') && !document.body.textContent.includes('first patient'), view());
+    $('.note-locked input').value = 'not the password';
+    await press('Unlock');
+    check('keyring: a wrong password is refused', view().includes('not the password of this keyring') && !view().includes('first patient'), view());
+    $('.note-locked input').value = 'ward password';
+    await press('Unlock', 600);
+    check('keyring: its password opens the member, and the keyring', view().includes('first patient') && ring.ring.open, view());
+    await edit('Ward A');
+    await removeTag('Clinic');
+    await escEsc();
+    await wait(300);
+    check('keyring: losing its tag asks first', $('dialog').open && $('dialog').textContent.includes('out of the keyring'), $('dialog').textContent);
+    await press('Take it out', 600);
+    check('keyring: and the note is an ordinary one again', !M().notes.get('KA').sealed && view().includes('first patient') && !button('Lock now'), M().notes.get('KA'));
+    await command('open Ward B');
+    await wait(200);
+    await press('Lock now', 400);
+    await edit('Ward A');
+    await addTag('Clinic');
+    await escEsc();
+    await wait(400);
+    check('keyring: its tag is refused while the keyring is locked', editing() && message().includes('unlock the keyring "Clinic" first') && !M().notes.get('KA').sealed, message());
+    await removeTag('Clinic');
+    await escEsc();
+    await wait(300);
+    for (const id of ['KA', 'KB', ring.id]) M().notes.delete(id);
+    await command('open Changed');
+    await wait(200);
+  }
+
   // the header and footer of every note, and the menu in the header
   {
     seed('HF', 'Plain one', 'some words');

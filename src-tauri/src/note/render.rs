@@ -42,6 +42,10 @@ impl crate::markup::Vault for ConnVault<'_> {
             .ok()
     }
 
+    fn sealed_image(&self, id: &str) -> bool {
+        crate::locked::is_image_member(self.conn, id)
+    }
+
     fn note_data(&self, id: &str) -> Option<crate::script::NoteData> {
         let opened = self.opened.as_ref().filter(|n| n.id == id);
         let mut data = self.notes_by_id(&[id.to_string()]).ok()?.pop().or_else(|| opened.map(|n| crate::script::NoteData {
@@ -315,7 +319,7 @@ pub async fn render(state: crate::session::VaultState, content: String, content_
         if let (Some(s), Some(draft)) = (guard.as_ref(), draft) {
             let note = super::NoteOut {
                 id: draft.id, title: draft.title, content: content.clone(), content_type: draft.content_type,
-                media: false, tags: draft.tags, fields: draft.fields.into_iter().map(|f| super::FieldOut::new(f.name, f.text)).collect(), revision: 0, lock: None,
+                media: false, tags: draft.tags, fields: draft.fields.into_iter().map(|f| super::FieldOut::new(f.name, f.text)).collect(), revision: 0, lock: None, keyring: None,
             };
             return open_page(&s.conn, note, &content, content_type.as_deref().unwrap_or(crate::content_type::NOTE), safe_mode);
         }
@@ -354,6 +358,11 @@ pub async fn open_block(state: crate::session::VaultState, content: String) -> R
 fn open_page(conn: &Connection, note: super::NoteOut, content: &str, content_type: &str, safe_mode: bool) -> String {
     use crate::markup::Vault;
     let id = note.id.clone();
+    // an image in a keyring, open: its picture, from the address that serves it only while the keyring is unlocked
+    if crate::content_type::is_media(content_type) {
+        let img = crate::node::Node::el_attrs("img", vec![("src", crate::media::sealed_url(&id)), ("alt", String::new())], vec![]);
+        return crate::node::to_html(&crate::node::Node::el("p", vec![img]));
+    }
     let vault = ConnVault { opened: Some(note), ..ConnVault::new(conn).with_safe_mode(safe_mode) };
     let global = vault.global_scripts();
     let mut tree = crate::content_type::page_with_inline(content, content_type, &global.inline_tags);

@@ -76,7 +76,7 @@ fn only_its_password_opens_it_and_it_comes_back_as_it_was() {
     assert_eq!((n.content.as_str(), n.content_type.as_str()), (text.as_str(), types::NOTE));
     assert_eq!(n.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["coqui:permissions", "mood"]);
     // locking again
-    s.open.0.clear();
+    s.open.clear();
     assert!(s.open_note("Diary").is_none());
     assert_eq!(unlock(&s.conn, "Diary", &Key::of("nope nope", &block.salt).unwrap()).unwrap_err(), WRONG);
     unlock(&s.conn, "Diary", &key).unwrap();
@@ -223,4 +223,239 @@ fn its_own_page_shows_it_while_it_is_open() {
     assert!(draw().contains(CANARY));
     tauri::async_runtime::block_on(lock_close(crate::session::VaultState::default_for(app.handle()), None)).unwrap();
     assert!(!draw().contains(CANARY));
+}
+
+// ---- keyrings (docs/KEYRING.design.md) -------------------------------------------------------------------------------
+
+const RING: &str = "Clinic";
+
+fn tagged(id: &str, content: &str, tags: &[&str]) -> NoteIn {
+    NoteIn { id: id.into(), title: id.into(), content: content.into(), content_type: types::NOTE.into(), tags: tags.iter().map(|t| t.to_string()).collect(), fields: vec![] }
+}
+
+/// A session with an unlocked keyring, and the id of the keyring note.
+fn with_ring() -> (Session, String) {
+    let mut s = session();
+    let by = Key::new(PASSWORD).unwrap();
+    let (id, key) = make_keyring(&s.conn, RING, &by).unwrap();
+    s.open.rings.insert(id.clone(), key);
+    (s, id)
+}
+
+/// The keyring's key, as its password unwraps it.
+fn unlock_ring(s: &mut Session, id: &str, password: &str) -> Result<(), String> {
+    let block = ring_block(&s.conn, id)?;
+    let key = unwrap_ring(&block, &Key::of(password, &block.salt)?)?;
+    s.open.rings.insert(id.into(), key);
+    Ok(())
+}
+
+#[test]
+fn a_note_given_a_keyrings_tag_is_locked_with_it_and_nothing_it_says_is_left() {
+    let (s, _) = with_ring();
+    write_note(&s.conn, &tagged("Ward", "", &[])).unwrap();
+    s.save(&tagged("Ward", &format!("{CANARY} [[Other]]"), &[RING])).unwrap();
+    // a note never saved before joins too, its text never written plain
+    s.save(&tagged("Fresh", &format!("{CANARY}-fresh"), &[RING])).unwrap();
+    let all = everything(&s.conn);
+    assert!(!all.contains(CANARY) && !all.contains(PASSWORD), "{all}");
+    for id in ["Ward", "Fresh"] {
+        let n = s.note(id).unwrap().unwrap();
+        assert_eq!((n.lock, n.keyring.as_deref()), (Some("open"), Some(RING)), "{id}");
+        assert!(n.content.starts_with(CANARY), "{id}: {}", n.content);
+        assert_eq!(load_note(&s.conn, id).unwrap().unwrap().content_type, types::ENCRYPTED);
+    }
+}
+
+#[test]
+fn the_tag_is_refused_while_the_keyring_is_locked_and_anywhere_but_the_page() {
+    let (mut s, _) = with_ring();
+    s.open.clear();
+    write_note(&s.conn, &tagged("Ward", "plain", &[])).unwrap();
+    assert!(s.save(&tagged("Ward", "plain", &[RING])).unwrap_err().contains("unlock the keyring \"Clinic\""));
+    // a script, MCP or an import writes with write_note, which never leaves a plain note with a keyring's tag
+    assert!(write_note(&s.conn, &tagged("Ward", "plain", &[RING])).unwrap_err().contains("locked with that keyring"));
+    assert!(load_note(&s.conn, "Ward").unwrap().unwrap().tags.is_empty());
+}
+
+#[test]
+fn a_note_is_in_one_keyring_at_most() {
+    let (mut s, _) = with_ring();
+    let (other, key) = make_keyring(&s.conn, "Home", &Key::new(PASSWORD).unwrap()).unwrap();
+    s.open.rings.insert(other, key);
+    assert!(s.save(&tagged("Ward", "x", &[RING, "Home"])).unwrap_err().contains("one keyring only"));
+}
+
+#[test]
+fn locking_any_member_locks_the_whole_keyring_and_its_password_opens_it_again() {
+    let (mut s, ring) = with_ring();
+    s.save(&tagged("A", "first", &[RING])).unwrap();
+    s.save(&tagged("B", "second", &[RING])).unwrap();
+    close(&mut s, Some("A")).unwrap();
+    for id in ["A", "B"] {
+        let n = s.note(id).unwrap().unwrap();
+        assert_eq!((n.lock, n.content.as_str()), (Some("locked"), ""), "{id}");
+    }
+    assert_eq!(s.note(&ring).unwrap().unwrap().lock, Some("locked"));
+    assert!(s.save(&tagged("A", "changed", &[RING])).is_err(), "a locked member cannot be saved");
+    assert_eq!(unlock_ring(&mut s, &ring, "not the password").unwrap_err(), WRONG_RING);
+    unlock_ring(&mut s, &ring, PASSWORD).unwrap();
+    assert_eq!(s.note("B").unwrap().unwrap().content, "second");
+    assert_eq!(s.note(&ring).unwrap().unwrap().lock, Some("open"));
+}
+
+#[test]
+fn removing_the_tag_leaves_the_keyring_and_the_note_is_plain_again() {
+    let (s, _) = with_ring();
+    s.save(&tagged("Ward", "kept", &[RING, "t"])).unwrap();
+    s.save(&tagged("Ward", "kept and changed", &["t"])).unwrap();
+    let n = load_note(&s.conn, "Ward").unwrap().unwrap();
+    assert_eq!((n.content.as_str(), n.content_type.as_str(), n.lock, n.tags), ("kept and changed", types::NOTE, None, vec!["t".to_string()]));
+}
+
+#[test]
+fn a_note_locked_with_its_own_password_moves_into_the_keyring() {
+    let (mut s, ring) = with_ring();
+    put(&s.conn, "Diary", types::NOTE, CANARY, &[]);
+    let own = test_lock(&s.conn, "Diary", "its own one");
+    s.open.add("Diary", own);
+    s.save(&tagged("Diary", CANARY, &["t", RING])).unwrap();
+    close(&mut s, Some(&ring)).unwrap();
+    s.open.notes.clear();
+    unlock_ring(&mut s, &ring, PASSWORD).unwrap();
+    assert_eq!(s.note("Diary").unwrap().unwrap().content, CANARY, "the keyring's password opens it now");
+}
+
+#[test]
+fn a_keyring_with_members_is_not_deleted_or_renamed() {
+    let (s, ring) = with_ring();
+    s.save(&tagged("Ward", "x", &[RING])).unwrap();
+    assert!(crate::note::delete_row(&s.conn, &ring).unwrap_err().contains("has notes in it"));
+    let renamed = NoteIn { id: ring.clone(), title: "Elsewhere".into(), content: String::new(), content_type: types::KEYRING.into(), tags: vec![], fields: vec![] };
+    assert!(s.save(&renamed).unwrap_err().contains("keeps its name"));
+    // its own text can be written, and once it is empty it can go
+    s.save(&NoteIn { title: RING.into(), content: "what this keyring is for".into(), ..renamed.clone() }).unwrap();
+    s.save(&tagged("Ward", "x", &[])).unwrap();
+    crate::note::delete_row(&s.conn, &ring).unwrap();
+}
+
+#[test]
+fn a_keyring_is_made_only_by_making_one() {
+    let s = session();
+    write_note(&s.conn, &tagged("Ward", "", &[RING])).unwrap();
+    assert!(make_keyring(&s.conn, RING, &Key::new(PASSWORD).unwrap()).err().unwrap().contains("tagged \"Clinic\" already"));
+    assert_eq!(write_note(&s.conn, &NoteIn { content_type: types::KEYRING.into(), ..tagged("Other", "", &[]) }).unwrap_err(), KEYRING_MADE);
+    let (ring, _) = make_keyring(&s.conn, "Home", &Key::new(PASSWORD).unwrap()).unwrap();
+    assert_eq!(write_note(&s.conn, &NoteIn { content_type: types::NOTE.into(), ..tagged(&ring, "", &[]) }).unwrap_err(), KEYRING_MADE, "nor unmade by saving");
+}
+
+#[test]
+fn changing_the_keyrings_password_wraps_its_key_again_and_touches_no_member() {
+    let (mut s, ring) = with_ring();
+    s.save(&tagged("Ward", "inside", &[RING])).unwrap();
+    let member_before: Vec<u8> = s.conn.query_row("SELECT data FROM notes WHERE id = 'Ward'", [], |r| r.get(0)).unwrap();
+    let mut block = ring_block(&s.conn, &ring).unwrap();
+    let key = unwrap_ring(&block, &Key::of(PASSWORD, &block.salt).unwrap()).unwrap();
+    let new = Key::new("a new password").unwrap();
+    block.salt = new.salt.clone();
+    block.key = new.seal("ring", key.bytes.to_vec()).unwrap();
+    put_ring_block(&s.conn, &ring, &block).unwrap();
+    close(&mut s, Some(&ring)).unwrap();
+    assert_eq!(unlock_ring(&mut s, &ring, PASSWORD).unwrap_err(), WRONG_RING);
+    unlock_ring(&mut s, &ring, "a new password").unwrap();
+    assert_eq!(s.note("Ward").unwrap().unwrap().content, "inside");
+    let member_after: Vec<u8> = s.conn.query_row("SELECT data FROM notes WHERE id = 'Ward'", [], |r| r.get(0)).unwrap();
+    assert_eq!(member_before, member_after);
+}
+
+#[test]
+fn a_member_is_hidden_as_any_locked_note_is() {
+    let (s, _) = with_ring();
+    s.save(&tagged("Ward", &format!("{CANARY} secret"), &[RING])).unwrap();
+    assert!(crate::search::search_in(&s.conn, CANARY, 10).unwrap().is_empty());
+    let listed = crate::notes_panel::list_in(&s.conn, true, false).unwrap();
+    assert!(listed.iter().any(|n| n.title == "Ward" && n.locked));
+    assert!(listed.iter().any(|n| n.title == RING && n.icon.as_deref() == Some("keyhole") && !n.locked), "a keyring is marked by its icon");
+}
+
+// ---- images in keyrings -----------------------------------------------------------------------------------------------
+
+const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\nCANARY-picture-bytes";
+
+/// An image kept in the vault, as an import keeps one: its bytes, and their hash.
+fn picture(conn: &Connection, title: &str) {
+    write_note(conn, &tagged(title, "", &[])).unwrap();
+    conn.execute(
+        "UPDATE notes SET content_type = 'image/png', data = ?1, data_hash = ?2 WHERE id = ?3",
+        rusqlite::params![PICTURE, crate::import::sha256_hex(PICTURE), title],
+    )
+    .unwrap();
+}
+
+fn image_note(title: &str, tags: &[&str], fields: &[(&str, &str)]) -> NoteIn {
+    NoteIn {
+        id: title.into(),
+        title: title.into(),
+        content: String::new(),
+        content_type: "image/png".into(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        fields: fields.iter().map(|(n, v)| FieldIn { name: n.to_string(), text: v.to_string() }).collect(),
+    }
+}
+
+#[test]
+fn an_image_given_a_keyrings_tag_is_locked_with_it_bytes_and_hash_and_all() {
+    let (mut s, ring) = with_ring();
+    picture(&s.conn, "Wound");
+    assert!(everything(&s.conn).contains("CANARY-picture-bytes"));
+    s.save(&image_note("Wound", &[RING], &[("caption", "left heel, day 3")])).unwrap();
+    let all = everything(&s.conn);
+    assert!(!all.contains("CANARY-picture-bytes") && !all.contains(&crate::import::sha256_hex(PICTURE)) && !all.contains("left heel"), "{all}");
+    assert!(is_image_member(&s.conn, "Wound"));
+    assert_eq!(crate::import::image_of(&s.conn, "Wound").unwrap(), None, "never served at the address a page keeps for good");
+    let n = s.note("Wound").unwrap().unwrap();
+    assert_eq!((n.media, n.content_type.as_str(), n.lock), (true, "image/png", Some("open")));
+    assert_eq!(s.sealed_image("Wound"), Some(("image/png".to_string(), PICTURE.to_vec())));
+    close(&mut s, Some(&ring)).unwrap();
+    assert_eq!(s.sealed_image("Wound"), None, "not while its keyring is locked");
+}
+
+#[test]
+fn a_member_images_caption_can_change_and_its_bytes_stay() {
+    let (s, _) = with_ring();
+    picture(&s.conn, "Wound");
+    s.save(&image_note("Wound", &[RING], &[])).unwrap();
+    s.save(&image_note("Wound", &[RING], &[("caption", "day 4")])).unwrap();
+    assert_eq!(s.sealed_image("Wound").unwrap().1, PICTURE);
+    assert!(s.note("Wound").unwrap().unwrap().fields.iter().any(|f| f.name == "caption" && f.text == "day 4"));
+}
+
+#[test]
+fn an_image_that_leaves_its_keyring_is_its_picture_again_hash_and_all() {
+    let (s, _) = with_ring();
+    picture(&s.conn, "Wound");
+    s.save(&image_note("Wound", &[RING, "t"], &[])).unwrap();
+    s.save(&image_note("Wound", &["t"], &[])).unwrap();
+    assert_eq!(crate::import::image_of(&s.conn, "Wound").unwrap(), Some(("image/png".to_string(), PICTURE.to_vec())));
+    let hash: Option<String> = s.conn.query_row("SELECT data_hash FROM notes WHERE id = 'Wound'", [], |r| r.get(0)).unwrap();
+    assert_eq!(hash.as_deref(), Some(crate::import::sha256_hex(PICTURE).as_str()), "so the same picture imported again is found");
+    let n = load_note(&s.conn, "Wound").unwrap().unwrap();
+    assert_eq!((n.media, n.lock, n.tags), (true, None, vec!["t".to_string()]));
+}
+
+#[test]
+fn an_image_is_locked_only_in_a_keyring() {
+    let s = session();
+    picture(&s.conn, "Wound");
+    let base = load_note(&s.conn, "Wound").unwrap().unwrap().revision;
+    assert!(lock(&s.conn, "Wound", base, &Key::new(PASSWORD).unwrap()).unwrap_err().contains("only a Rana"));
+}
+
+#[test]
+fn a_page_shows_a_member_image_from_the_address_that_is_never_kept() {
+    let (s, _) = with_ring();
+    picture(&s.conn, "Wound");
+    s.save(&image_note("Wound", &[RING], &[])).unwrap();
+    let page = render_page(Some(&s.conn), "<image note=\"Wound\"/>", types::NOTE, None);
+    assert!(page.contains(&crate::media::sealed_url(&load_note(&s.conn, "Wound").unwrap().unwrap().id)) && !page.contains("/note/"), "{page}");
 }

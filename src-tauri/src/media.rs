@@ -32,6 +32,15 @@ pub fn note_url(id: &str) -> String {
     format!("{BASE}/note/{}", utf8_percent_encode(id, COMPONENT))
 }
 
+/// The address an image in a keyring is loaded from: served only while its keyring is unlocked, and never kept by the
+/// page (docs/KEYRING.design.md). A note's `/note/` address is kept for good, so a member is never served at it.
+pub fn sealed_url(id: &str) -> String {
+    format!("{BASE}/sealed/{}", utf8_percent_encode(id, COMPONENT))
+}
+
+/// What a member of a locked keyring shows in its place.
+const LOCKED_IMAGE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='80' viewBox='0 0 240 80'><rect width='240' height='80' rx='6' fill='#8884'/><text x='120' y='46' text-anchor='middle' font-family='sans-serif' font-size='14' fill='#888'>Locked image</text></svg>";
+
 /// The type a file is served as, by its extension.
 pub fn mime_of(path: &str) -> &'static str {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -149,10 +158,26 @@ fn serve_note(request: &Request<Vec<u8>>, conn: &rusqlite::Connection) -> Respon
     }
 }
 
+/// An image in a keyring, at `/sealed/<id>`: its bytes while its keyring is unlocked, else a picture that says it is locked.
+/// Neither is to be kept: the same address answers differently once the keyring is locked again.
+fn serve_sealed(request: &Request<Vec<u8>>, session: &crate::vault::Session) -> Response<Vec<u8>> {
+    let Some(encoded) = request.uri().path().strip_prefix("/sealed/") else {
+        return failure(StatusCode::NOT_FOUND, "not found");
+    };
+    let Ok(id) = percent_decode_str(encoded).decode_utf8() else {
+        return failure(StatusCode::BAD_REQUEST, "bad id");
+    };
+    let (mime, bytes) = session.sealed_image(&id).unwrap_or_else(|| ("image/svg+xml".into(), LOCKED_IMAGE.as_bytes().to_vec()));
+    let mut response = answer(request, bytes.len() as u64, &mime, false, &mut |start, end| Ok(bytes[start as usize..=end as usize].to_vec()));
+    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response
+}
+
 /// Answer one request of the `media` scheme: a file on disk, or an image in the open vault.
 pub fn serve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     use tauri::Manager;
-    if request.uri().path().starts_with("/note/") {
+    let path = request.uri().path();
+    if path.starts_with("/note/") || path.starts_with("/sealed/") {
         let vault_id = request.uri().query().and_then(|q| url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == "vaultId").map(|(_, v)| v.into_owned()));
         let vault = match vault_id {
             Some(id) => match crate::session::lookup(app, &id) { Ok(vault) => vault, Err(e) => return failure(StatusCode::NOT_FOUND, e) },
@@ -160,6 +185,7 @@ pub fn serve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, request: Request<Vec<
         };
         let guard = crate::vault::hold(&vault);
         return match guard.as_ref() {
+            Some(session) if request.uri().path().starts_with("/sealed/") => serve_sealed(&request, session),
             Some(session) => serve_note(&request, &session.conn),
             None => failure(StatusCode::NOT_FOUND, "no vault is open"),
         };
@@ -170,6 +196,18 @@ pub fn serve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, request: Request<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_in_a_keyring_is_never_kept_and_says_it_is_locked_while_its_keyring_is() {
+        let conn = crate::db::open_scratch().unwrap();
+        let session = crate::vault::Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() };
+        let request = Request::builder().uri(sealed_url("some-id")).body(vec![]).unwrap();
+        let r = serve_sealed(&request, &session);
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert!(String::from_utf8_lossy(r.body()).contains("Locked image"));
+    }
 
     fn get(url: &str, range: Option<&str>) -> Response<Vec<u8>> {
         let mut request = Request::builder().uri(url);

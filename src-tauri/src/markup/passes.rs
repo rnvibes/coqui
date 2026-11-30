@@ -93,6 +93,11 @@ pub trait Vault {
     fn global_scripts(&self) -> std::sync::Arc<crate::script::GlobalScripts> {
         std::sync::Arc::default()
     }
+    /// Whether a locked note is an image in a keyring, shown in its place from the address that serves it only while the
+    /// keyring is unlocked.
+    fn sealed_image(&self, _note_id: &str) -> bool {
+        false
+    }
     /// True when the vault was opened in safe mode: scripts do not run.
     fn safe_mode(&self) -> bool {
         false
@@ -593,6 +598,14 @@ fn note_image(tag: &str, attrs: &[(String, String)], vault: &dyn Vault) -> Node 
     let problem = |class: &str, msg: String| Node::el_attrs("span", vec![("class", class.to_string())], vec![Node::text(msg)]);
     match vault.load(title) {
         None => problem("missing", format!("no image note titled \"{title}\" yet")),
+        // an image in a keyring: its caption is locked with it, so it is named by its title
+        Some(l) if tag == "img" && l.content_type == crate::content_type::ENCRYPTED && vault.sealed_image(&l.id) => {
+            let mut out: Vec<(String, String)> = vec![("src".into(), crate::media::sealed_url(&l.id)), ("data-note-id".into(), l.id.clone())];
+            for (k, v) in attrs.iter().filter(|(k, _)| k != key) {
+                out.push((k.clone(), if k == "alt" && v.is_empty() { title.to_string() } else { v.clone() }));
+            }
+            Node::Element { tag: tag.into(), attrs: out, children: vec![] }
+        }
         Some(l) if !crate::content_type::is_media(&l.content_type) => {
             let what = if tag == "img" { "an image" } else { "a sound" };
             problem("error", format!("\"{title}\" is a note, not {what}"))

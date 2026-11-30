@@ -284,6 +284,7 @@ pub fn prefab(title: &str) -> Option<NoteOut> {
             fields: n.fields.into_iter().map(|f| crate::note::FieldOut::new(f.name, f.text)).collect(),
             revision: 0,
             lock: None,
+            keyring: None,
         }
     })
 }

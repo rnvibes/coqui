@@ -266,6 +266,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             note::save_note,
             locked::lock_note,
             locked::lock_open,
+            locked::keyring_new,
             locked::lock_close,
             locked::lock_change,
             locked::lock_remove,

@@ -16,6 +16,9 @@ pub const PLAIN: &str = "text/plain";
 pub const MARKDOWN: &str = "text/markdown";
 /// A note locked with a password (see `locked.rs`): it is made by locking one, so it is not a type one chooses.
 pub const ENCRYPTED: &str = "vnd.note-encrypted";
+/// A keyring: its text is an ordinary note's, and its `data` the key that locks the notes tagged with its title
+/// (docs/KEYRING.design.md). It is made with `:keyring`, never by saving.
+pub const KEYRING: &str = "vnd.note-keyring";
 
 /// The types a note can have, with the name the editor shows for each.
 pub const ALL: &[(&str, &str)] = &[
@@ -29,6 +32,7 @@ pub const ALL: &[(&str, &str)] = &[
     (CSS, "CSS"),
     (MARKDOWN, "Markdown"),
     (PLAIN, "Plain text"),
+    (KEYRING, "Keyring"),
 ];
 
 /// What the editor needs to know about types, for the page to ask once at the start.
@@ -90,7 +94,7 @@ pub fn is_media(t: &str) -> bool {
 /// Notes whose text is this app's markup: links in them are edges, a rename rewrites
 /// them, and their scripts run. Markdown is shown and takes part in none of that.
 pub fn is_markup(t: &str) -> bool {
-    t == NOTE || is_llm(t) || is_repl(t) || is_calendar(t) || is_template(t)
+    t == NOTE || t == KEYRING || is_llm(t) || is_repl(t) || is_calendar(t) || is_template(t)
 }
 
 /// The text as it was written. Code says what language it is in, and the page colours it.
@@ -176,10 +180,11 @@ mod tests {
                 (SYSTEM, "System"),
                 (CSS, "CSS"),
                 (MARKDOWN, "Markdown"),
-                (PLAIN, "Plain text")
+                (PLAIN, "Plain text"),
+                (KEYRING, "Keyring")
             ]
         );
-        assert_eq!(t.markup, vec![NOTE, LLM, REPL, CALENDAR, TEMPLATE]);
+        assert_eq!(t.markup, vec![NOTE, LLM, REPL, CALENDAR, TEMPLATE, KEYRING]);
         assert_eq!(to_html(&page("body { color: red; }", CSS)), "<pre><code class=\"language-css\">body { color: red; }</code></pre>");
         assert!(!is_markup(CSS));
         assert!(known(CSS));

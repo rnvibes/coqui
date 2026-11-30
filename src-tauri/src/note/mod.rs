@@ -47,8 +47,10 @@ pub struct NoteOut {
     pub fields: Vec<FieldOut>,
     /// Which save this is, so that one made from it can tell whether the note has changed since (0: not in the vault).
     pub revision: i64,
-    /// For a note locked with a password, `locked` or `open`.
+    /// For a note locked with a password, or a keyring, `locked` or `open`.
     pub lock: Option<&'static str>,
+    /// For a note in a keyring, the keyring's name.
+    pub keyring: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -206,10 +208,22 @@ pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
         if !stored.as_ref().is_some_and(|(t, d)| *d && *t == note.content_type) || !note.content.is_empty() {
             return Err(crate::locked::LOCKED.into());
         }
+    } else if note.content_type == crate::content_type::KEYRING || stored.as_ref().is_some_and(|(t, _)| t == crate::content_type::KEYRING) {
+        // a keyring holds its key in `data`: only `locked.rs` makes one, and saving keeps it one
+        if !stored.as_ref().is_some_and(|(t, d)| *d && *t == note.content_type) {
+            return Err(crate::locked::KEYRING_MADE.into());
+        }
+        crate::locked::may_rename_keyring(conn, &note.id, &note.title)?;
     } else if has_data {
         return Err("an image note can't be turned into text".into());
     } else if !crate::content_type::known(&note.content_type) {
         return Err(format!("`{}` is not a content type this app can show", note.content_type));
+    }
+    // a note tagged with a keyring's name is one of its members, which is locked: only its page makes one (`locked.rs`)
+    if note.content_type != crate::content_type::ENCRYPTED {
+        if let Some(ring) = crate::locked::keyring_in(conn, &note.tags)? {
+            return Err(format!("a note tagged \"{ring}\" is locked with that keyring: add the tag on the note's page, with the keyring unlocked"));
+        }
     }
     // a note with no title is given one, `Note`, `Note/1`, `Note/2`, ..., so that every note can be named. A note that has a
     // title keeps it: blanking it is not a rename (and would rewrite every link to the note), it is refused
@@ -516,7 +530,7 @@ pub fn load_note(conn: &Connection, id: &str) -> Result<Option<NoteOut>, String>
     let fields = fields.into_iter().filter(|f| is_builtin_id(id) || f.name != SYSTEM_FIELD).collect::<Vec<_>>();
     let media = crate::content_type::is_media(&content_type);
     let lock = (content_type == crate::content_type::ENCRYPTED).then_some("locked");
-    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields, revision, lock }))
+    Ok(Some(NoteOut { id: id.to_string(), title, content, content_type, media, tags, fields, revision, lock, keyring: None }))
 }
 
 /// `note.clone`: a new note with the content, type, tags and fields of `src`, every field included, so that a note's
@@ -623,6 +637,9 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
         let component: bool = r.get(8)?;
         let icon = if component {
             Some("icon:puzzle-piece".to_string())
+        } else if ty == crate::content_type::KEYRING {
+            // a keyring is marked so in every list (docs/KEYRING.design.md)
+            Some("icon:keyhole".to_string())
         } else if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
             let name = name.trim();
             if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
@@ -744,6 +761,7 @@ fn bound(note: Option<NoteOut>, note_id: &str, prop: &str, value: &str) -> Resul
         fields: vec![],
         revision: 0,
         lock: None,
+        keyring: None,
     });
     match prop {
         "title" => note.title = value.to_string(),
@@ -838,6 +856,7 @@ fn toggled(note: &NoteOut, at: usize, done: bool) -> Result<Option<NoteIn>, Stri
 /// Delete the note's row, and with it its tags, fields and links; a shipped note is remembered as deleted, so it is not put
 /// back. What depends on it is not refreshed here: see `remove_note`, and `writes::apply`, which deletes in its transaction.
 pub fn delete_row(conn: &Connection, id: &str) -> Result<(), String> {
+    crate::locked::may_delete_keyring(conn, id)?;
     let removed = conn.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
     if removed == 0 {
         return Err("that note is gone".into());

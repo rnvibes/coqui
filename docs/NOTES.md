@@ -453,7 +453,7 @@ Any Rana, Markdown or plain text note of yours can have a password of its own, b
 top right of the note (it shows with the pointer there), **File ▸ Lock Note…** or `:lock-note` asks for one, and the note becomes an encrypted one (its type is `vnd.note-encrypted`).
 
 - **What is locked** is its text, its type and its fields. Its title, tags and `coqui:` fields stay readable. An image it shows
-  is a note of its own, and is not locked.
+  is a note of its own, and is not locked, unless it is in a keyring (below).
 - **The password is not kept anywhere.** If you forget it, the note is lost, even with the vault open.
 - **Unlocking** a note opens that one, to read and edit as ever; each save is encrypted. It is locked again by **Lock now**
   (`:lock-now`), after ten minutes with nothing done, or when the vault is closed.
@@ -471,6 +471,28 @@ this computer's memory until Coqui is closed.
 
 The block is in the note's row, and needs no Coqui to read: PBKDF2-HMAC-SHA-256 (600,000 rounds) of the password and `salt`
 makes a key for AES-256-GCM, which opens `source` and `page` with `coqui-note/1/<part>/<salt>` as the associated data.
+
+### Keyrings: notes locked together
+
+A keyring locks many notes with one password. **`:keyring NAME`** makes one, asking for its password twice: a note of the type
+*Keyring*, titled `NAME`, whose own text (what the keyring is for) is not secret.
+
+- **Tag a note `NAME`** and save it, and it is locked with the keyring. The keyring must be unlocked; while it is locked, the
+  tag is refused. A note locked with its own password moves to the keyring's.
+- **Unlocking one note of the keyring**, or the keyring note itself, unlocks them all, and **Lock now** on any of them locks
+  them all. So do ten minutes with nothing done, and closing the vault.
+- **Take the tag off** to take a note out of the keyring: it asks first, and the note becomes an ordinary one.
+- **An image kept in the vault** joins a keyring the same way. Its picture, caption and description are locked; it is shown
+  only while the keyring is unlocked, in its own page and in every note that shows it, and as *Locked image* otherwise.
+- **`:note-password`** on the keyring, or on any note of it, changes the keyring's password. A note in a keyring has no
+  password of its own.
+- A note is in one keyring at most. A keyring with notes in it can't be deleted or renamed: take its tag off them first.
+- Only a note's page puts it in a keyring: a script, an MCP client or an import cannot give a note a keyring's tag.
+- **Exported**, a note of a keyring is listed as locked, with no page: an export's reader opens a note with its own password.
+
+The keyring's key is random, and kept in the keyring note wrapped (AES-256-GCM) by a key made from its password as above, with
+`coqui-note/1/ring/<salt>` as the associated data. A note of the keyring is a locked note whose block is version 2: it says the
+keyring's id, its `salt` is the keyring's key's id, and its parts open with that key. See [KEYRING.design.md](KEYRING.design.md).
 
 ## Exporting to HTML
 

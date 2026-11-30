@@ -1,8 +1,8 @@
 import { showBackups } from './backups.js';
 import { showExport } from './html-export.js';
 import { importFiles } from './import-files.js';
-import { buildOpenBar, buildUnlock } from './locked.js';
-import { createNoteLocks } from './note-locks.js';
+import { askKeyring, buildOpenBar, buildUnlock } from './locked.js';
+import { createNoteLocks, keepsPage } from './note-locks.js';
 import { isBlankDraft } from './draft.js';
 import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
@@ -127,7 +127,8 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   titleInput.id = 'note-title';
 
   const typeSelect = el('select', '', { name: 'content_type' });
-  for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${label} [${value}]`, { value }));
+  // a keyring is made with :keyring, not chosen: its option is there to show a keyring's type, never to pick
+for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${label} [${value}]`, { value, hidden: value === 'vnd.note-keyring' }));
   const typeLabel = el('label', 'Type:', { className: 'meta-label' });
   typeSelect.id = 'note-type';
   typeLabel.htmlFor = 'note-type';
@@ -299,6 +300,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   function putOnPage(n, { saved, promised = null, prefab: made = null, keepCursor = false }) {
     const fresh = note.id !== n.id || (note.lock ?? null) !== (n.lock ?? null); // what was open is not to be undone back to
     note.lock = n.lock ?? null;
+    note.keyring = n.keyring ?? null;
     note.id = n.id;
     note.title = n.title ?? '';
     note.content_type = n.content_type || noteType();
@@ -313,6 +315,31 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     prefab = made;
     setEditorText(note.content, { keepCursor, fresh });
     titleInput.value = note.title;
+  }
+
+  /** What the vault says the note on the page is now: locked or not, and in which keyring. */
+  async function refreshLock() {
+    const n = await call('get_note', { id: note.id }).catch(() => null);
+    if (!n || ((n.lock ?? null) === note.lock && (n.keyring ?? null) === note.keyring)) return;
+    const joined = n.keyring && n.keyring !== note.keyring;
+    note.lock = n.lock ?? null;
+    note.keyring = n.keyring ?? null;
+    if (note.lock === 'open') locks.opened(note.id);
+    typeSelect.disabled = Boolean(note.lock);
+    setMessage(joined ? `Locked with the keyring “${note.keyring}”.` : note.lock ? '' : 'It is an ordinary note again.');
+  }
+
+  /** `:keyring NAME`: make a keyring, which locks the notes tagged with its name. */
+  async function newKeyring(name) {
+    if (dialogEl.open) return;
+    name = name.trim();
+    if (!name) return setMessage('Name the keyring: :keyring NAME');
+    if (!(await save())) return;
+    const made = await askKeyring(dialogEl, name, ({ password }) => call('keyring_new', { title: name, password }));
+    if (!made) return;
+    void refreshSidebar();
+    await openNote(made.done.title);
+    setMessage(`Tag a note “${made.done.title}” to lock it with this keyring. It is unlocked until you lock it, or for ten minutes with nothing done.`);
   }
 
   /** The note on the page, as it is now. */
@@ -637,6 +664,11 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
       setMessage('');
       return true;
     }
+    // losing its keyring's tag takes a note out of the keyring, and it is encrypted no more: asked, as Remove Lock is
+    if (note.keyring && note.lock === 'open' && !note.tags.includes(note.keyring)) {
+      const name = note.title ? `“${note.title}”` : 'this note';
+      if (!(await confirmDialog(`Take ${name} out of the keyring “${note.keyring}”?`, 'It becomes an ordinary note: searches, scripts and exports see what it says.', 'Take it out'))) return false;
+    }
     try {
       let saved;
       try {
@@ -669,7 +701,9 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
         setEditorText(note.content, { keepCursor: true });
       }
       appliedSetting(note);
-      if (note.lock === 'open') draw(note.id);
+      // its tags may have put it in a keyring, or taken it out of one
+      if (note.keyring || note.tags.length) await refreshLock();
+      if (note.lock === 'open' && keepsPage(note)) draw(note.id);
       return true;
     } catch (e) {
       setMessage(String(e));
@@ -1802,6 +1836,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     { name: 'lock-now', short: 'lock-now', run: () => lockNow() },
     { name: 'note-password', short: 'note-password', run: () => changeNotePassword() },
     { name: 'remove-lock', short: 'remove-lock', run: () => removeLock() },
+    { name: 'keyring', short: 'keyring', run: (args) => newKeyring(args.join(' ')) },
     { name: 'backups', short: 'backups', run: () => openBackups() },
     { name: 'performance', short: 'performance', run: () => sidebar.settings('performance') },
     { name: 'export', short: 'export', run: () => exportHtml() },

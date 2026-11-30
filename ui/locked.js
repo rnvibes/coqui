@@ -97,6 +97,19 @@ export const askChange = (dialog, title, act) =>
     act,
   });
 
+export const askKeyring = (dialog, name, act) =>
+  ask(dialog, {
+    heading: `A keyring: “${name}”`,
+    text: [
+      `Notes tagged “${name}” are encrypted with this keyring, and its password opens them all at once. Unlocking one unlocks them all; locking one locks them all.`,
+      'A forgotten password cannot be recovered: every note in the keyring is lost, even with the vault open.',
+      'At least 8 characters. A few unrelated words are better.',
+    ],
+    boxes: [['Password', 'password'], ['Again', 'again']],
+    label: 'Make keyring',
+    act,
+  });
+
 export const askRemove = (dialog, title, act) =>
   ask(dialog, {
     heading: `Take the lock off “${title}”`,

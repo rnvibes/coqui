@@ -17,10 +17,21 @@ const keptOf = (path) => {
 const seen = (id) => {
   const n = M.notes.get(id);
   if (!n) return null;
+  // a keyring is `ring: { password, open }` here, and a member of one `sealed: { ring: <the keyring's id> }`, which is as open
+  // as its keyring is (docs/KEYRING.design.md)
+  if (n.ring) {
+    const { ring, ...rest } = n;
+    return { revision: 1, ...rest, lock: ring.open ? 'open' : 'locked' };
+  }
   if (!n.sealed) return { revision: 1, ...n };
   const { sealed, ...rest } = n;
-  return sealed.open ? { revision: 1, ...rest, lock: 'open' } : { revision: 1, ...rest, content: '', content_type: 'vnd.note-encrypted', lock: 'locked' };
+  const keyring = sealed.ring ? M.notes.get(sealed.ring) : null;
+  const lock = keyring ? keyring.ring : sealed;
+  const of = keyring ? { keyring: keyring.title } : {};
+  return lock.open ? { revision: 1, ...rest, ...of, lock: 'open' } : { revision: 1, ...rest, ...of, content: '', content_type: 'vnd.note-encrypted', lock: 'locked' };
 };
+/** The keyring whose key opens a note: the note's own, if it is one, or its keyring's. */
+const ringOf = (n) => (n?.ring ? n : n?.sealed?.ring ? M.notes.get(n.sealed.ring) : null);
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /**
@@ -137,16 +148,37 @@ const handlers = {
   },
   lock_open: ({ noteId, password }) => {
     const n = M.notes.get(noteId);
+    const keyring = ringOf(n);
+    if (keyring) {
+      if (keyring.ring.password !== password) throw 'that is not the password of this keyring';
+      keyring.ring.open = true;
+      return seen(noteId);
+    }
     if (n.sealed.password !== password) throw 'that is not the password of this note';
     n.sealed.open = true;
     return seen(noteId);
   },
   lock_close: ({ noteId }) => {
-    for (const n of M.notes.values()) if (n.sealed && (!noteId || n.id === noteId)) n.sealed.open = false;
+    for (const n of M.notes.values()) if (n.sealed && !n.sealed.ring && (!noteId || n.id === noteId)) n.sealed.open = false;
+    const keyring = noteId ? ringOf(M.notes.get(noteId)) : null;
+    for (const n of M.notes.values()) if (n.ring && (!noteId || n === keyring)) n.ring.open = false;
     return null;
+  },
+  keyring_new: ({ title, password }) => {
+    if ([...password].length < 8) throw 'a password needs at least 8 characters';
+    if ([...M.notes.values()].some((n) => n.title === title)) throw `a note titled "${title}" already exists`;
+    const id = `keyring-${title}`;
+    M.notes.set(id, { id, title, content: '', content_type: 'vnd.note-keyring', tags: [], fields: [], modified: new Date().toISOString(), ring: { password, open: true } });
+    return seen(id);
   },
   lock_change: ({ noteId, password, newPassword }) => {
     const n = M.notes.get(noteId);
+    const keyring = ringOf(n);
+    if (keyring) {
+      if (keyring.ring.password !== password) throw 'that is not the password of this keyring';
+      keyring.ring = { password: newPassword, open: true };
+      return seen(noteId);
+    }
     if (n.sealed.password !== password) throw 'that is not the password of this note';
     n.sealed = { password: newPassword, open: true };
     return seen(noteId);
@@ -372,7 +404,13 @@ const handlers = {
   save_note: ({ note, base }) => {
     let title = note.title.trim();
     const old = M.notes.get(note.id);
-    if (old?.sealed && !old.sealed.open) throw 'this note is locked: unlock it first';
+    if (old?.sealed && !(ringOf(old)?.ring ?? old.sealed).open) throw 'this note is locked: unlock it first';
+    // a note tagged with a keyring's name is its member, which needs the keyring unlocked; losing the tag, it leaves
+    const rings = [...M.notes.values()].filter((n) => n.ring && note.tags.includes(n.title));
+    if (rings.length > 1) throw `a note can be in one keyring only, not "${rings[0].title}" and "${rings[1].title}"`;
+    const joins = rings[0];
+    if (joins && !joins.ring.open) throw `unlock the keyring "${joins.title}" first`;
+    const sealed = joins ? { sealed: { ring: joins.id } } : old?.sealed && !old.sealed.ring ? { sealed: old.sealed } : {};
     if (old && base != null && base !== (old.revision ?? 1)) throw 'this note was changed since it was opened';
     if (!title) {
       // as the backend does: a titled note cannot be blanked, and one with no title is given `Note`, `Note/1`, ...
@@ -385,7 +423,7 @@ const handlers = {
     if (clash) throw `a note titled "${title}" already exists`;
     const fields = note.fields.filter((f) => f.name.trim()).map((f) => ({ ...f }));
     const revision = (old?.revision ?? (old ? 1 : 0)) + 1;
-    M.notes.set(note.id, { ...note, revision, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}), ...(old && old.sealed ? { sealed: old.sealed } : {}) });
+    M.notes.set(note.id, { ...note, revision, title, fields, ...(old && old.media ? { media: true, content: '', content_type: old.content_type } : {}), ...(old && old.fromFile ? { fromFile: true } : {}), ...sealed, ...(old && old.ring ? { ring: old.ring, content_type: old.content_type } : {}) });
     return { revision, modified: 'now', title, content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),

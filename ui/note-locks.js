@@ -4,6 +4,10 @@
 import { askChange, askLock, askRemove, keepDrawn } from './locked.js';
 
 const LOCKABLE = ['text/vnd.coqui', 'text/markdown', 'text/plain']; // as locked.rs has them, which has the last word
+export const KEYRING = 'vnd.note-keyring';
+
+/** Whether a note's page is kept with it for exports: not a keyring's, nor a member's, which an export cannot open. */
+export const keepsPage = (n) => !n.keyring && n.content_type !== KEYRING;
 
 export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl, call, enqueue, save, syncFromEditor, putOnPage, showInView, cancelPaint, refreshSidebar, setMessage }) {
   // Opened one by one, and locked again by hand, after a while with nothing done, or with the vault.
@@ -47,7 +51,7 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
     const n = await call('lock_open', { noteId: note.id, password });
     if (n.id !== note.id) return void openIds.add(n.id); // another note was gone to meanwhile
     await showLock(n);
-    draw(n.id);
+    if (keepsPage(n)) draw(n.id);
   }
 
   /** `:lock-now`: lock the note on the page again. */
@@ -102,6 +106,12 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
 
   /** What the menu in the note's header offers, as the note is now. */
   function noteMenuItems() {
+    // a keyring's password is its own; a member has none, and leaves by losing its tag (docs/KEYRING.design.md)
+    if (note.content_type === KEYRING) {
+      const change = ['Change Keyring Password…', 'password', () => enqueue(changeNotePassword)];
+      return note.lock === 'open' ? [['Lock Keyring', 'lock', () => enqueue(lockNow)], change] : [change];
+    }
+    if (note.keyring) return note.lock === 'open' ? [[`Lock Keyring “${note.keyring}”`, 'lock', () => enqueue(lockNow)]] : [];
     if (note.lock) {
       return [
         ['Change Password…', 'password', () => enqueue(changeNotePassword)],
