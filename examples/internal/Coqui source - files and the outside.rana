@@ -1,0 +1,139 @@
+# Coqui source - files and the outside
+
+Coqui is local-first, but it is not closed. Files come in, a feed can be fetched, a browser can be read, references can be extracted from papers, and pages can go out as one HTML file. Each crossing has one gate.
+
+Read: `import.rs`, `import_text.rs`, `media.rs`, `thumbnail.rs`, `image_meta.rs`, `files.rs`, `mdview.rs`, `pdf.rs`, `epub.rs`, `ooxml.rs`, `htmlview.rs`, `org.rs`, `markdown.rs`, `doc_ir.rs`, `citation/`, `feed.rs`, `net.rs`, `chromium/`, `html_export/`, `ui/stage.js`, `ui/annotate.js`.
+
+## Two rules about the outside
+
++ **A page loads nothing from the web.** The node writer accepts only `media://` and relative URLs for images, sounds and video. A note cannot make the reader's browser ask a server for a picture. To show a web picture, it is saved or pasted into the vault first.
++ **Only `net.rs` reaches the internet.** Feeds, model downloads and the browser go through it, or through `chromium`'s explicit connection. Nothing else opens a socket.
+
+Neither rule is a sandbox around the whole app: a script can ask `chromium:` to read a page, and a feed refresh fetches. Both are actions a person starts, and both are bounded.
+
+## Media in the vault
+
+A kept image is a note whose type is `image/...` and whose bytes are in `notes.data`, with a SHA-256 in `data_hash` so the same bytes become one note. `media.rs` serves it on the custom `media://` scheme:
+
++ `media://localhost/note/<id>` is an image note's bytes;
++ `media://localhost/<percent-encoded-path>` is a file on disk, used only when a note points at one with `<image path="..."/>`.
+
+The protocol is registered as an asynchronous URI scheme in `main.rs`, so serving an image from the vault does not block the window. The page scopes a media URL with its `vaultId`, and the server checks that the tab may read that vault.
+
+The MIME type comes from the extension. Unknown extensions are refused rather than guessed. `image_meta.rs` reads EXIF (camera, time, location), the image's size and a representative colour; it also makes a shrunken copy for thumbnails, with a maximum side of 1,024 pixels.
+
+The image import limit is `MAX_IMAGE_BYTES = 15 MiB`. The user guide says 10 MB; this source is the larger number, so the guide is the stricter statement, not the implemented one.
+
+## Bringing an image in
+
+`import.rs` has several entry points, all ending in the same note:
+
+| Entry | From
+|---|---|
+| `import_image` | the button on an `<image path="..."/>` in a note
+| `import_pasted_image` | an image pasted while editing
+| `import_clipboard_image` | an image read from the system clipboard
+| `prepare_pasted_image` / `commit_pasted_image` | the dialog shown when reading a note or in a REPL
+| `import_web_image_in` | bytes fetched from a page, through the browser
+
+The note is titled after the file (`diagram.png`, with a free ` 1` suffix if taken), tagged with its extension, and given `coqui:captured-path`, `coqui:captured-sha256`, and for a web image the page and source URL. The tag that pointed at the file becomes `<image note="diagram.png"/>`.
+
+An import from a note checks the source offset again: the parser must still find an image of a path there, so a stale page cannot rewrite the wrong place.
+
+## Text, documents and books
+
+`import_text.rs` is the File ▸ Import path for text files and folders. It scans first, then applies:
+
++ `.rana`, `.txt`, `.md`, `.org` and the app's other text formats;
++ the title is the file's stem, with characters a title cannot hold replaced by `_`;
++ an identical file already in the vault is skipped; a different note of the same title is offered as *update* or *keep both* (`Name 1`, `Name 2`, ...);
++ a folder is walked in sorted order, hidden files skipped, links to folders not followed.
+
+`import.rs` handles the rest of the Files tab:
+
+| Kind | How
+|---|---|
+| PDF | `pdfium-render` over a dynamically loaded `libpdfium`; text and layout are normalized into `doc_ir`, page by page; password-protected PDFs have an unlock command
+| EPUB | chapters, title and author; images are resolved into notes or media
+| DOCX, PPTX | `ooxml.rs` reads the zip and turns text runs, paragraphs, lists and tables into `doc_ir`
+| HTML | `htmlview.rs`, an in-house parser into `doc_ir` and Rana
+| Org | `org.rs`, including tags and properties
+| Markdown | `markdown.rs`, via `pulldown-cmark`; also to Rana with `to_rana`
+| Tid | `tid.rs`, TiddlyWiki import
+| GGUF | `model_note.rs` reads the header and makes a model note; the weights stay where they are
+
+`doc_ir.rs` is the common shape (`DocBlock`, `DocInline`, `DocListItem`) that the structural importers produce. `to_node` renders it for the viewer; `to_rana` writes it as note text. Keeping the two directions in one type is what stops a PDF and a DOCX from acquiring different notions of a heading.
+
+## Viewers
+
+`files.rs` lists directories, completes paths, and opens a file on the stage. `mdview.rs` serves a viewed text file in chunks, so a large document does not become one note-sized string. `ui/stage.js` is the front end: PDF pages, EPUB chapters, Markdown, HTML, images and text. It keeps the last viewed file and scroll position per vault.
+
+`ui/annotate.js` turns a selection in a viewed file into a note of its own: a quote, a title, the file's path, and a tag for the file. Nothing is saved until *Save*. `ui/import-button.js` and `ui/import-files.js` are the two import front ends; `ui/image-thumb.js` opens an image note in a modal.
+
+## Citations
+
+`citation/` treats a source as a note in BibTeX's vocabulary. The modules split the problem:
+
+| Module | Job
+|---|---|
+| `reference.rs` | one entry on a note: every BibTeX field is a field of the same name, with two prefixes; `entrytype` is the entry type; the title is the cite key
+| `names.rs` | personal names: `Family, Given` or `Given Family`, particles, suffixes, initials
+| `ids.rs` | DOI, arXiv id, ISBN, ISSN and year in text
+| `key.rs` | the cite key (`fu2008`, made unique as `fu2008a`)
+| `bookends.rs` | the rules scan of a document's first and last pages
+| `extract.rs` | the order sources are asked: the file's own metadata, the page scan, the local model (only for what the pages support), then the file name
+| `store.rs` | reference notes in the vault: find the one a file has, make one, save edits
+| `style.rs` | APA 7, MLA 9, Chicago and BibTeX rendering
+
+The extraction runs off the main thread when a file is opened, before anyone quotes it. A model's suggestion is kept only if the pages bear it out (`bookends::grounded`); a title or author the pages never print is dropped. Nothing is invented to fill a gap: `Anonymous`, `n.d.` and `Untitled` are what a style prints, never what is stored.
+
+`<citation>` draws an entry in a chosen style. The Library panel adds a reference by file drop or by typing an entry.
+
+## Feeds
+
+`feed.rs` reads RSS or Atom from a note with a `url` field. Refresh asks `net` for the address, parses the feed, and makes a note for each item the vault does not have, by `guid` or link.
+
+A feed item is deliberately inert:
+
++ its type is **plain text**, so nothing in it is a mark, tag, link or script, whatever the feed sent;
++ its HTML is reduced to text (`html_to_text`);
++ it is tagged `feed-item`, with fields `feed`, `link`, `published`, `guid` and `coqui:origin`;
++ it has no `coqui:permissions`, so no chat and no MCP client sees it unless the user shares it. What a stranger wrote is not given to a model on the user's behalf.
+
+`net.rs` fetches with a size cap, a timeout, redirect limits, and a public-address check that keeps a URL from reaching localhost or a private network. It keeps the ETag and Last-Modified so a second refresh can be a 304.
+
+## The browser
+
+`chromium/` connects to a Chromium browser over the DevTools Protocol. It is opt-in, and the user sees the tabs. It can:
+
++ list tabs, select one, read the page's text or HTML, inspect meta tags, links and images;
++ run a CSS selector and return the matching elements;
++ take a screenshot, or read one image;
++ read a page as Rana or as a Scheme expression (`htmlview::to_sexpr_nodes`).
+
+Acting on the browser (clicking a link, scrolling, moving the mouse, selecting a tab) is behind `may_act`: a page being drawn may read but not act; a REPL input, a chat call or a tool may do both. `component/chromium.rs` is the sidebar panel; `ui/chromium.js` is the interactive form.
+
+The browser is the one place where the "nothing from the web" rule is deliberately opened, because the user opened it. A page still cannot load a URL by itself.
+
+## Export
+
+`html_export/` writes one HTML file that needs nothing: no server, no app, no network. The page collects what to export, draws each note, and the backend assembles:
+
++ a JSON list of notes (`id`, title, tags, times, HTML, text, backlinks, optional source);
++ the images the pages show, base64-encoded;
++ a reader script and stylesheet from `reader.js` and `reader.css`, with a SHA-256 in the content policy so no other script may run;
++ a content policy that allows no network, no forms and only `data:` images.
+
+The pages are drawn from a temporary in-memory copy of the vault holding only the notes being exported and the images they show. To their scripts, nothing else exists. Global scripts are rebuilt from the exported notes only. This is what stops an export from carrying a note the user did not choose through a transclusion or a query.
+
+Permissions are respected: a note with `none` or `private`, or without `export`, is left out. The app's own notes, `@:/` system notes, templates and images (which travel with the notes that show them) are not offered. A locked note is exported as its encrypted block, not as decrypted text, and only if it has been drawn since it was saved; the reader asks for the password.
+
+The file is written atomically, mode `0600`, through a temporary file and a rename.
+
+`export/` is a separate Rust program, `coqui-export VAULT FOLDER`, that shares no code with the app. It reads a vault with SQLCipher and the passphrase alone, and writes `vault.json` (every row), `notes/` (each note's text or bytes, named by title) and `index.json`. It is the disaster-recovery path: if the app cannot open a vault, this still can. Its fixtures are old vault formats that must keep opening.
+
+## Quick capture and annotations
+
+Quick capture is a second window over the real note page (`ui/quick-capture.js`, `capture.rs`). It is opened by ⌥C, a global shortcut, or a double-tap of Option. Only modifier transitions are observed; no typed characters are read or stored. A capture that has content can be saved to the main vault; dismissing it leaves nothing.
+
+An annotation is an ordinary note tagged with the file's name, with the quoted text and the file's path. Nothing is special-cased in storage; the relation is a tag and a field.

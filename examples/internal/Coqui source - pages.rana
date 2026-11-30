@@ -1,0 +1,131 @@
+# Coqui source - pages
+
+A **page** is what a note becomes when it is read. It is built fresh each time, from the note's text, the vault and the scripts, and then decorated by the page in JavaScript.
+
+Read: `note/render.rs`, `content_type.rs`, `markup/mod.rs`, `markup/passes.rs`, `markup/ui.rs`, `markup/show.rs`, `markup/sheet.rs`, `pages.rs`, `calendar.rs`, `journal.rs`, `template.rs`, `component/`, and the decorate half of `ui/note.js`.
+
+## The render pipeline
+
+`note::render` is the command the page calls. It runs on a blocking thread, holds the vault, and calls `render_page_with_safe`:
+
+<code>
+content_type::page_with_inline(content, type, global_inline_tags)
+        |
+        v
+markup::resolve(tree, &ConnVault, scope, &mut stack)
+        |
+        v
+markup::mark_links(tree, |title| note exists)
+        |
+        v
+node::to_html(tree)
+</code>
+
+Each part is timed for Settings ▸ Vault ▸ Performance: `render: globals`, `render: parse`, `render: scripts`, `render: links`, `render: html`.
+
+`ConnVault` is the `Vault` implementation for a connection. It loads notes by exact title, reads properties and fields, runs queries, reads edges, keeps included pages in `PageCache`, records `Deps`, and honors safe mode. If the page has no vault (`NoVault`), every value is empty and every link is missing; that is how a note can be previewed without one.
+
+`render` has three forms:
+
++ with a `draft` (a note the editor is changing), it opens the draft as the page's own note without saving it;
++ with a `note_id` whose note is locked and open in this session, it uses the in-memory open note and keeps nothing of the page;
++ otherwise it reads the note normally.
+
+### Marking links
+
+After resolve, every `<a data-target="Title">` is marked. If a note has the title, it gets `href="#"`. If not, it gets `class="missing"`, italic styling and a `title` saying no note has that title yet. Clicking a missing link starts a draft note with that title; nothing is saved until the draft has content.
+
+### Content types
+
+`content_type.rs` is the switch:
+
+| Type | MIME | Page
+|---|---|---|
+| Rana | `text/vnd.coqui` | the markup parser
+| Chat | `vnd.note-chat` | markup, then the chat UI
+| REPL | `vnd.note-repl` | markup, then the REPL UI; diagnostics go to the log note
+| Calendar | `vnd.note-calendar` | the note's prose, then a `<note-calendar>` the resolve pass fills
+| Template | `vnd.note-template` | markup, with `{name}` shown as an input badge
+| Scheme | `text/x-scheme` | the text in a `<pre><code class="language-scheme">`
+| CSS | `text/css` | the text in a `<pre><code class="language-css">`
+| Markdown | `text/markdown` | `pulldown-cmark`, shown and nothing more
+| Plain text | `text/plain` | the text in a `<pre>`
+| System | `vnd.note-system` | shown as typed unless a component reads it
+| Encrypted | `vnd.note-encrypted` | a stand-in: `Locked note`
+| Images and media | `image/...`, `audio/...`, `video/...` | the picture or player, from the note's bytes
+
+`is_markup` is the important predicate: `NOTE`, `LLM`, `REPL`, `CALENDAR` and `TEMPLATE` are markup. Markdown, plain text, CSS and Scheme are not, so links in them are not edges, renames do not rewrite them, and their scripts do not run. A Markdown note shown as itself is rendered by `markdown::to_node`; included in another note, it is shown as typed.
+
+A calendar note is prose plus a calendar node. `calendar.rs` reads fields from the note: `time-keywords` (defaults to `scheduled`), `query`, `show-fields`, `visible`, `duration` (`month`, `week`, `day`), and `week-start`. It builds one `Query` with a `TimeIntersects` condition over the visible window, plus the calendar's own conditions, and renders matched notes into day buckets. Each entry keeps its own note's scope, so task boxes in an event belong to the event.
+
+## What a page can hold
+
+The tags are described in [[Coqui source - markup]]. In terms of rendering:
+
++ **`view`** includes a note's whole page or one field. Without `field`, it is a block; with `field`, it flows inline. A field is read as markup and resolved with that note as scope.
++ **`input`** is a control bound to a property or field. The backend chooses a control from the value's type; the page sends the change to `set_bound`.
++ **`script`** runs Scheme. A block script's result stands on its own; `inline` puts it in the sentence. A draft script draws the text it makes and a "Keep in the note" button.
++ **`math`** is TeX for KaTeX, with the source also in the text so something shows before KaTeX runs.
++ **`code`** is verbatim, with `lang` naming the language for the client highlighter.
++ **`callout`**, `well`, `card`, `banner`, `quote`, `toggle`, `columns`, `tabs`, `spoiler`, `badge`, `pill`, `kbd`, `progress` and `stat` are pure-Rust layout primitives in `markup/ui.rs`. They expand during resolve when no script has overridden the tag name.
++ **`note-index`** runs a vault query and draws a list or a title tree. Alone on a list line, its items become that list's items.
++ **`interstitial-log`** turns time-named fields (`09:31`) into a table of the day, with the log box as its first row.
++ **`citation`** draws a reference from the citation store in a chosen style.
++ **`chart`** normalizes to JSON and is hydrated by ECharts on the client.
++ **`toc`** is filled from the page's headings; **`backlinks`** lists the notes that link here.
++ **`<hr/>`** is a horizontal rule.
+
+## The page after HTML
+
+The backend stops at HTML. `ui/note.js` decorates the result after inserting it:
+
++ KaTeX sets each math element (`ui/math.js`);
++ ECharts draws each chart (`ui/charts.js`);
++ Lezer colourises code blocks, loading a language parser the first time it is needed (`ui/lang/code.js`);
++ task boxes become buttons that call `set_task`;
++ bound inputs send `set_bound` with the control's own state;
++ log boxes call `log_entry` on Enter;
++ image notes become thumbnails that open the image's note, and images of files get an "import into the vault" button;
++ draft scripts get a bake button;
++ tabs and spoilers are wired by `ui/ui-widgets.js`;
++ clicking a missing link starts a draft, and clicking a real one opens it.
+
+This split is why the backend never needs a JavaScript bridge to draw: the HTML is complete, and the client only adds behaviour and the things that need a browser (math, charts, syntax colour).
+
+## Page and note caches
+
+`pages.rs` caches the page of an included note. The cache is emptied when SQLite's `total_changes()` moves, and an entry expires after a minute because relative times change without a write.
+
+The note itself is not cached. `load_note` reads it, its tags and its fields from the database every time. This is deliberate: there is one source of truth, and a page is cheap enough to rebuild.
+
+## Calendars
+
+`CalendarConfig` is read from the calendar note's fields. The view is a month, week or day around an anchor date. The `query` field can be Scheme source for extra conditions. Entries are notes whose time field intersects the window, plus notes with an `every` field for recurrence. The calendar draws navigation, a title, the day grid, and each event as a link with its time span and selected fields. `data-cal-*` attributes tell `ui/calendar.js` what to do.
+
+The component `sidebar.calendar` and its children are the sidebar list; `main.calendar.*` is the main view. They are drawn by Rust through `component::draw_component`, not by a note.
+
+## Journals
+
+`journal.rs` makes a note for each day, titled `YYYY/MM/DD`, tagged `Journal`, with an `<interstitial-log/>`. A day does not exist until something is written in it: `open_in` returns a prefab and `saved: false`, and the page leaves it unsaved until it has content.
+
+`log_in` writes the entry into the field named for the current minute (`09:31`), appending a paragraph, or continuing a list if the entry is a list item. The clock is read in Rust, never in the page. `tick_in` changes a task box inside an entry's field. The entry's text is markup, so a checklist keeps its state.
+
+## Templates
+
+A note of type `vnd.note-template` is a filled-out example, not the note it makes. `template.rs` fills `{name}` placeholders and clones the note. `coqui:creates` says what type the new note has; `coqui:title` can compute a title. The template itself is untouched by cloning.
+
+`parse_template_with_inline` shows the template as an example: a `{name}` that would be an input shows as a badge `input: {name}`, and an error that is only a placeholder (for example a tag that wants a date and was given `{date}`) shows as that badge with the error as hover text.
+
+## Components
+
+`component/` draws interface pieces as pages in Rust. `PLACES` maps an address such as `sidebar.files` to a component and its parameters. A component returns a `Node`, so it goes through the same HTML writer as a note. The user's actions are `data-*` attributes that `ui/sidebar.js` recognizes and acts on. Components may nest up to 12 deep, and a missing component address draws a small error in place, never a broken page.
+
+The rail, the Notes panel and Settings are the page's own JavaScript; the Files panel, Chats, Chat Settings, Library, REPL, Browser and the calendar views are Rust components.
+
+## The REPL page
+
+A REPL note is markup plus the REPL UI. Its log is the note's text, its environment is its fields. `ui/note-repl.js` runs an input with `repl_run`; the backend executes it and returns the note and output. The log is drawn in the session's environment: `note/render.rs` asks `repl_note::page_source` for the text with the prelude ahead of the log, so a `def-xml` tag or `def-css` rule the session made is drawn in what was logged. Markup errors in a REPL note do not print above the log: they are sent to `@:/tmp/log/repl` so a broken input cannot make the log unreadable. The REPL is read-only for the vault; only the log, that error note and the session's chats are written.
+
+## Chat pages
+
+A chat note is markup plus `ui/note-chat.js` and `ui/chat-side.js`. The model's answer streams into the note; the side bar shows the chat's settings, tokens and model state. The chat is still a note: its text is the conversation, its fields are its settings, and its title is its name.

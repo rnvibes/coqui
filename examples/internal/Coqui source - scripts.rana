@@ -1,0 +1,176 @@
+# Coqui source - scripts
+
+A note can compute. A `<script>` runs Scheme, and the page shows only its last value. This note is about the machinery that makes that safe and repeatable.
+
+Read: `script.rs` (the large one), `dialect.rs`, `html.rs`, `query.rs`, `writes.rs`, `deps.rs`, `scheme_refs.rs`, `repl_note.rs`, `chat_jobs.rs`. The user-facing description is `docs/SCRIPTS.md`.
+
+## The pieces
+
+| File | Job
+|---|---|
+| `script.rs` | the sandboxed Steel engine, the session, the functions scripts call, output, timeouts, global declarations
+| `dialect.rs` | the source rewrite before Steel reads it: `:keyword`, `%()`, `@{}`, and the prettified symbols
+| `html.rs` | one constructor per allowed HTML tag, `link`, media and view helpers
+| `query.rs` | a query as plain data, compiled to one SQL statement
+| `writes.rs` | checked, all-or-nothing writes; the path MCP uses, and the tool path with no producer today
+| `deps.rs` | what a page's scripts read, and refreshing what depends on it
+| `scheme_refs.rs` | the string titles in Scheme that a rename must follow
+| `repl_note.rs` | the REPL note: its log, environment, and one input
+| `chat_jobs.rs` | chats started from a REPL, as named background jobs
+
+## One page, one engine
+
+`markup::resolve` makes one `script::Session` for the page it is resolving. Every `<script>` in that note runs in the same session, in source order, so a `(define ...)` in one is there for the next. An included note gets its own session, so its definitions are its own.
+
+A session does not own a Steel engine directly. It borrows one from a process-wide pool of worker threads:
+
++ A worker is a thread with a channel of jobs.
++ `template()` builds the engine each worker copies: `Engine::new_sandboxed()`, every registered function, the standard prelude, and the dialect loader.
++ `template.isolated_clone()` copies it for a session. The copy shares no names, but shares any value that can change, which is why the template's prelude may hold no mutable value (there is a test for that).
++ The copy is dropped when the session ends, taking the note's definitions with it.
+
+The engine lives on the worker thread because Steel engines cannot move between threads. The vault lives on the thread that called `resolve`. They talk through two channels:
+
+<code>
+Session (vault thread)  -- Job::Eval/Expand -->  worker thread (Steel)
+        ^                                             |
+        |                                             v
+        +------------- Msg::Load/Select/Cell/... -----+
+</code>
+
+Every vault read a script makes is a `Msg` the session answers while the script waits: load a note by title, run a query, read a cell, list edges, filter tags, import an image, ask for a parameter. This is the key design: Steel itself has no database handle, and the vault is never shared across threads.
+
+`Job` is `Begin`, `Eval`, `Inspect`, `Expand` or `End`. `Eval` returns a `Shown`: either `Text` or a `Page(Node)`. `Inspect` is the REPL's form: it returns the value as Steel writes it, without drawing a page.
+
+## Limits
+
+| Limit | Value | Where
+|---|---|---|
+| Normal script | 2 seconds | `Session::limit`
+| A script mentioning `model:` | 30 seconds | `eval_with`
+| A script mentioning `chromium:` | 15 seconds | `eval_with`
+| Waiting for an engine to start | 60 seconds | `exchange`
+| Nodes one script may build | 50,000 | `html.rs`
+| Printed output | 1 MB | `script.rs`
+| Writes in one input | 10,000 requests | `writes.rs`
+| Text in one input's writes | 10 MB | `writes.rs`
+
+When the limit passes, `Session::stop` interrupts the engine at its next safepoint through Steel's `ThreadStateController`. The engine is then let go: the note's later scripts report that the scripts were stopped instead of running on a stuck engine. A script that is only waiting for the vault is answered with nothing so it can reach a safepoint.
+
+In **safe mode** (`Session.safe_mode`), `Session::engine` refuses before anything starts. Notes still render; scripts are off.
+
+## Drawing never acts
+
+A page is rebuilt every time it is shown. If a script could click, scroll, write or make a note, it would do so again on every draw. So those functions go through `may_act(name)`:
+
++ it works when the script was run by a person or a tool: a REPL input, a chat's `@(...)`, a tool call;
++ it fails in a page being drawn, a prelude, a sidebar list or a thumbnail, with a message that says to run it in a REPL.
+
+Reading the browser is allowed while drawing; acting on it is not. The flag is `ACTS`, set by `Acting` for the duration of one `Eval`, and never set for a prelude or a setup script.
+
+## The dialect
+
+`dialect::rewrite` runs before Steel reads the source. It only touches code: strings, comments (`;`, `#| |#`) and character literals are copied as they are, and line breaks are never added or removed, so an error's line still points at the line the author wrote.
+
+| Written | Means
+|---|---|
+| `:name` | Steel's `#:name`
+| `%(body)` | `(lambda (_) (body))`, with `_` as the argument
+| `@{text ${expr}}` | markup with the values of expressions in it (see `dialect_template.rs`)
+| `λ`, `≤`, `√`, ... | the word (`lambda`, `<=`, `sqrt`, ...), toggled by Alt Alt
+
+`prettify` and `unprettify` map the shorthand words to symbols and back. `has_plain` decides which direction the note's formatter should take: if any plain word is left, prettify them all; if none, put them all back.
+
+## What a script sees
+
+The note in scope is `*self*`, a note value. `scope` is the note id. `(note-field *self* :dose)` reads this note's field, `(note-title)` its title. `(note-field "Title" :dose)` reads another note. `(note "Title")` shows another note's page where the call stands, as `<view note="Title"/>` does.
+
+The reading functions are deliberately split between "shows" and "values":
+
+| Kind | Examples | Notes
+|---|---|---|
+| Show | `(note "Title")`, `(field :name)`, `(view ...)`, `(render ...)` | build a page or a node
+| Value | `(note-title n)`, `(note-field n :dose)`, `(note-tags n)`, `(note-created n)` | plain data
+| Graph | `(note-links)`, `(note-backlinks)`, `(edges-of ...)` | titles, filtered by audience
+| Query | `(note-query ...)`, `(notes->table ...)` | notes as data, or as a table
+| Format | `(format :time "..." v)`, `(time-format v "...")`, `(format-string ...)` | text
+| Define | `(def ...)`, `(def-xml ...)`, `(def-css ...)`, `(def-tool ...)` | names, tags, styles, tools
+
+The exact set is registered in `template()` in `script.rs`. The `Vault` trait is the contract: `load`, `value`, `select`, `note_data`, `edges`, `visible`, `tag_visible`, and the cache hooks. Any audience that wraps a `Vault` can remove notes from every one of those answers, and no script function can route around it.
+
+### Queries
+
+`(note-query ...)` builds a `query::Query`, a plain struct of conditions, a source list, a sort, a direction and a limit. It compiles to one SQL statement; nothing narrows a result in memory with different rules.
+
+Conditions all hold, and include: tag, title text, starts/ends with, full-text search, field equals, field word, above/below, time intersection, has field, content type (including a family such as `image/`), untagged, system, linked to/from, and `and`/`or`/`not`.
+
+The default limit is 100 and the maximum is 1,000. A query with a source list keeps that list's order unless it sorts. One query can follow another: `(note-query (note-query :tag "anime") :field :year 1995)`.
+
+`Query::dependency` keeps only the conditions, because that is what decides which notes *could* matter. `deps.rs` records that shape and refreshes the page when a note starts or stops meeting it.
+
+### Tables
+
+`(notes->table notes :fields '(:title "Title" :created))` builds a real table node. Each key is a property or a field; a quoted pair gives a label. `:sort`, `:header #f`, `:empty-message` and `:on-cell` change it. This is the usual way a script stops being a loop of `li` elements.
+
+## Writes
+
+The REPL change made writes a narrow path. A write is still a `Request` (a note and an `Edit`), and `writes.rs` is still the only code that applies one:
+
+<code>
+pub struct Request { target: Target, edit: Edit }
+enum Target { Id(String), Title(String) }
+enum Edit {
+    Write(String), Append(String),
+    WriteField { field, value }, RenameField { from, to }, RemoveField(name),
+    Create { content, content_type, from, tags, fields },
+    Retitle(String), SetTags(Vec<String>), Delete,
+}
+</code>
+
+`apply` checks every request against the note as it is, then applies them all in one `BEGIN IMMEDIATE` transaction, or none. Two requests for one note become one write of that note. A create can start from a template. A delete cannot be followed by another request naming that note. `coqui:` fields and built-in properties cannot be renamed, and an image note cannot be written as text.
+
+**No script engine now offers a write.** The REPL is read-only, so `PROMPT_PRELUDE` defines `coqui:write`, `coqui:write-field`, `coqui:rename-field`, `coqui:append` and `coqui:make-note` as names that fail with an explanation. `Job::Inspect` no longer registers `__edit` or `__make-note`, and `Session.edits` therefore stays empty. `writes::apply` remains in use by MCP, and `llm/tools.rs` still has the approval and apply path, but a Scheme tool has no producer for edits today: this is a dead path worth knowing about when reading the tool code.
+
+MCP's four write tools are the live caller of `writes::apply`.
+
+## Libraries and globals
+
+A note of type **Scheme** is a library. `(require "@:/lib/units")` loads it by title through `SchemeNotes`, a Steel source-module resolver that reads a note instead of a file. The library's `provide` names what comes in; everything else stays inside. A page that uses `require` gets an engine of its own, and a library can provide tags and styles as well as functions.
+
+**Global script declarations** are notes whose `coqui:global-script-decl` field is true. Their scripts are read once per vault, evaluated with `NoVault` (so they cannot bake in private data), and cached by a hash of their sources. Their `def-xml`, `def-css` and `def-tool` definitions are available to every note. They cannot `require` yet. The cache is cleared when a vault opens or closes.
+
+Global scripts are a trust boundary: they run on every page, including pages a narrow audience sees. `docs/CONCERNS.md` discusses the open question; `Vault::visible` and `tag_visible` are what keeps the notes themselves filtered.
+
+## Errors and output
+
+A script error becomes a node in place of the script, with the message. The rest of the page still renders. Errors in a REPL note's own page are routed to the note `@:/tmp/log/repl` instead of being printed above the log, so a broken input does not corrupt the log's appearance.
+
+`(display ...)`, `(displayln ...)`, `(write ...)` and their kin print to the note's output buffer, which the REPL logs. In an ordinary page, printed output is dropped; only the last value is shown. A page value is drawn; text is shown in monospace; a list of nodes shows all of them. A script that defines things and returns nothing leaves no trace.
+
+## The REPL
+
+`repl_note.rs` runs a note of type `vnd.note-repl`. Its text is the log, written by the app; its fields are the environment:
+
++ `prompt`: what is printed before an input, either text or a Scheme expression;
++ `prelude`: Scheme run before every input, and the session's memory;
++ every other field is a variable of that name.
+
+The REPL is **read-only for the vault**. It reads notes, fields, queries and libraries, and changes nothing a person wrote. The app writes only what the session owns: its log, the note `@:/tmp/log/repl` for markup errors, and the chats it starts. The `coqui:write` family is defined to fail with that reason, so the user gets an explanation rather than `undefined`.
+
+Each input runs on a fresh engine with the prelude first. A `define`, `def`, `def-xml`, `def-css`, `struct` or `require` that works is added to `prelude`, one definition per name, newest last. `set!` and other mutable state do not survive the input. `(reset)` empties the prelude and says how many definitions went; the log stays.
+
+An input is tried as Scheme first. A value is logged as a block; a page is written as Rana and drawn; Rana prose is logged as written. Code that opens like code and fails is an error, never prose; prose that starts with a bracket is written with a backslash (`\(literal\)`). The log is a terminal's: each input in a `rana-in` fence after a `›`, then its printed output, its value, or the page it made. The page is drawn in the session's environment: `page_source` puts the prelude ahead of the log, so a tag the session defined with `def-xml` is drawn in what was logged, and nowhere else.
+
+`(chat "...")` starts a chat the session owns: `Chat-REPL-<time>`, tagged `repl`, listed under the session and not in Chats. `:note` and a given title are refused, because a read-only session does not write into a chat of the user's. `(get h)`, `(why h)`, `(cancel h)` and `(thinking? h)` report on that job. The log cap is 10 MB; the error log caps at 256 KB.
+
+`ui/note-repl.js` and `ui/repl-composer.js` are the front end: Enter runs once code's parentheses are closed, Shift+Enter adds a line, Up/Down walk every session's inputs, Ctrl-R searches them, Tab completes the session's names and Coqui's, Ctrl-C clears the box and Ctrl-L the screen.
+
+## Tools
+
+`(def-tool name :description "..." :params '((x "number" "what x is" #t)) ...)` turns a Scheme function into a tool an LLM or an MCP client can call. `script.rs` turns the declaration into a `ToolDef` and a JSON Schema; `llm/tools.rs` offers it to the model; `shell.rs` provides the `run` and `run_as_me` tools.
+
+A write a tool asks for may need a person's yes. `resolve_tool_approval` is the promise the page answers. A turn started from a REPL has no one to ask, so `TurnHooks.no_approval` refuses such a write at once instead of hanging.
+
+## Renaming and Scheme
+
+`scheme_refs.rs` finds the titles a rename must change. A title is renamed only where a call takes a note: `(note:read "Vegeta" :power)`, `(field :power "Vegeta")`, `(view :note "Vegeta")`. A string anywhere else is text, and a title a script builds by concatenation is not found. This is intentionally conservative: it is better to leave a dynamically built title alone than to rewrite a coincidence.

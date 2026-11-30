@@ -1,0 +1,162 @@
+# Coqui source - the page
+
+The front end is plain JavaScript modules, loaded by Vite, with no framework. CodeMirror 6 is the editor, KaTeX sets math, ECharts draws charts, and Phosphor supplies icons. Everything else is the app's own.
+
+Read: `ui/index.html`, `ui/main.js`, `ui/session.js`, `ui/bridge.js`, `ui/note.js`, `ui/sidebar.js`, `ui/notes-panel.js`, `ui/settings.js`, `ui/themes.js`, `ui/layout.css`, `ui/lang/`.
+
+## The shell
+
+`ui/index.html` has one `#app` and loads `main.js`. `main.js` reads the URL:
+
++ `?capture` mounts the quick-capture page;
++ a URL with `?vault=<id>` (or a harness URL) mounts one vault page;
++ otherwise it mounts the session shell.
+
+The **session shell** (`session.js`) is the window with vault tabs. Each open vault is an `iframe` pointing at `index.html?vault=<id>`, so each page keeps its own module graph, editor state, undo history, scroll and navigation when the user switches tabs. Rust owns the real connections; the frames are only views.
+
+The shell shows the vault dropdown, the buttons for Quick Capture, transfer and shortcuts, and the dialogs for closing a scratch vault, transferring notes and quitting. It watches the active frame's computed style and copies the theme variables onto the shell, so dialogs match the vault.
+
+### The bridge
+
+`bridge.js` is the only place that talks to Tauri:
+
++ `invoke(command, args)` adds the page's `vaultId` to every call, and posts `coqui:vault-changed` to the parent after a command that opens, saves, locks or deletes a vault;
++ `listen(name, handler)` filters events by `vaultId`, and ignores menu events when its frame is hidden;
++ `scopeMedia` adds `vaultId` to `media://` URLs, including in HTML returned by thumbnails and components;
++ a child frame reuses the parent's Tauri IPC transport, because callback registration belongs to the native window.
+
+The harness replaces these modules with fakes by Vite alias, so the real page runs in a browser with no Tauri.
+
+### Events
+
+`events.js` is the page's side of `coqui:event`: one Tauri listener, a map from topic to handlers. A handler that throws is logged and does not stop the others. `display.js` is the main user of it: `(display :toast "...")` becomes a toast, and unknown display kinds are reported and left.
+
+## A note on the page
+
+`note.js` is the largest front-end file, and it is one closure per open note. It owns:
+
+<code>
+note          the note as the page has it: id, title, content, type, tags, fields
+mode          'view' or 'edit'
+base          the note as the vault had it when read or saved, with its revision
+promise       the title of a note started from a missing link, until saved
+prefab        a journal day as it was made, until something is written
+everSaved     whether this note has a row yet
+</code>
+
+### Reading and editing
+
+A note opens in **view** mode: the backend's HTML is inserted, then `decorate` adds the behaviours. `i` opens the editor; `Esc Esc` (within 400 ms) leaves it and saves. Leaving the editor saves; a blank never-saved note is not worth a row, so backing out of a missing link leaves nothing behind.
+
+The editor is CodeMirror with Vim keys. Normally it edits the text only; the rendered page is built when the note is shown again, not while typing. WYSIWYG mode is the exception: it draws the finished blocks as it goes (see below). The title, tags, type and fields are separate controls in the edit pane. An image note has no text, only its title, tags, fields and preview.
+
+`Alt Alt` calls the formatter: the backend lines up tables and toggles `lambda`/`λ`, `<=`/`≤` and the other symbols inside scripts, and the editor applies the result as small changes so the cursor and undo history stay put (`ui/prettify.js`).
+
+### Saving and conflicts
+
+`save()` does nothing when the note is unchanged (`note-merge.js::sameNote`). It sends the revision it read. If the vault has a newer one, the backend says `this note was changed since it was opened`; the page then reads the other note and merges part by part:
+
++ title, content and type: whichever side changed wins; if both changed, the page's value wins and the conflict is named;
++ tags: union, unless one side removed a tag the other did not touch;
++ fields: the same rule per field.
+
+The merged note is saved over the other version. This is what lets an MCP client, a feed or a chat write while the editor is open without losing either side. `note-merge.js` is pure and has unit tests.
+
+### Drafts and missing links
+
+A link to a title no note has is italic. Clicking it starts a draft with that title and the note in a promise state. The draft is not saved until it has content. This is the same rule for a new note: `isBlankDraft` decides whether there is anything worth keeping.
+
+### Commands
+
+The `:` box in view mode and Vim's `:` in the editor share one list:
+
+| Command | Does
+|---|---|
+| `:w`, `:write` | save
+| `:close`, `:c` | close the note
+| `:saveas` | save a scratch vault to a file
+| `:lock` | lock the vault
+| `:lock-note`, `:lock-now`, `:note-password`, `:remove-lock` | the note's own password
+| `:backups` | the backup list
+| `:performance` | Settings ▸ Vault ▸ Performance
+| `:export` | export as HTML
+| `:restore-initial-notes`, `:restore <name>` | put shipped notes back
+| `:open <title>` | open a note
+| `:journal [date]`, `:calendar [date]` | a day's note, or a calendar
+| `:chat`, `:model-setup`, `:repl`, `:mcp` | the other pages
+| `:wysiwyg`, `:wy` | WYSIWYG mode, in or out
+
+### The header and menus
+
+`note-header.js` draws the title, icon and menu. The menu has Edit, Clone, Save As, Export, Lock, Delete and the rest; the same actions are available from the native menu, which sends an event to the focused page. `titlebar.js` leaves room for macOS's window buttons and marks the drag strips.
+
+## The sidebar and the stage
+
+`sidebar.js` is a rail of panels and the one open panel. The Notes panel and Settings are page code; the Files, Chats, Chat Settings, Library, REPL, Browser and Calendar panels are Rust components drawn by `draw_component(location)`. A drawn page says what can be done with `data-*` attributes; `sidebar.js` acts on them (`data-panel`, `data-fold`, `a[data-id]`). Folding state is kept per location in `localStorage`.
+
+The **Notes panel** (`notes-panel.js`) has a search box, the full list and the tables of contents. A table of contents is a note tagged `TOC`; its nested lists fold, and `<note-index>` tags fill branches with a query. Locked notes show as `[●●●●●●]` until pointed at.
+
+The **stage** (`stage.js`) shows a file from the Files panel in place of the note: PDF pages, EPUB chapters, Markdown, HTML, images, text. It keeps the last viewed file and scroll position, and `annotate.js` turns a selection into a note.
+
+`aside.js` builds the left and right asides, their resize handles and the file explorer. `chat-side.js` is the chat's right bar; `note-chat.js` is the conversation; `note-repl.js` and `repl-composer.js` are the REPL.
+
+## The editor's language
+
+`lang/language.js` mounts the Rana grammar and the Scheme grammar. `markup.grammar` and `scheme.grammar` are the sources; `pnpm grammar` makes the parsers. The markup grammar wraps a `<script>` body in the Scheme parser and re-parses the inside of bold, italic, underline and struck spans so formats nest in the colouring too.
+
+`lang/markup-tokens.js` holds the parts a context-free grammar cannot say: what depends on the start of a line, on a far-ahead closer, or on the preceding character. It follows the Rust parser's rules in less detail.
+
+`ui/test/agree.test.mjs` checks the grammar against `ui/test/corpus.json`, which the Rust test `the_corpus_for_the_editor_grammar_is_what_the_parser_finds` generates. The editor and the reader must count the same formats; known differences are listed explicitly and must remain differences.
+
+`lang/thumbnails.js` previews `@(name ...)` calls while they are typed. It asks the backend (`thumbnail.rs`), which runs only the function's thumbnail with arguments that are written out; an argument that must be computed is shown as `<?>`, and the function itself never runs.
+
+`path-complete.js` completes a `path="..."` in an image, audio or video tag from `complete_path`. Tab or Enter takes the highlighted entry; a folder ends in `/` and opens the next list.
+
+`edit-toolbar.js` and `inline-format.js` are the toolbar: wrap the selection in a mark, or take the mark off. The logic is pure text in and out, so it is tested without an editor. `editor-find.js` is Edit ▸ Find, using CodeMirror's search panel.
+
+## Settings and themes
+
+Settings are fields on one hidden note, `@:/settings` (id `builtin:settings`). The note holds everything that is applied: the theme id, every palette colour (`color.<token>`) and every font property (`font.<role>.<prop>`). Picking a theme copies its colours and fonts onto the note; after that, changing one colour changes only that field. A missing field falls back to the theme's value. `applySettings` sets the CSS custom properties on the root and removes the ones no longer asked for.
+
+`settings.js` and `settings-models.js` are the pages; `settings-panel.js` is the rail. `themes.js` holds the shipped themes, generated from the old theme stylesheets; `theme-base.css` holds what they shared; `layout.css` is the app's layout.
+
+The Chat pages of Settings edit the same notes the app reads: the chat defaults note and each model note. A field the app does not read is left alone and not shown.
+
+## The chat and REPL front ends
+
+`chat-composer.js` is the box: CodeMirror, Vim preference, paste handling. `chat-stream.js` finds the end of the last finished block so streamed text can be appended without re-rendering everything. `note-chat.js` sends a post, listens for stream events and writes them into the note. `model-bar.js` shows a model's state and loads or unloads it; `model-setup.js` is the first-run model search and download.
+
+`repl-composer.js` is the REPL input: Enter runs once code's parentheses are closed, Shift+Enter adds a line, Up/Down walk the history of every session, Ctrl-R searches it, Tab completes the session's names and Coqui's, Ctrl-C clears the box and Ctrl-L the screen. `note-repl.js` keeps history by note so a repaint does not lose it, and follows a chat started from the REPL in a notice above the box. The REPL is read-only for the vault; the log, the error log and the session's chats are the only notes the backend writes for it. `thoughts.js` removes `<thought>` blocks from a chat.
+
+## WYSIWYG mode
+
+`ui/wysiwyg.js` adds a way to write a Rana note as if at a REPL: the blocks already finished are drawn as the page, and only the block being written is text. It is offered only for a note of type `text/vnd.coqui`, not an image or a locked note.
+
+The parser decides where a block ends, not the editor. The front end calls `open_block` (in `note/render.rs`, using `rana::markup::open_block_with`) with one more character than is in the note; the reply is the UTF-16 offset where the unfinished block starts. The text before it is rendered with `render`, and the last few rendered pages are cached. Backspace at the start of the text takes the newline before it, so the block above becomes text again.
+
+In and out: `A` from view mode, the eye in the note header, the eye in the editor toolbar, or `:wysiwyg` (`:wy`). Esc Esc saves and leaves the mode with the editor. The modeline says `WYSIWYG` while it is on.
+
+The same module carries two related behaviours for any Rana note:
+
++ **Lists continue themselves.** Enter starts the next item with the same marks and an empty task box; Enter in an empty item goes one level out, or out of the list; Tab and Shift-Tab nest and unnest one level; Backspace undoes marks Enter just filled in.
++ **Scheme mode inside `@(...)`.** An unclosed `@(` shows a `)` cursor, Enter inserts a newline, and parentheses are coloured by depth until the expression closes. The same depth colours are used in `<script>` bodies and Scheme notes.
+
+`ui/test/wysiwyg.test.mjs` tests the pure list and Scheme logic; `?suite=wysiwyg` in the harness drives the mode in the real page. `docs/WYSIWYG.md` is the user-facing description.
+
+
+## Dialogs, toasts and the rest
+
++ `dialogs.js`: confirm and conflict questions in a modal `<dialog>`; Esc and Cancel say no.
++ `toast.js`: a short message at the pointer, or where it is told, gone on a click.
++ `display.js`: the display event topic.
++ `locked.js` and `note-locks.js`: the password dialogs, the locked-note stand-in, and the open/lock lifecycle. A note can lock itself after ten minutes of no activity.
++ `login.js`: the start screen, vault list, unlock, backups, remove-from-list and the aurora background (`aurora.js`).
++ `backups.js`, `html-export.js`, `import-files.js`, `import-button.js`: the backup list, export picker, text import and the image import button.
++ `image-thumb.js`, `path-complete.js`, `log-input.js`, `bake-button.js`: the small behaviours a drawn page needs.
++ `quick-capture.js`: the capture window over the real note page.
++ `calendar.js`, `charts.js`, `math.js`, `ui-widgets.js`, `vim-scroll.js`: the interactive pieces of a page.
++ `content-types.js`: the type list the backend owns, fetched once at start.
+
+## What the page does not do
+
+It does not write HTML for a note. It inserts the backend's HTML and decorates it. It does not decide what a link is, whether a note may be seen, or what a script may do. Those are backend rules. The page's job is the editor, the controls, the layout and the browser-only rendering.

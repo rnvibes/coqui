@@ -1,0 +1,130 @@
+# Coqui source - chat and tools
+
+Coqui's chat is a local GGUF model run through `teke`, a separate AGPL engine over `llama.cpp`. The model is not a service: it runs in this process, reads notes through a filtered vault, and may call tools only under rules the app controls.
+
+Read: `llm/mod.rs` and its modules, `model_note.rs`, `model_pool.rs`, `model_setup.rs`, `chat_jobs.rs`, `shell.rs`, `mcp.rs`, `audience.rs`, `writes.rs`.
+
+## The parts
+
+| File | Job
+|---|---|
+| `llm/settings.rs` | the fields a chat note may set: system prompt, context window, max tokens, model, projector, thinking, tool rounds, shell
+| `llm/chat_note.rs` | the chat note, made from `@:/template/chat`, and its text as questions, answers and tool calls
+| `llm/expand.rs` | what the model is given: `@(...)` calls run, transclusions filled, media found, notes filtered
+| `llm/tools.rs` | the tools, the approval question, and applying their writes
+| `llm/turn.rs` | one turn: start, stream, pause, stop, write back
+| `llm/title.rs` | a chat titled by its model
+| `model_note.rs` | a model file as a note, its header, choice, import and settings inheritance
+| `model_pool.rs` | loading, leasing and unloading models
+| `model_setup.rs` | the Hugging Face search and download path for someone who has no model
+| `chat_jobs.rs` | chats started from a REPL, as named background jobs
+
+## A chat is a note
+
+A chat has type `vnd.note-chat`, is cloned from `@:/template/chat`, and is a normal note otherwise: title, tags, fields, text. Its fields are its settings (`system-prompt`, `context-window`, `max-tokens`, `model`, `mmproj-model`, `thinking`, `save-thoughts`, `thinking-budget`, `reasoning-effort`, `coqui:shell`, `coqui:tool-rounds`). A value it does not set can be inherited from its model note or the chat defaults.
+
+Its text is the conversation. `parse_conversation` reads the questions and answers; what the model thought is kept in `<thought>...</thought>` blocks above its answer, and `ui/thoughts.js` can remove them. `render_chat_markdown` turns the model's Markdown into the page's nodes.
+
+There is one turn at a time per chat. `Running` is a guard keyed by note id; a second turn is refused, not queued. A REPL-started chat is a `chat_jobs` job: the handle from `(chat "...")` is a name, because the engine that made it is gone by the next input.
+
+## What the model may read
+
+`LlmVault` wraps the ordinary `ConnVault` and filters it. A note is visible to a chat when:
+
++ it is not locked (`vnd.note-encrypted`), and
++ it has no `coqui:permissions` field, and did not come from the web (`coqui:origin`); or
++ its permissions name `llm`, `chat` or `*`, and do not name `none`, `private` or `no-llm`.
+
+This is different from MCP, which requires an explicit `mcp` permission. The chat is inside the app and runs on the user's behalf; MCP is an outside client. Either way, a feed item, a locked note and a private note are invisible. Every read a script or a tool makes goes through the same `Vault`: load by title, value, note data, query, edges, tag, so no call can route around the filter.
+
+`expand_calls` prepares the text the model sees:
+
++ `@(expr)` runs where it stands, with the chat as `*self*`, and its value becomes text;
++ `{{Note::field}}` becomes the field's text, outside code and math;
++ `<image note="..."/>` and `@(image ...)` become a media placeholder with the bytes materialized for the model;
++ each expansion is capped by `max_expansion_bytes`, between 4 KiB and 64 KiB depending on the context window;
++ `\@(` and `\{{` stay literal.
+
+A call written by a person in a post may act; a call inside a transcluded note only reads, because a note is not the person asking.
+
+## A turn
+
+`llm/turn.rs` starts a `teke_chat::Chat` with the turn's settings and the tools. It streams phases (`Thinking`, `Responding`) and text to the page. The page writes the answer into the chat note as it comes, about once a second; the finished note is the record.
+
+`Switch` holds a `TurnControl` and is the one place stop and pause are applied:
+
++ `stop` is for good, and what was written is kept;
++ `pause` holds the turn and `resume` lets it go on;
++ the switch can be asked before the turn has attached its control; the answer is applied when it does.
+
+`TurnHooks` carries what a turn needs when it is not the chat page's own: no one to approve a write (`no_approval`), a switch, phase and text callbacks, whether to stream into the note, and whether the model thinks for this turn.
+
+A turn that cannot run (no model, a missing projector) still leaves the question in the note and says why. A stop with nothing to keep says `generation cancelled`.
+
+## Model notes
+
+A model note has `model-file`, `path`, `lazy-load` and `unload-after`. `model_note::import` reads the GGUF header through `teke-select` and puts the facts on a note; the weights stay where they are. A chat chooses its model by title, so renaming a model note updates the chat's reference.
+
+`model_pool.rs` is a lease pool: one loaded model, leases for turns, unload after the last lease or after the note's `unload-after`. A projector (`mmproj-model`) is loaded with the model for images.
+
+`model_setup.rs` is the first-run path: search Hugging Face for models this Mac can run, download with progress and resume, inspect the file, and save a model note. It is the only download path, and `net.rs` restricts it to huggingface.co and its redirects.
+
+`model_note::setting` and `own` decide inheritance: a chat's own field wins, then its model note's, then the chat defaults. The Settings ▸ Chat pages edit the same notes, one field at a time.
+
+## Tools
+
+A tool is a `teke::tool::ToolSpec`: name, description, JSON Schema, timeout, result cap and a `run` closure. There are two sources:
+
++ **Scheme tools** declared with `def-tool` in a script, including global declarations and libraries. `script.rs` builds the `ToolDef`; `llm/tools.rs` builds the `ToolSpec`. The call is converted to Scheme source and run with `eval_tool`, under the chat's filtered vault.
++ **Shell tools**, `run` and `run_as_me`, from `shell.rs`.
+
+A Scheme tool's write path is present but has no producer today: `eval_tool` returns `Session.edits`, and no engine registers `__edit`, so that list is empty. If an edit is ever queued, `writes::apply` applies it, and `needs_no_approval` first decides whether the user must be asked:
+
++ a change to the chat's own text, or to a field of its own that is not `coqui:...`, needs no question;
++ anything else, including making, retitling, retagging or deleting a note, or touching an app field, is asked about.
+
+`ask_user` emits `llm:tool-approval` to the chat's page and waits up to two minutes; no answer is no. A turn started from a REPL has no page to ask, so `no_approval` refuses the write at once. The tool result is recorded in the chat as `tool` blocks.
+
+### The shell tools
+
+`run` executes a command line in `zsh` under macOS's `sandbox-exec`, with a profile that:
+
++ allows reading most of the home folder but denies keys and tokens (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.netrc`, `.npmrc`, `.git-credentials`, ...), keychains, cookies, Mail, Messages and browser data;
++ denies Coqui's app folder and every vault file (with its `-wal`, `-shm` and `-journal`);
++ denies `.env` files;
++ allows writes only in a temporary folder of its own, which is deleted afterwards, and to `/dev/null`;
++ allows no network;
++ stops after 15 seconds and cuts output at 8 KiB for the model (1 MiB kept at most).
+
+It does not run `sudo`. It is marked read-only to the tool system even though it can read files.
+
+`run_as_me` runs as the user, outside the sandbox, after the user says yes. It has no time limit; the turn's stop ends it. It is for what `run` cannot do (`brew upgrade`, writing a file). It also refuses `sudo`; when a command needs an administrator, the model is told to give the user the command.
+
+## MCP
+
+`mcp.rs` is a Model Context Protocol server over HTTP on `127.0.0.1:47821`. It is off until the user turns it on.
+
+Security:
+
++ a bearer token, made on first use and kept in `mcp.json` in the app data folder;
++ only localhost; the request must have no `Origin` (a web page cannot call it);
++ a request size limit and a five-second read timeout;
++ with no vault open, `tools/list` is empty and every call fails;
++ a note is served only if its `coqui:permissions` names `mcp`; a locked note is served to no one;
++ the vault key never leaves the app.
+
+The read tools are `mcp_search_notes` (a light list: id, title, tags, modified, field names), `mcp_get_note` (one note in full, raw source, cut at 64 KiB) and `mcp_query_notes` (words, tags, fields and links, within a budget). Raw source is deliberate: a rendered page could carry a note that is not shared, through a view or a query.
+
+The write tools, available only in read-write mode, are `mcp_create_note`, `mcp_append_note`, `mcp_edit_note` and `mcp_delete_note`. They go through `writes::apply`, never set a `coqui:` field, never touch a note that configures the app, and refuse a title starting `@:/`. A created note is automatically given `coqui:permissions = mcp`.
+
+Turning writing on is a separate switch, and turning the server off turns writing off too: the next time it is on, it is read-only until asked again.
+
+## Audiences
+
+`audience.rs` is the general form of the filter: a `Restricted` vault that shows only notes whose permissions name a word. It is written against `Vault::visible`, so a new script function must go through it from the start. Today MCP serves notes rather than running their scripts, so the filter is mostly exercised by tests; the design is there for the day a narrower audience runs a script.
+
+## The trust boundary
+
+The chat and MCP are the two places a model or another program can see notes. Both are allow-list filters, not redaction: an invisible note is absent from lookups, queries, links, tags and counts. A note that is not permitted cannot be inferred from a missing link, because the link is absent too.
+
+Global scripts, feeds and tools are the other side of the boundary. A global script runs on every page, so it must not depend on private data; `GlobalScripts` is evaluated with `NoVault`. A feed item is plain text and unshared. A tool's write, when one is produced, is checked, bounded, applied in one transaction, and, unless it is the chat's own text, approved by a person.

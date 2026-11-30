@@ -1,0 +1,154 @@
+# Coqui source - vault and notes
+
+This is the data layer: one SQLite connection per open vault, the schema, the single write path, and the bookkeeping that keeps links, script dependencies, search and backups correct.
+
+Read: `db.rs`, `vault.rs`, `note/mod.rs`, `writes.rs`, `links.rs`, `deps.rs`, `search.rs`, `locked.rs`, `backup.rs`, `session.rs`, `app_data.rs`.
+
+## A vault
+
+A **scratch vault** is `Connection::open_in_memory()` followed by `db::init`. Nothing touches the disk. A **saved vault** is a SQLCipher file opened with a passphrase.
+
+`vault::Session` is what an open vault is:
+
+<code>
+pub struct Session {
+    pub conn: Connection,
+    pub path: Option<PathBuf>,          // None for a scratch vault
+    pub pages: PageCache,               // included-note pages kept while nothing changes
+    pub last_viewed_file: Option<LastViewedFile>,
+    pub safe_mode: bool,                // scripts do not run
+    pub open: locked::Open,             // keys of locked notes that are open
+}
+</code>
+
+`AppState` holds `Arc<Mutex<Option<Session>>>`. The connection is not shareable, so every command takes the lock for the work it does. `vault::hold` is the only way in: it waits, rolls back a transaction a panic left behind, clears the poison, and registers the vault with `perf` for this thread.
+
+`session.rs` owns the vault **tabs**. Each tab has an id, its own `AppState`, and a page in an iframe. Commands carry `vaultId`, and `VaultState` resolves that id to the tab's connection before a task is spawned. The MCP server and other services with no page use the foreground tab (`session::active`).
+
+The list of known vaults is a small JSON file in the app data folder. It holds paths only. Forgetting a vault removes the path; the file stays on disk.
+
+### Encryption
+
+`db.rs` pins SQLCipher 4's settings: 4096-byte pages, PBKDF2-HMAC-SHA512 with 256,000 rounds, HMAC-SHA512 over each page, AES-256. They are not stored in the file, and they are repeated in `export/src/main.rs`. Changing them requires a new `FORMAT` and a migration that can still read the old ones.
+
+A wrong passphrase and a file that is not a vault give the same error on purpose.
+
+### Format and upgrades
+
+`FORMAT` is `1`. It lives in `app_data` under the `vault` namespace. A vault from a newer app is refused before anything is written; a vault with no format is migrated. `db::init` runs in one `Scope`, so the upgrade is all or nothing. A backup is made before the upgrade, and if the backup fails the vault is left alone.
+
+`init` also registers SQL functions (`allen`, from `teke-time`), adds columns that older vaults lack, settles time fields, sets up the search index, and indexes edges once for vaults that predate them.
+
+## The schema
+
+The core tables:
+
+<code>
+app_data       (namespace, key) -> value                 -- app-private, not reachable by notes
+notes          (id, revision, title, content, content_type, created, modified, data, data_hash)
+note_tag       (note_id, tag)
+note_edge      (src_id, dst_id, kind, ord, written)
+note_dep       (src_id, kind, key)                       -- kind: title | query
+note_field     (note_id, name, ord, value_type, value_text, value_num,
+                value_bool, value_time_start, value_time_end,
+                value_zone, value_wall_start, value_wall_end)
+</code>
+
+Plus the search tables (`note_search_key`, `note_search_dirty`, the FTS5 `note_search`) from `search.rs`, and the performance database, which is a separate file.
+
+Some details matter:
+
++ **Titles.** There is a unique partial index on `title` where the title is not empty. Titles are exact and case-sensitive; `Title` and `title` are two notes. An untitled note is allowed by the index, but `write_note` gives every new note a title (`Note`, `Note/1`, ...), and refuses to blank an existing one.
++ **Revision.** Every save increments `notes.revision`. The page sends the revision it read; `unchanged_since` refuses a save over a newer one. A note rewritten by someone else's rename gets a new revision but keeps its `modified` time, because the user did not change it.
++ **Edges.** A link is stored by the target as *written* in `note_edge.written`, and by `dst_id` when a note has that title now, or `NULL` while none does. Renaming can therefore leave a link dangling and later resolve it when a note takes the title. `kind` is `link` for a link in text or a field, and `script` for a link a script's page made.
++ **Fields.** A field has one row per value; the current app writes `ord = 0`. The value is kept as text in `value_text`, and also in the typed column for its kind. A time keeps UTC `value_time_start`/`value_time_end` for comparison, and the wall-clock span and optional zone that were written, so a floating time stays floating and a zoned time survives a daylight-saving change.
++ **`data`.** An image note keeps its bytes here, with `data_hash` to find the same bytes again. A locked note keeps its ciphertext block here. A text note has neither.
+
+## Writing a note
+
+`note::write_note` is the one save path for ordinary notes. It is one transaction, and these are its steps.
+
++ **Check fields.** A user note may not set `coqui:system`; only a shipped note may. Any field named in `fields::RESERVED` (`title`, `created`, `modified`, `tags`, `id`, `size`, `type`, `content`) is refused, with a suggestion to prefix the name (`book.title`).
++ **Check the type.** An image note cannot be made or changed by saving, and cannot become text. A locked note is only made or opened by `locked.rs`; saving one as ordinary text is refused. An unknown type is refused.
++ **Settle the title.** A new note with no title gets the first free `Note`, `Note/N`. An existing note cannot be blanked. A title that is taken is an error. `links::title_problem` rejects `|`, `[`, `]`, `"` and line breaks.
++ **Rewrite links on a rename.** If the title changed and is not empty, the note's own text and fields follow the new title. Then every other note that points at the old title, or mentions its quoted form in Scheme, is rewritten: links in text, links in fields, and headings of the form a link can hold. Tags are titles too, so `note_tag` rows are updated. `icon` fields naming the note are updated, and a chat's model reference is updated. Rewritten notes get a new revision.
++ **Write the row.** `INSERT ... ON CONFLICT DO UPDATE` writes the row with `revision = revision + 1` and a fresh `modified`.
++ **Write tags and fields.** Tags are deleted and reinserted, trimmed and deduplicated. Fields are deleted and reinserted from their text, with their type inferred by `rana::fields::infer`.
++ **Reindex links.** `reindex_edges` deletes the note's `kind = 'link'` edges and scans its text (only when the type is markup) and every field, using the parser's recorded link spans. External URLs are not edges.
++ **Resolve waiting links.** If the note has a title, edges that were dangling with that written title now get its id.
+
+`Scope` is the transaction helper: it uses `BEGIN`, or a `SAVEPOINT` when a transaction is already open, so several saves can be one all-or-nothing change. Dropping it without `commit` rolls back.
+
+Deleting a note is `delete_with_owned`. For an ordinary note it is one `remove_note`; for a REPL note it first finds the chats the session owns (`repl.owner`) and deletes them after the session, because those chats are the session's own and are listed nowhere else.
+
+## Fields and times
+
+`rana::fields::infer` reads a field's text as:
+
+| Text | Kind
+|---|---|
+| quoted with `"` | text, quotes removed
+| `true`, `#t`, `false`, `#f` | boolean
+| a number that prints back exactly | number
+| `2026-11-09`, `2026-11-09T14:30`, `2026-11-09 14:30:15`, `T14:30` | time span
+| anything else | text
+
+A date is the whole day. A time with no zone is **floating**: it means that reading wherever the reader is. A zone after the time (`15:00 ET`, `15:00 America/New_York`) anchors it to one moment, and the IANA name is kept, not an offset. `zones.rs` maps the short US names and UTC; anything else must be an IANA name.
+
+`when_of` tells the field editor whether a time is `floating` or zoned. An empty cell is absent, not zero.
+
+## Links, backlinks and dependencies
+
+`links.rs` asks the parser rather than scanning text with its own rules, so what renders as a link and what is indexed as one cannot disagree. It handles `<link to="...">`, `[[Title]]` and `<view note="...">` / `{{Title}}`.
+
+`deps.rs` keeps what a page's scripts read:
+
++ titles looked up, whether found or not;
++ queries run, reduced to their conditions;
++ the note links the script's page held;
++ whether any script ran at all.
+
+A save calls `deps::touch` before writing to learn what the old note looked like to each recorded query, writes, then calls `refresh_after_write`. That rebuilds the note's own page, stores its computed links and dependency rows, and repeats for every note whose scripts read something that changed. A page whose computed links changed counts as changed in turn, so the refresh follows the chain, once per note, with a cap of 100 notes so one save cannot start an unbounded cascade.
+
+Rendering is never stored, so it cannot go stale. What is stored, and refreshed, is what other things read: edges and dependency rows.
+
+## Search
+
+The index is FTS5 with `contentless_delete`, keyed by `note_search_key.n` rather than a `notes` rowid, because a backup or a scratch export can renumber rows. Triggers do not index text; they only add a note to `note_search_dirty`. `search::flush` reads each dirty note once, updates its row, and clears the marks. This makes a save cheap and a search correct.
+
+What is indexed: title, content, tags, and field names and values. `coqui:` fields are left out. A locked note has no text in the vault, so only its title is found. The search expression turns typed words into prefix matches, so `soup pot` finds words starting with each.
+
+Search results never decrypt anything and never run a script.
+
+## Locked notes
+
+A locked note is a row of type `vnd.note-encrypted` with no text. Its content, real type and fields are in a JSON block in `data`, encrypted as two separate parts:
+
++ `source`: the note's editable content;
++ `page`: the note as it was last drawn, which is what an export carries.
+
+PBKDF2-HMAC-SHA-256 with 600,000 rounds and a random 16-byte salt derives a 32-byte key; AES-256-GCM seals each part with its own nonce and associated data that binds it to the version, the part and the salt. A part cannot be swapped for the other one.
+
+The key is kept in `Session.open` from opening until locking again or closing the vault. The password is never stored. The title, tags and `coqui:` fields stay in the clear so lists and links keep working. To everything that reads text (search, queries, scripts, transclusion, MCP, chat) a locked note simply has none, open or closed.
+
+`write_note` refuses to touch a locked note; only the `locked` commands may. A save from the page that arrives after the note locked itself is refused with `this note is locked: unlock it first`, which `ui/note.js` recognizes.
+
+## Backups
+
+A copy is made when a vault is opened, before any migration, and when it is closed if it changed. It is `VACUUM INTO` a new file, encrypted with the same passphrase, then opened and checked before it counts. Only after a good copy are older ones let go, so a damaged vault cannot push out a good backup.
+
+Kept: the newest three, the last of each of the last seven days, and the last of each of the last four weeks. Backups live in the app data folder under a hash of the vault's path. Restoring writes a new file and overwrites nothing. Deleting a vault leaves its backups.
+
+## The page cache
+
+`pages.rs` keeps the resolved page of an included note. A page is valid only while the vault has not changed: the cache compares SQLite's `total_changes()` count and empties when it moves. An entry also keeps the source text it was built from and expires after a minute, because a relative time ("3 days ago") changes without a write.
+
+## App-private data
+
+`app_data` is `(namespace, key) -> value` in the vault file but outside the note tables. Notes, queries and scripts cannot reach it. It holds the vault format, built-in-note markers, the search-index marker, last-viewed-file state and similar per-vault facts. A value that is the same for every vault, and changes only with the app, belongs in a constant instead.
+
+## Performance data
+
+`perf.rs` keeps a separate `performance.sqlite` in the app data folder. It holds counts, sizes and times only: never a title, a search, or note text. A statement is stored by its shape, with literals replaced by `?`. It is written on open, close, once a day, and when the Performance page asks; commands that are felt (open, search, render, save) are timed to the microsecond. The page is `ui/performance-page.js`.
+
+It is deliberately outside the vault so backups, exports and syncing do not carry it, and so measuring the vault does not change the thing measured.

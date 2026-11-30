@@ -1,0 +1,158 @@
+# Coqui source - markup
+
+Two crates make a page. The `rana` crate owns the language and the HTML writer; `src-tauri/src/markup/` owns everything that needs the vault. The split is deliberate: `rana` has no database and no app state, so it can be tested and reused.
+
+Read: `../rana/src/markup/mod.rs`, `block.rs`, `inline.rs`, `tag.rs`, `views.rs`, `table.rs`, `list.rs`, `comment.rs`, `print.rs`, `../rana/src/node.rs`, then `src-tauri/src/markup/mod.rs` and `passes.rs`.
+
+## The parse
+
+`rana::markup::parse_full_with` returns a `Parsed`:
+
+<code>
+pub struct Parsed {
+    pub tree: Node,
+    pub errors: Vec<Diag>,              // line number and message
+    pub links: Vec<LinkRef>,            // byte span and written target
+    pub scripts: Vec<Range<usize>>,     // body ranges, so a script can be run and formatted
+    pub tasks: Vec<TaskMark>,           // where each [ ] or [x] is
+    pub imports: Vec<usize>,            // offset of each <image path="...">
+    pub tables: Vec<Range<usize>>,      // tables at the top of the note, for alignment
+    pub drafts: Vec<Draft>,             // draft scripts, open tag and end
+}
+</code>
+
+The parse is byte-oriented and every span is a byte offset into the original source. That is what lets a rename rewrite a link in place and what keeps editor diagnostics on the right line.
+
+`rana::markup::open_block_with` is the parser's answer to a different question: if one more character came after the text, where would the block still being written start? It is what WYSIWYG mode uses to split finished blocks from the one in progress. `markup::open_block` wraps it and converts the byte offset to UTF-16 code units, because that is how CodeMirror counts.
+
+`Options` is the host's two decisions:
+
++ `inline_tags`: which custom tags scripts defined as inline. Without it, the parser cannot know that `<red>` flows in a sentence.
++ `file_url`: how an absolute path becomes an address. Coqui serves it from the `media://` scheme.
+
+### Comments first
+
+Comments are found before anything else and replaced by spaces of the same byte length (`comment::mask`). The parser then reads the masked text, so every offset still points at the original. A comment is not recognized inside code, `<pre>`, `<script>`, math, `@(...)` or an attribute value. A comment that is never closed is text.
+
+### Blocks, then inline
+
+`block::blocks` reads the page a line at a time: headings, quotes, fences, lists, definition lists, tables, block tags and paragraphs. A paragraph is handed to `inline::inline`, which handles the marks, code spans, math, links, transclusions, entities and inline tags.
+
+The language is more than the user guide shows. Besides the marks in `examples/how-to-write.rana`, the parser has:
+
++ fenced code with triple backticks, with an optional language (`scheme` gives a coloured block);
++ `,,subscript,,` and `^^superscript^^`;
++ `$...$` for inline TeX, and `$$...$$` for a displayed equation;
++ `{{Note::field|name=value}}` as a transclusion, and `[[Label|Title]]` as a link.
+
+The guide is the user-facing subset; `MARKUP_SPEC.md` is the full grammar.
+
+### Tags
+
+`tag.rs` reads an opening tag, its attributes, and finds its closing tag. A tag opens only when `<` is followed by a letter. Three properties come from `views::REGISTRY`:
+
+| Property | Means
+|---|---|
+| `inline` | Flows in the paragraph by default
+| `raw` | The body is verbatim; no marks or inner tags
+| `void` | No body; ends with `/>`
+
+A registered tag renders as its view. Any other tag becomes a `note-custom` node, which the resolve pass either expands (a script defined it) or strips while keeping the body. That is why a tag with no view is not an error.
+
+### Formats cannot cross a tag boundary
+
+A mark opened outside a tag cannot close inside it, and the reverse. `**bold <em>x</em>**` is fine because the mark is closed outside; `**bold <em>x**</em>` is an error. Formats nest only where the grammar allows it.
+
+### Errors
+
+An unclosed tag, a format opened inside a tag and left open, a reserved tag name, a bad attribute, or a missing required value becomes a `Diag`. `parse_with` puts the errors above the page as `div.error` lines. The rest of the page still renders, and the note can always be saved. A `link` with no target keeps its label and is an error.
+
+## The node tree and the writer
+
+`rana::node::Node` is one of:
+
+<code>
+enum Node {
+    Text(String),
+    Element { tag: String, attrs: Vec<(String, String)>, children: Vec<Node> },
+    Fragment(Vec<Node>),
+}
+</code>
+
+`node::to_html` is the only function that writes HTML. It:
+
++ escapes `&`, `<`, `>` and `"` in every text and attribute;
++ allows only the tags in `TAGS`, the attributes in `ATTRS`, and a few host-added attributes (`data-*` used by the page);
++ allows only `http`, `https`, `mailto`, `media://` and relative URLs for links (`url_ok`);
++ allows only `media://` and relative paths for media (`src_ok`), so a page asks no server for anything;
++ filters CSS declarations through `STYLE_PROPS`, `STYLE_FUNCTIONS` and `value_ok`; `url()`, `!important`, `@`, comments and escapes are refused;
++ turns the host's `@scope` / `coqui-rules` element into a scoped style block.
+
+A script builds nodes with `html.rs`; it can never hand the writer a string of HTML. The writer escapes text, so a script's `:style` or a field value cannot become markup.
+
+## The resolve pass
+
+`src-tauri/src/markup/passes.rs::resolve` walks the parsed tree once with a `Vault`, then does the passes that need the finished tree.
+
+The order matters:
+
++ **`require_first`**: a Scheme library required by the page is loaded before any script runs.
++ **`walk`**: the one traversal. It runs `<script>` nodes, replaces `<view>` and transclusions, resolves `<input>`, expands `<image note>`, fills table formulas, expands `<note-index>`, and expands the built-in UI tags.
++ **`expand_custom`**: tags scripts defined with `def-xml` are expanded, wherever they are used. A tag used inside its own expansion is an error, not a loop.
++ **`split_paragraphs`**: a paragraph that now holds a block is split, as the parser would have done if it had known what a script would build.
++ **`note_index::splice`** and **`merge_lists`**: a `<note-index>` alone in a list becomes that list's items; adjacent lists of the same kind merge across included notes.
++ **`populate_toc`**: `<toc/>` is filled from the headings of the page.
++ **`stamp_tasks`** and **`stamp_imports`**: each task box and each image of a file gets the note id and source offset the page needs to change it.
++ **`scope_styles`**: if a script wrote style rules with `def-css`, the page is wrapped in a scoped container and the rules go inside it.
+
+### Inclusion and scope
+
+`<view note="X" field="f"/>` and `{{X::f}}` are resolved by `show.rs`. The included note becomes a page with its own scope: inputs inside it bind to it, its scripts run in its own session, and links in it are its links. The stack of active view keys starts with the note itself, so a note cannot include itself. A cycle, a missing note, a missing field, or nesting deeper than eight levels becomes a placeholder card in that place, never an error that stops the page.
+
+The same idea applies to a `view` of a field: the field text is read as markup and resolved with *that note* as the scope. A link or an input in a field belongs to the note the field is on, not the note showing it.
+
+### Inputs and views
+
+`bind.rs` checks the tag at parse time against the field's inferred category. The host looks at the current value and chooses a control. A control from another category is an error and the default control is shown. A field that does not exist takes the kind of the control chosen. Inputs change the note only while it is being read, never while it is being edited.
+
+`view` has two layouts. With `field`, it flows inline by default; without it, it is a block showing the note's whole page. `inline` and `block` override either way.
+
+### Formulas
+
+`sheet.rs` finds table cells that start with `=`, compiles the expression to Scheme, and replaces the cell with the answer; the source stays in the tooltip. Cell names are spreadsheet names (`B2`, `B2:C6`, `B` for a whole column below the header), and `COL "Header"` names a column. `SUM`, `AVG`, `MIN`, `MAX` and `COUNT` are case-insensitive; everything else is the ordinary script language. An empty cell is 0 alone and omitted from a list; text where a number is needed is an error; a circular reference is an error in the cell.
+
+### Built-in page tags
+
+`rana`'s registry has the language's own tags: `link`, `image`, `audio`, `video`, `code`, `script`, `math`, `input`, `view`, `hr`, and HTML's formatting and container tags.
+
+Coqui adds the rest in `markup/ui.rs`, and they are expanded during resolve:
+
+| Group | Tags
+|---|---|
+| Layout and emphasis | `callout`, `well`, `card`, `banner`, `quote`, `toggle`, `columns`, `col`, `tabs`, `tab`, `spoiler`, `badge`, `pill`, `kbd`, `progress`, `stat`
+| Page furniture | `backlinks`, `toc`, `note-index`, `chart`
+| Note features | `interstitial-log`, `citation`, `view`, `input`
+
+`markup/chart.rs` normalizes a chart to JSON that `ui/charts.js` hydrates with ECharts. `markup/interstitial_log.rs` turns the note's time-named fields into the journal table. `markup/note_index.rs` runs one query and draws a list or a title tree, so a table of contents fills itself.
+
+## Printing
+
+`rana::markup::print` is the other direction: a node tree back to note text. It is not a pretty-printer for arbitrary HTML. It writes only what a note can say, and it verifies its own work: the text it produces is parsed again and must give the same page. A tree with no spelling (a line break in a table cell, bold glued to a letter) is refused with what would differ, not written as something close.
+
+This is what `Extract` and the editor's formatter use, and what keeps a round trip honest.
+
+## Tests worth reading
+
+`src-tauri/src/markup/tests.rs` is the executable specification. It covers:
+
++ formatting and nesting, and marks that must not fire (`user_profile_id`, `2 * 3`);
++ a tag's lexical scope and unclosed-tag errors with line numbers;
++ comments inside and outside code and scripts;
++ links in tables, quotes, headings and fields, and links that must not be found;
++ transclusion loops, depth, and the note in scope;
++ unsafe input never reaching the page;
++ every cut of a real note parsing without a panic;
++ every built-in tag appearing in the guide and the spec;
++ the guide rendering without running any of its scripts.
+
+The last one is important: a guide that demonstrates a tag must not execute it.

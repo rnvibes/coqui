@@ -1,0 +1,117 @@
+# Coqui source
+
+A map of the source code, written for someone about to change it. It is not the user guide: the user guide is `examples/how-to-write.rana`, and the reference pages are in `docs/`.
+
+This was written on 2026-11-30 from the checkout at commit `18bfe5d`, reading the Rust and JavaScript as it stands. Counts are rough and will move.
+
+## The three repositories
+
+Coqui is one of three checkouts that sit side by side. `src-tauri/Cargo.toml` finds the other two by relative path, and `siblings.txt` records the commits this checkout was last tested with.
+
+| Directory | Is | What Coqui uses
+|---|---|---|
+| `coqui/` | this app: the Tauri shell, the Rust core, the page | everything below
+| `rana/` | the Rana language: text in, a node tree out, and the only HTML writer | `rana::markup`, `rana::node`, `rana::fields`, `rana::zones`
+| `teke/` | the local model engine over `llama.cpp`, with `teke-chat`, `teke-select` and `teke-time` | chat turns, model choice, GGUF headers, Allen interval relations
+
+`src-tauri/vendor/steel-core/` is a patched copy of the Scheme engine. The patch is Coqui's own; read `vendor/steel-core/COQUI.md` before touching it.
+
+## The shape
+
+<code>
+ ui/*.js  (webview)
+    |  invoke("command", args)      listen("coqui:event")
+    v
+ src-tauri/src/main.rs             one command table
+    |
+    |  session.rs: one open vault per tab, each behind a Mutex
+    v
+ note/ markup/ script/ query/ deps/ search/ ...     the Rust core
+    |
+    v
+ SQLite (SQLCipher file, or in memory)              db.rs
+</code>
+
+The page is plain JavaScript, not a framework. The backend is a set of Tauri commands, each a Rust function with `#[tauri::command]`, listed once in `invoke_handler()` in `main.rs`. The page calls them through `ui/bridge.js`. The wiring test (`wiring.rs`) runs the real command list and fails when the page names a command that is not there.
+
+App and script events travel on one channel, `coqui:event` (`events.rs`). An event is a topic and a JSON payload; `ui/events.js` gives it to whoever asked for that topic. A new kind of event is a new topic, not a new Tauri listener. A few page-lifecycle events have their own names (`session:changed`, the chat stream and tool-approval events), because they belong to a page rather than to the app's event bus.
+
+## Layers
+
+| Layer | Path | Job
+|---|---|---|
+| App shell | `src-tauri/src/main.rs`, `session.rs`, `vault.rs`, `instance.rs`, `capture.rs` | windows, menus, vault tabs, quick capture, one running copy
+| Storage | `db.rs`, `note/`, `writes.rs`, `search.rs`, `links.rs`, `deps.rs`, `backup.rs`, `locked.rs`, `app_data.rs` | the schema, saving, renames, the index, backups, locked notes
+| Markup | `../rana/src/markup/`, `src-tauri/src/markup/`, `html.rs`, `htmlview.rs` | parse, resolve against the vault, build HTML
+| Scripts | `script.rs`, `dialect.rs`, `query.rs`, `scheme_refs.rs` | Steel, the Scheme dialect, queries, and the reads a script makes; writes are now MCP's path
+| Pages | `note/render.rs`, `content_type.rs`, `markup/ui.rs`, `markup/sheet.rs`, `markup/show.rs` | a note as HTML, and the tags a page can hold
+| Files | `import.rs`, `import_text.rs`, `pdf.rs`, `epub.rs`, `ooxml.rs`, `org.rs`, `markdown.rs`, `mdview.rs`, `media.rs`, `files.rs` | bringing files in, showing them, serving media
+| Outside | `citation/`, `feed.rs`, `net.rs`, `chromium/`, `html_export/` | references, RSS and Atom, the network, a browser, export
+| Chat | `llm/`, `model_note.rs`, `model_pool.rs`, `model_setup.rs`, `chat_jobs.rs`, `shell.rs`, `mcp.rs`, `audience.rs` | local models, tool calls, MCP
+| The page | `ui/` | editor, reader, sidebar, settings, REPL and chat front ends
+| Tests | `src-tauri/src/*/tests.rs`, `ui/test/`, `ui/harness/`, `snapshot.rs`, `roundtrip.rs`, `wiring.rs` | see [[Coqui source - tests and builds]]
+
+The Rust side is about 51,000 lines in 102 files; the hand-written JavaScript is about 13,500 lines. The generated `ui/lang/*-parser.js` files are not hand-edited: `pnpm grammar` makes them from `ui/lang/*.grammar`.
+
+## A note's life
+
+Reading a note:
+
++ The page asks for the note (`get_note`) or for a page (`render`).
++ `note::load_note` reads the row, its tags and its typed fields.
++ `content_type::page` picks the reader: Rana markup, Markdown, plain text, or a special type such as a REPL or calendar.
++ `markup::parse` turns the text into a `Node` tree. It also lists errors, links, scripts, tasks, tables and image imports.
++ `markup::resolve` walks the tree against a `Vault`: it runs scripts, includes other notes, expands custom tags, binds inputs, fills sheets and note indexes, and marks styles.
++ `markup::mark_links` marks links to existing notes, and links that are only a promise.
++ `node::to_html` writes the page. It is the only code that writes HTML.
++ The page decorates the result in JavaScript: KaTeX for math, ECharts for charts, Lezer for code colour, and small behaviours for images, tasks, inputs and log boxes.
+
+Saving a note:
+
++ The editor builds a `NoteIn` and calls `save_note` with the revision it started from.
++ `note::unchanged_since` refuses a save over someone else's change.
++ `note::write_note` opens a `Scope` (a transaction or a savepoint), validates the note, writes the row, tags and fields, and reindexes the note's links.
++ A rename rewrites the old title wherever it names the note: links in text and fields, tags, Scheme string titles, `icon` fields and model references.
++ `deps::refresh_after_write` rebuilds the notes whose scripts read what changed, so computed links and dependency rows stay right.
++ Rendering is not stored. The next reader builds the page again.
+
+## Five rules that hold the design together
+
+<callout type="note" title="Read these before changing anything">
+These are not style preferences. Each one has tests and a reason.
+</callout>
+
++ **One HTML writer.** Parsers and scripts make `rana::node::Node` values. Only `rana::node::write_html` turns one into HTML, escaping text and allowing only listed tags, attributes, URL schemes and CSS properties. Do not build HTML strings anywhere else.
++ **Drawing never acts.** A page is drawn every time it is shown, so a script that ran in a page may not click, scroll, write, make a note or import from the browser. Those calls go through `script::may_act` and work only in a REPL input, a chat call or a tool.
++ **Scripts are sandboxed.** Each note page gets an engine; `Engine::new_sandboxed()` has no files, processes, network or JavaScript. It sees the vault only through `Vault`, and the vault filters what a narrow audience may see.
++ **The vault is the truth; the page is derived.** Notes, tags, fields, edges, dependencies and the search index are stored. A rendered page is not, except for locked-note exports. Anything derived from scripts is refreshed on save, not on read.
++ **A title is an identity.** Links, tags and several fields name notes by exact, case-sensitive title. Renaming is a graph rewrite in one transaction. There is no stable public name other than the id, and links do not use it.
+
+## The command boundary
+
+Every page action is a command. The names are snake case and are the same in `main.rs`, `ui/note.js` and the wiring test. Commands that touch the vault take `VaultState`, which resolves the `vaultId` the page sent to one tab's connection; a command with no `vaultId` uses the default vault, which is what the wiring harness does.
+
+Commands that can take time are `async`; those that touch the vault usually move the database work to `tauri::async_runtime::spawn_blocking`. The connection is held inside `vault::hold`, which also rolls back a transaction a panic left open and tells `perf` which vault this thread is working in.
+
+Some powers are deliberately not reachable from a note. Transferring notes between vaults checks that the caller is the main window. Deleting a vault, locking a note and changing its password have no Scheme or MCP route at all; their guard is the command surface, not a label check inside the function.
+
+## Where to start reading
+
++ For the data model, read `db.rs` first, then `note/mod.rs` (`write_note`), then `deps.rs` and `search.rs`.
++ For the language, read `../rana/src/markup/mod.rs`, then `block.rs` and `inline.rs`, then `../rana/src/node.rs`. Then read `src-tauri/src/markup/passes.rs`.
++ For scripts, read the `Session` and `exchange` parts of `script.rs`, then `html.rs`, then `writes.rs`.
++ For the page, read `ui/main.js`, then `ui/session.js`, then the first half of `ui/note.js`.
++ For the chat, read `llm/mod.rs`, then `llm/turn.rs`, then `mcp.rs`.
+
+## The notes
+
+| Note | Covers
+|---|---|
+| [[Coqui source - vault and notes]] | the schema, saving, renames, edges, dependencies, search, locks, backups, sessions
+| [[Coqui source - markup]] | the Rana parser, the node tree, the writer, the resolve pass, built-in tags
+| [[Coqui source - scripts]] | Steel, the dialect, the vault API, queries, writes, libraries, the REPL
+| [[Coqui source - pages]] | how a page is built, content types, views and inputs, sheets, calendars, journals, templates
+| [[Coqui source - files and the outside]] | imports, viewers, media, references, feeds, the browser, export
+| [[Coqui source - the page]] | the JavaScript shell, editor, sidebar, settings, chat and REPL front ends
+| [[Coqui source - chat and tools]] | local models, turns, tools, shell access, MCP, audiences
+| [[Coqui source - tests and builds]] | the test layers, snapshots, the harness, how to build and run
