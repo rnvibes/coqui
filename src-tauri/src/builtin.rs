@@ -1,4 +1,4 @@
-//! Notes that ship with the app. A new vault gets two, the guides: ordinary notes with fixed ids, seeded only when
+//! Notes that ship with the app. A new vault gets three, the guides: ordinary notes with fixed ids, seeded only when
 //! missing, so the user's edits are never overwritten and renaming one does not bring the original back.
 //!
 //! The app also keeps two notes for itself, never listed and never searched: the settings (`builtin:settings`, written by
@@ -76,6 +76,14 @@ pub const BUILTINS: &[Builtin] = &[
         id: "builtin:how-to-write-scheme",
         title: "How to write scheme",
         content: include_str!("../../examples/how-to-write-scheme.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[],
+    },
+    Builtin {
+        id: "builtin:common-gotchas",
+        title: "Common gotchas",
+        content: include_str!("../../examples/common-gotchas.rana"),
         content_type: crate::content_type::NOTE,
         fields: &[],
         tags: &[],
@@ -591,11 +599,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_vault_has_the_two_guides_and_nothing_else_it_lists() {
+    fn a_new_vault_has_the_guides_and_nothing_else_it_lists() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
         let titles: Vec<String> = conn.prepare("SELECT title FROM notes ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
-        assert_eq!(titles, ["@:/template/chat", "How to write a note", "How to write scheme"]);
+        assert_eq!(titles, ["@:/template/chat", "Common gotchas", "How to write a note", "How to write scheme"]);
         let internal = internal_ids(&conn).unwrap();
         assert!(internal.contains(CHAT_DEFAULTS_ID) && internal.contains(SETTINGS_ID) && !internal.contains(guide().id));
         let id = find_note_id(&conn, "How to write a note").unwrap();
@@ -744,9 +752,25 @@ mod tests {
         let (resolved, dangling): (i64, i64) = conn
             .query_row("SELECT count(dst_id), count(*) - count(dst_id) FROM note_edge WHERE src_id = ?1", [guide().id], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
-        // four links name the guide itself (two as tags, two in double brackets) and one names a note that does not exist;
-        // the URL is not an edge, and the examples inside code tags are not links
-        assert_eq!((resolved, dangling), (4, 1));
+        // four links name the guide itself (two as tags, two in double brackets), one names Common gotchas and one names a
+        // note that does not exist; the URLs are not edges, and the examples inside code tags are not links
+        assert_eq!((resolved, dangling), (5, 1));
+    }
+
+    #[test]
+    fn common_gotchas_links_only_to_the_guides_and_runs_nothing() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        let gotchas = &BUILTINS[2];
+        let mut stmt = conn.prepare("SELECT n.title FROM note_edge e LEFT JOIN notes n ON n.id = e.dst_id WHERE e.src_id = ?1").unwrap();
+        let mut to: Vec<Option<String>> = stmt.query_map([gotchas.id], |r| r.get(0)).unwrap().flatten().collect();
+        to.sort();
+        // every example in it is in backticks, so the only links are to the two guides
+        assert_eq!(to, [Some("How to write a note".to_string()), Some("How to write scheme".to_string())]);
+        let parsed = crate::markup::parse_full(gotchas.content);
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let html = crate::node::to_html(&parsed.tree);
+        assert!(!html.contains("<view") && !html.contains("<script"));
     }
 
     #[test]

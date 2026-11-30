@@ -4389,6 +4389,43 @@ mod tests {
         assert_eq!(run_plain("(map (lambda (x) (+ x 1)) '(1 2 3))").unwrap(), "(2 3 4)");
     }
 
+    /// Every script in the Common gotchas guide (examples/common-gotchas.rana) does what the guide says it does.
+    #[test]
+    fn the_common_gotchas_are_true() {
+        // a view is not a value
+        assert!(with_vault("(time-format (field :created) \"%Y\")").is_err());
+        assert!(with_vault("(+ (field :dose) 1)").is_err());
+        assert_eq!(with_vault("(time-format (note-created) \"%Y\" :zone \"UTC\")").unwrap(), "2026");
+        assert_eq!(with_vault("(+ (note-field *self* :dose) 1)").unwrap(), "76");
+        assert_eq!(with_vault("(+ (note:read :dose) 1)").unwrap(), "76");
+        // reading a field
+        assert!(with_vault("(note-field :created)").is_err(), "note-field takes the note first");
+        for good in ["(note-field *self* :created)", "(note-created)", "(note:read :created)"] {
+            assert_eq!(with_vault(good).unwrap(), "2026-01-01T00:00:00Z", "{good}");
+        }
+        assert!(with_vault("(note-field *self* dose)").is_err());
+        for key in [":dose", "'dose", "\"dose\""] {
+            assert_eq!(with_vault(&format!("(note-field *self* {key})")).unwrap(), "75");
+        }
+        assert_eq!(with_vault("(equal? \"75\" (note-field *self* :dose))").unwrap(), "#false");
+        assert_eq!(with_vault("(= 75 (note-field *self* :dose))").unwrap(), "#true");
+        assert!(with_vault("(length (note-field \"Aspirin\" :brand))").is_err());
+        let as_list = |title: &str, field: &str| with_vault(&format!("(let ([v (note-field \"{title}\" :{field})]) (if (list? v) v (list v)))")).unwrap();
+        assert_eq!(as_list("Aspirin", "brand"), "(\"Bayer\")");
+        assert_eq!(as_list("Bromide", "labels"), "(\"x\" \"y\")");
+        assert!(with_vault("(+ (note-field \"Bromide\" :dose) 1)").is_err());
+        assert_eq!(with_vault("(+ (or (note-field \"Bromide\" :dose) 0) 1)").unwrap(), "1");
+        assert_eq!(with_vault("(note-get \"aspirin\")").unwrap(), "#false");
+        // times
+        assert!(with_vault("(time-span-start (note-created))").is_err(), ":created is text");
+        assert!(with_vault("(string<? (note-field \"Bromide\" :when) \"2026\")").is_err(), "a date field is a time-span");
+        assert_eq!(with_vault("(time-span-start (note-field \"Bromide\" :when))").unwrap(), "2026-03-01T00:00:00Z");
+        // queries and lists
+        assert_eq!(with_vault("(note-query '(:tag \"drug\"))").unwrap(), "()", "a quoted query finds nothing, and is no error");
+        assert!(with_vault("(notes->table (note-query) :fields (:title :dose))").unwrap_err().contains("is a keyword, not a function"));
+        assert!(html("(ul %(li (note-title _)))").is_err());
+    }
+
     #[test]
     fn errors_come_back_as_text() {
         assert!(!run_plain("(+ 1 \"a\")").unwrap_err().is_empty());

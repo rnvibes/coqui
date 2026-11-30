@@ -1,6 +1,6 @@
 # How to write scheme
 
-Quick recipes for the things you do most in a wiki. Each one is a script you can paste into a note. The full reference is the scripts guide; this is the short version, and it comes after [[How to write a note]].
+Quick recipes for the things you do most in a wiki. Each one is a script you can paste into a note. This is the short version, and it comes after [[How to write a note]]; the full reference is `docs/SCRIPTS.md`, in Coqui's source.
 
 ## Where scheme goes
 
@@ -8,7 +8,7 @@ Quick recipes for the things you do most in a wiki. Each one is a script you can
 |---|---|
 | one value in a sentence | `@(* 6 7)` in the text of a note, which is 42 |
 | a block that builds a page | `<script>` and `</script>` around the code, on their own lines |
-| a list in the sidebar | a note whose script is a `note-query` (see the scripts guide) |
+| a list in the sidebar | a note whose script is a `note-query` (see `docs/SCRIPTS.md`) |
 
 A call is `(function argument ...)`: `(+ 1 2)` is 3. Everything after `;` is a comment.
 
@@ -68,12 +68,15 @@ In a sentence: `We have @(length (note-query :tag "Cardiology")) cardiology note
 |---|---|
 | a note by its title | `(note-get "Vegeta")`, or `#f` if there is none |
 | a field | `(note-field "Vegeta" :power-level)`, or `#f` if it has none |
-| this note's own title and fields | `(note-title)` and `(note-field *self* :dose)` |
+| this note's own title and fields | `(note-title)` and `(note-field *self* :dose)`, or `(note:read :dose)` |
+| when it was made or changed | `(note-created)` and `(note-modified)`, or of another: `(note-created "Vegeta")` |
 | the tags | `(note-tags)` or `(note-tags n)` |
 | show a whole note here | `(note "Vegeta")` |
 | show one field here | `(field 'power-level)` |
 
-A number field is a number, so `(+ (note-field "Vegeta" :power-level) 1)` works.
+A number field is a number, so `(+ (note-field "Vegeta" :power-level) 1)` works. A field with several values is a list, and a date field is a time-span, with `(time-span-start v)` and `(time-span-end v)`. `note-field` always takes the note first; the `note:` functions, such as `note:read`, take it only when it is not this one.
+
+`(field 'power-level)` is different: it puts the field on the page, as `<view field="power-level"/>` does, and is not a value you can work with.
 
 ## A table of notes
 
@@ -112,7 +115,10 @@ Items from a feed are notes tagged `feed-item` (docs/FEEDS.md says how a feed is
 (string-join (map note-title (note-query :tag "drug")) ", ")
 (format :string "%d items, %.2f total" 3 4.5)
 (format :time "%A %-d %B %Y" (note-field "Visit" :scheduled))
+(time-format (note-created) "%Y-%m-%d" :zone "UTC")
 ```
+
+Times are kept in UTC and shown in your own time zone, unless you give `:zone`.
 
 ## Your own function
 
@@ -122,14 +128,26 @@ Items from a feed are notes tagged `feed-item` (docs/FEEDS.md says how a feed is
 (map note-title (filter big? (note-query :has :dose)))
 ```
 
-A function you write is used like any other. To use one in several notes, see Sharing code between notes in the scripts guide.
+A function you write is used like any other.
+
+## Share code between notes
+
+A note of type **Scheme** is a library. Name what it gives with `provide`:
+
+```scheme
+; the note @:/lib/units, type Scheme
+(provide mg->g)
+(define (mg->g x) (/ x 1000))
+```
+
+Then `@(require "@:/lib/units")` anywhere in another note gives it `mg->g`. A `def` with `@{...}`, a `def-xml` or a `def-css` that the library provides becomes a tag, or a style, of every note that requires it. What it does not provide stays inside it.
 
 ## Things that go wrong
 
-- **`'(:tag "x")` as a query**: a quote turns it into a plain list. Write `:tag "x"` straight after `note-query`.
+- **`'(:tag "x")` as a query**: a quote turns it into a plain list, and the query finds nothing, without an error. Write `:tag "x"` straight after `note-query`.
 - **`%(li ...)` as the items of a list**: it is a function, not the items. Put it in `map`, with the notes after it.
 - **A bare word is a name**: `(note-title n)` reads the variable `n`. Text is in quotes.
-- **A field that is not there is `#f`**: guard it with `(if x ... "")` before you do arithmetic on it.
+- **A field that is not there is `#f`**: guard it with `(or x 0)`, or `(if x ... "")`, before you do arithmetic on it.
 - **Brackets**: every `(` needs its `)`. If a script fails, the error says where.
 
-The scripts guide has the rest: images, audio, tools, drafts, your own tags and what a script's reads mean for other notes.
+[[Common gotchas]] has more of these, each with what to write instead. `docs/SCRIPTS.md` has the rest: images, audio, tools, drafts, your own tags and what a script's reads mean for other notes.

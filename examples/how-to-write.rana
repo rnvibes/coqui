@@ -232,7 +232,7 @@ TeX, set by KaTeX. Like code, the body is exactly as typed, so `_`, `*` and `\` 
 <image path="~/Pictures/diagram.png" alt="A diagram of the dose curve"/>
 </code>
 
-A tag with no body ends with a slash, as above. `path` is a file on your computer, and the same goes for sound and video:
+A tag with no body ends with a slash, as above. `width` and `height` are CSS sizes, and a bare number is pixels: `<image path="~/Pictures/diagram.png" width="50%"/>` is half the page wide, `height="12rem"` twelve lines of text high. `path` is a file on your computer, and the same goes for sound and video:
 
 <code>
 <audio path="~/Music/take1.mp3"/>
@@ -241,9 +241,25 @@ A tag with no body ends with a slash, as above. `path` is a file on your compute
 
 Point at an image of a file in a note and a button appears in its upper right corner. Pressing it keeps a copy of the image in the vault, as a note named after the file, tagged with its extension, with fields for where it came from (`coqui:captured-path`), its size and colour, and a photograph's EXIF, such as where it was taken, and the tag becomes `<image note="diagram.png"/>`, which shows the vault's copy even if the file moves or goes away. Images over 10 MB are not kept.
 
-Nothing is shown from the web: a page asks no server for anything. To show a picture from a website, save it to your computer and point at it, or paste it, and keep it in the vault.
+Nothing is shown from the web: a page asks no server for anything, so `<image src="https://...">` is an error. To show a picture from a website, save it to your computer and point at it, or paste it, and keep it in the vault.
+
+Pasting an image while you read a note, or in a REPL, opens a dialog to keep it as an image note, and the note it makes is shown. While you edit a note, a pasted image is kept in the vault straight away, and `<image note="..."/>` is written where the cursor is.
 
 While you type a `path`, starting with `/` or `~/`, the editor lists the files and folders that fit. Press Tab (or Enter) to take the highlighted one; a folder ends in `/` and its contents are listed next.
+
+### Callouts
+
+<code>
+<callout type="tip" title="Before you start">
+Check the dose against the table.
+</callout>
+</code>
+
+A box set off from the page, with a title and an icon. `type` sets its colour and icon: `note` (the default), `info`, `tip`, `warn` or `danger`. `icon="ph-lightbulb"` uses that [Phosphor](https://phosphoricons.com) icon instead, and any other `icon` is shown as written, as `icon="🔥"`. Add `fold` to fold it away under its title, and `open` to start it open.
+
+<callout type="tip" title="Before you start">
+Check the dose against the table.
+</callout>
 
 ### Including another note
 
@@ -318,7 +334,7 @@ A script runs as Scheme. The page shows only its result, as text; the script its
 
 A script builds a page with a function for each tag: `(ul (li "one") (li "two"))`, and `(link "label" :to "Title")` for a link. Text goes in as it is; attributes are a keyword and a value, like `:class "x"`.
 
-To stop typing out a table of rows, write a `<script draft>` that builds it (see the draft scripts in the scripts guide): the box shows the text it makes, and the button "Keep in the note" writes it under the script and switches the script off.
+To stop typing out a table of rows, write a `<script draft>` that builds it (Draft scripts, in `docs/SCRIPTS.md`): the box shows the text it makes, and the button "Keep in the note" writes it under the script and switches the script off.
 
 For a journal, type `:journal` for today's note (or `:journal 2026-11-13` for a day). It holds an interstitial log, written `<interstitial-log/>`: a table of the time of each entry and what happened, with the box to log the next one as its first row. Type in the box and press Enter to log something at the current minute; an entry is a field of the note named like `09:31`, and its text can be a checklist you tick in the log.
 
@@ -332,6 +348,12 @@ You can make your own tags: `(def-xml red-text :tag "red" :renders %(span :style
 
 The Type dropdown in the editor says how a note's text is read. _Rana_ is this markup. _Markdown_ is shown as Markdown and does nothing else: no links to notes, no tags, no scripts. _Plain text_ is shown exactly as typed: no marks, no tags, and no links.
 
+## Locking a note
+
+A note can have a password of its own, besides the vault's. **Encrypt Note…** in the menu at the top right of the note, or `:lock-note`, asks for one. Its text, type and fields are locked; its title and tags stay readable. Turn the switch on to unlock it, and it locks again with `:lock-now`, after ten minutes with nothing done, or when the vault closes. Locked or open, searches, queries and other notes' scripts see none of its text. The password is kept nowhere: forget it and the note is lost.
+
 ## Mistakes
 
 A tag that is never closed, or a mark opened inside a tag and left open, is listed as an error above the note with its line number. The note still shows, and it can always be saved.
+
+If you know Markdown, some of it means something else here, or nothing at all. [[Common gotchas]] lists those, and the slips that are easy to make in a script.

@@ -1,0 +1,78 @@
+# Common gotchas
+
+Things that look right and are not. Each one says what you might write, what you get, and what to write instead. The guides are [[How to write a note]] and [[How to write scheme]].
+
+## Coming from Markdown
+
+Rana looks like Markdown, but much of Markdown is plain text here.
+
+| You write | You get | Write instead |
+|---|---|---|
+| `1. one` | the text 1. one | `+ one`, a numbered item |
+| `- one` | the text - one | `* one`, a bullet |
+| `*italic*` | the stars, as typed | `_italic_` |
+| `[label](https://example.com)` | the brackets, as typed | `<link to="https://example.com">label</link>` |
+| `---` for a rule | a dash and a hyphen | `<hr />` on a line of its own |
+| `#Heading` | the text #Heading | `# Heading`, with a space |
+| two lines one under the other | one line: a single line break is a space | a blank line between them |
+
+## Marks and tags
+
+| You write | You get | Write instead |
+|---|---|---|
+| `**bold**text` | the stars, as typed: a mark closes only before a space or punctuation | `**bold** text`, or `<strong>bold</strong>text` |
+| `<Link to="Vegeta"/>` | nothing: `Link` is not `link`, and a tag with no view shows only its body | `<link to="Vegeta"/>` |
+| `[[vegeta]]` for the note Vegeta | a link to a note that does not exist yet: a title is exact, and case matters | `[[Vegeta]]` |
+| `<image src="https://..."/>` | an error: a page shows nothing from the web | save the picture, then `<image path="~/Pictures/..."/>`, or paste it |
+| `` `@(+ 1 2)` `` | the code as written, not 3: nothing in code runs | `@(+ 1 2)` outside the backticks |
+
+An `<input>` changes the note only while you read it, not while you edit it.
+
+## Scripts: a view is not a value
+
+`field`, `note` and `view` put something on the page. What they give is part of the page, not the value, so nothing can be worked out from it.
+
+| You write | You get | Write instead |
+|---|---|---|
+| `(field :created)` | the time, shown on the page | this is right when all you want is to show it |
+| `(time-format (field :created) "%Y")` | an error: a view is not a time | `(time-format (note-created) "%Y")` |
+| `(+ (field :dose) 1)` | an error: a view is not a number | `(+ (note-field *self* :dose) 1)`, or `(+ (note:read :dose) 1)` |
+
+## Scripts: reading a field
+
+| You write | You get | Write instead |
+|---|---|---|
+| `(note-field :created)` | an error: `note-field` takes the note first, always | `(note-field *self* :created)`, `(note-created)` or `(note:read :created)` |
+| `(note-field *self* dose)` | an error: a bare word is a name, and `dose` is not defined | `:dose`, `'dose` or `"dose"` |
+| `(equal? "75" (note-field *self* :dose))` | `#f`: a number field is a number | `(= 75 (note-field *self* :dose))` |
+| `(length (note-field n :brand))` | an error when the field has one value: one value is the value itself, several are a list | `(let ([v (note-field n :brand)]) (if (list? v) v (list v)))` |
+| `(+ (note-field n :dose) 1)` when `n` has no dose | an error: a missing field is `#f` | `(+ (or (note-field n :dose) 0) 1)` |
+| `(note-get "vegeta")` | `#f`: a title is exact | `(note-get "Vegeta")` |
+
+## Scripts: times
+
+| You write | You get | Write instead |
+|---|---|---|
+| `(time-span-start (note-created))` | an error: `:created` and `:modified` are text, like `"2026-01-01T00:00:00Z"` | `(note-created)` as it is: `time-format` takes it |
+| `(string<? (note-field a :due) (note-field b :due))` | an error: a date field is a time-span, not text | `(time-span-start (note-field a :due))` and compare those |
+| `(time-format (note-created) "%Y")` on a note made at midnight UTC on New Year's Day | the year before, west of Greenwich: times are kept in UTC and shown in your own zone | `(time-format (note-created) "%Y" :zone "UTC")` when the day itself matters |
+
+## Scripts: queries and lists
+
+| You write | You get | Write instead |
+|---|---|---|
+| `(note-query '(:tag "drug"))` | nothing, and no error: the quote makes a plain list | `(note-query :tag "drug")` |
+| `:fields (:title :dose)` | an error: ":title is a keyword, not a function" | `:fields '(:title :dose)`: a list of keywords needs the quote |
+| `(ul %(li (note-title _)))` | an error: `%(...)` is a function, not the items | `(ul (map %(li (note-title _)) (note-query :tag "drug")))` |
+
+## Tags of your own
+
+| You write | You get | Write instead |
+|---|---|---|
+| `<aox place="false"/>` when the parameter has no default | the text "false", which counts as true | give the parameter a default of `#t` or `#f`: then `"true"` and `"false"` are booleans |
+| `<AOx/>` | not your tag: a tag name is lowercase letters, digits and `-` | `<aox/>` |
+| a library function you did not `provide` | an error where it is used: it stays inside the library | add its name to the library's `(provide ...)` |
+
+## The guides themselves
+
+A vault keeps the guides it started with. When Coqui ships newer ones, `:restore How to write a note` (or `:restore-initial-notes`, for all of them) brings them in, and replaces whatever you changed in them.

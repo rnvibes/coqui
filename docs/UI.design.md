@@ -56,7 +56,7 @@ editor of free fields and no way to open the note. A chat is the user's own note
 
 ## A new vault, and an older one
 
-A new vault holds the two guides, "How to write a note" and "How to write scheme", and nothing else it lists.
+A new vault holds the three guides, "How to write a note", "How to write scheme" and "Common gotchas", and nothing else it lists.
 
 An older vault holds the notes the app used to ship to configure itself: themes, fonts, panels, thumbnails, templates
 and the Settings page. When it is opened (`builtin::retire`), those still as shipped are deleted: a note is as shipped

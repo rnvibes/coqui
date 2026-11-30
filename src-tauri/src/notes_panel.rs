@@ -150,7 +150,7 @@ mod tests {
         // the app's own notes show only when asked for, and what it keeps for itself (the settings, the chat defaults) never
         put(&conn, "s", "@:/mine", crate::content_type::NOTE, &[]);
         let all = titles(true, true);
-        assert_eq!(all, ["@:/mine", "Alpha", "Beta", "How to write a note", "How to write scheme"]);
+        assert_eq!(all, ["@:/mine", "Alpha", "Beta", "Common gotchas", "How to write a note", "How to write scheme"]);
         assert!(!all.contains(&"A chat".to_string()) && !all.contains(&"A quote".to_string()));
     }
 
