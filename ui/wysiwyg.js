@@ -1,4 +1,4 @@
-// Writing a Rana note: lists that go on by themselves, Scheme mode inside an `@(...)` (a `(` for a cursor and its
+// Writing a Rana note: lists that go on by themselves, Scheme mode inside an `@(...)` (a `)` for a cursor and its
 // parentheses in colours by depth), and WYSIWYG mode, where the blocks that are done are drawn as the page and only the
 // block being written is text. See docs/WYSIWYG.md.
 
@@ -172,7 +172,7 @@ function inProse(state, at) {
 
 /**
  * Where the `(` is of the `@(...)` that `pos` is inside and that is still open there (not closed before `pos`), or
- * null. This is Scheme mode: the cursor is a `(`, and Enter is a newline.
+ * null. This is Scheme mode: the cursor is a `)`, and Enter is a newline.
  */
 export function schemeOpenAt(state, pos) {
   const { from, to } = paragraphAround(state.doc, pos);

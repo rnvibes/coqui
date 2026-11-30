@@ -20,7 +20,7 @@ cursor at the end ([WYSIWYG.md](WYSIWYG.md)). The eye in the note bar does the s
 
 In a list item, Enter starts the next item with the same marks, Tab and Shift-Tab go a level in and out, and Enter in an
 empty item goes a level out (at the top, out of the list). Inside an open `@(`, Enter is a newline and the cursor is a
-`(`. See [WYSIWYG.md](WYSIWYG.md#lists).
+`)`. See [WYSIWYG.md](WYSIWYG.md#lists).
 
 ## Esc Esc: edit to view
 

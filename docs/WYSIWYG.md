@@ -58,7 +58,7 @@ Marks inside a fence or a raw body are text, and these keys leave them alone.
 
 ## Scheme mode
 
-Inside an `@(` that is not closed at the cursor, the cursor is a `(` instead of a bar, and Enter is a newline: an
+Inside an `@(` that is not closed at the cursor, the cursor is a `)` instead of a bar, the closer still to come, and Enter is a newline: an
 expression can run over lines, until a blank line, which no expression crosses. Its parentheses and brackets are coloured
 by how deep they are, five colours over and over (`--rainbow-0` to `--rainbow-4` in a theme); a closer with nothing to
 close is underlined in the error's colour. The `)` that closes the first `(` ends the mode. The same colours are in every

@@ -2586,15 +2586,15 @@
     color: transparent !important;
   }
 
-  /* Scheme mode, inside an @( that is still open: the cursor is a ( (see ui/wysiwyg.js) */
+  /* Scheme mode, inside an @( that is still open: the cursor is a ) (see ui/wysiwyg.js) */
   .cm-editor.cm-scheme-mode .cm-cursor-primary {
     border-left-color: transparent !important;
   }
 
   .cm-editor.cm-scheme-mode .cm-cursor-primary::after {
-    content: '(';
+    content: ')';
     position: absolute;
-    left: -0.3em;
+    left: -0.25em;
     top: 0;
     line-height: 1;
     font-weight: bold;
