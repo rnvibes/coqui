@@ -2419,8 +2419,7 @@
   .note-bar {
     display: flex;
     flex: 1;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
@@ -2431,7 +2430,7 @@
   note > header:hover > .note-bar,
   .note-bar.shown,
   .note-bar:focus-within,
-  .note-bar:has(> note-menu.open) {
+  .note-bar:has(note-menu.open) {
     opacity: 1;
   }
 
@@ -2441,14 +2440,54 @@
 
   .note-bar-slot {
     display: flex;
-    flex: 1 1 auto;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 0 1 auto;
     min-width: 0;
   }
 
   .note-bar [hidden] { display: none; }
-  .note-bar .side-btn { white-space: nowrap; }
-  .note-bar-slot:empty { flex-basis: 0; }
+  .note-bar-slot:empty { display: none; }
   .note-open { flex: none; margin: 0; }
+
+  note-header-menu {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: none;
+    margin-left: auto;
+  }
+
+  note-header-menu > note-menu {
+    display: flex;
+    align-items: center;
+  }
+
+  .note-header-btn {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    flex: none;
+  }
+
+  .note-header-btn:not(:disabled):is(:hover, :focus-visible) {
+    background: var(--bg-hatch);
+    color: var(--text-main);
+  }
+
+  .note-header-btn:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
 
   /* on one line, with room left for the rest of the bar; all of it is in its tooltip */
   .note-header-title {
@@ -3897,25 +3936,17 @@
     .chat-title > .side-btn.working { animation: none; }
   }
 
-  .chat-head {
-    display: flex;
-    flex: 1;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
   .chat-tokens {
-    padding: 0.25rem 0.55rem;
+    padding: 0.2rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 4px;
     background: var(--bg-surface);
     color: var(--text-muted);
     font-size: 0.78rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-
-  .chat-head-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: auto; }
 
   .chat-setting {
     display: grid;
@@ -4688,34 +4719,6 @@ a:any-link:hover {
 /* The vault selector is the app chrome; each live vault page owns its own theme and editor. */
 @layer components {
   html[data-session-shell] #app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; position: relative; }
-  /* the band of the window's buttons is the vault page's own top: the sidebar's band beside the window's buttons, and the
-     note's header. Over it the shell has only its buttons, at the right; a press anywhere else is the page's */
-  .vault-toolbar {
-    --vault-toolbar-gutter: 8px;
-    position: absolute;
-    top: 0;
-    inset-inline: 0;
-    z-index: 5;
-    height: var(--titlebar-height, 2.25rem);
-    display: flex;
-    align-items: center;
-    padding: 0 12px 0 var(--vault-toolbar-gutter);
-    border: 0;
-    background: none;
-    pointer-events: none;
-  }
-  .vault-toolbar > .vault-toolbar-edge { display: none; }
-  /* what is at the top of a vault's page keeps clear of the shell's buttons */
-  html[data-vault-page] #note-view > note > header,
-  html[data-vault-page] #note-edit > .note-edit-toolbar,
-  html[data-vault-page] #stage-view .stage-head {
-    padding-inline-end: var(--session-actions-width, 7rem);
-  }
-  html[data-titlebar="overlay"][data-session-shell]:not([data-fullscreen]) .vault-toolbar { --vault-toolbar-gutter: 82px; }
-  .session-actions { position: relative; z-index: 1; pointer-events: auto; display: flex; margin-left: auto; align-items: center; gap: 4px; }
-  .session-actions button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
-  .session-actions button:not(:disabled):hover { background: var(--bg-hatch); color: var(--text-main); }
-  .session-actions button:disabled { opacity: .3; }
   html[data-vault-page] #app > .aside-left { border: 0; border-right: 1px solid var(--border-subtle); }
   html[data-vault-page] #app > :is(#note-view, #note-edit, #stage-view) { border: 0; }
   .vault-pages { border: 0; flex: 1; min-height: 0; position: relative; }

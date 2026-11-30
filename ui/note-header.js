@@ -6,7 +6,7 @@ const HOVER_MS = 3000;
 
 /** A button with a list of actions under it. `items()`, asked each time it opens, gives `[label, icon, act]`s. */
 export function createNoteMenu(items) {
-  const button = el('button', '', { type: 'button', className: 'side-btn', title: 'Note menu', ariaLabel: 'Note menu', ariaExpanded: 'false' });
+  const button = el('button', '', { type: 'button', className: 'note-header-btn', title: 'Note menu', ariaLabel: 'Note menu', ariaExpanded: 'false' });
   button.append(icon('dots-three'));
   const list = el('div', '', { className: 'note-menu-list', popover: 'auto' });
   button.popoverTargetElement = list;
@@ -60,16 +60,37 @@ export function noteIcon({ id, media, fields }) {
 }
 
 /**
- * The bar in the header `host`: the note's icon and title on its left, room for what a kind of note puts there (`slot`), the
- * edit button, and the menu. It is shown while the pointer is on the header, or once it has been on the text for a while, until it leaves the note.
+ * The bar in the header `host`: the note's icon and title on its left, room for what a kind of note puts there (`slot`),
+ * and all header icon buttons in a single row inside `<note-header-menu>` on its right. It is shown while the pointer is
+ * on the header, or once it has been on the text for a while, until it leaves the note.
  */
-export function createNoteHeader({ host, viewEl, textEl, menuItems }) {
+export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null }) {
   const slot = el('div', '', { className: 'note-bar-slot' });
+  const headerMenu = el('note-header-menu');
   const menu = createNoteMenu(menuItems);
   const bar = el('div', '', { className: 'note-bar' });
   const title = el('strong', '', { className: 'note-header-title' });
   title.setAttribute('data-tauri-drag-region', 'false'); // its text is selected, not dragged
-  bar.append(title, slot, menu.el);
+
+  let transfer = null;
+  if (sessionActions) {
+    const capture = el('button', '', { type: 'button', className: 'note-header-btn', title: 'Quick Capture', ariaLabel: 'Quick Capture' });
+    capture.append(icon('note-pencil'));
+    capture.addEventListener('click', () => sessionActions.onCapture());
+
+    transfer = el('button', '', { type: 'button', className: 'note-header-btn', title: 'Transfer notes between vaults', ariaLabel: 'Transfer notes between vaults', disabled: true });
+    transfer.append(icon('arrows-left-right'));
+    transfer.addEventListener('click', () => sessionActions.onTransfer());
+
+    const shortcut = el('button', '', { type: 'button', className: 'note-header-btn', title: 'Quick Capture shortcut settings', ariaLabel: 'Quick Capture shortcut settings' });
+    shortcut.append(icon('keyboard'));
+    shortcut.addEventListener('click', () => sessionActions.onShortcut());
+
+    headerMenu.append(capture, transfer, shortcut);
+  }
+
+  headerMenu.append(menu.el);
+  bar.append(title, slot, headerMenu);
   host.append(bar);
 
   let timer = 0;
@@ -93,10 +114,14 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems }) {
   let of = null;
   return {
     slot,
+    menu: headerMenu,
     setTitle(text, iconName) {
       title.replaceChildren(icon(iconName), ` ${text}`);
       title.title = text;
       title.hidden = !text;
+    },
+    setCanTransfer(canTransfer) {
+      if (transfer) transfer.disabled = !canTransfer;
     },
     menuOpen: menu.isOpen,
     closeMenu: menu.close,

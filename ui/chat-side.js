@@ -113,33 +113,35 @@ export function createChatSide({ draw, onChange, onTitle }) {
   };
 }
 
-/** What a chat has in its note's header: its tokens, and the buttons of its model. */
-export function createChatHeader({ host, onSetup, onModel }) {
+/** What a chat has in its note's header: its tokens in `host`, and its model icon buttons in `menuHost`. */
+export function createChatHeader({ host, menuHost, onSetup, onModel }) {
   const tokens = el('span', '', { className: 'chat-tokens' });
-  const setup = el('button', '', { type: 'button', className: 'side-btn' });
-  setup.append(icon('download-simple'), ' Set Up…');
-  setup.title = 'Download a model, or set one up step by step';
+  const setup = el('button', '', { type: 'button', className: 'note-header-btn', title: 'Download a model, or set one up step by step', ariaLabel: 'Set up model' });
+  setup.dataset.chatAction = 'setup';
+  setup.append(icon('download-simple'));
   setup.addEventListener('click', () => onSetup());
-  const model = el('button', '', { type: 'button', className: 'side-btn' });
+  const model = el('button', '', { type: 'button', className: 'note-header-btn' });
+  model.dataset.chatAction = 'model';
+  model.append(icon('cube'));
   model.addEventListener('click', () => onModel());
-  const buttons = el('span', '', { className: 'chat-head-buttons' });
-  buttons.append(setup, model);
-  const head = el('div', '', { className: 'chat-head' });
-  head.append(tokens, buttons);
 
   let text = null;
   return {
     /** For `note`, or for none; `counted` is whether it has tokens to say. */
     paint(note, counted) {
-      if (!note) return head.remove();
-      if (!head.isConnected) host.append(head);
+      if (!note) {
+        tokens.remove();
+        setup.remove();
+        model.remove();
+        return;
+      }
+      if (!tokens.isConnected) host.append(tokens);
+      if (!setup.isConnected) menuHost.prepend(setup, model);
       const spec = note.fields.find((f) => f.name === 'model')?.text.trim() ?? '';
       const label = `${spec ? 'Change' : 'Set'} Model`;
-      if (model.dataset.label !== label) {
-        model.dataset.label = label;
-        model.replaceChildren(icon('cube'), ` ${label}`);
-      }
-      model.title = spec || 'Choose a model’s .gguf file';
+      model.dataset.label = label;
+      model.setAttribute('aria-label', label);
+      model.title = spec ? `Change model (${spec})` : 'Set model — choose a model’s .gguf file';
       tokens.hidden = !counted;
       if (counted && text !== note.content) {
         text = note.content;

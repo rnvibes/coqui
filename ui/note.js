@@ -152,16 +152,31 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     onChange: (e) => onBoundChange(e),
     onTitle: (id) => titleChat(id),
   });
+  const inSession = window.parent !== window && !capture;
+  const postSessionAction = (action) => window.parent.postMessage({ type: 'coqui:session-action', action }, location.origin);
   const noteHeader = createNoteHeader({
     host: headerEl,
     viewEl,
     textEl: bodyEl,
-    canEdit: () => !isReplNote() && note.lock !== 'locked',
-    onEdit: () => enqueue(async () => editNote()),
     menuItems: () => locks.noteMenuItems(),
+    sessionActions: inSession ? {
+      onCapture: () => postSessionAction('capture'),
+      onTransfer: () => postSessionAction('transfer'),
+      onShortcut: () => postSessionAction('shortcut'),
+    } : null,
   });
+  const onSessionMessage = (event) => {
+    if (event.origin === location.origin && event.data?.type === 'coqui:session-state') {
+      noteHeader.setCanTransfer(Boolean(event.data.canTransfer));
+    }
+  };
+  if (inSession) {
+    window.addEventListener('message', onSessionMessage);
+    window.parent.postMessage({ type: 'coqui:session-state-request' }, location.origin);
+  }
   const chatHeader = createChatHeader({
     host: noteHeader.slot,
+    menuHost: noteHeader.menu,
     onSetup: () => enqueue(() => setupModel({ chat: note.id })),
     onModel: () => enqueue(() => chooseModel(note.id)),
   });
@@ -764,10 +779,15 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     try {
       if (note.lock === 'locked') bodyEl.replaceChildren(buildUnlock(openLocked));
       else {
+        const asked = performance.now();
         const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id, ...(capture ? { draft: snapshot() } : {}) });
         if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
+        const drawing = performance.now();
         bodyEl.innerHTML = html;
         decorate(bodyEl);
+        // how long showing it took here, and in all, for Settings ▸ Vault ▸ Performance (perf.rs); never waited for
+        const done = performance.now();
+        call('performance_shown', { drawUs: Math.round((done - drawing) * 1000), totalUs: Math.round((done - asked) * 1000) }).catch(() => {});
       }
       bodyEl.append(...chat.turnBoxes());
     } catch (e) {
@@ -775,26 +795,6 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
       bodyEl.textContent = '';
       setMessage(String(e));
     }
-    paintLlmComposer();
-    noteHeader.paint(note.id);
-    paintHeaderTitle();
-    paintChatHeader();
-        const asked = performance.now();
-    void paintChatSide();
-    paintReplComposer();
-        const drawing = performance.now();
-    paintFeedBar();
-    void paintModelBar();
-        // how long showing it took here, and in all, for Settings ▸ Vault ▸ Performance (perf.rs); never waited for
-        const done = performance.now();
-        call('performance_shown', { drawUs: Math.round((done - drawing) * 1000), totalUs: Math.round((done - asked) * 1000) }).catch(() => {});
-    if (mode === 'view' && !viewEl.hidden && !stage.current) {
-      const active = document.activeElement;
-      const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
-      if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
-    }
-  }
-
     const isMedia = Boolean(note.media && note.lock !== 'locked');
     viewEl.classList.toggle('media-note', isMedia);
     viewEl.classList.remove('media-expanded');
@@ -821,6 +821,21 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
         });
       }
     }
+    paintLlmComposer();
+    noteHeader.paint(note.id);
+    paintHeaderTitle();
+    paintChatHeader();
+    void paintChatSide();
+    paintReplComposer();
+    paintFeedBar();
+    void paintModelBar();
+    if (mode === 'view' && !viewEl.hidden && !stage.current) {
+      const active = document.activeElement;
+      const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
+      if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
+    }
+  }
+
   // A feed note: the bar under it fetches the feed. The backend does the fetching and writes what is new as notes; this page
   // reads the feed note again, which says when it was fetched and how it went.
   function paintFeedBar() {
@@ -1731,6 +1746,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     { name: 'note-password', short: 'note-password', run: () => changeNotePassword() },
     { name: 'remove-lock', short: 'remove-lock', run: () => removeLock() },
     { name: 'backups', short: 'backups', run: () => openBackups() },
+    { name: 'performance', short: 'performance', run: () => sidebar.settings('performance') },
     { name: 'export', short: 'export', run: () => exportHtml() },
     { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
     { name: 'restore', short: 'restore', run: (args) => restoreInitialNote(args.join(' ')) },
@@ -1772,7 +1788,6 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     closeCmd();
     enqueue(() => runCommand(text));
   });
-    { name: 'performance', short: 'performance', run: () => sidebar.settings('performance') },
   cmdInput.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeCmd();
   });
@@ -1948,6 +1963,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     document.removeEventListener('paste', onDocumentPaste);
     document.removeEventListener('click', onExternalLink);
     document.removeEventListener('auxclick', onExternalLink);
+    if (inSession) window.removeEventListener('message', onSessionMessage);
     viewEl.removeEventListener('scroll', onScroll);
     stageEl.removeEventListener('scroll', onScroll);
     stage.close();

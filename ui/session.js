@@ -1,33 +1,21 @@
 // The application shell switches vaults through a single dropdown. Each page stays mounted in an iframe so its editor, undo
 // history, navigation and module state survive tab changes. Rust owns the actual vault connections.
 import { invoke, listen } from './bridge.js';
-import { el, icon } from './dom.js';
+import { el } from './dom.js';
 
 export async function showSession(root) {
   document.documentElement.dataset.sessionShell = '';
-  const strip = el('nav', '', { className: 'vault-toolbar', ariaLabel: 'Vault controls' });
-  strip.setAttribute('data-tauri-drag-region', '');
-  const toolbarEdge = el('div', '', { className: 'vault-toolbar-edge aside-edge', 'aria-hidden': 'true' });
-  const actions = el('div', '', { className: 'session-actions' });
-  const capture = el('button', '', { title: 'Quick Capture', ariaLabel: 'Quick Capture' });
-  capture.append(icon('note-pencil'));
-  const transfer = el('button', '', { title: 'Transfer notes between vaults', ariaLabel: 'Transfer notes between vaults' });
-  transfer.append(icon('arrows-left-right'));
-  const shortcut = el('button', '', { title: 'Quick Capture shortcut settings', ariaLabel: 'Quick Capture shortcut settings' });
-  shortcut.append(icon('keyboard'));
-  actions.append(capture, transfer, shortcut);
-  strip.append(toolbarEdge, actions);
   const pages = el('div', '', { className: 'vault-pages' });
   const message = el('p', '', { className: 'session-message', role: 'alert', hidden: true });
   const modal = el('dialog', '', { className: 'session-dialog' });
-  root.replaceChildren(strip, pages, message, modal);
+  root.replaceChildren(pages, message, modal);
   const frames = new Map();
   const frameObservers = new Map();
   const THEME_VARS = [
     '--bg-surface', '--bg-hatch', '--text-main', '--text-muted', '--border-subtle', '--accent', '--edge-shadow', '--font-system',
     '--aurora-1', '--aurora-2', '--aurora-3', '--aurora-strength', '--aurora-speed', '--aurora-width',
   ];
-  // Sync the active vault's theme tokens so the toolbar seamlessly matches the sidebar and page below it.
+  // Sync the active vault's theme tokens so shell dialogs match the page below them.
   function syncVaultTheme(frame) {
     const win = frame.contentWindow;
     const doc = frame.contentDocument;
@@ -40,51 +28,27 @@ export async function showSession(root) {
       if (val) target.setProperty(name, val);
       else target.removeProperty(name);
     }
-    const aside = doc.querySelector('#app > .aside-left');
-    const asideBg = aside ? win.getComputedStyle(aside).backgroundColor : '';
-    if (asideBg && asideBg !== 'rgba(0, 0, 0, 0)' && asideBg !== 'transparent') {
-      strip.style.setProperty('--vault-header-surface', asideBg);
-    } else {
-      strip.style.removeProperty('--vault-header-surface');
-    }
   }
-  // The vault header follows the active sidebar's cut without changing the vault page's layout.
-  function alignVaultHeader(frame) {
-    syncVaultTheme(frame);
-    const aside = frame.contentDocument?.querySelector('#app > .aside-left');
-    const folded = !aside || aside.classList.contains('folded');
-    strip.classList.toggle('sidebar-folded', folded);
-    if (folded) { strip.style.removeProperty('--vault-sidebar-width'); return; }
-    const edge = frame.getBoundingClientRect().left + aside.getBoundingClientRect().right - strip.getBoundingClientRect().left;
-    strip.style.setProperty('--vault-sidebar-width', `${edge}px`);
-  }
-  function watchSidebar(frame) {
+  function watchTheme(frame) {
     const doc = frame.contentDocument;
     if (!doc) return;
     doc.documentElement.dataset.vaultPage = '';
-    let aside = null;
-    const resize = new ResizeObserver(() => { if (!frame.hidden) alignVaultHeader(frame); });
-    const update = () => {
-      const next = doc.querySelector('#app > .aside-left');
-      if (next !== aside) {
-        resize.disconnect();
-        aside = next;
-        if (aside) resize.observe(aside);
-      }
-      if (!frame.hidden) alignVaultHeader(frame);
-    };
+    const update = () => { if (!frame.hidden) syncVaultTheme(frame); };
     const changes = new MutationObserver(update);
-    const appEl = doc.getElementById('app');
-    if (appEl) changes.observe(appEl, { childList: true });
     if (doc.head) changes.observe(doc.head, { childList: true, subtree: true, characterData: true });
     changes.observe(doc.documentElement, { attributes: true, attributeFilter: ['style', 'data-theme'] });
     frameObservers.get(frame)?.();
-    frameObservers.set(frame, () => { resize.disconnect(); changes.disconnect(); });
+    frameObservers.set(frame, () => changes.disconnect());
     update();
   }
   let state = { tabs: [], active: null };
   let refreshing = Promise.resolve();
   const report = (error) => { message.textContent = String(error); message.hidden = false; };
+  const canTransfer = () => state.tabs.filter((t) => t.mode !== 'none').length >= 2;
+  const broadcastState = () => {
+    const msg = { type: 'coqui:session-state', canTransfer: canTransfer() };
+    for (const frame of frames.values()) frame.contentWindow?.postMessage(msg, location.origin);
+  };
 
   const refresh = () => {
     refreshing = refreshing.then(async () => {
@@ -94,18 +58,21 @@ export async function showSession(root) {
         if (!frame) {
           frame = el('iframe', '', { className: 'vault-page', title: tab.name, src: `./index.html?vault=${encodeURIComponent(tab.id)}` });
           frame.dataset.vault = tab.id;
-          frame.addEventListener('load', () => watchSidebar(frame));
+          frame.addEventListener('load', () => {
+            watchTheme(frame);
+            frame.contentWindow?.postMessage({ type: 'coqui:session-state', canTransfer: canTransfer() }, location.origin);
+          });
           frames.set(tab.id, frame);
           pages.append(frame);
         }
         frame.hidden = tab.id !== state.active;
         frame.title = tab.name;
-        if (!frame.hidden) alignVaultHeader(frame);
+        if (!frame.hidden) syncVaultTheme(frame);
       }
       for (const [id, frame] of frames) {
         if (!state.tabs.some((t) => t.id === id)) { frameObservers.get(frame)?.(); frameObservers.delete(frame); frame.remove(); frames.delete(id); }
       }
-      transfer.disabled = state.tabs.filter((t) => t.mode !== 'none').length < 2;
+      broadcastState();
     }).catch(report);
     return refreshing;
   };
@@ -239,13 +206,19 @@ export async function showSession(root) {
       }
     } finally { quitting = false; }
   }
-  capture.onclick = () => void invoke('capture_open').catch(report);
-  transfer.onclick = () => void showTransfer().catch(report);
-  shortcut.onclick = () => void shortcutSettings().catch(report);
   await listen('session:changed', refresh);
   await listen('session:quit-requested', () => void quit().catch(report));
   window.addEventListener('message', (event) => {
-    if (event.origin === location.origin && event.data?.type === 'coqui:vault-changed') void refresh();
+    if (event.origin !== location.origin) return;
+    const { type, action } = event.data || {};
+    if (type === 'coqui:vault-changed') void refresh();
+    else if (type === 'coqui:session-state-request') {
+      event.source?.postMessage({ type: 'coqui:session-state', canTransfer: canTransfer() }, location.origin);
+    } else if (type === 'coqui:session-action') {
+      if (action === 'capture') void invoke('capture_open').catch(report);
+      else if (action === 'transfer' && canTransfer()) void showTransfer().catch(report);
+      else if (action === 'shortcut') void shortcutSettings().catch(report);
+    }
   });
   document.addEventListener('paste', (e) => {
     if (e.defaultPrevented || modal.open || document.querySelector('dialog[open]')) return;

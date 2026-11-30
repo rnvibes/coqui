@@ -1043,7 +1043,7 @@ export async function runChecks() {
     button('Cancel').click();
     await wait(100);
     // a note is edited with i, or Edit ▸ Edit Note: the header has no button for it
-    check('note header: no edit button, only the menu', !button('Edit note') && $$('#note-view > note > header button').length === 1);
+    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button').length === 1);
     key(document.body, 'i');
     await wait(200);
     check('note header: i edits the note', editing());
@@ -1565,17 +1565,18 @@ export async function runChecks() {
     await wait(100);
     check('chat bar: and brings it back', side().checkVisibility() && box('#note-view').width === wide, null);
 
-    const head = () => $('#note-view note > header .chat-head');
+    const tokensEl = () => $('#note-view note > header .chat-tokens');
+    const modelButton = () => $('#note-view note > header note-header-menu [data-chat-action="model"]');
     // a page that is not looked at runs no transitions: what it ends at
     const seen = () => {
-      const bar = head().closest('.note-bar');
+      const bar = $('#note-view note > header .note-bar');
       bar.style.transition = 'none';
       return getComputedStyle(bar).opacity !== '0';
     };
     const over = (q) => $(q).dispatchEvent(new PointerEvent('pointerenter'));
     const out = (q) => $(q).dispatchEvent(new PointerEvent('pointerleave'));
     document.activeElement?.blur();
-    const quiet = head() && !seen();
+    const quiet = tokensEl() && modelButton() && !seen();
     const top = box('#note-view .note-body').top;
     over('#note-view .note-body');
     await wait(1500);
@@ -1605,18 +1606,17 @@ export async function runChecks() {
       check('chat header: the text begins under it, and it stays while the text scrolls, fading it at the seam and not at the top', still && fade && !/, 0\)$|transparent/.test(solid), { under, still, fade, solid });
     }
     check('chat header: and moves nothing', box('#note-view .note-body').top === top, null);
-    check('chat header: it has the tokens, which the modeline has not', /^note\(\d+ tok\) think\(\d+ tok\)$/.test(head().querySelector('.chat-tokens').textContent) && !$('#modeline').textContent.includes('tok'), head().textContent);
+    check('chat header: it has the tokens, which the modeline has not', /^note\(\d+ tok\) think\(\d+ tok\)$/.test(tokensEl().textContent) && !$('#modeline').textContent.includes('tok'), tokensEl().textContent);
     out('#note-view .note-body'); // to the header
     const onIt = seen();
     M().pick = null;
-    const modelButton = () => [...head().querySelectorAll('button')].at(-1);
     modelButton().click();
     await wait(200);
-    check('chat header: choosing no file changes nothing', onIt && held('model') === '' && modelButton().textContent.includes('Set Model'), held('model'));
+    check('chat header: choosing no file changes nothing', onIt && held('model') === '' && modelButton().textContent.trim() === '' && modelButton().getAttribute('aria-label') === 'Set Model', held('model'));
     M().pick = '/m/Gemma.gguf';
     modelButton().click();
     await wait(400);
-    check('chat header: the button sets the model of the chat alone, and then offers to change it', held('model') === 'Gemma' && held('model', M().notes.get('tc')) === '' && modelButton().textContent.includes('Change Model'), head().textContent);
+    check('chat header: the button sets the model of the chat alone, and then offers to change it', held('model') === 'Gemma' && held('model', M().notes.get('tc')) === '' && modelButton().getAttribute('aria-label') === 'Change Model' && modelButton().title.includes('Gemma'), modelButton().title);
     document.activeElement?.blur();
     out('#note-view');
     await wait(400);
@@ -1624,10 +1624,10 @@ export async function runChecks() {
 
     await command('open Menu note');
     await wait(300);
-    check('chat: another note has neither, nor the gear', side().hidden && !head() && !gear(), null);
+    check('chat: another note has neither, nor the gear', side().hidden && !tokensEl() && !modelButton() && !gear(), null);
     await command('open @:/template/chat');
     await wait(300);
-    check('chat: the template has the settings of new chats', settings()?.textContent.includes('New chats') && !bar('title') && head(), settings()?.textContent);
+    check('chat: the template has the settings of new chats', settings()?.textContent.includes('New chats') && !bar('title') && !!modelButton(), settings()?.textContent);
     key(document.body, 'i');
     await wait(200);
     check('chat: while a note is edited the bar is away', !side().checkVisibility(), null);
