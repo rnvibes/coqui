@@ -112,6 +112,7 @@ fn badge_inputs(node: &mut Node, names: &[String]) {
             }
         }
         Node::Fragment(children) => children.iter_mut().for_each(|c| badge_inputs(c, names)),
+        Node::Rana(r) => crate::tree::kids_mut(r).for_each(|c| badge_inputs(c, names)),
         Node::Text(s) => {
             if !names.iter().any(|n| s.contains(&format!("{{{n}}}"))) {
                 return;

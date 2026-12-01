@@ -42,6 +42,7 @@ fn plain_text(nodes: &[Node], out: &mut String) {
             Node::Text(t) => out.push_str(t),
             Node::Fragment(c) => plain_text(c, out),
             Node::Element { children, .. } => plain_text(children, out),
+            Node::Rana(r) => crate::tree::kids(r).for_each(|k| plain_text(std::slice::from_ref(k), out)),
         }
     }
 }

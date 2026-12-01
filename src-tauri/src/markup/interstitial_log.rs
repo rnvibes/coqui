@@ -23,12 +23,13 @@ fn stamp(node: &mut Node, note: &str, field: &str) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(children) => children.iter_mut().for_each(|c| stamp(c, note, field)),
-        Node::Element { tag, attrs, children } => {
-            if tag == "input" && attrs.iter().any(|(k, _)| k == "data-task-at") {
-                attrs.push(("data-task-note".into(), note.to_string()));
-                attrs.push(("data-task-field".into(), field.to_string()));
+        Node::Element { children, .. } => children.iter_mut().for_each(|c| stamp(c, note, field)),
+        Node::Rana(r) => {
+            let crate::node::Rana::Task { at, owner, .. } = &mut **r;
+            if at.is_some() {
+                *owner = Some(crate::node::TaskOwner { note: note.to_string(), field: Some(field.to_string()) });
             }
-            children.iter_mut().for_each(|c| stamp(c, note, field));
+            crate::tree::kids_mut(r).for_each(|c| stamp(c, note, field));
         }
     }
 }
@@ -148,5 +149,6 @@ pub(crate) fn accepts_input(tree: &Node, now: &jiff::Zoned, created: Option<jiff
             }
             children.iter().any(|c| accepts_input(c, now, created))
         }
+        Node::Rana(r) => crate::tree::kids(r).any(|c| accepts_input(c, now, created)),
     }
 }

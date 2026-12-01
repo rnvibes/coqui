@@ -60,6 +60,7 @@ mod query;
 mod chat_jobs;
 mod repl_note;
 mod tid;
+mod tree;
 #[cfg(test)]
 mod roundtrip;
 #[cfg(test)]

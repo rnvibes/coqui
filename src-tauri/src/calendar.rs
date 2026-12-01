@@ -323,6 +323,7 @@ fn collect_note_links(node: &Node, out: &mut Vec<String>) {
             }
             children.iter().for_each(|k| collect_note_links(k, out));
         }
+        Node::Rana(r) => crate::tree::kids(r).for_each(|k| collect_note_links(k, out)),
     }
 }
 
@@ -330,7 +331,7 @@ fn is_empty_node(node: &Node) -> bool {
     match node {
         Node::Text(t) => t.trim().is_empty(),
         Node::Fragment(kids) => kids.iter().all(is_empty_node),
-        Node::Element { .. } => false,
+        Node::Element { .. } | Node::Rana(_) => false,
     }
 }
 

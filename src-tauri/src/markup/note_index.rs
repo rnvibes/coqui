@@ -215,6 +215,7 @@ pub fn splice(node: &mut Node) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(kids) => kids.iter_mut().for_each(splice),
+        Node::Rana(r) => crate::tree::kids_mut(r).for_each(splice),
         Node::Element { tag, children, .. } => {
             children.iter_mut().for_each(splice);
             if tag != "ul" && tag != "ol" {

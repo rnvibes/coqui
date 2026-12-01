@@ -13,6 +13,7 @@ fn node_text(node: &Node, out: &mut String) {
         Node::Fragment(children) | Node::Element { children, .. } => {
             children.iter().for_each(|c| node_text(c, out));
         }
+        Node::Rana(r) => crate::tree::kids(r).for_each(|c| node_text(c, out)),
     }
 }
 
@@ -481,7 +482,7 @@ fn has_visible_content(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::Text(t) => !t.trim().is_empty(),
         Node::Fragment(kids) => has_visible_content(kids),
-        Node::Element { .. } => true,
+        Node::Element { .. } | Node::Rana(_) => true,
     })
 }
 
@@ -697,6 +698,7 @@ fn has_toc(node: &Node) -> bool {
     match node {
         Node::Text(_) => false,
         Node::Fragment(kids) => kids.iter().any(has_toc),
+        Node::Rana(r) => crate::tree::kids(r).any(has_toc),
         Node::Element { tag, attrs, children } => {
             (tag == "nav" && attrs.iter().any(|(k, v)| k == "class" && v == "ui-toc"))
                 || children.iter().any(has_toc)
@@ -728,6 +730,7 @@ fn collect_headings(node: &mut Node, out: &mut Vec<(u8, String, String)>) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(kids) => kids.iter_mut().for_each(|k| collect_headings(k, out)),
+        Node::Rana(r) => crate::tree::kids_mut(r).for_each(|k| collect_headings(k, out)),
         Node::Element { tag, attrs, children } => {
             let level = match tag.as_str() {
                 "h1" => Some(1),
@@ -770,6 +773,7 @@ fn fill_toc_nodes(node: &mut Node, headings: &[(u8, String, String)]) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(kids) => kids.iter_mut().for_each(|k| fill_toc_nodes(k, headings)),
+        Node::Rana(r) => crate::tree::kids_mut(r).for_each(|k| fill_toc_nodes(k, headings)),
         Node::Element { tag, attrs, children } => {
             if tag == "nav" && attrs.iter().any(|(k, v)| k == "class" && v == "ui-toc") {
                 let max_level = attrs

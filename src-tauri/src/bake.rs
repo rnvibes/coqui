@@ -15,6 +15,7 @@ fn box_text(node: &Node, at: usize) -> Option<Result<String, String>> {
     let Node::Element { tag, attrs, children } = node else {
         return match node {
             Node::Fragment(kids) => kids.iter().find_map(|k| box_text(k, at)),
+            Node::Rana(r) => crate::tree::kids(r).find_map(|k| box_text(k, at)),
             _ => None,
         };
     };
@@ -34,6 +35,7 @@ fn text_of(nodes: &[Node]) -> String {
         .map(|n| match n {
             Node::Text(t) => t.clone(),
             Node::Fragment(k) | Node::Element { children: k, .. } => text_of(k),
+            Node::Rana(r) => crate::tree::kids(r).map(std::slice::from_ref).map(text_of).collect(),
         })
         .collect()
 }

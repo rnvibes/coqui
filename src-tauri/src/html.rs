@@ -316,6 +316,7 @@ fn size(node: &Node) -> usize {
         Node::Text(_) => 1,
         Node::Fragment(kids) => kids.iter().map(size).sum(),
         Node::Element { children, .. } => 1 + children.iter().map(size).sum::<usize>(),
+        Node::Rana(r) => 1 + crate::tree::kids(r).map(size).sum::<usize>(),
     }
 }
 

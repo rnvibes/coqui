@@ -145,6 +145,7 @@ fn plain(node: &Node, out: &mut String) {
         Node::Text(t) => out.push_str(t),
         Node::Fragment(c) => c.iter().for_each(|n| plain(n, out)),
         Node::Element { children, .. } => children.iter().for_each(|n| plain(n, out)),
+        Node::Rana(r) => crate::tree::kids(r).for_each(|n| plain(n, out)),
     }
 }
 

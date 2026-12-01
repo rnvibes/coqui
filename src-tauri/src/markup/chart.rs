@@ -94,6 +94,7 @@ fn node_text(node: &Node, out: &mut String) {
                 node_text(c, out);
             }
         }
+        Node::Rana(r) => crate::tree::kids(r).for_each(|c| node_text(c, out)),
     }
 }
 
@@ -261,7 +262,7 @@ pub fn expand_chart_xml(attrs: &[(String, String)], children: &[Node]) -> Node {
                         _ => {}
                     }
                 }
-                Node::Text(_) => {}
+                Node::Text(_) | Node::Rana(_) => {}
             }
         }
     }

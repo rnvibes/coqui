@@ -1,7 +1,8 @@
 //! Passes over a parsed page: resolving what depends on the vault (inclusions and
 //! bound inputs), then link marking.
 
-use crate::node::Node;
+use crate::node::{Node, Rana, TaskOwner};
+use crate::tree;
 
 /// Mark each note link as a link when its note exists, or as missing when not.
 pub fn mark_links(node: &mut Node, exists: &dyn Fn(&str) -> bool) {
@@ -24,6 +25,7 @@ pub fn mark_links(node: &mut Node, exists: &dyn Fn(&str) -> bool) {
             }
             children.iter_mut().for_each(|c| mark_links(c, exists));
         }
+        Node::Rana(r) => tree::kids_mut(r).for_each(|c| mark_links(c, exists)),
     }
 }
 
@@ -149,6 +151,7 @@ fn note_links(node: &Node, out: &mut Vec<String>) {
             }
             children.iter().for_each(|c| note_links(c, out));
         }
+        Node::Rana(r) => tree::kids(r).for_each(|c| note_links(c, out)),
     }
 }
 
@@ -220,6 +223,7 @@ fn split_paragraphs(node: &mut Node) {
                 *node = Node::Fragment(super::block::split_blocks(kids));
             }
         }
+        Node::Rana(r) => tree::kids_mut(r).for_each(split_paragraphs),
     }
 }
 
@@ -255,6 +259,8 @@ fn merge_lists(node: &mut Node) {
             && nodes.iter().all(|n| match n {
                 Node::Element { tag, attrs, .. } if tag == list_tag => can_merge_attrs(list_tag, list_attrs, attrs),
                 Node::Element { tag, .. } if tag == "li" => true,
+                // a task is a list item
+                Node::Rana(_) => true,
                 _ => false,
             })
     }
@@ -293,6 +299,11 @@ fn merge_lists(node: &mut Node) {
                                 items
                                     .iter()
                                     .cloned()
+                                    // a task is drawn as its item here, to carry the mark; its box already says whose it is
+                                    .map(|n| match n {
+                                        Node::Rana(_) => crate::node::lower(n, &crate::node::Lower::Interactive),
+                                        other => other,
+                                    })
                                     .map(|n| match n {
                                         Node::Element { tag, mut attrs, children } if tag == "li" => {
                                             attrs.push((VIEW_NOTE.to_string(), note.clone()));
@@ -375,6 +386,13 @@ fn merge_lists(node: &mut Node) {
             let taken = std::mem::take(children);
             *children = merge_children(taken);
         }
+        Node::Rana(r) => {
+            for run in tree::runs_mut(r) {
+                run.iter_mut().for_each(merge_lists);
+                let taken = std::mem::take(run);
+                *run = merge_children(taken);
+            }
+        }
     }
 }
 
@@ -389,6 +407,7 @@ pub(crate) fn script_sources(node: &Node, out: &mut Vec<String>) {
             }
             children.iter().for_each(|c| script_sources(c, out));
         }
+        Node::Rana(r) => tree::kids(r).for_each(|c| script_sources(c, out)),
     }
 }
 
@@ -399,17 +418,16 @@ fn stamp_tasks(node: &mut Node, note: Option<&str>) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(children) => children.iter_mut().for_each(|c| stamp_tasks(c, note)),
-        Node::Element { tag, attrs, children } => {
-            if tag == "input" && attrs.iter().any(|(k, _)| k == "data-task-at") && !attrs.iter().any(|(k, _)| k == "data-task-note") {
+        Node::Element { children, .. } => children.iter_mut().for_each(|c| stamp_tasks(c, note)),
+        Node::Rana(r) => {
+            let Rana::Task { at, owner, editable, .. } = &mut **r;
+            if at.is_some() && *editable && owner.is_none() {
                 match note {
-                    Some(id) => attrs.push(("data-task-note".into(), id.to_string())),
-                    None => {
-                        attrs.retain(|(k, _)| k != "data-task-at");
-                        attrs.push(("disabled".into(), String::new()));
-                    }
+                    Some(id) => *owner = Some(TaskOwner { note: id.to_string(), field: None }),
+                    None => *editable = false,
                 }
             }
-            children.iter_mut().for_each(|c| stamp_tasks(c, note));
+            tree::kids_mut(r).for_each(|c| stamp_tasks(c, note));
         }
     }
 }
@@ -430,6 +448,7 @@ fn stamp_imports(node: &mut Node, note: Option<&str>) {
             }
             children.iter_mut().for_each(|c| stamp_imports(c, note));
         }
+        Node::Rana(r) => tree::kids_mut(r).for_each(|c| stamp_imports(c, note)),
     }
 }
 
@@ -439,11 +458,14 @@ pub(super) fn disable_tasks(node: &mut Node) {
     match node {
         Node::Text(_) => {}
         Node::Fragment(children) => children.iter_mut().for_each(disable_tasks),
-        Node::Element { tag, attrs, children } => {
-            if tag == "input" && attrs.iter().any(|(k, _)| k == "data-task-at") {
-                attrs.retain(|(k, _)| k != "data-task-at");
-                attrs.push(("disabled".into(), String::new()));
+        Node::Rana(r) => {
+            let Rana::Task { at, editable, .. } = &mut **r;
+            if at.is_some() {
+                *editable = false;
             }
+            tree::kids_mut(r).for_each(disable_tasks);
+        }
+        Node::Element { tag, attrs, children } => {
             // an image in a field is not in a note's text either
             if tag == "img" {
                 attrs.retain(|(k, _)| k != "data-import-at" && k != "data-import-note");
@@ -485,6 +507,7 @@ fn expand_custom(
         Node::Fragment(children) => children
             .iter_mut()
             .for_each(|c| expand_custom(c, session, vault, scope, stack, within)),
+        Node::Rana(r) => tree::kids_mut(r).for_each(|c| expand_custom(c, session, vault, scope, stack, within)),
         Node::Element { tag, attrs, children } => {
             children
                 .iter_mut()
@@ -581,6 +604,10 @@ pub(super) fn plain(text: &str) -> String {
             Node::Fragment(children) => children.iter().for_each(|c| words(c, out)),
             Node::Element { children, .. } => {
                 children.iter().for_each(|c| words(c, out));
+                out.push(' ');
+            }
+            Node::Rana(r) => {
+                tree::kids(r).for_each(|c| words(c, out));
                 out.push(' ');
             }
         }
@@ -718,6 +745,7 @@ fn walk(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec
     match node {
         Node::Text(_) => {}
         Node::Fragment(children) => children.iter_mut().for_each(|c| walk(c, vault, scope, stack, session)),
+        Node::Rana(r) => tree::kids_mut(r).for_each(|c| walk(c, vault, scope, stack, session)),
         Node::Element { tag, attrs, children } => {
             if tag == "note-view" {
                 // the body is the fallback: markup of the note in scope, shown when the view cannot show its target

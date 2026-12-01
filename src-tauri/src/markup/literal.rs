@@ -36,6 +36,7 @@ fn words(node: &Node, out: &mut String) {
     match node {
         Node::Text(t) => out.push_str(t),
         Node::Fragment(kids) | Node::Element { children: kids, .. } => kids.iter().for_each(|k| words(k, out)),
+        Node::Rana(r) => crate::tree::kids(r).for_each(|k| words(k, out)),
     }
 }
 
@@ -167,6 +168,7 @@ fn fill(node: &mut Node, values: &[Vec<Node>]) -> Result<(), String> {
             *node = Node::Fragment(out);
         }
         Node::Fragment(kids) => kids.iter_mut().try_for_each(|k| fill(k, values))?,
+        Node::Rana(r) => crate::tree::kids_mut(r).try_for_each(|k| fill(k, values))?,
         Node::Element { tag, attrs, children } => {
             for (name, value) in attrs.iter_mut().filter(|(_, v)| v.contains(ours)) {
                 let has_mark = value.chars().any(|c| marked(c).is_some_and(|n| n < values.len()));
@@ -197,7 +199,7 @@ fn empty(node: &Node) -> bool {
     match node {
         Node::Text(t) => t.trim().is_empty(),
         Node::Fragment(kids) => kids.iter().all(empty),
-        Node::Element { .. } => false,
+        Node::Element { .. } | Node::Rana(_) => false,
     }
 }
 
@@ -210,6 +212,7 @@ fn no_drafts(node: &mut Node) {
             attrs.retain(|(k, _)| k != "draft" && k != "data-draft-at");
             children.iter_mut().for_each(no_drafts);
         }
+        Node::Rana(r) => crate::tree::kids_mut(r).for_each(no_drafts),
     }
 }
 

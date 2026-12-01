@@ -953,6 +953,7 @@ fn transcluded(node: &Node) -> usize {
         Node::Text(_) => 0,
         Node::Fragment(kids) => kids.iter().map(transcluded).sum(),
         Node::Element { tag, children, .. } => (tag == "note-view") as usize + children.iter().map(transcluded).sum::<usize>(),
+        Node::Rana(r) => crate::tree::kids(r).map(transcluded).sum(),
     }
 }
 
@@ -1116,6 +1117,17 @@ fn hr_is_a_horizontal_rule_between_blocks() {
     assert!(errors("<hr />").is_empty());
     // a line of equals signs or dashes is still text
     assert!(!html("a\n\n===\n\nb").contains("<hr"));
+}
+
+#[test]
+fn viewed_task_items_merge_into_the_list_and_keep_their_note() {
+    let vault = TestVault(vec![("Tasks", "* [ ] 2\n* [x] 3")]);
+    let mut tree = parse_full("* 1\n<view note=\"Tasks\"/>\n* 4").tree;
+    resolve(&mut tree, &vault, None, &mut Vec::new());
+    let html = crate::node::to_html(&tree);
+    assert_eq!(html.matches("<ul>").count(), 1, "{html}");
+    assert!(html.starts_with("<ul><li>1</li><li data-task=\"open\" data-view-note=\"id-Tasks\"><label><input type=\"checkbox\" data-task-at=\"2\" data-task-note=\"id-Tasks\"> 2</label></li>"), "{html}");
+    assert!(html.contains("<li data-task=\"done\" data-view-note=\"id-Tasks\">") && html.ends_with("<li>4</li></ul>"), "{html}");
 }
 
 #[test]

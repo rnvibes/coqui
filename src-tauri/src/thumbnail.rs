@@ -220,6 +220,13 @@ fn text_of(node: &Node, out: &mut String) {
     match node {
         Node::Text(t) => out.push_str(t),
         Node::Fragment(kids) => kids.iter().for_each(|k| text_of(k, out)),
+        Node::Rana(r) => {
+            // a task is a list item: a block
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            crate::tree::kids(r).for_each(|k| text_of(k, out));
+        }
         Node::Element { tag, children, .. } => {
             if rana::markup::block::is_block(node) && !out.is_empty() && !out.ends_with('\n') {
                 out.push('\n');

@@ -183,6 +183,11 @@ pub(super) fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes:
     match node {
         Node::Text(t) => out.push_str(t),
         Node::Fragment(kids) => kids.iter().for_each(|k| model_text(k, vault, max_bytes, out, media)),
+        Node::Rana(r) => {
+            let crate::node::Rana::Task { done, .. } = &**r;
+            out.push_str(if *done { "[x] " } else { "[ ] " });
+            crate::tree::kids(r).for_each(|k| model_text(k, vault, max_bytes, out, media));
+        }
         Node::Element { tag, attrs, children } => {
             let attr = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
             match tag.as_str() {

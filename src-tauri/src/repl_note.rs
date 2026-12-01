@@ -470,6 +470,7 @@ fn node_to_rana_literal(node: &crate::node::Node) -> String {
     match node {
         Node::Text(t) => t.clone(),
         Node::Fragment(kids) => kids.iter().map(node_to_rana_literal).collect(),
+        Node::Rana(_) => crate::node::to_html(node),
         Node::Element { tag, attrs, .. } => {
             let attr = |name: &str| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
             match tag.as_str() {
