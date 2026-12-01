@@ -1,10 +1,45 @@
 # Coqui
 
-A desktop notes app. Notes live in an encrypted SQLite file, are written in Rana, a small
-markup language, and can compute: a note can run Scheme to read other notes, query
-the vault and build parts of its own page.
+**Coqui is a local-first personal knowledge database where notes are records, views are programs, and every document is a query over the vault.**
 
-Tauri 2, Rust, a plain-JS frontend (Vite, CodeMirror 6 with Vim keys).
+```
+<script>
+(notes->table (note-query :tag "book" :field :year 1995)
+              :fields '(:title "Title" :author "Author" :year))
+</script>
+```
+
+That is a whole note: a page built from the vault every time it is shown, and rebuilt when any note it read changes.
+
+## What makes it different
+
+- **Notes are records.** A note has a title, tags, typed fields and content, kept in one SQLite file.
+  Time fields are UTC spans, with Allen's 13 interval relations as an SQL function. Links name a title, and a
+  rename rewrites every link, in other notes' text and in their fields.
+- **Views are programs.** A `<script>` runs sandboxed Scheme ([Steel](https://github.com/mattwparas/steel)) when
+  the page is built: no files, no processes, 2 seconds. It reads notes and returns a page. Scripts define their own
+  tags (`def-xml`) and styles (`def-css`), and a note of type Scheme is a library other notes `require`.
+- **Documents are queries.** `note-query` is SQL over the vault, and chains. `<transclude note="...">` puts one note's
+  page inside another. A dependency table records what each page read, so saving a note rebuilds the pages that
+  depend on it.
+- **Pages write back.** `<input bind="dose">` is a control that saves a field; `<view field="dose">` shows one; a task
+  box clicked in the page ticks `[x]` in the source.
+- **Its own markup.** Notes are written in [Rana](../rana), an `@`-markup with tags, tables with formulas and KaTeX
+  math. All HTML is written in Rust through one allowlisted writer. Errors are listed with line numbers and never
+  block saving.
+- **Private by default.** A vault is a SQLCipher file with a passphrase. A note, or a keyring of notes, can be locked
+  again with a password of its own. No note leaves the app (to an AI client, a chat or an export) unless its
+  `coqui:permissions` field says so.
+- **A model on your own computer.** Chats run on llama.cpp through [teke](../teke); the setup reads your GPU and
+  memory and offers only models that fit. A chat is a note and its settings are fields. Turned on, a chat can run
+  shell commands in macOS's sandbox, and asks before anything that needs your full rights.
+- **A REPL that is a note.** `:repl` opens a Scheme session that reads the vault and changes nothing in it; the
+  session's log is its note.
+- **Notes that come with it.** A journal with a timestamped interstitial log, BibTeX references filled in from the
+  PDFs and EPUBs you quote, RSS and Atom feeds whose items become notes, and templates whose titles can be Scheme.
+- **An MCP server.** Share chosen notes with an outside AI client, read-only unless you allow writing.
+
+A desktop app: Tauri 2, Rust, and a plain-JS frontend (Vite, CodeMirror 6 with Vim keys and a WYSIWYG mode).
 
 ## Using it
 
@@ -40,25 +75,6 @@ pnpm grammar            # after editing ui/lang/*.grammar: remake the editor's p
 ```
 
 The first build is slow: dependencies compile optimized (see `Cargo.toml`).
-
-## What it does
-
-- **Vaults.** A scratch vault is in memory. Save it as a SQLCipher file with a
-  passphrase (Cmd+S, or `:saveas`). New note: Cmd+N. Delete note: Cmd+Backspace; delete vault: Cmd+Shift+Backspace; both ask first.
-- **Notes.** A title, tags, typed fields, and content. Content types are Note
-  (the markup), Markdown (shown, and nothing more) and plain text. Titles are unique and exact; links name a title,
-  and a rename rewrites every link, including in other notes' fields.
-- **Markup.** `@`-markup: headings, quotes, tables, lists with tasks, bold, italic,
-  underline, strike, code, and `<tag attr>` tags. The HTML is all written in Rust, through
-  one allowlisted HTML writer; only formulas are typeset in the page, by KaTeX. Errors are listed above the page with line numbers
-  and never block saving. Built-in tags: `link`, `image`, `code`, `math` (KaTeX), `script`,
-  `input`, `view`.
-- **Inputs and views.** `<input bind="dose">` is a control for a field of a note;
-  changing it saves that field. `<view field="dose">` shows one, with formats.
-- **Task boxes.** Clicking one in a page changes `[ ]` to `[x]` in the note.
-- **Time.** Time fields are UTC spans; Allen's 13 interval relations are an SQL
-  function, `allen()`.
-- **Sidebar.** Lists notes; click to open.
 
 ## Scripts
 
