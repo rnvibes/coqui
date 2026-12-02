@@ -72,10 +72,8 @@ shows the app's own notes, and the branches of a table of contents folded. They 
 
 ## The Notes panel
 
-- A search box over the whole vault: titles, text, tags and field values, each word matched by how it starts, the best
-  first (an FTS5 index, `src-tauri/src/search.rs`), with the words found marked in some of the text.
-- Every note in one list, newest change first or by title, without chats and REPLs (their own panels), annotations and
-  references (the Library's), and the app's own notes unless they are asked for.
-- Tables of contents: a note tagged `TOC` is offered as a view, and the panel shows its page, whose nested lists are the
-  tree (an item with a list under it folds) and whose `<note-index>` tags fill branches by themselves (see
-  MARKUP_SPEC.md). A search with a table of contents open finds the notes it links to.
+Three tabs at the top of the sidebar (`ui/notes-panel.js`):
+
+- **Notes**: every note in one flat list (excluding chats, REPLs, annotations, references, and the app's own notes unless asked for), with instant title filtering, sorting (modified, title, created; ascending or descending), and grouping by any user field.
+- **Search**: combo search combining full-text FTS5 (`src-tauri/src/search.rs`) with structured query conditions (`src-tauri/src/query.rs`), saved searches (`app_data` namespace `search.saved`), and selectable results paired with a main-area workspace (`ui/search-workspace.js`, `src-tauri/src/batch.rs`) for batch title operations (with automatic relinking), tag operations, field operations, find & replace, bulk create/delete, Inspect (review and edit fields, tags, and content in one place), and Log (real notes tagged `operation-log`).
+- **Index**: tag-hierarchy view where selecting a tag renders a collapsible recursive table of contents based on tag hierarchy (notes tagged with the chosen tag, and recursively notes tagged with each child's title, with cycle protection and persisted fold state).

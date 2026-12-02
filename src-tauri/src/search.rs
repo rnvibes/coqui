@@ -142,18 +142,36 @@ pub struct Hit {
 }
 
 /// Up to `limit` notes matching `typed`, the best first: a word in the title counts most, then tags, fields and text.
-pub fn search_in(conn: &Connection, typed: &str, limit: usize) -> Result<Vec<Hit>, String> {
-    let Some(expr) = match_expr(typed) else { return Ok(Vec::new()) };
+/// The notes the app ships (a `builtin:` id) are found only when `system` asks for them: they are left out in the
+/// query, so they never take the place of one of the user's. A note the user titled `@:/...` (a library, a journal day) is theirs.
+pub fn search_in(conn: &Connection, typed: &str, limit: usize, system: bool) -> Result<Vec<Hit>, String> {
+    search_in_columns(conn, typed, &[], limit, system)
+}
+
+/// Same as `search_in`, optionally restricted to specific FTS5 columns (`title`, `body`, `tags`, `fields`).
+pub fn search_in_columns(conn: &Connection, typed: &str, columns: &[&str], limit: usize, system: bool) -> Result<Vec<Hit>, String> {
+    let Some(base_expr) = match_expr(typed) else { return Ok(Vec::new()) };
+    let valid_cols: Vec<&str> = columns
+        .iter()
+        .copied()
+        .filter(|c| matches!(*c, "title" | "body" | "tags" | "fields"))
+        .collect();
+    let expr = if valid_cols.is_empty() || valid_cols.len() == 4 {
+        base_expr
+    } else {
+        format!("{{{}}} : ({base_expr})", valid_cols.join(" "))
+    };
     flush(conn)?;
     let err = |e: rusqlite::Error| e.to_string();
     let rows: Vec<(String, String, String, String)> = conn
         .prepare(
             "SELECT k.note_id, n.title, n.content, n.content_type FROM note_search s \
              JOIN note_search_key k ON k.n = s.rowid JOIN notes n ON n.id = k.note_id \
-             WHERE note_search MATCH ?1 ORDER BY bm25(note_search, 10.0, 1.0, 5.0, 2.0) LIMIT ?2",
+             WHERE note_search MATCH ?1 AND (?3 OR substr(n.id, 1, 8) <> 'builtin:') \
+             ORDER BY bm25(note_search, 10.0, 1.0, 5.0, 2.0) LIMIT ?2",
         )
         .map_err(err)?
-        .query_map(rusqlite::params![expr, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .query_map(rusqlite::params![expr, limit as i64, system], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?
         .collect::<Result<_, _>>()
         .map_err(err)?;
@@ -258,7 +276,7 @@ mod tests {
     }
 
     fn found(conn: &Connection, typed: &str) -> Vec<String> {
-        search_in(conn, typed, 50).unwrap().into_iter().map(|h| h.title).collect()
+        search_in(conn, typed, 50, false).unwrap().into_iter().map(|h| h.title).collect()
     }
 
     #[test]
@@ -273,6 +291,24 @@ mod tests {
         assert_eq!(found(&conn, "creme"), ["Soup"], "accents are not needed");
         assert_eq!(found(&conn, "soup friday"), ["Dinner plans"], "every word must be there");
         assert!(found(&conn, "\"-(*").is_empty(), "what is typed is never search syntax");
+    }
+
+    #[test]
+    fn the_apps_own_notes_are_found_only_when_asked_for() {
+        let conn = crate::db::open_scratch().unwrap();
+        put(&conn, "a", "Tables", "my own table of dishes", &[], &[]);
+        put(&conn, "builtin:tables", "Tables help", "how to write a table", &[], &[]);
+        // titled under `@:/` by the user, as a library or a journal day is: theirs, so found
+        put(&conn, "b", "@:/lib/tables", "table helpers", &[], &[]);
+        let titles = |system| search_in(&conn, "table", 50, system).unwrap().into_iter().map(|h| h.title).collect::<Vec<_>>();
+        assert_eq!(titles(false).len(), 2);
+        assert!(!titles(false).contains(&"Tables help".to_string()));
+        assert_eq!(titles(true).len(), 3);
+        // a limit counts only what is found: the app's notes do not use it up
+        for i in 0..5 {
+            put(&conn, &format!("builtin:t{i}"), &format!("Table help {i}"), "table table", &[], &[]);
+        }
+        assert_eq!(search_in(&conn, "table", 1, false).unwrap().len(), 1);
     }
 
     #[test]

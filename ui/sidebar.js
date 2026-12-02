@@ -34,9 +34,24 @@ const CALENDAR = 'sidebar.calendar';
 
 /** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
 export function loadSidebarState() {
-  const fresh = { panel: FIRST_PANEL, folded: false, closed: [], opened: [], tab: '', notesView: 'all', notesByTitle: false, notesSystem: false };
+  const fresh = {
+    panel: FIRST_PANEL,
+    folded: false,
+    closed: [],
+    opened: [],
+    tab: '',
+    notesTab: 'notes',
+    notesSort: 'modified',
+    notesDesc: true,
+    notesGroupBy: '',
+    notesSystem: false,
+    notesIndexTag: '',
+  };
   try {
     const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+    const sort = ['modified', 'title', 'created'].includes(kept.notesSort)
+      ? kept.notesSort
+      : kept.notesByTitle === true ? 'title' : fresh.notesSort;
     return {
       // the calendar takes the main page with it, so a start is never with it open
       panel: PANELS.some((p) => p.location === kept.panel) && kept.panel !== CALENDAR ? kept.panel : fresh.panel,
@@ -44,9 +59,12 @@ export function loadSidebarState() {
       folded: kept.folded === true,
       closed: Array.isArray(kept.closed) ? kept.closed.filter((l) => typeof l === 'string') : [],
       opened: Array.isArray(kept.opened) ? kept.opened.filter((l) => typeof l === 'string') : [],
-      notesView: typeof kept.notesView === 'string' && kept.notesView ? kept.notesView : fresh.notesView,
-      notesByTitle: kept.notesByTitle === true,
+      notesTab: ['notes', 'search', 'index'].includes(kept.notesTab) ? kept.notesTab : fresh.notesTab,
+      notesSort: sort,
+      notesDesc: typeof kept.notesDesc === 'boolean' ? kept.notesDesc : sort !== 'title',
+      notesGroupBy: typeof kept.notesGroupBy === 'string' ? kept.notesGroupBy : '',
       notesSystem: kept.notesSystem === true,
+      notesIndexTag: typeof kept.notesIndexTag === 'string' ? kept.notesIndexTag : '',
     };
   } catch {
     return fresh;
@@ -96,14 +114,24 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   let files = null;
   let library = null;
   let ticket = 0;
-  const notes = createNotesPanel({ call, state, save: () => saveSidebarState(state), decorate, getCurrentId, setMessage });
+  const confirmDialog = (heading, text, label) => {
+    const dialogEl = getDialog?.();
+    return dialogEl ? askConfirm(dialogEl, heading, text, label) : Promise.resolve(false);
+  };
+  const notes = createNotesPanel({
+    call,
+    state,
+    save: () => saveSidebarState(state),
+    getCurrentId,
+    setMessage,
+    showMain: (node, opts) => showMain?.(node, opts),
+    onOpen,
+    confirm: confirmDialog,
+  });
   const settings = createSettingsPanel({
     call,
     setMessage,
-    confirm: (heading, text, label) => {
-      const dialogEl = getDialog?.();
-      return dialogEl ? askConfirm(dialogEl, heading, text, label) : Promise.resolve(false);
-    },
+    confirm: confirmDialog,
     onAddModel,
     showMain: (node, opts) => showMain(node, opts),
   });

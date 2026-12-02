@@ -2,6 +2,7 @@ import { showBackups } from './backups.js';
 import { showExport } from './html-export.js';
 import { importFiles } from './import-files.js';
 import { askKeyring, buildInlineUnlock, buildOpenBar, buildUnlock } from './locked.js';
+import { APPS_OWN_MESSAGE, isAppsOwn } from './apps-own.js';
 import { createNoteLocks, keepsPage } from './note-locks.js';
 import { isBlankDraft } from './draft.js';
 import { mergeNotes, sameNote } from './note-merge.js';
@@ -1367,6 +1368,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   }
 
   function enterEdit(focusTitle = false) {
+    if (isAppsOwn(note)) return setMessage(APPS_OWN_MESSAGE);
     if (note.lock === 'locked') return void viewEl.querySelector('.note-locked input')?.focus();
     if (turnHere()) return setMessage('This chat is being answered. Stop it to edit it.');
     if (mode === 'edit') return;

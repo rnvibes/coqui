@@ -2,7 +2,10 @@
 //!
 //! A locked note has the type `vnd.note-encrypted` and no text: what it says, its type and its fields are in a block in the
 //! row's `data`, encrypted with a key made from the password. So whatever reads a note's text (a search, a query, a script,
-//! a transclusion, MCP, a chat) finds none, locked or open. Its title, tags and `coqui:` fields stay as they are.
+//! a transclusion, MCP, a chat) finds none, locked or open. Outside the block stay its title, its dates and revision, and
+//! the names of its `coqui:` fields, with the values of `coqui:keyring` (which keyring locks it), `coqui:permissions`
+//! and `coqui:system-icon`. Its tags and every other field, and the other `coqui:` values, are inside. A query or a script
+//! does not see a locked note; only a query that asks for its type does.
 //!
 //! Only the page's own commands lock and open a note. The password is never kept. The key is, in the session, from when
 //! the note is opened until it is locked again (or the vault is closed); nothing else here reads it.
@@ -38,6 +41,11 @@ pub const WRONG: &str = "that is not the password of this note";
 pub const LOCKED: &str = "this note is locked: unlock it first";
 pub const KEYRING_MADE: &str = "a keyring is made with :keyring, and stays one";
 const WRONG_RING: &str = "that is not the password of this keyring";
+/// What says, outside the lock, which keyring locks a note: its id. The note shows no tags while it is locked.
+pub const KEYRING_FIELD: &str = "coqui:keyring";
+/// The app's fields whose values stay readable in a locked note, because the app needs them while it is locked. Any other
+/// `coqui:` field keeps its name outside the lock and its value inside.
+const READABLE: [&str; 3] = [KEYRING_FIELD, "coqui:permissions", "coqui:system-icon"];
 
 /// What is written of a note in a page that is not its own.
 pub fn stand_in() -> crate::node::Node {
@@ -83,6 +91,9 @@ struct Inner {
     content_type: String,
     content: String,
     fields: Vec<FieldIn>,
+    /// Its tags, but its keyring's name, which `coqui:keyring` says in its place: a locked note shows no tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     /// An image's bytes, in base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     data: Option<String>,
@@ -206,8 +217,13 @@ fn opened(mut note: NoteOut, block: &Block, key: &Key) -> Option<NoteOut> {
     note.content = inner.content;
     note.media = crate::content_type::is_media(&inner.content_type);
     note.content_type = inner.content_type;
-    note.fields.extend(inner.fields.into_iter().map(|f| FieldOut::new(f.name, f.text)));
+    // a value sealed leaves its name in the shell, empty: the sealed value takes its place. The keyring is the note's tag
+    note.fields.retain(|f| f.name != KEYRING_FIELD && !inner.fields.iter().any(|i| i.name.trim() == f.name));
+    note.fields.extend(inner.fields.into_iter().map(|f| FieldOut::new(f.name.trim(), f.text)));
     note.fields.sort_by(|a, b| a.name.cmp(&b.name));
+    note.tags.extend(inner.tags);
+    note.tags.sort();
+    note.tags.dedup();
     note.lock = Some("open");
     Some(note)
 }
@@ -251,7 +267,15 @@ impl Session {
             note.keyring = keyring_title(&self.conn, ring)?;
         }
         match self.open_key(id, &block) {
-            Some(key) => opened(note, &block, key).map(Some).ok_or_else(|| "this note's lock is damaged".to_string()),
+            Some(key) => {
+                let mut note = opened(note, &block, key).ok_or_else(|| "this note's lock is damaged".to_string())?;
+                // its keyring's name is a tag of it while it is open: that is how the page keeps it in the keyring
+                if let Some(title) = note.keyring.clone().filter(|t| !note.tags.contains(t)) {
+                    note.tags.push(title);
+                    note.tags.sort();
+                }
+                Ok(Some(note))
+            }
             None => Ok(Some(note)),
         }
     }
@@ -267,14 +291,13 @@ impl Session {
         let ring = keyring_of(&self.conn, &note.tags)?;
         let locked = is_locked(&self.conn, &note.id)?;
         if note.content_type == types::ENCRYPTED {
-            // a note saved as it is shown while locked: its title and tags, and no text. Its keyring cannot change then
-            if locked && block(&self.conn, &note.id)?.ring != ring.as_ref().map(|r| r.id.clone()) {
-                return Err(match &ring {
-                    Some(r) => format!("unlock the keyring \"{}\" and this note first", r.title),
-                    None => "a note leaves its keyring only when it is unlocked".into(),
-                });
+            // a note saved as it is shown while locked: its title, and nothing else. It shows no tags and its fields are
+            // sealed, so what it keeps is what it has, and its keyring cannot change
+            if locked {
+                let stored = load_note(&self.conn, &note.id)?.ok_or("this note is gone")?;
+                return write_note(&self.conn, &NoteIn { tags: stored.tags, fields: fields_in(stored.fields), ..note.clone() });
             }
-            return write_note(&self.conn, note); // which changes no text of a locked one
+            return write_note(&self.conn, note);
         }
         if !locked {
             return match ring {
@@ -345,14 +368,20 @@ fn keyring_title(conn: &Connection, id: &str) -> Result<Option<String>, String> 
 }
 
 /// How many notes a keyring has: those tagged with its name, which are all its members.
-fn members(conn: &Connection, title: &str) -> Result<i64, String> {
-    conn.query_row("SELECT count(*) FROM note_tag WHERE tag = ?1", [title], |r| r.get(0)).map_err(|e| e.to_string())
+fn members(conn: &Connection, id: &str, title: &str) -> Result<i64, String> {
+    // those that say so in a field, and those locked before that, which are tagged with its name
+    conn.query_row(
+        "SELECT (SELECT count(*) FROM note_field WHERE name = ?1 AND value_text = ?2) + (SELECT count(*) FROM note_tag t WHERE t.tag = ?3 AND NOT EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = t.note_id AND f.name = ?1 AND f.value_text = ?2))",
+        [KEYRING_FIELD, id, title],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// A keyring with members keeps its name, which is their tag.
 pub fn may_rename_keyring(conn: &Connection, id: &str, title: &str) -> Result<(), String> {
     match keyring_title(conn, id)? {
-        Some(had) if had != title.trim() && members(conn, &had)? > 0 => Err(format!("the keyring \"{had}\" has notes in it, and keeps its name: take its tag off them first")),
+        Some(had) if had != title.trim() && members(conn, id, &had)? > 0 => Err(format!("the keyring \"{had}\" has notes in it, and keeps its name: take its tag off them first")),
         _ => Ok(()),
     }
 }
@@ -360,7 +389,7 @@ pub fn may_rename_keyring(conn: &Connection, id: &str, title: &str) -> Result<()
 /// A keyring with members is not deleted: they would be locked for good.
 pub fn may_delete_keyring(conn: &Connection, id: &str) -> Result<(), String> {
     match keyring_title(conn, id)? {
-        Some(title) if members(conn, &title)? > 0 => Err(format!("the keyring \"{title}\" has notes in it: take its tag off them before deleting it")),
+        Some(title) if members(conn, id, &title)? > 0 => Err(format!("the keyring \"{title}\" has notes in it: take its tag off them before deleting it")),
         _ => Ok(()),
     }
 }
@@ -398,7 +427,7 @@ fn make_keyring(conn: &Connection, title: &str, by: &Key) -> Result<(String, Key
     if title.is_empty() {
         return Err("a keyring needs a name".into());
     }
-    if members(conn, title)? > 0 {
+    if members(conn, "", title)? > 0 {
         return Err(format!("notes are tagged \"{title}\" already, and would be in the keyring without being locked: choose another name, or take the tag off them"));
     }
     let bytes = Zeroizing::new(random::<32>()?);
@@ -450,7 +479,8 @@ fn leave(conn: &Connection, note: &NoteIn, inner: &Inner) -> Result<Saved, Strin
             scope.execute("UPDATE notes SET content_type = ?1, data = NULL WHERE id = ?2", [&note.content_type, &note.id]).map_err(|e| e.to_string())?;
         }
     }
-    let saved = write_note(&scope, &NoteIn { content_type: inner.content_type.clone(), ..note.clone() })?;
+    let fields = note.fields.iter().filter(|f| f.name.trim() != KEYRING_FIELD).cloned().collect();
+    let saved = write_note(&scope, &NoteIn { content_type: inner.content_type.clone(), fields, ..note.clone() })?;
     scope.commit()?;
     Ok(saved)
 }
@@ -471,15 +501,35 @@ fn may_lock(id: &str, title: &str, content_type: &str, fields: &[FieldIn]) -> Re
 
 /// Write a note as a locked one. The drawn page it had is of what it said before, so it goes.
 fn seal(conn: &Connection, note: &NoteIn, key: &Key, ring: Option<&str>, image: Option<&[u8]>) -> Result<Saved, String> {
-    may_lock(&note.id, &note.title, &note.content_type, &note.fields)?;
-    let (outer, inner): (Vec<FieldIn>, Vec<FieldIn>) = note.fields.iter().filter(|f| !f.name.trim().is_empty()).cloned().partition(|f| crate::mcp::is_app_field(&f.name));
+    // the keyring is what the tags say, and is written below: a field of it from the page is not taken
+    let fields: Vec<FieldIn> = note.fields.iter().filter(|f| f.name.trim().to_lowercase() != KEYRING_FIELD).cloned().collect();
+    may_lock(&note.id, &note.title, &note.content_type, &fields)?;
+    let ring_title = match ring {
+        Some(id) => keyring_title(conn, id)?,
+        None => None,
+    };
+    // outside the lock: the name of each `coqui:` field, and its value only if the app needs it; inside: all else, tags too
+    let (app, mut inner): (Vec<FieldIn>, Vec<FieldIn>) = fields.into_iter().filter(|f| !f.name.trim().is_empty()).partition(|f| crate::mcp::is_app_field(&f.name));
+    let mut outer: Vec<FieldIn> = Vec::new();
+    for f in app {
+        if READABLE.contains(&f.name.trim().to_lowercase().as_str()) {
+            outer.push(f);
+        } else {
+            outer.push(FieldIn { name: f.name.clone(), text: String::new() });
+            inner.push(f);
+        }
+    }
+    if let Some(id) = ring {
+        outer.push(FieldIn { name: KEYRING_FIELD.into(), text: id.to_string() });
+    }
+    let tags: Vec<String> = note.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && Some(t) != ring_title.as_ref()).collect();
     // a name that is a note's own property is refused in a locked note too
     if let Some(f) = inner.iter().find(|f| crate::note::RESERVED.contains(&f.name.trim())) {
         return Err(format!("`{0}` is a built-in note property; name your own field with a prefix, such as book.{0}", f.name.trim()));
     }
     let scope = Scope::begin(conn)?;
     let was: Option<String> = scope.query_row("SELECT title FROM notes WHERE id = ?1", [&note.id], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
-    let shell = NoteIn { content: String::new(), content_type: types::ENCRYPTED.into(), fields: outer, ..note.clone() };
+    let shell = NoteIn { content: String::new(), content_type: types::ENCRYPTED.into(), tags: vec![], fields: outer, ..note.clone() };
     let saved = write_note(&scope, &shell)?;
     // a link to itself follows its new name, as in any note
     let (mut content, mut inner) = (note.content.clone(), inner);
@@ -487,12 +537,13 @@ fn seal(conn: &Connection, note: &NoteIn, key: &Key, ring: Option<&str>, image: 
         content = crate::links::rename_in_content(&content, &note.content_type, &old, &saved.title);
         inner.iter_mut().for_each(|f| f.text = crate::links::rename_in_field(&f.text, &old, &saved.title));
     }
-    let inner = Inner { content_type: note.content_type.clone(), content, fields: inner, data: image.map(|b| B64.encode(b)) };
+    let inner = Inner { content_type: note.content_type.clone(), content, fields: inner, tags, data: image.map(|b| B64.encode(b)) };
     let text = serde_json::to_vec(&inner).map_err(|e| e.to_string())?;
     let v = if ring.is_some() { MEMBER } else { VERSION };
     put_block(&scope, &note.id, &Block { v, salt: key.salt.clone(), source: key.seal("source", text)?, page: None, ring: ring.map(str::to_string), image: image.is_some() })?;
     scope.commit()?;
     let mut fields = saved.fields;
+    fields.retain(|f| f.name != KEYRING_FIELD && !inner.fields.iter().any(|i| i.name.trim() == f.name));
     fields.extend(inner.fields.into_iter().map(|f| FieldOut::new(f.name.trim(), f.text)));
     fields.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Saved { content: inner.content, fields, ..saved })

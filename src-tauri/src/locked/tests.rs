@@ -61,7 +61,55 @@ fn nothing_a_note_says_is_in_the_vault_once_it_is_locked() {
     assert!(!all.contains(CANARY) && !all.contains(PASSWORD), "{all}");
     let n = load_note(&s.conn, "Diary").unwrap().unwrap();
     assert_eq!((n.title.as_str(), n.content.as_str(), n.content_type.as_str(), n.lock), ("Diary", "", types::ENCRYPTED, Some("locked")));
-    assert_eq!(n.tags, ["t"]);
+    assert!(n.tags.is_empty(), "a locked note shows no tags: {:?}", n.tags);
+    // `mood` is not a `coqui:` field: its name is inside the lock too
+    assert!(n.fields.is_empty(), "{:?}", n.fields.iter().map(|f| &f.name).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_coqui_field_keeps_its_name_outside_the_lock_and_its_value_inside_unless_the_app_needs_it() {
+    let s = session();
+    put(&s.conn, "Clip", types::NOTE, "x", &[("coqui:origin", CANARY), ("coqui:permissions", "mcp")]);
+    test_lock(&s.conn, "Clip", PASSWORD);
+    let n = load_note(&s.conn, "Clip").unwrap().unwrap();
+    let shown: Vec<_> = n.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect();
+    assert_eq!(shown, [("coqui:origin", ""), ("coqui:permissions", "mcp")]);
+    assert!(!everything(&s.conn).contains(CANARY));
+}
+
+#[test]
+fn a_locked_note_is_not_in_the_vault_for_a_query_and_its_tags_come_back_with_the_lock() {
+    let (mut s, _) = locked("text");
+    put(&s.conn, "Plain", types::NOTE, "x", &[]);
+    let found = |conn: &Connection, q: &crate::query::Query| {
+        let (sql, params) = crate::query::compile(q);
+        let mut stmt = conn.prepare(&sql).unwrap();
+        stmt.query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect::<Vec<_>>()
+    };
+    let all = found(&s.conn, &crate::query::Query::default());
+    assert!(all.contains(&"Plain".to_string()) && !all.contains(&"Diary".to_string()), "{all:?}");
+    let asked = crate::query::Query { conds: vec![crate::query::Cond::Type(types::ENCRYPTED.into())], ..Default::default() };
+    assert_eq!(found(&s.conn, &asked), ["Diary"]);
+    // open, it has its tag again
+    let block = block(&s.conn, "Diary").unwrap();
+    s.open.add("Diary", Key::of(PASSWORD, &block.salt).unwrap());
+    assert_eq!(s.open_note("Diary").unwrap().tags, ["t"]);
+}
+
+#[test]
+fn a_member_says_its_keyring_in_a_field_and_has_its_tag_back_when_open() {
+    let (s, ring) = with_ring();
+    s.save(&tagged("Ward", "secret", &[RING, "mine"])).unwrap();
+    let shown = load_note(&s.conn, "Ward").unwrap().unwrap();
+    assert!(shown.tags.is_empty());
+    assert_eq!(shown.fields.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [(KEYRING_FIELD, ring.as_str())]);
+    let open = s.open_note("Ward").unwrap();
+    assert_eq!(open.tags, ["Clinic", "mine"]);
+    assert!(open.fields.is_empty(), "{:?}", open.fields.iter().map(|f| &f.name).collect::<Vec<_>>());
+    // saved again with the tags as shown, it is in the keyring still; without the keyring's, it is out
+    s.save(&NoteIn { tags: open.tags.clone(), ..tagged("Ward", "more", &[]) }).unwrap();
+    assert_eq!(s.open_note("Ward").unwrap().content, "more");
+    assert_eq!(members(&s.conn, &ring, RING).unwrap(), 1);
 }
 
 #[test]
@@ -372,8 +420,8 @@ fn changing_the_keyrings_password_wraps_its_key_again_and_touches_no_member() {
 fn a_member_is_hidden_as_any_locked_note_is() {
     let (s, _) = with_ring();
     s.save(&tagged("Ward", &format!("{CANARY} secret"), &[RING])).unwrap();
-    assert!(crate::search::search_in(&s.conn, CANARY, 10).unwrap().is_empty());
-    let listed = crate::notes_panel::list_in(&s.conn, true, false).unwrap();
+    assert!(crate::search::search_in(&s.conn, CANARY, 10, false).unwrap().is_empty());
+    let listed = crate::notes_panel::list_in(&s.conn, "title", false, true, None).unwrap();
     assert!(listed.iter().any(|n| n.title == "Ward" && n.locked));
     assert!(listed.iter().any(|n| n.title == RING && n.icon.as_deref() == Some("keyhole") && !n.locked), "a keyring is marked by its icon");
 }
