@@ -29,16 +29,22 @@ export function listen(name, handler) {
   });
 }
 
+/** The address of an image in a note or in a keyring (`/note/<id>`, `/sealed/<id>`) with the vault it is in, so the answer
+ * comes from that vault and not from whichever is current. Anything else is as it was. */
+export function scopedMedia(source, vault) {
+  if (!vault || !source || !/^(media:|https?:\/\/media\.)/.test(source) || !/\/(note|sealed)\//.test(source)) return source;
+  const url = new URL(source);
+  url.searchParams.set('vaultId', vault);
+  return url.href;
+}
+
 /** Scope media URLs before they load, including HTML returned by thumbnails and components. */
 export function scopeMedia(root) {
   if (!vaultId) return;
   for (const element of root.querySelectorAll('[src]')) {
     const source = element.getAttribute('src');
-    if (source?.includes('/note/') && /^(media:|https?:\/\/media\.)/.test(source)) {
-      const url = new URL(source);
-      url.searchParams.set('vaultId', vaultId);
-      if (source !== url.href) element.setAttribute('src', url.href);
-    }
+    const scoped = scopedMedia(source, vaultId);
+    if (scoped !== source) element.setAttribute('src', scoped);
   }
 }
 

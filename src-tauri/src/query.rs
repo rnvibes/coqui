@@ -31,6 +31,8 @@ pub enum Cond {
     StartsWith(String),
     /// The title ends with this text (any case).
     EndsWith(String),
+    /// The title matches this `*`-wildcard glob (any case).
+    TitleGlob(String),
     /// Every word of this text is in the title, the content or a tag (any case, any order), as TiddlyWiki searches.
     Search(String),
     /// A field holds exactly this value, of this type.
@@ -49,6 +51,8 @@ pub enum Cond {
     },
     /// Has a field of this name.
     Has(String),
+    /// Has a field whose name matches this `*`-wildcard glob (any case).
+    HasGlob(String),
     /// Has this content type; a value ending in `/` is a family (`image/` is every image).
     Type(String),
     /// Has no tags.
@@ -116,6 +120,22 @@ fn starts_with(text: &str) -> String {
     format!("{}%", escape_like(text))
 }
 
+/// Convert a `*`-wildcard glob to a SQLite `LIKE ... ESCAPE '\'` pattern.
+pub fn glob_to_like(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    for c in pattern.chars() {
+        match c {
+            '*' => out.push('%'),
+            '%' | '_' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// `%text` for LIKE, with `%`, `_` and the escape character made literal.
 fn ends_with(text: &str) -> String {
     format!("%{}", escape_like(text))
@@ -138,6 +158,10 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
         }
         Cond::EndsWith(t) => {
             let p = add(Value::Text(ends_with(t)));
+            format!("n.title LIKE ?{p} ESCAPE '\\'")
+        }
+        Cond::TitleGlob(t) => {
+            let p = add(Value::Text(glob_to_like(t)));
             format!("n.title LIKE ?{p} ESCAPE '\\'")
         }
         Cond::Search(t) => {
@@ -238,6 +262,10 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
             let n = add(Value::Text(name.clone()));
             format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name = ?{n})")
         }
+        Cond::HasGlob(pattern) => {
+            let n = add(Value::Text(glob_to_like(pattern)));
+            format!("EXISTS (SELECT 1 FROM note_field f WHERE f.note_id = n.id AND f.name LIKE ?{n} ESCAPE '\\')")
+        }
         Cond::LinkedTo(title) => {
             let p = add(Value::Text(title.clone()));
             format!("EXISTS (SELECT 1 FROM note_edge e JOIN notes d ON d.id = e.dst_id WHERE e.src_id = n.id AND e.kind IN ('link', 'script') AND d.title = ?{p})")
@@ -275,10 +303,18 @@ fn conditions(q: &Query, params: &mut Vec<Value>) -> Vec<String> {
     q.conds.iter().map(|c| compile_cond(c, &mut add)).collect()
 }
 
+/// A locked note is not in the vault for a query or a script: its tags and fields are sealed, so it could only be wrong
+/// about them (`:untagged`, a count). A query that asks for the type by name (`:type "encrypted"`) is how to see them.
+fn locked_skipped(q: &Query) -> Option<String> {
+    let asks = q.conds.iter().any(|c| matches!(c, Cond::Type(t) if t.eq_ignore_ascii_case("encrypted") || t == crate::content_type::ENCRYPTED));
+    (!asks).then(|| format!("n.content_type <> '{}'", crate::content_type::ENCRYPTED))
+}
+
 /// The ids of the matching notes, in order: SQL and its parameters.
 pub fn compile(q: &Query) -> (String, Vec<Value>) {
     let mut params: Vec<Value> = Vec::new();
-    let wheres = conditions(q, &mut params);
+    let mut wheres = conditions(q, &mut params);
+    wheres.splice(0..0, locked_skipped(q));
     let mut add = |v: Value| {
         params.push(v);
         params.len()
@@ -322,7 +358,7 @@ impl Query {
 pub fn compile_member(q: &Query, id: &str) -> (String, Vec<Value>) {
     let mut params = vec![Value::Text(id.to_string())];
     let mut sql = String::from("SELECT 1 FROM notes n WHERE n.id = ?1");
-    for w in conditions(q, &mut params) {
+    for w in locked_skipped(q).into_iter().chain(conditions(q, &mut params)) {
         sql.push_str(" AND ");
         sql.push_str(&w);
     }
@@ -348,7 +384,7 @@ mod tests {
     #[test]
     fn no_conditions_is_every_note_in_order_with_a_limit() {
         let (sql, params) = compile(&Query::default());
-        assert_eq!(sql, "SELECT n.id FROM notes n ORDER BY n.title ASC, n.id LIMIT ?1");
+        assert_eq!(sql, "SELECT n.id FROM notes n WHERE n.content_type <> 'vnd.note-encrypted' ORDER BY n.title ASC, n.id LIMIT ?1");
         assert_eq!(params, vec![Value::Integer(100)]);
     }
 

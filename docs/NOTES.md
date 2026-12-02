@@ -6,6 +6,11 @@ How to use Coqui: vaults, notes, writing, links and fields. Two other pages go f
 Notes are written in **Rana**, Coqui's small markup language: mostly plain prose, with a few marks and tags. Every new vault also has a note called **How to write a note**, which shows each mark twice:
 what you type, and what you get.
 
+The notes Coqui ships (the guides) are the app's, not yours. A search finds only your own notes; the gear in the Notes
+panel shows Coqui's too, in the list and in search. A shipped note has no editor, and a save, a ticked box or a bound
+input in it is refused: **File ▸ Clone** makes a copy, which is yours. Templates are the exception, since they are
+shipped to be edited. A note you title `@:/...` yourself, a library or a journal day, is your own.
+
 ## Vaults
 
 A **vault** is where your notes live: one encrypted file, opened with a passphrase.
@@ -452,7 +457,10 @@ If a template is deleted or damaged (a journal without its `<interstitial-log/>`
 Any Rana, Markdown or plain text note of yours, or an image kept in the vault, can have a password of its own, besides the vault's. **Encrypt Note…**, in the menu at the
 top right of the note (it shows with the pointer there), **File ▸ Lock Note…** or `:lock-note` asks for one, and the note becomes an encrypted one (its type is `vnd.note-encrypted`).
 
-- **What is locked** is its text, its type and its fields. Its title, tags and `coqui:` fields stay readable. An image it shows
+- **What is locked** is its text, its type, its tags and its fields. What stays readable is its **title** (links, unique
+  names and telling it from a deleted note need it, so a title is visible to anything that can see the vault), its
+  dates, and the *names* of its `coqui:` fields: their values are locked too, except `coqui:permissions`,
+  `coqui:system-icon` and `coqui:keyring`. While it is open its tags and fields are shown as ever. An image it shows
   is a note of its own, and is not locked unless it is locked itself, or is in a keyring (below).
 - **A locked image**, shown in another note, stands there as its name and a box for its password (and, when a keyring
   locks it, the keyring's name): its password there unlocks it, and the note shows the image. Its picture, caption and
@@ -460,7 +468,7 @@ top right of the note (it shows with the pointer there), **File ▸ Lock Note…
 - **The password is not kept anywhere.** If you forget it, the note is lost, even with the vault open.
 - **Unlocking** a note opens that one, to read and edit as ever; each save is encrypted. It is locked again by **Lock now**
   (`:lock-now`), after ten minutes with nothing done, or when the vault is closed.
-- **Nothing else reads it**, locked or open: searches, queries and other notes' scripts find no text, a note that shows it says
+- **Nothing else reads it**, locked or open: searches find no text, queries and scripts don't list a locked note at all (not as untagged, not in counts; only a query that asks for the type `encrypted` finds it), and other notes' scripts find no text, a note that shows it says
   *Locked note*, its links make no backlinks, and MCP clients and chats are not given it, whatever its permissions. A rename of
   another note is not followed inside it.
 - **`:note-password`** changes its password, and **`:remove-lock`** makes it an ordinary note; the menu has both. Both ask for the password.
@@ -484,6 +492,7 @@ A keyring locks many notes with one password. **`:keyring NAME`** makes one, ask
   tag is refused. A note locked with its own password moves to the keyring's.
 - **Unlocking one note of the keyring**, or the keyring note itself, unlocks them all, and **Lock now** on any of them locks
   them all. So do ten minutes with nothing done, and closing the vault.
+- **A member shows no tags while locked**; it says which keyring locks it in its `coqui:keyring` field (the keyring's id). Open, its page shows the keyring's name as a tag again, which is how it stays in. Notes locked before this kept the tag, and move to the field the next time they are unlocked and saved.
 - **Take the tag off** to take a note out of the keyring: it asks first, and the note becomes an ordinary one.
 - **An image kept in the vault** joins a keyring the same way. Its picture, caption and description are locked; it is shown
   only while the keyring is unlocked, in its own page and in every note that shows it, and as *Locked image* otherwise.

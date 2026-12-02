@@ -7,6 +7,7 @@ mod audience;
 mod audit;
 mod bake;
 mod backup;
+mod batch;
 mod builtin;
 mod calendar;
 mod chromium;
@@ -292,8 +293,18 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::get_last_viewed_file,
             note::list_notes,
             notes_panel::notes_panel_list,
+            notes_panel::notes_panel_fields,
+            notes_panel::notes_panel_tags,
+            notes_panel::notes_panel_tag_tree,
             notes_panel::notes_panel_search,
             notes_panel::notes_panel_tocs,
+            batch::search_notes,
+            batch::saved_searches_list,
+            batch::saved_search_save,
+            batch::saved_search_delete,
+            batch::batch_preview,
+            batch::batch_apply,
+            batch::batch_logs_list,
             component::draw_component,
             note::note_label,
             note::open_note,

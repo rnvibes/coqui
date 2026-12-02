@@ -31,7 +31,6 @@ pub fn delete(conn: &Connection, namespace: &str, key: &str) -> Result<(), Strin
 }
 
 /// Every `(key, value)` of a namespace, by key.
-#[cfg(test)]
 pub fn list(conn: &Connection, namespace: &str) -> Result<Vec<(String, String)>, String> {
     let mut stmt = conn.prepare("SELECT key, value FROM app_data WHERE namespace = ?1 ORDER BY key").map_err(|e| e.to_string())?;
     let rows = stmt.query_map([namespace], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;

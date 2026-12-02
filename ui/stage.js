@@ -314,7 +314,7 @@ export function createStage({
    * clicks (`onClick`); it is not a file, so nothing is kept of it, and it goes as a file does, when `close` is called or
    * a note is shown. Drawn again, it takes the place of what it showed before.
    */
-  function showPanel(html, { kind, title, onClick }) {
+  function showPanel(html, { kind, title, onClick, keepFocus = false }) {
     if (staged && !staged.panel) close(); // a file was on it
     const page = el('div', '', { className: `staged-panel staged-${kind}` });
     if (typeof html === 'string') page.innerHTML = html;
@@ -329,7 +329,7 @@ export function createStage({
     stageEl.replaceChildren(page);
     staged = { stop: new AbortController(), session: null, entry: null, chunks: 0, panel: kind, title };
     setMessage('');
-    if (document.activeElement) document.activeElement.blur();
+    if (!keepFocus && document.activeElement) document.activeElement.blur();
     viewEl.hidden = true;
     editEl.hidden = true;
     stageEl.hidden = false;

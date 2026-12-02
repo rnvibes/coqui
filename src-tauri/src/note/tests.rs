@@ -2293,3 +2293,21 @@ fn a_claim_to_be_a_system_note_is_not_seen_by_scripts_either() {
     let data = crate::markup::Vault::note_data(&ConnVault::new(&conn), "n1").unwrap();
     assert!(data.fields.iter().all(|(name, _)| name != SYSTEM_FIELD));
 }
+
+#[test]
+fn a_note_the_app_ships_cannot_be_changed_by_a_person_unless_it_is_a_template() {
+    let conn = crate::db::open_scratch().unwrap();
+    let put = |id: &str, title: &str, ty: &str| {
+        write_note(&conn, &NoteIn { id: id.into(), title: title.into(), content: "x".into(), content_type: ty.into(), tags: vec![], fields: vec![] }).unwrap();
+    };
+    put("builtin:guide", "A guide", crate::content_type::NOTE);
+    put("builtin:template-x", "A template", crate::content_type::TEMPLATE);
+    put("mine", "Mine", crate::content_type::NOTE);
+    // a user's own note under `@:/` is theirs, as a library or a journal day is
+    put("lib", "@:/lib/units", crate::content_type::NOTE);
+    assert!(refuse_apps_own(&conn, "builtin:guide").unwrap_err().contains("part of Coqui"));
+    for id in ["builtin:template-x", "mine", "lib", "not-yet-a-note"] {
+        assert!(refuse_apps_own(&conn, id).is_ok(), "{id}");
+    }
+    assert!(is_read_only("builtin:guide", crate::content_type::NOTE) && !is_read_only("mine", crate::content_type::NOTE));
+}

@@ -86,3 +86,9 @@ Last updated 2026-11-30.
 - **An Offer** may hold members: they arrive locked, and cannot be unlocked until they are accepted. The keyring note's
   password is told the recipient some other way, as an Offer's passphrase is. Offering the keyring note hands over its
   wrapped key, which is safe without the password.
+
+## Update: membership is a field
+
+A locked member no longer keeps its tags in the open: its tags are sealed, and `coqui:keyring: <keyring id>` says which keyring
+locks it. The page shows the keyring's name as a tag while the note is open, so joining and leaving work as above. Members
+locked earlier keep the tag until their next unlock and save. A locked note is skipped by queries and scripts.

@@ -481,6 +481,7 @@ pub async fn save_note(state: crate::session::VaultState, note: NoteIn, base: Op
         let guard = crate::vault::hold(&session);
         let s = guard.as_ref().ok_or_else(no_vault)?;
         let _timed = crate::perf::time(&s.conn, "save");
+        refuse_apps_own(&s.conn, &note.id)?;
         if let Some(base) = base {
             unchanged_since(&s.conn, &note.id, base)?;
         }
@@ -677,6 +678,23 @@ pub const SYSTEM_FIELD: &str = "coqui:system";
 
 pub fn is_builtin_id(id: &str) -> bool {
     id.starts_with("builtin:")
+}
+
+/// A note the app ships is the app's to change, not the user's: the guides, and the help to come. Its page is shown with
+/// no editor, and what a person does to change it (a save, a ticked box, a bound input) is refused; a copy of it is theirs.
+/// A template is the exception: a template is shipped to be edited, and what it makes follows. (The app itself writes
+/// these notes as it must, below this: `ui/apps-own.js` says the same for the page.)
+pub fn is_read_only(id: &str, content_type: &str) -> bool {
+    is_builtin_id(id) && content_type != crate::content_type::TEMPLATE
+}
+
+/// Refuse a change a person makes to a note that `is_read_only`.
+fn refuse_apps_own(conn: &Connection, id: &str) -> Result<(), String> {
+    let stored: Option<String> = conn.query_row("SELECT content_type FROM notes WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+    match stored {
+        Some(ty) if is_read_only(id, &ty) => Err("this note is part of Coqui and cannot be changed; clone it to change the copy".into()),
+        _ => Ok(()),
+    }
 }
 
 /// The note with this title, exactly: titles are unique and case-sensitive.
@@ -903,6 +921,7 @@ pub fn delete_with_owned(conn: &Connection, id: &str) -> Result<(), String> {
 pub fn set_task(state: crate::session::VaultState, note_id: String, at: usize, done: bool) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    refuse_apps_own(&session.conn, &note_id)?;
     if let Some(note) = session.open_note(&note_id) {
         if let Some(note) = toggled(&note, at, done)? {
             session.save(&note)?;
@@ -937,6 +956,7 @@ fn control_text(c: &Control) -> String {
 pub fn set_bound(state: crate::session::VaultState, note_id: String, prop: String, control: Control) -> Result<NoteOut, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(no_vault)?;
+    refuse_apps_own(&session.conn, &note_id)?;
     if let Some(note) = session.open_note(&note_id) {
         session.save(&bound(Some(note), &note_id, &prop, &control_text(&control))?)?;
         return session.note(&note_id)?.ok_or_else(|| "that note is gone".to_string());
