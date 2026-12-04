@@ -27,6 +27,8 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
   const selectedIds = new Set();
   let sortCol = 'title';
   let sortDesc = false;
+  // a search of the text comes in the order of how well each note answers it: kept in `rank`, and a way to sort by
+  let ranked = false;
   let pageEl = null;
 
   function isOpen() {
@@ -39,7 +41,10 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
     copy.sort((a, b) => {
       let av = '';
       let bv = '';
-      if (sortCol === 'title') {
+      if (sortCol === 'relevance') {
+        av = a.rank;
+        bv = b.rank;
+      } else if (sortCol === 'title') {
         av = (a.label || '').toLowerCase();
         bv = (b.label || '').toLowerCase();
       } else if (sortCol === 'field') {
@@ -139,6 +144,7 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
     hrow.append(checkAllCell);
 
     const cols = [
+      ...(ranked ? [['relevance', 'Best match']] : []),
       ['title', 'Title'],
       ...(fieldKey ? [['field', fieldKey]] : []),
       ['tags', 'Tags'],
@@ -177,6 +183,7 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
       });
       tdCheck.append(cb);
 
+      const tdRank = el('td', String(r.rank + 1), { className: 'search-col-relevance' });
       const tdTitle = el('td', '', { className: 'search-col-title' });
       const a = el('a', r.locked ? '[●●●●●●]' : r.label, { href: '#' });
       a.addEventListener('click', (e) => {
@@ -195,12 +202,11 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
       const tdMod = el('td', formatDate(r.modified), { className: 'search-col-modified' });
       const tdCre = el('td', formatDate(r.created), { className: 'search-col-created' });
 
-      if (fieldKey) {
-        const tdField = el('td', r.field_value ?? '', { className: 'search-col-field' });
-        tr.append(tdCheck, tdTitle, tdField, tdTags, tdMod, tdCre);
-      } else {
-        tr.append(tdCheck, tdTitle, tdTags, tdMod, tdCre);
-      }
+      tr.append(tdCheck);
+      if (ranked) tr.append(tdRank);
+      tr.append(tdTitle);
+      if (fieldKey) tr.append(el('td', r.field_value ?? '', { className: 'search-col-field' }));
+      tr.append(tdTags, tdMod, tdCre);
       tbody.append(tr);
     }
 
@@ -208,10 +214,16 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
     pageEl.append(table);
   }
 
-  function show(results, { fieldKey: nextFieldKey = null } = {}) {
-    rows = results ?? [];
+  function show(results, { fieldKey: nextFieldKey = null, ranked: nextRanked = false } = {}) {
+    rows = (results ?? []).map((r, rank) => ({ ...r, rank }));
     fieldKey = nextFieldKey;
     if (!fieldKey && sortCol === 'field') sortCol = 'title';
+    // a search of the text starts with the best match first; a choice made since is kept while the search goes on
+    if (nextRanked && !ranked) {
+      sortCol = 'relevance';
+      sortDesc = false;
+    } else if (!nextRanked && sortCol === 'relevance') sortCol = 'title';
+    ranked = nextRanked;
     const valid = new Set(rows.map((r) => r.id));
     for (const id of [...selectedIds]) {
       if (!valid.has(id)) selectedIds.delete(id);
@@ -226,6 +238,8 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
   function clear() {
     rows = [];
     fieldKey = null;
+    ranked = false;
+    if (sortCol === 'relevance') sortCol = 'title';
     selectedIds.clear();
     if (isOpen()) pageEl.replaceChildren();
   }

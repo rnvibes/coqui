@@ -700,7 +700,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
           };
     const results = await call('search_notes', { filter });
     if (mine !== ticket) return;
-    workspace.show(results, { fieldKey: key || null });
+    workspace.show(results, { fieldKey: key || null, ranked: !key && scopeSelect.value === 'content' });
   });
 
   const refreshIndex = guarded(async (mine) => {
