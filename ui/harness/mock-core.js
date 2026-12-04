@@ -32,6 +32,7 @@ const seen = (id) => {
 };
 /** The keyring whose key opens a note: the note's own, if it is one, or its keyring's. */
 const ringOf = (n) => (n?.ring ? n : n?.sealed?.ring ? M.notes.get(n.sealed.ring) : null);
+const uiRows = new Map();
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /**
@@ -236,6 +237,11 @@ const handlers = {
     const listed = all.map((n) => ({ ...n, icon: n.icon?.startsWith('icon:') ? n.icon.slice(5) : null, icon_src: null, modified: at(n), system: false, locked: Boolean(M.notes.get(n.id).sealed) }));
     return byTitle ? listed : listed.sort((a, b) => at(b).localeCompare(at(a)));
   },
+  // the interface's kept state (src-tauri/src/ui_state.rs): a table of (scope, key) -> JSON text, in memory
+  ui_state_list: ({ scope = '' }) => [...uiRows].filter(([k]) => k.startsWith(`${scope}\0`)).map(([k, v]) => [k.slice(scope.length + 1), v]),
+  ui_state_get: ({ scope = '', key }) => uiRows.get(`${scope}\0${key}`) ?? null,
+  ui_state_set: ({ scope = '', key, value }) => { uiRows.set(`${scope}\0${key}`, value); return null; },
+  ui_state_delete: ({ scope = '', key }) => { uiRows.delete(`${scope}\0${key}`); return null; },
   // the sidebar as the app draws it with its shipped components and no lists: the rail, the Notes panel listing every
   // note, and the Files panel's mount point (see src-tauri/src/component)
   draw_component: ({ location, focus, note }) => {
