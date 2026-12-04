@@ -245,7 +245,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (href.startsWith('#') && href.length > 1) {
       const id = href.slice(1);
       const container = web.closest('#stage-view') || viewEl;
-      const heading = container.querySelector(`[id="${id.replace(/"/g, '\\"')}"]`);
+      const heading = container.querySelector(`[id="${CSS.escape(id)}"]`);
       heading?.scrollIntoView({ block: 'start' });
       return;
     }
@@ -1074,12 +1074,13 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   /** File ▸ Clone: a copy under the next free title, `Title/1`, `Title/2`... */
   async function cloneNote() {
     if (!note.title) return setMessage('Save the note under a title before cloning it.');
-    const base = note.title;
-    for (let n = 1; n < 100; n++) {
-      const why = await cloneTo(`${base}/${n}`);
-      if (!why) return setMessage(`Cloned ${base}.`);
-      if (!/already exists/.test(why)) return; // only a taken title is worth trying the next one for
-    }
+    const original = note.title;
+    // the titles are read once: the first of `Title/1`, `Title/2`... that none has is the copy's
+    if (!(await save())) return;
+    const taken = new Set((await call('list_notes')).map((n) => n.title));
+    let n = 1;
+    while (taken.has(`${original}/${n}`)) n++;
+    if (!(await cloneTo(`${original}/${n}`))) setMessage(`Cloned ${original}.`);
   }
 
   /** File ▸ Save Note As: ask for a title, and keep a copy under it. */
@@ -2112,6 +2113,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   })));
   teardown = () => {
     clearTimeout(autosaveTimer);
+    sidebar.dispose();
     for (const off of listening) off.then((f) => f());
     if (onCaptureInput) root.removeEventListener('input', onCaptureInput);
     if (onCaptureKey) root.removeEventListener('keydown', onCaptureKey);

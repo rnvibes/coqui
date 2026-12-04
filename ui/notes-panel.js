@@ -5,6 +5,7 @@
 // - Index: tag-hierarchy view where selecting a tag renders a collapsible recursive TOC based on tag hierarchy.
 
 import { el, icon } from './dom.js';
+import { markCurrent as markCurrentIn } from './mark-current.js';
 import { contentTypes } from './content-types.js';
 import { createSearchWorkspace } from './search-workspace.js';
 import { projectTitles, TITLE_DELIMITERS } from './title-tree.js';
@@ -76,9 +77,8 @@ function hasActiveFilter(f) {
  */
 export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onOpen, confirm }) {
   state.notesTab ??= TAB_NOTES;
-  state.notesSort ??= state.notesByTitle ? 'title' : 'modified';
+  state.notesSort ??= 'modified';
   state.notesDesc ??= state.notesSort !== 'title';
-  state.notesGroupBy ??= '';
   state.notesSystem ??= false;
   state.notesIndexTag ??= '';
   state.notesDelimiter = TITLE_DELIMITERS.includes(state.notesDelimiter) ? state.notesDelimiter : '';
@@ -300,10 +300,20 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     return ul;
   }
 
+  /** Forget the folds under `prefix` that name a place that is gone: `valid` says which still are. Kept lists would only grow. */
+  function pruneClosed(prefix, valid) {
+    const kept = state.closed.filter((k) => !k.startsWith(prefix) || valid(k.slice(prefix.length)));
+    if (kept.length === state.closed.length) return;
+    state.closed = kept;
+    save();
+  }
+
   function renderNotesList() {
     const focused = notesBody.contains(document.activeElement) ? document.activeElement : null;
     const q = notesFilter.value.trim();
     projection = projectTitles(cachedNotes, { query: q, delimiter: state.notesDelimiter, sort: state.notesSort, desc: state.notesDesc });
+    // with every note listed, a fold of a title that no note has any more is let go
+    if (!q && state.notesDelimiter) pruneClosed(`title:${state.notesDelimiter}:`, (key) => projection.nodes.has(key));
     if (!projection.roots.length) {
       notesBody.replaceChildren(el('p', q ? `No notes match “${q}”.` : 'No notes yet.', { className: 'notes-empty' }));
     } else {
@@ -657,7 +667,6 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       sort: state.notesSort,
       desc: state.notesDesc,
       system: state.notesSystem,
-      groupBy: null,
     });
     if (mine !== ticket) return;
     cachedNotes = notes;
@@ -717,6 +726,14 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       indexBody.replaceChildren(el('p', `No notes tagged “${state.notesIndexTag}”.`, { className: 'notes-empty' }));
       return;
     }
+    const places = new Set();
+    const walk = (nodes, prefix) => nodes.forEach((n) => {
+      const path = prefix ? `${prefix}/${n.label}` : n.label;
+      places.add(path);
+      walk(n.children ?? [], path);
+    });
+    walk(tree, '');
+    pruneClosed(`idx:${state.notesIndexTag}:`, (path) => places.has(path));
     indexBody.replaceChildren(renderTagTree(tree, state.notesIndexTag));
     markCurrent();
   });
@@ -759,18 +776,8 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   }
 
   function markCurrent() {
-    const id = getCurrentId();
-    for (const li of root.querySelectorAll('li.current')) li.classList.remove('current');
-    if (!id) return;
-    for (const a of root.querySelectorAll('a[data-id]')) {
-      if (a.dataset.id === id) {
-        const li = a.closest('li');
-        li?.classList.add('current');
-        if (state.notesTab === TAB_NOTES && notesPane.contains(li)) {
-          li?.scrollIntoView({ block: 'nearest' });
-        }
-      }
-    }
+    const [first] = markCurrentIn(root, getCurrentId()).filter((li) => notesPane.contains(li));
+    if (state.notesTab === TAB_NOTES) first?.scrollIntoView({ block: 'nearest' });
   }
 
   paintTabs();
