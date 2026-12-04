@@ -54,6 +54,8 @@ import { openPasteImageModal } from './chat-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
+import { scopeOf } from './ui-state.js';
+import { uiStore } from './ui-store.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
@@ -188,6 +190,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   root.append(aside, viewEl, editEl, stageEl, chatSide.el, cmdForm, message, modeline);
 
   const sidebar = createSidebar({
+    ui: uiStore.open(scopeOf(status, vaultId)),
     aside,
     rail,
     panel,

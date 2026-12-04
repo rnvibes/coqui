@@ -34,8 +34,18 @@ export const PANELS = [
 const SETTINGS = 'sidebar.settings';
 const CALENDAR = 'sidebar.calendar';
 
-/** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. */
-export function loadSidebarState() {
+/** The sidebar as an older version kept it, in the page's own storage: read once, when the app has nothing of it yet. */
+function legacyState() {
+  try {
+    return JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+/** What the sidebar was left as: the panel open, whether it is folded, and the lists folded, by location. `ui` is the
+ *  page's kept state (ui-state.js). */
+export function loadSidebarState(ui) {
   const fresh = {
     panel: FIRST_PANEL,
     folded: false,
@@ -50,7 +60,7 @@ export function loadSidebarState() {
     notesDelimiter: '',
   };
   try {
-    const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+    const kept = ui.get(STATE_KEY) ?? legacyState();
     const sort = ['modified', 'title', 'created'].includes(kept.notesSort) ? kept.notesSort : fresh.notesSort;
     return {
       // the calendar takes the main page with it, so a start is never with it open
@@ -71,12 +81,8 @@ export function loadSidebarState() {
   }
 }
 
-export function saveSidebarState(state) {
-  try {
-    localStorage.setItem(STATE_KEY, JSON.stringify(state));
-  } catch {
-    // the sidebar works the same without it; it only starts as it first was
-  }
+export function saveSidebarState(state, ui) {
+  ui.set(STATE_KEY, state);
 }
 
 /**
@@ -97,8 +103,9 @@ export function applyVars(root) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, closeMain, onCreateNote, onNewNote, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
-  const state = loadSidebarState();
+export function createSidebar({ ui, aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, closeMain, onCreateNote, onNewNote, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
+  const state = loadSidebarState(ui);
+  const persist = () => saveSidebarState(state, ui);
   // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
   // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
   const calendar = { focus: null, view: 'month' };
@@ -112,7 +119,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
   const notes = createNotesPanel({
     call,
     state,
-    save: () => saveSidebarState(state),
+    save: persist,
     getCurrentId,
     setMessage,
     showMain: (node, opts) => showMain?.(node, opts),
@@ -170,7 +177,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
         state.opened = state.opened.filter((l) => l !== at);
         if (defaultOpen && !d.open) state.closed.push(at);
         else if (!defaultOpen && d.open) state.opened.push(at);
-        saveSidebarState(state);
+        persist();
       });
     }
     const tabs = [...panel.querySelectorAll('[data-cal-tab]')];
@@ -282,7 +289,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     if (location === state.panel && !state.folded) return fold();
     state.panel = location;
     state.folded = false;
-    saveSidebarState(state);
+    persist();
     paintRail();
     await refresh();
     if (location === CALENDAR) {
@@ -304,7 +311,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
 
   function fold() {
     state.folded = !state.folded;
-    saveSidebarState(state);
+    persist();
     paintRail();
   }
 
@@ -319,7 +326,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     else if (at.dataset.calView) void look(at.dataset.calView, at.dataset.calFocus);
     else if (at.dataset.calTab) {
       showTab(at.dataset.calTab);
-      saveSidebarState(state);
+      persist();
     }
     else if (at.dataset.chromiumAction || at.dataset.chromiumTab || at.dataset.chromiumCopy) {
       void handleChromiumClick(at, { panel, call, refresh, onOpen, showMain, setMessage });
@@ -354,7 +361,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     settings: async (page) => {
       state.panel = SETTINGS;
       state.folded = false;
-      saveSidebarState(state);
+      persist();
       paintRail();
       await refresh();
       await settings.show(page);
@@ -364,7 +371,7 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
       if (state.panel !== NOTES || state.folded) {
         state.panel = NOTES;
         state.folded = false;
-        saveSidebarState(state);
+        persist();
         await refresh();
       }
       notes.focusSearch();
