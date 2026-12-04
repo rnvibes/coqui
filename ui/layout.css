@@ -5185,8 +5185,10 @@ a:any-link:hover {
   .notes-delimiters label { display: inline-flex; align-items: center; gap: 0.2rem; cursor: pointer; }
   .notes-delimiters input { margin: 0; accent-color: var(--accent); }
   .title-index { max-width: 58rem; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
-  .title-tree a:focus-visible { outline: 2px solid var(--text-muted); outline-offset: 2px; }
-  .notes-list-aside .title-tree li { display: block; }
+  .title-tree a:focus-visible,
+  .title-list a:focus-visible { outline: 2px solid var(--text-muted); outline-offset: 2px; }
+  .notes-list-aside .title-tree li,
+  .notes-list-aside .title-list li { display: block; }
 
   /* Notes title hierarchy and Index tab tag hierarchy */
   .index-tree {

@@ -259,7 +259,7 @@ export async function runChecks() {
     { editing: editing(), active: document.activeElement && document.activeElement.name },
   );
   const picture = $('#note-edit .media-preview img');
-  const fieldsTop = $$('#note-edit input').find((i) => i.value === '/pics/pic.png').getBoundingClientRect().top;
+  const fieldsTop = $$('#note-edit input, #note-edit textarea').find((i) => i.value === '/pics/pic.png').getBoundingClientRect().top;
   check(
     'import: editing an image note shows the picture above its fields, with its tag and size fields listed',
     picture && picture.getAttribute('src') === `media://localhost/note/${kept.id}` && picture.getBoundingClientRect().top < fieldsTop && $('#note-edit').textContent.includes('png') && $('#note-edit').textContent.includes('width'),
@@ -924,7 +924,7 @@ export async function runChecks() {
 
   // :performance is a page of Settings, in the main area: an overview of what is felt, and details folded under it
   {
-    localStorage.removeItem('coqui.performance-details');
+    for (const k of [...M().ui.keys()]) if (k.endsWith('\0coqui.performance-details')) M().ui.delete(k);
     await command('performance');
     await wait(500);
     const page = () => $('[data-settings-page="performance"]');
@@ -941,7 +941,7 @@ export async function runChecks() {
     check('performance: details show render in its parts, opening, and the slowest statements', more().textContent.includes('Scripts and includes') && more().textContent.includes('Open vault') && Boolean($('.perf-statements tbody td', more())?.textContent.startsWith('SELECT n.id')) && $$('.perf-chart svg', more()).length === 2, more().textContent.slice(0, 200));
     check('performance: other commands are in the details', more().textContent.includes('Load note'), more().textContent.slice(0, 300));
     more().open = false;
-    localStorage.removeItem('coqui.performance-details');
+    for (const k of [...M().ui.keys()]) if (k.endsWith('\0coqui.performance-details')) M().ui.delete(k);
     panel('notes');
     await wait(200);
   }

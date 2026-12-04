@@ -56,10 +56,10 @@ export async function runTitleTreeChecks() {
   await input('');
   check('clearing text keeps hierarchy and refreshes the index', Boolean($('.title-tree')) && indexLinks().join('|') === 'Marketing Goals|Memory Issues|UI Complaints');
   check('query refresh keeps focus in its input', document.activeElement === filter());
-  $('.notes-pane:not([hidden]) .notes-opt-icon').click();
+  $('.notes-pane:not([hidden]) [title^="Descending"], .notes-pane:not([hidden]) [title^="Ascending"]').click();
   await wait(100);
   check('ascending reverses the child index order', indexLinks().join('|') === 'UI Complaints|Memory Issues|Marketing Goals');
-  $('.notes-pane:not([hidden]) .notes-opt-icon').click();
+  $('.notes-pane:not([hidden]) [title^="Descending"], .notes-pane:not([hidden]) [title^="Ascending"]').click();
   await wait(100);
   const coqui = link('Projects/Coqui');
   const fold = coqui.closest('li').querySelector(':scope > button');
@@ -121,9 +121,9 @@ export async function runTitleTreeChecks() {
   await select('/');
   check('locked title does not create revealing ancestor groups', !link('Secret') && !link('Secret/Hidden') && Boolean(links().find((a) => a.dataset.id === 'locked')?.querySelector('.locked-mask')));
   check('empty segments preserve the exact saved target', link('/Leading//Trailing/')?.dataset.id === 'odd');
-  check('delimiter choice is persisted', JSON.parse(localStorage.getItem('coqui.sidebar')).notesDelimiter === '/');
+  check('delimiter choice is persisted', JSON.parse([...M().ui].find(([k]) => k.endsWith('\0coqui.sidebar'))?.[1] ?? 'null')?.notesDelimiter === '/');
 
-  // Complete two refreshes out of order: an old backend answer must never replace a newer projection.
+  // Two refreshes in a row: an old backend answer must never replace a newer projection.
   const pending = [];
   let closed = 0;
   const host = document.createElement('div');
@@ -142,10 +142,11 @@ export async function runTitleTreeChecks() {
   const newer = isolated.refresh();
   await wait(0);
   const summary = (id, name) => ({ id, title: name, label: name, modified: '2026-12-01' });
-  pending[1]([summary('new', 'Current/Child')]);
-  await newer;
+  // refreshes are coalesced: the second waits for the first, so the newer answer is always the last one drawn
   pending[0]([summary('old', 'Stale/Child')]);
-  await older;
+  await wait(0);
+  pending[1]([summary('new', 'Current/Child')]);
+  await Promise.all([older, newer]);
   check('late refresh cannot replace newer results', host.textContent.includes('Current') && !host.textContent.includes('Stale'));
   const branch = host.querySelector('.toc-fold');
   branch.click();

@@ -267,7 +267,9 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   }
 
   function renderTitleTree(nodes) {
-    const ul = el('ul', '', { className: state.notesDelimiter ? 'index-tree title-tree' : '' });
+    // the flat list is drawn with the same rows as a hierarchy (`title-list` for `title-tree`), so that nothing moves when a
+    // delimiter is chosen or taken away
+    const ul = el('ul', '', { className: state.notesDelimiter ? 'index-tree title-tree' : 'index-tree title-list' });
     for (const node of nodes) {
       const li = el('li');
       const a = nodeLink(node);
@@ -293,7 +295,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
         });
         li.append(fold, node.note ? noteIconEl(node.note) : icon('folder'), ' ', a, renderTitleTree(node.children));
       } else {
-        if (state.notesDelimiter) li.classList.add('toc-leaf');
+        li.classList.add('toc-leaf');
         li.append(node.note ? noteIconEl(node.note) : icon('folder'), ' ', a);
       }
       ul.append(li);

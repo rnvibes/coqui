@@ -4,8 +4,9 @@
 //   __mock.notes   Map of id to note        __mock.calls   [command, args] in order
 //   __mock.fail    { command: error }       __mock.delay   { command: (args) => ms }
 //   __mock.vaultGone   what `status` says once a delete has closed the vault
+//   __mock.ui          Map of `scope\0key` to the JSON text the interface keeps (ui_state)
 
-const M = (window.__mock = window.__mock || { notes: new Map(), calls: [], fail: {}, delay: {}, vaultGone: false });
+const M = (window.__mock = window.__mock || { notes: new Map(), calls: [], fail: {}, delay: {}, vaultGone: false, ui: new Map() });
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** The note a file was kept as, if it was: `same` unless the test says the file has changed since (`M.changed`). */
@@ -32,7 +33,7 @@ const seen = (id) => {
 };
 /** The keyring whose key opens a note: the note's own, if it is one, or its keyring's. */
 const ringOf = (n) => (n?.ring ? n : n?.sealed?.ring ? M.notes.get(n.sealed.ring) : null);
-const uiRows = new Map();
+const uiRows = M.ui; // `__mock.ui`: the interface's kept state, key `scope\0key` to JSON text
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /**
