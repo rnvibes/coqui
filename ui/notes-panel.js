@@ -150,16 +150,24 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const modeSelect = el('select', '', { className: 'notes-group-select' });
   modeSelect.setAttribute('aria-label', 'Search mode');
   modeSelect.append(el('option', 'Title', { value: 'title' }));
-  const delimiterSelect = el('select', '', { className: 'notes-group-select' });
-  delimiterSelect.setAttribute('aria-label', 'Title hierarchy delimiter');
-  for (const d of TITLE_DELIMITERS) delimiterSelect.append(el('option', d ? `Delimiter: ${d}` : 'Flat list', { value: d }));
-  delimiterSelect.value = state.notesDelimiter;
-  delimiterSelect.addEventListener('change', () => {
-    state.notesDelimiter = delimiterSelect.value;
-    save();
-    renderNotesList();
-  });
-  titleControls.append(modeSelect, delimiterSelect);
+  const delimiterRow = el('div', '', { className: 'notes-delimiters', role: 'radiogroup' });
+  delimiterRow.setAttribute('aria-label', 'Title hierarchy delimiter');
+  const delimiterName = `title-delimiter-${crypto.randomUUID()}`;
+  for (const d of TITLE_DELIMITERS) {
+    const label = el('label');
+    const input = el('input', '', { type: 'radio', name: delimiterName, value: d, checked: state.notesDelimiter === d });
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      state.notesDelimiter = input.value;
+      save();
+      renderNotesList();
+    });
+    label.append(input, document.createTextNode(d || 'None'));
+    delimiterRow.append(label);
+  }
+  modeSelect.addEventListener('change', () => { delimiterRow.hidden = modeSelect.value !== 'title'; });
+  delimiterRow.hidden = modeSelect.value !== 'title';
+  titleControls.append(modeSelect, notesFilter);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });
   const sortBtns = {};
@@ -199,7 +207,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   const notesSep = el('hr', '', { className: 'notes-sep' });
   const notesBody = el('div', '', { className: 'notes-list-aside notes-panel-body' });
-  notesPane.append(titleControls, notesFilter, notesOptions, notesSep, notesBody);
+  notesPane.append(titleControls, delimiterRow, notesOptions, notesSep, notesBody);
 
   let cachedNotes = [];
 

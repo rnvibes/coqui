@@ -6,6 +6,8 @@ Behavioral specification and acceptance criteria, 2026-12-03. Implemented in the
 
 This change belongs to Notes Sidebar > Notes tab, in the filter above the note list. Title mode is selected through
 a dropdown. Other modes have not been designed and are outside this change; do not add speculative mode choices.
+The mode dropdown and query input share one row. Delimiter radio buttons occupy the next row and appear only in Title
+mode. None restores the flat list; the other choices are `/`, `:`, `-`, and `\`.
 The Search and Index tabs retain their behavior.
 
 The delimiter controls presentation. The query text controls membership. The notes remain a flat collection in the
