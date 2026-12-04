@@ -854,7 +854,7 @@ pub mod tests {
         // they are the app's data: not in the Notes panel, nor found by search
         let internal = crate::builtin::internal_ids(&conn).unwrap();
         assert!(internal.contains(&id) && internal.contains(&eye));
-        assert!(!crate::notes_panel::list_in(&conn, "title", false, true, None).unwrap().iter().any(|n| n.id == id));
+        assert!(!crate::notes_panel::list_in(&conn, "title", false, true).unwrap().iter().any(|n| n.id == id));
         assert!(!crate::search::search_in(&conn, "Gemma", 10, false).unwrap().iter().any(|h| h.id == id || h.id == eye));
     }
 
