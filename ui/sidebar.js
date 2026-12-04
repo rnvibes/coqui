@@ -8,10 +8,12 @@ import { fileExplorer } from './aside.js';
 import { openCreateEventModal } from './calendar.js';
 import { handleChromiumClick, mountChromiumSelect } from './chromium.js';
 import { libraryAdd } from './library-add.js';
+import { markCurrent } from './mark-current.js';
 import { createNotesPanel } from './notes-panel.js';
 import { createSettingsPanel } from './settings-panel.js';
 import { askConfirm } from './dialogs.js';
 import { el, icon } from './dom.js';
+import { TITLE_DELIMITERS } from './title-tree.js';
 
 const STATE_KEY = 'coqui.sidebar';
 const FIRST_PANEL = 'sidebar.notes';
@@ -43,16 +45,13 @@ export function loadSidebarState() {
     notesTab: 'notes',
     notesSort: 'modified',
     notesDesc: true,
-    notesGroupBy: '',
     notesSystem: false,
     notesIndexTag: '',
     notesDelimiter: '',
   };
   try {
     const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
-    const sort = ['modified', 'title', 'created'].includes(kept.notesSort)
-      ? kept.notesSort
-      : kept.notesByTitle === true ? 'title' : fresh.notesSort;
+    const sort = ['modified', 'title', 'created'].includes(kept.notesSort) ? kept.notesSort : fresh.notesSort;
     return {
       // the calendar takes the main page with it, so a start is never with it open
       panel: PANELS.some((p) => p.location === kept.panel) && kept.panel !== CALENDAR ? kept.panel : fresh.panel,
@@ -63,10 +62,9 @@ export function loadSidebarState() {
       notesTab: ['notes', 'search', 'index'].includes(kept.notesTab) ? kept.notesTab : fresh.notesTab,
       notesSort: sort,
       notesDesc: typeof kept.notesDesc === 'boolean' ? kept.notesDesc : sort !== 'title',
-      notesGroupBy: typeof kept.notesGroupBy === 'string' ? kept.notesGroupBy : '',
       notesSystem: kept.notesSystem === true,
       notesIndexTag: typeof kept.notesIndexTag === 'string' ? kept.notesIndexTag : '',
-      notesDelimiter: ['', '/', '\\', '-', ':'].includes(kept.notesDelimiter) ? kept.notesDelimiter : '',
+      notesDelimiter: TITLE_DELIMITERS.includes(kept.notesDelimiter) ? kept.notesDelimiter : '',
     };
   } catch {
     return fresh;
@@ -91,15 +89,6 @@ export function applyVars(root) {
       const at = pair.indexOf(':');
       if (at > 0) e.style.setProperty(`--${pair.slice(0, at)}`, pair.slice(at + 1));
     }
-  }
-}
-
-/** Mark the note being read, wherever a list in `root` shows it. */
-export function markCurrent(root, id) {
-  for (const li of root.querySelectorAll('li.current')) li.classList.remove('current');
-  if (!id) return;
-  for (const a of root.querySelectorAll('a[data-id]')) {
-    if (a.dataset.id === id) a.closest('li')?.classList.add('current');
   }
 }
 
@@ -345,13 +334,16 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     else onOpen(at.dataset.id);
   });
   aside.addEventListener('auxclick', onLink); // a middle click must not open a window either
-  window.addEventListener('focus', () => {
+  const onWindowFocus = () => {
     if (!state.folded && panel.querySelector('[data-mount="files"]')) void files?.refresh();
-  });
+  };
+  window.addEventListener('focus', onWindowFocus);
 
   paintRail();
   return {
     refresh,
+    /** Let go of what the sidebar holds outside its own elements: the page is drawn again, with a sidebar of its own. */
+    dispose: () => window.removeEventListener('focus', onWindowFocus),
     /** Refresh only if `location` is currently open and unfolded. */
     refreshIf: (location) => {
       if (!state.folded && state.panel === location) void refresh();
