@@ -93,6 +93,14 @@ offset is never what is meant. A date has no zone, because it is a day and not a
 date makes the value text. What you wrote is kept as written, and a date-time control on the page edits it in its own
 zone and keeps the zone. A field that is a floating time of day or a zoned one is labelled so in the field editor,
 with a note in red for what is not built yet (a button to add a zone, which will show after hovering 3 seconds).
+
+Open decisions for time fields, which the note in red points to:
+
+- Adding a zone to a floating time: does it keep the reading (15:00 here becomes 15:00 there) or convert the moment
+  (15:00 here becomes 18:00 there)? The zone picker waits for this.
+- A change of this computer's zone while the app is open is noticed only when the vault is next opened.
+- A date-time control cannot show a zoned time in your own zone: it edits the reading in the time's zone and keeps the
+  zone.
 A field can hold several values: add the same name
 again. Once a field has a kind, a value of another kind is refused, so a number field stays
 a number. Fields can be shown on the page and edited from it; see `input` and `view` in

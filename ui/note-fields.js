@@ -32,13 +32,9 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
   // (the grid has no box of its own, its rows being cells of the form around it: that is what is watched)
   new ResizeObserver(growAll).observe(fieldsEl.parentElement ?? fieldsEl);
 
-  // What is not built yet, said in red where it would be, with the decision it waits for.
-  const FLOATING_TODO =
-    'not implemented: the zone button (it shows after hovering 3 seconds) and its zone picker. ' +
-    'Decision required: adding a zone keeps the reading (15:00 here becomes 15:00 there) rather than converting the moment (15:00 here becomes 18:00 there). ' +
-    "Also not implemented: a change of this computer's zone while the app is open is noticed only when the vault is next opened.";
-  const ZONED_TODO =
-    'not implemented: decision required: a date-time control cannot show this time in your own zone; it edits the reading in the time’s zone and keeps the zone.';
+  // What is not built yet, said in red where it would be: one line each. The decisions it waits for are in docs/NOTES.md.
+  const FLOATING_TODO = 'not implemented: the zone button and its zone picker (see docs/NOTES.md, Fields)';
+  const ZONED_TODO = 'not implemented: showing this time in your own zone (see docs/NOTES.md, Fields)';
 
   // The (:key value) of the field being edited, in the modeline's toast while its inputs have focus.
   let fieldToast = null;
