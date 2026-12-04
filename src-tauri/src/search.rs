@@ -193,6 +193,20 @@ pub fn search_in_columns(conn: &Connection, typed: &str, columns: &[&str], limit
         .collect()
 }
 
+/// The ids of the notes marked as the app's own by a `coqui:system` field: one query, for a list that asks of every note
+/// (`is_system_in` is `is_system` over it).
+pub fn system_marked(conn: &Connection) -> Result<std::collections::HashSet<String>, String> {
+    let err = |e: rusqlite::Error| e.to_string();
+    let mut stmt = conn.prepare("SELECT DISTINCT note_id FROM note_field WHERE name = 'coqui:system'").map_err(err)?;
+    let ids = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    Ok(ids)
+}
+
+/// `is_system`, with the marked notes already read (`system_marked`).
+pub fn is_system_in(marked: &std::collections::HashSet<String>, id: &str, title: &str) -> bool {
+    crate::note::is_builtin_id(id) || title.starts_with("@:/") || marked.contains(id)
+}
+
 /// Whether a note is one of the app's own: shipped with it, or marked as a part of it, or named under `@:/`.
 pub fn is_system(conn: &Connection, id: &str, title: &str) -> Result<bool, String> {
     if crate::note::is_builtin_id(id) || title.starts_with("@:/") {
