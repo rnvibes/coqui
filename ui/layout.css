@@ -2030,8 +2030,18 @@
   }
 
   #note-edit .note-edit-meta input,
+  #note-edit .note-edit-meta textarea,
   #note-edit .note-edit-meta select {
     font: inherit;
+  }
+
+  /* a field's value is one line until it reaches the border, then it wraps and the box grows with it (note-fields.js) */
+  #note-edit .fields-grid > textarea.field-value {
+    display: block;
+    resize: none;
+    overflow: hidden;
+    line-height: 1.4;
+    color: inherit;
   }
 
   /* flat like the toolbar: cells edge to edge, a line under each row and after each label */
@@ -2054,7 +2064,7 @@
   }
 
   #note-edit .note-edit-meta > :is(.meta-label, input, select),
-  #note-edit .fields-grid > :is(.field-name, input) {
+  #note-edit .fields-grid > :is(.field-name, input, textarea) {
     margin: 0;
     padding: 0.2rem 0.5rem;
   }
@@ -2090,7 +2100,7 @@
     outline: none;
   }
 
-  #note-edit .note-edit-meta :is(input, select):focus-visible,
+  #note-edit .note-edit-meta :is(input, textarea, select):focus-visible,
   #note-edit .note-edit-meta > div.meta-control:focus-within {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
