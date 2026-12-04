@@ -24,17 +24,25 @@ export function tagsEditor(getTags, onChange = () => {}, { label = true } = {}) 
     root.append(input);
   }
 
+  /** Take what is typed in the box as a tag. Whether there was anything to take. */
+  function commit() {
+    const tag = input.value.trim();
+    input.value = '';
+    if (!tag) return false;
+    const tags = getTags();
+    if (!tags.includes(tag)) tags.push(tag);
+    paint();
+    onChange();
+    return true;
+  }
+
   input.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ',') return;
     e.preventDefault();
-    const tag = input.value.trim();
-    const tags = getTags();
-    if (tag && !tags.includes(tag)) tags.push(tag);
-    input.value = '';
-    paint();
+    commit();
     input.focus();
-    onChange();
   });
 
-  return { el: root, paint };
+  // `commit` is for a form that is saved with a tag typed and not yet confirmed: it is a tag, not something to lose
+  return { el: root, paint, commit };
 }
