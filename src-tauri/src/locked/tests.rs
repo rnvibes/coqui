@@ -421,7 +421,7 @@ fn a_member_is_hidden_as_any_locked_note_is() {
     let (s, _) = with_ring();
     s.save(&tagged("Ward", &format!("{CANARY} secret"), &[RING])).unwrap();
     assert!(crate::search::search_in(&s.conn, CANARY, 10, false).unwrap().is_empty());
-    let listed = crate::notes_panel::list_in(&s.conn, "title", false, true, None).unwrap();
+    let listed = crate::notes_panel::list_in(&s.conn, "title", false, true).unwrap();
     assert!(listed.iter().any(|n| n.title == "Ward" && n.locked));
     assert!(listed.iter().any(|n| n.title == RING && n.icon.as_deref() == Some("keyhole") && !n.locked), "a keyring is marked by its icon");
 }

@@ -296,8 +296,6 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             notes_panel::notes_panel_fields,
             notes_panel::notes_panel_tags,
             notes_panel::notes_panel_tag_tree,
-            notes_panel::notes_panel_search,
-            notes_panel::notes_panel_tocs,
             batch::search_notes,
             batch::saved_searches_list,
             batch::saved_search_save,
