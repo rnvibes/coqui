@@ -3,6 +3,7 @@
 // to the note and applied at once. Chat's pages are in settings-models.js. Nothing here is a note of its own.
 
 import { el } from './dom.js';
+import { pageState } from './ui-store.js';
 import { THEMES } from './themes.js';
 import { createModels, stateBadge } from './settings-models.js';
 import { performancePage } from './performance-page.js';
@@ -98,11 +99,7 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
   let chat = { models: [], defaults: null, inherited: [] };
   let shownEl = null;
   let current = 'theme';
-  try {
-    current = localStorage.getItem(PAGE_KEY) || 'theme';
-  } catch {
-    // no storage here: the first page
-  }
+  current = pageState.get(PAGE_KEY, 'theme') || 'theme';
 
   const models = createModels({ call, setMessage, confirm: confirm ?? (async () => false), onAddModel, go: (page) => void show(page) });
   const value = (key) => (fields.find((f) => f.name === key)?.text ?? '').toString();
@@ -305,11 +302,7 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
   /** Show `page` in the main area, and mark it in the menu. */
   async function show(page = current) {
     current = page;
-    try {
-      localStorage.setItem(PAGE_KEY, page);
-    } catch {
-      // kept for this page only
-    }
+    pageState.set(PAGE_KEY, page);
     await read();
     drawMenu();
     draw();

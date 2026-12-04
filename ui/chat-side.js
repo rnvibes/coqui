@@ -4,16 +4,11 @@ import { buildAside } from './aside.js';
 import { el, icon } from './dom.js';
 import { straightQuotes } from './quotes.js';
 import { chatTokenStats, tokensText } from './modeline.js';
+import { pageState } from './ui-store.js';
 
 const STATE_KEY = 'coqui-chat-side-folded';
 
-const kept = () => {
-  try {
-    return localStorage.getItem(STATE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-};
+const kept = () => pageState.get(STATE_KEY, 'false') === 'true';
 
 /** The bar. `draw(noteId)` gives its page, `onChange` is told of its controls, and `onTitle(noteId)` has the model title it. */
 export function createChatSide({ draw, onChange, onTitle }) {
@@ -24,11 +19,7 @@ export function createChatSide({ draw, onChange, onTitle }) {
   side.classList.toggle('folded', kept());
   function toggle() {
     const folded = side.classList.toggle('folded');
-    try {
-      localStorage.setItem(STATE_KEY, String(folded));
-    } catch {
-      // it only starts as it first was
-    }
+    pageState.set(STATE_KEY, folded);
   }
 
   let shown = null; // the note it is of

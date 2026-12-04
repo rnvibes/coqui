@@ -6,6 +6,7 @@
 // the slowest SQL.
 
 import { el } from './dom.js';
+import { pageState } from './ui-store.js';
 import { renderCharts } from './charts.js';
 
 /** What is felt, in the order it is shown. `show note` is timed by the page, from asking for a note to having it drawn. */
@@ -58,20 +59,8 @@ export function ms(us) {
   return `${(m / 1000).toFixed(1)} s`;
 }
 
-const remember = (key, value) => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // kept for this page only
-  }
-};
-const recall = (key, fallback) => {
-  try {
-    return localStorage.getItem(key) ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
+const remember = (key, value) => pageState.set(key, value);
+const recall = (key, fallback) => pageState.get(key, fallback);
 
 /** The last snapshot of each day, oldest first. */
 export function byDay(snapshots) {

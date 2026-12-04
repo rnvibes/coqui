@@ -81,6 +81,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   state.notesDesc ??= state.notesSort !== 'title';
   state.notesSystem ??= false;
   state.notesIndexTag ??= '';
+  state.notesSearchIn = state.notesSearchIn === 'content' ? 'content' : 'title';
   state.notesDelimiter = TITLE_DELIMITERS.includes(state.notesDelimiter) ? state.notesDelimiter : '';
   state.closed ??= [];
 
@@ -405,9 +406,12 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const scopeSelect = el('select', '', { className: 'notes-group-select' });
   scopeSelect.setAttribute('aria-label', 'Search in');
   scopeSelect.append(el('option', 'Titles', { value: 'title' }), el('option', 'Text', { value: 'content' }));
+  scopeSelect.value = state.notesSearchIn;
   const searchRow = el('div', '', { className: 'notes-opt-row notes-title-controls' });
   searchRow.append(scopeSelect, searchInput);
   scopeSelect.addEventListener('change', () => {
+    state.notesSearchIn = scopeSelect.value;
+    save();
     syncSearchPlaceholder();
     void runSearch();
   });

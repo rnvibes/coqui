@@ -6,23 +6,16 @@ import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { languageFor } from './lang/language.js';
 import { thumbnailPreviews } from './lang/thumbnails.js';
+import { pageState } from './ui-store.js';
 
 const CHAT_VIM_STORAGE_KEY = 'coqui.chat.vim';
 
 export function loadChatVimPref() {
-  try {
-    return localStorage.getItem(CHAT_VIM_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
+  return pageState.get(CHAT_VIM_STORAGE_KEY, 'false') === 'true';
 }
 
 export function saveChatVimPref(enabled) {
-  try {
-    localStorage.setItem(CHAT_VIM_STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // ignore storage failures
-  }
+  pageState.set(CHAT_VIM_STORAGE_KEY, enabled);
 }
 
 /**
@@ -201,7 +194,7 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
  * Supports:
  * - Previews of calls `@(...)` as they are typed (see lang/thumbnails.js): `@(image "Vegeta")` shows the image
  * - Pause (or play) and Stop in place of Send while an answer is written (`setTurn`)
- * - Live Vim mode toggle persisted in localStorage
+ * - Live Vim mode toggle, kept with the page's state
  * - Cmd+V image paste -> editable note modal before saving to vault
  */
 export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSidebar, setMessage }) {

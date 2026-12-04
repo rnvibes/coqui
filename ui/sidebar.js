@@ -58,6 +58,7 @@ export function loadSidebarState(ui) {
     notesSystem: false,
     notesIndexTag: '',
     notesDelimiter: '',
+    notesSearchIn: 'title',
   };
   try {
     const kept = ui.get(STATE_KEY) ?? legacyState();
@@ -75,6 +76,7 @@ export function loadSidebarState(ui) {
       notesSystem: kept.notesSystem === true,
       notesIndexTag: typeof kept.notesIndexTag === 'string' ? kept.notesIndexTag : '',
       notesDelimiter: TITLE_DELIMITERS.includes(kept.notesDelimiter) ? kept.notesDelimiter : '',
+      notesSearchIn: kept.notesSearchIn === 'content' ? 'content' : 'title',
     };
   } catch {
     return fresh;
