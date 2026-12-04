@@ -10,6 +10,7 @@ pnpm harness
 Then open one of:
 
 - `http://localhost:1430/harness/run.html?suite=checks`: the checks for known page bugs, pass or fail
+- `http://localhost:1430/harness/run.html?suite=title-tree`: Notes title projection, temporary indexes, keyboard navigation, and deliberate creation
 - `http://localhost:1430/harness/run.html?suite=recording`: 24 steps through the everyday flows, compared with `expected.json`
 
 - `http://localhost:1430/harness/run.html?suite=wysiwyg`: WYSIWYG mode, the list keys and Scheme mode (see `docs/WYSIWYG.md`)

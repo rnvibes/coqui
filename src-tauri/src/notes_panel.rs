@@ -1,5 +1,5 @@
 //! What the sidebar's Notes panel shows:
-//! - Notes tab: every note in one flat list, filterable, sortable (modified, title, created), and groupable by a field.
+//! - Notes tab: every note in one flat list, sortable (modified, title, created); the page filters it by title.
 //! - Search tab: backed by `search.rs` and `batch.rs`.
 //! - Index tab: recursive tag-hierarchy table of contents starting from a chosen tag.
 //! The panel is drawn by the page (`ui/notes-panel.js`) from these.
@@ -8,9 +8,6 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 use serde::Serialize;
-
-/// The tag that makes a note a table of contents (legacy helper kept for compatibility).
-pub const TOC_TAG: &str = "TOC";
 
 /// Notes that have panels of their own, and are not listed here unless searched for.
 pub const OWN_PANEL_TYPES: &[&str] = &[crate::content_type::LLM, crate::content_type::REPL];
@@ -35,8 +32,6 @@ pub struct Listed {
     pub modified: String,
     /// One of the app's own notes (see `search::is_system`).
     pub system: bool,
-    /// Value of the requested `group_by` field, if any.
-    pub group: Option<String>,
 }
 
 /// Collect the notes visible in the Notes/Index tabs, with timestamps and icon URLs resolved.
@@ -65,12 +60,13 @@ fn visible_notes(conn: &Connection, system: bool) -> Result<Vec<Listed>, String>
         }
     }
     let internal = crate::builtin::internal_ids(conn)?;
+    let marked = crate::search::system_marked(conn)?; // one query, not one for each note
     let mut out = Vec::new();
     for n in refs {
         if hidden.contains(&n.id) || internal.contains(&n.id) {
             continue;
         }
-        let is_system = crate::search::is_system(conn, &n.id, &n.title)?;
+        let is_system = crate::search::is_system_in(&marked, &n.id, &n.title);
         if is_system && !system {
             continue;
         }
@@ -93,34 +89,15 @@ fn visible_notes(conn: &Connection, system: bool) -> Result<Vec<Listed>, String>
             created,
             modified,
             system: is_system,
-            group: None,
         });
     }
     Ok(out)
 }
 
 /// Every note, ordered by `sort` (`"modified"`, `"title"`, or `"created"`) and `desc`, leaving out what other panels
-/// list and, unless `system`, the app's own notes. If `group_by` names a field, each item carries that field's text value.
-pub fn list_in(conn: &Connection, sort: &str, desc: bool, system: bool, group_by: Option<&str>) -> Result<Vec<Listed>, String> {
-    let err = |e: rusqlite::Error| e.to_string();
+/// list and, unless `system`, the app's own notes.
+pub fn list_in(conn: &Connection, sort: &str, desc: bool, system: bool) -> Result<Vec<Listed>, String> {
     let mut out = visible_notes(conn, system)?;
-
-    if let Some(field) = group_by.map(str::trim).filter(|f| !f.is_empty()) {
-        let mut vals: HashMap<String, String> = HashMap::new();
-        let mut stmt = conn.prepare("SELECT note_id, value_text FROM note_field WHERE name = ?1").map_err(err)?;
-        let rows = stmt
-            .query_map([field], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))
-            .map_err(err)?;
-        for row in rows {
-            let (id, val) = row.map_err(err)?;
-            if !val.trim().is_empty() {
-                vals.insert(id, val);
-            }
-        }
-        for item in &mut out {
-            item.group = vals.remove(&item.id);
-        }
-    }
 
     // `visible_notes` starts in case-insensitive label order (from `list_notes_in`).
     match sort {
@@ -265,48 +242,20 @@ pub fn tag_tree_in(conn: &Connection, tag: &str, system: bool) -> Result<Vec<Tag
     Ok(build(root_tag, &by_id, &by_tag, &mut ancestors, 0))
 }
 
-#[derive(Debug, Serialize)]
-pub struct Toc {
-    pub id: String,
-    pub title: String,
-    pub label: String,
-}
-
-/// The tables of contents, by label.
-pub fn tocs_in(conn: &Connection) -> Result<Vec<Toc>, String> {
-    let err = |e: rusqlite::Error| e.to_string();
-    let mut stmt = conn
-        .prepare("SELECT n.id, n.title FROM notes n JOIN note_tag t ON t.note_id = n.id WHERE t.tag = ?1 ORDER BY lower(n.title), n.title")
-        .map_err(err)?;
-    let rows = stmt.query_map([TOC_TAG], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
-    let internal = crate::builtin::internal_ids(conn)?;
-    rows.filter(|r| !r.as_ref().is_ok_and(|(id, _)| internal.contains(id)))
-        .map(|r| {
-            let (id, title) = r.map_err(err)?;
-            Ok(Toc { label: crate::note::label_of(&id, &title), id, title })
-        })
-        .collect()
-}
-
 #[tauri::command(async)]
 pub fn notes_panel_list(
     state: crate::session::VaultState,
-    by_title: Option<bool>,
     sort: Option<String>,
     desc: Option<bool>,
     system: bool,
-    group_by: Option<String>,
 ) -> Result<Vec<Listed>, String> {
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     crate::perf::daily(&session.conn);
     let _timed = crate::perf::time(&session.conn, "notes panel");
-    let sort_key = match sort.as_deref() {
-        Some(s) if !s.is_empty() => s,
-        _ => if by_title.unwrap_or(false) { "title" } else { "modified" },
-    };
+    let sort_key = sort.as_deref().filter(|s| !s.is_empty()).unwrap_or("modified");
     let descending = desc.unwrap_or(sort_key != "title");
-    list_in(&session.conn, sort_key, descending, system, group_by.as_deref())
+    list_in(&session.conn, sort_key, descending, system)
 }
 
 #[tauri::command(async)]
@@ -328,21 +277,6 @@ pub fn notes_panel_tag_tree(state: crate::session::VaultState, tag: String, syst
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     tag_tree_in(&session.conn, &tag, system)
-}
-
-#[tauri::command(async)]
-pub fn notes_panel_search(state: crate::session::VaultState, text: String, system: bool) -> Result<Vec<crate::search::Hit>, String> {
-    let guard = crate::vault::hold(&state.session);
-    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    let _timed = crate::perf::time(&session.conn, "search");
-    crate::search::search_in(&session.conn, &text, 200, system)
-}
-
-#[tauri::command(async)]
-pub fn notes_panel_tocs(state: crate::session::VaultState) -> Result<Vec<Toc>, String> {
-    let guard = crate::vault::hold(&state.session);
-    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    tocs_in(&session.conn)
 }
 
 #[cfg(test)]
@@ -378,7 +312,7 @@ mod tests {
         put(&conn, "b", "Beta", crate::content_type::MARKDOWN, &[]);
         put(&conn, "c", "A chat", crate::content_type::LLM, &[]);
         put(&conn, "q", "A quote", crate::content_type::NOTE, &["annotation"]);
-        let titles = |sort, desc, system| list_in(&conn, sort, desc, system, None).unwrap().into_iter().map(|n| n.title).collect::<Vec<_>>();
+        let titles = |sort, desc, system| list_in(&conn, sort, desc, system).unwrap().into_iter().map(|n| n.title).collect::<Vec<_>>();
         assert_eq!(titles("modified", true, false), ["Beta", "Alpha"]);
         assert_eq!(titles("title", false, false), ["Alpha", "Beta"]);
         assert_eq!(titles("title", true, false), ["Beta", "Alpha"]);
@@ -390,14 +324,30 @@ mod tests {
     }
 
     #[test]
-    fn list_can_group_by_a_field_and_fields_in_excludes_internal() {
+    fn the_list_marks_system_notes_as_is_system_does() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        put(&conn, "a", "Alpha", crate::content_type::NOTE, &[]);
+        put(&conn, "u", "Under", crate::content_type::NOTE, &[]);
+        put(&conn, "s", "@:/mine", crate::content_type::NOTE, &[]);
+        conn.execute(
+            "INSERT INTO note_field (note_id, name, ord, value_type, value_text) VALUES ('u', 'coqui:system', 0, 'text', 'x')",
+            [],
+        )
+        .unwrap();
+        for n in list_in(&conn, "title", false, true).unwrap() {
+            assert_eq!(n.system, crate::search::is_system(&conn, &n.id, &n.title).unwrap(), "{}", n.title);
+        }
+        assert!(list_in(&conn, "title", false, true).unwrap().iter().any(|n| n.id == "u" && n.system));
+    }
+
+    #[test]
+    fn fields_in_names_the_users_fields_and_not_the_apps() {
         let conn = crate::db::open_scratch().unwrap();
         put_fields(&conn, "a", "Alpha", crate::content_type::NOTE, &[], &[("status", "draft")]);
+        // the app's own fields are not offered (a person cannot write one, so it is put in as the app does)
+        conn.execute("INSERT INTO note_field (note_id, name, ord, value_type, value_text) VALUES ('a', 'coqui:kind', 0, 'text', 'x')", []).unwrap();
         put_fields(&conn, "b", "Beta", crate::content_type::NOTE, &[], &[("status", "done"), ("priority", "1")]);
-        put_fields(&conn, "c", "Gamma", crate::content_type::NOTE, &[], &[]);
-        let listed = list_in(&conn, "title", false, false, Some("status")).unwrap();
-        let groups: Vec<(&str, Option<&str>)> = listed.iter().map(|n| (n.title.as_str(), n.group.as_deref())).collect();
-        assert_eq!(groups, [("Alpha", Some("draft")), ("Beta", Some("done")), ("Gamma", None)]);
         assert_eq!(fields_in(&conn).unwrap(), vec!["priority", "status"]);
     }
 
@@ -429,17 +379,9 @@ mod tests {
         put(&conn, "o", "Open diary", crate::content_type::NOTE, &[]);
         put(&conn, "l", "Locked diary", crate::content_type::NOTE, &[]);
         conn.execute("UPDATE notes SET content_type = ?1 WHERE id = 'l'", [crate::content_type::ENCRYPTED]).unwrap();
-        let listed: Vec<(String, bool)> = list_in(&conn, "title", false, false, None).unwrap().into_iter().map(|n| (n.title, n.locked)).collect();
+        let listed: Vec<(String, bool)> = list_in(&conn, "title", false, false).unwrap().into_iter().map(|n| (n.title, n.locked)).collect();
         assert_eq!(listed, [("Locked diary".to_string(), true), ("Open diary".to_string(), false)]);
         let found: Vec<(String, bool)> = crate::search::search_in(&conn, "diary", 10, false).unwrap().into_iter().map(|h| (h.title, h.locked)).collect();
         assert!(found.contains(&("Locked diary".to_string(), true)) && found.contains(&("Open diary".to_string(), false)), "{found:?}");
-    }
-
-    #[test]
-    fn a_note_tagged_toc_is_a_table_of_contents() {
-        let conn = crate::db::open_scratch().unwrap();
-        put(&conn, "t", "Kitchen", crate::content_type::NOTE, &[TOC_TAG]);
-        put(&conn, "x", "Soup", crate::content_type::NOTE, &[]);
-        assert_eq!(tocs_in(&conn).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>(), ["Kitchen"]);
     }
 }

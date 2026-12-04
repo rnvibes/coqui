@@ -2030,8 +2030,18 @@
   }
 
   #note-edit .note-edit-meta input,
+  #note-edit .note-edit-meta textarea,
   #note-edit .note-edit-meta select {
     font: inherit;
+  }
+
+  /* a field's value is one line until it reaches the border, then it wraps and the box grows with it (note-fields.js) */
+  #note-edit .fields-grid > textarea.field-value {
+    display: block;
+    resize: none;
+    overflow: hidden;
+    line-height: 1.4;
+    color: inherit;
   }
 
   /* flat like the toolbar: cells edge to edge, a line under each row and after each label */
@@ -2054,7 +2064,7 @@
   }
 
   #note-edit .note-edit-meta > :is(.meta-label, input, select),
-  #note-edit .fields-grid > :is(.field-name, input) {
+  #note-edit .fields-grid > :is(.field-name, input, textarea) {
     margin: 0;
     padding: 0.2rem 0.5rem;
   }
@@ -2090,7 +2100,7 @@
     outline: none;
   }
 
-  #note-edit .note-edit-meta :is(input, select):focus-visible,
+  #note-edit .note-edit-meta :is(input, textarea, select):focus-visible,
   #note-edit .note-edit-meta > div.meta-control:focus-within {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
@@ -5169,7 +5179,16 @@ a:any-link:hover {
     cursor: pointer;
   }
 
-  /* Index tab tag hierarchy tree */
+  .notes-title-controls > select { flex: 0 0 5rem; min-width: 0; }
+  .notes-title-controls > input { flex: 1; min-width: 0; width: 0; }
+  .notes-delimiters:not([hidden]) { display: flex; gap: 0.7rem; flex-wrap: wrap; font-size: 0.78rem; }
+  .notes-delimiters label { display: inline-flex; align-items: center; gap: 0.2rem; cursor: pointer; }
+  .notes-delimiters input { margin: 0; accent-color: var(--accent); }
+  .title-index { max-width: 58rem; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
+  .title-tree a:focus-visible { outline: 2px solid var(--text-muted); outline-offset: 2px; }
+  .notes-list-aside .title-tree li { display: block; }
+
+  /* Notes title hierarchy and Index tab tag hierarchy */
   .index-tree {
     list-style: none;
     margin: 0;
@@ -5671,6 +5690,15 @@ a:any-link:hover {
   .search-col-tags {
     color: var(--text-muted);
     font-size: 0.82rem;
+  }
+
+  .search-col-relevance { width: 4.5rem; color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+
+  .search-snippet {
+    margin-top: 0.15rem;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
   }
 
   .search-sort-btn {

@@ -54,6 +54,8 @@ import { openPasteImageModal } from './chat-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
+import { scopeOf } from './ui-state.js';
+import { pageState } from './ui-store.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
@@ -71,6 +73,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   if (teardown) teardown();
   root.replaceChildren();
   const vaultId = currentVault();
+  const ui = pageState.use(scopeOf(status, vaultId)); // what this vault's page was left as (ui-state.js)
   const invoke = (command, args = {}) => appInvoke(command, vaultId ? { ...args, vaultId } : args);
 
   /** `invoke`, except that a failure after which the vault is closed takes over the window: with no
@@ -188,6 +191,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   root.append(aside, viewEl, editEl, stageEl, chatSide.el, cmdForm, message, modeline);
 
   const sidebar = createSidebar({
+    ui,
     aside,
     rail,
     panel,
@@ -214,6 +218,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     },
     // the calendar's main view takes the place of the note, as a file does
     showMain: (html, opts) => stage.showPanel(html, opts),
+    closeMain: (kind) => { if (stage.current?.panel === kind) stage.close(); },
+    onCreateNote: (title) => enqueue(() => promiseNote(title)),
+    onNewNote: () => enqueue(() => newNote()),
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
     onNewChat: () => enqueue(() => newChat()),
@@ -242,7 +249,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (href.startsWith('#') && href.length > 1) {
       const id = href.slice(1);
       const container = web.closest('#stage-view') || viewEl;
-      const heading = container.querySelector(`[id="${id.replace(/"/g, '\\"')}"]`);
+      const heading = container.querySelector(`[id="${CSS.escape(id)}"]`);
       heading?.scrollIntoView({ block: 'start' });
       return;
     }
@@ -527,6 +534,11 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     paintModeline();
   });
 
+  // any change in the editor's form: a title, a type, a tag, a field (the text itself is told by the editor, below)
+  editEl.addEventListener('input', () => scheduleAutosave());
+  editEl.addEventListener('change', () => scheduleAutosave());
+  editEl.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button')) scheduleAutosave(); });
+
   // ---- fields -------------------------------------------------------------
   const fieldsEditor = createFieldsEditor({
     el: fieldsEl,
@@ -652,8 +664,37 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     return free;
   }
 
+  // ---- autosave -----------------------------------------------------------
+  // What is written in the editor is kept a moment after the last change, so that a crash or a quit does not take it. It is
+  // a save like any other, but it asks nothing and moves nothing under the writer's hands: a note whose title is being
+  // changed (a rename rewrites links, and the text) waits for the writer to leave, and so does one that was changed
+  // elsewhere (that is put together, and asked about, when the writer leaves).
+  const AUTOSAVE_MS = 1500;
+  let autosaveTimer = 0;
+  function scheduleAutosave() {
+    if (capture || mode !== 'edit') return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => enqueue(autosave), AUTOSAVE_MS);
+  }
+  async function autosave() {
+    if (mode !== 'edit' || dialogEl.open || savingCapture || view?.composing) return;
+    syncFromEditor();
+    if (note.keyring) return; // taking a note out of its keyring is asked about, and not in the middle of writing
+    if (note.id === SETTINGS_ID || note.title === SETTINGS_TITLE) return; // saving settings applies them: not half written
+    const title = note.title.trim();
+    if (everSaved ? title !== (base?.title ?? '').trim() : !title || document.activeElement === titleInput) return;
+    await save({ auto: true });
+  }
+
   /** Save the note; a blank note that was never saved is not worth a row, and one with nothing changed is not saved again. */
-  async function save() {
+  async function save({ auto = false } = {}) {
+    clearTimeout(autosaveTimer);
+    // what is typed in the tag box and the new field row, and not yet confirmed, is part of the note; not while writing, when
+    // it would take the box from under the writer
+    if (!auto && mode === 'edit') {
+      tags.commit();
+      fieldsEditor.commit();
+    }
     syncFromEditor();
     if (!everSaved && isBlank()) return true; // nothing was written: there is nothing to keep
     // nor has a chat that is being answered: the backend has written the post since the page read it
@@ -676,6 +717,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         saved = await saveOver();
       } catch (e) {
         if (!CHANGED_SINCE.test(String(e))) throw e;
+        if (auto) return false;
         saved = await saveTogether();
         if (!saved) return false;
       }
@@ -1036,12 +1078,13 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   /** File ▸ Clone: a copy under the next free title, `Title/1`, `Title/2`... */
   async function cloneNote() {
     if (!note.title) return setMessage('Save the note under a title before cloning it.');
-    const base = note.title;
-    for (let n = 1; n < 100; n++) {
-      const why = await cloneTo(`${base}/${n}`);
-      if (!why) return setMessage(`Cloned ${base}.`);
-      if (!/already exists/.test(why)) return; // only a taken title is worth trying the next one for
-    }
+    const original = note.title;
+    // the titles are read once: the first of `Title/1`, `Title/2`... that none has is the copy's
+    if (!(await save())) return;
+    const taken = new Set((await call('list_notes')).map((n) => n.title));
+    let n = 1;
+    while (taken.has(`${original}/${n}`)) n++;
+    if (!(await cloneTo(`${original}/${n}`))) setMessage(`Cloned ${original}.`);
   }
 
   /** File ▸ Save Note As: ask for a title, and keep a copy under it. */
@@ -1324,6 +1367,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();
+          if (u.docChanged) scheduleAutosave();
           if (capture && u.docChanged) { note.content = u.state.doc.toString(); capture.changed(!isBlank()); }
         }),
       ],
@@ -2072,6 +2116,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     else if (fresh && mode === 'view') { applySaved(fresh); await paintView(); }
   })));
   teardown = () => {
+    clearTimeout(autosaveTimer);
+    sidebar.dispose();
     for (const off of listening) off.then((f) => f());
     if (onCaptureInput) root.removeEventListener('input', onCaptureInput);
     if (onCaptureKey) root.removeEventListener('keydown', onCaptureKey);

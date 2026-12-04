@@ -72,8 +72,11 @@ shows the app's own notes, and the branches of a table of contents folded. They 
 
 ## The Notes panel
 
+The Title-mode hierarchy in the Notes tab is specified in
+[Notes: title hierarchy](NOTES_TITLE_HIERARCHY.design.md), including examples and acceptance criteria.
+
 Three tabs at the top of the sidebar (`ui/notes-panel.js`):
 
-- **Notes**: every note in one flat list (excluding chats, REPLs, annotations, references, and the app's own notes unless asked for), with instant title filtering, sorting (modified, title, created; ascending or descending), and grouping by any user field.
+- **Notes**: eligible notes (excluding chats, REPLs, annotations, references, and the app's own notes unless asked for), with an explicit Title mode, instant title filtering, and sorting (modified, title, created; ascending or descending). A literal title delimiter optionally projects results into a collapsible hierarchy. Real parents open their notes; implicit parents open temporary child indexes with an explicit Create note action. Clearing text keeps the hierarchy; selecting Flat list removes it. Locked notes remain atomic and masked.
 - **Search**: combo search combining full-text FTS5 (`src-tauri/src/search.rs`) with structured query conditions (`src-tauri/src/query.rs`), saved searches (`app_data` namespace `search.saved`), and selectable results paired with a main-area workspace (`ui/search-workspace.js`, `src-tauri/src/batch.rs`) for batch title operations (with automatic relinking), tag operations, field operations, find & replace, bulk create/delete, Inspect (review and edit fields, tags, and content in one place), and Log (real notes tagged `operation-log`).
 - **Index**: tag-hierarchy view where selecting a tag renders a collapsible recursive table of contents based on tag hierarchy (notes tagged with the chosen tag, and recursively notes tagged with each child's title, with cycle protection and persisted fold state).

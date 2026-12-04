@@ -1,0 +1,177 @@
+// Exercise the real sidebar, stage, draft and save flows against the in-memory backend.
+import { $, $$, M, seed, panel, command, wait, key, emit, title, editing, setDoc, escEsc } from './drive.js';
+import { createNotesPanel } from '../notes-panel.js';
+
+export async function runTitleTreeChecks() {
+  const out = [];
+  const check = (name, ok, detail = '') => out.push([name, Boolean(ok), detail]);
+  await wait(300);
+  seed('under', 'Underlying', 'Keep this content');
+  const titles = ['UI Complaints', 'Memory Issues', 'Marketing Goals'];
+  titles.forEach((t, i) => {
+    seed(`child${i}`, `Projects/Coqui/${t}`, `Body ${i}`);
+    M().notes.get(`child${i}`).modified = `2026-12-0${i + 1}`;
+  });
+  await command('open Underlying');
+  await wait(150);
+  panel('notes');
+  await wait(150);
+  const filter = () => $('[aria-label="Filter notes by title"]');
+  const delimiter = () => $('[aria-label="Title hierarchy delimiter"]');
+  const links = () => $$('.notes-pane:not([hidden]) .notes-panel-body a[data-prefix]');
+  const link = (prefix) => links().find((a) => a.dataset.prefix === `title:${prefix}`);
+  const input = async (value) => {
+    filter().focus();
+    filter().value = value;
+    filter().dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(60);
+  };
+  const select = async (value) => {
+    [...delimiter().querySelectorAll('input')].find((input) => input.value === value).click();
+    await wait(60);
+  };
+  const refresh = async () => { await emit('session:notes-changed'); await wait(180); };
+  const indexLinks = () => $$('#stage-view .title-index a').map((a) => a.textContent);
+  const writes = () => M().calls.filter(([c]) => c === 'save_note').length;
+  const initialWrites = writes();
+
+  check('Title is the explicit mode; flat list is the default', $('[aria-label="Search mode"]').value === 'title' && !$('.title-tree'));
+  const mode = $('[aria-label="Search mode"]');
+  check('mode and query share a row; delimiter radios are below', mode.parentElement === filter().parentElement && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && delimiter().querySelectorAll('input[type="radio"]').length === 5);
+  mode.value = '';
+  mode.dispatchEvent(new Event('change'));
+  check('delimiter choices are hidden outside Title mode', delimiter().hidden);
+  mode.value = 'title';
+  mode.dispatchEvent(new Event('change'));
+  check('Title mode reveals delimiter choices', !delimiter().hidden);
+  await input('Complaints');
+  check('flat filtering returns the matching note', links().length === 1 && links()[0].textContent === 'Projects/Coqui/UI Complaints');
+  await select('/');
+  check('delimiter projects matching results and implicit ancestors', links().map((a) => a.textContent).join('|') === 'Projects|Coqui|UI Complaints');
+  const parentBox = link('Projects').getBoundingClientRect();
+  const childBox = link('Projects/Coqui').getBoundingClientRect();
+  check('tree children sit below and indented from their parent', childBox.top > parentBox.top && childBox.left > parentBox.left);
+  link('Projects/Coqui').click();
+  check('implicit label opens the generated child index', indexLinks().join() === 'UI Complaints');
+  await input('');
+  check('clearing text keeps hierarchy and refreshes the index', Boolean($('.title-tree')) && indexLinks().join('|') === 'Marketing Goals|Memory Issues|UI Complaints');
+  check('query refresh keeps focus in its input', document.activeElement === filter());
+  $('.notes-pane:not([hidden]) .notes-opt-icon').click();
+  await wait(100);
+  check('ascending reverses the child index order', indexLinks().join('|') === 'UI Complaints|Memory Issues|Marketing Goals');
+  $('.notes-pane:not([hidden]) .notes-opt-icon').click();
+  await wait(100);
+  const coqui = link('Projects/Coqui');
+  const fold = coqui.closest('li').querySelector(':scope > button');
+  fold.click();
+  check('disclosure collapses without replacing the index', fold.getAttribute('aria-expanded') === 'false' && indexLinks().length === 3);
+  coqui.focus();
+  key(coqui, 'ArrowRight');
+  check('keyboard expands the branch', fold.getAttribute('aria-expanded') === 'true');
+  key(coqui, 'ArrowRight');
+  check('keyboard moves into the branch', document.activeElement.dataset.id === 'child2');
+  await select('');
+  check('removing delimiter restores the underlying note', $('#stage-view').hidden && !$('#note-view').hidden && title() === 'Underlying');
+  check('browsing and changing controls never saves generated content', writes() === initialWrites && ![...M().notes.values()].some((n) => n.title === 'Projects/Coqui'));
+
+  await select('/');
+  await input('Complaints');
+  seed('parent', 'Projects/Coqui', 'Authored overview');
+  await refresh();
+  check('a nonmatching real ancestor resolves by full title', link('Projects/Coqui').dataset.id === 'parent');
+  link('Projects/Coqui').click();
+  await wait(150);
+  check('real parent opens its authored content', title() === 'Projects/Coqui' && $('#note-view').textContent.includes('Authored overview'));
+  await input('');
+  await select('');
+  check('projection changes do not dismiss a real note', title() === 'Projects/Coqui' && $('#stage-view').hidden);
+
+  M().notes.delete('parent');
+  await command('open Underlying');
+  await refresh();
+  await select('/');
+  link('Projects/Coqui').click();
+  M().notes.get('child0').title = 'Projects/Coqui/Renamed';
+  M().notes.delete('child1');
+  await refresh();
+  check('rename and deletion update the open index', indexLinks().join('|') === 'Marketing Goals|Renamed');
+  await input('nothing matches');
+  check('a vanished prefix dismisses its generated view', $('#stage-view').hidden);
+  await input('');
+  link('Projects/Coqui').click();
+  $('#stage-view .title-index button').click();
+  await wait(150);
+  check('Create note starts an unsaved draft at the exact prefix', editing() && title() === 'Projects/Coqui' && ![...M().notes.values()].some((n) => n.title === 'Projects/Coqui'));
+  link('Underlying').click();
+  await wait(150);
+  check('leaving an untouched parent draft creates no saved note', title() === 'Underlying' && ![...M().notes.values()].some((n) => n.title === 'Projects/Coqui'));
+  link('Projects/Coqui').click();
+  $('#stage-view .title-index button').click();
+  await wait(150);
+  setDoc('An authored overview');
+  await escEsc();
+  await refresh();
+  check('explicit save creates a real parent and replaces its implicit node', [...M().notes.values()].some((n) => n.title === 'Projects/Coqui' && n.content === 'An authored overview') && Boolean(link('Projects/Coqui')?.dataset.id));
+
+  await select('');
+  seed('odd', '/Leading//Trailing/', 'Literal title');
+  seed('locked', 'Secret/Hidden/Title', 'Secret content');
+  M().notes.get('locked').sealed = { password: 'x', open: false };
+  await refresh();
+  await select('/');
+  check('locked title does not create revealing ancestor groups', !link('Secret') && !link('Secret/Hidden') && Boolean(links().find((a) => a.dataset.id === 'locked')?.querySelector('.locked-mask')));
+  check('empty segments preserve the exact saved target', link('/Leading//Trailing/')?.dataset.id === 'odd');
+  check('delimiter choice is persisted', JSON.parse(localStorage.getItem('coqui.sidebar')).notesDelimiter === '/');
+
+  // Complete two refreshes out of order: an old backend answer must never replace a newer projection.
+  const pending = [];
+  let closed = 0;
+  const host = document.createElement('div');
+  const stageHost = document.createElement('div');
+  document.body.append(host, stageHost);
+  const isolated = createNotesPanel({
+    call: (name) => name === 'notes_panel_list' ? new Promise((resolve) => pending.push(resolve)) : Promise.resolve([]),
+    state: { notesDelimiter: '/' }, save: () => {}, getCurrentId: () => null,
+    showMain: (content) => { stageHost.replaceChildren(content); return content; },
+    closeMain: () => { closed++; stageHost.replaceChildren(); },
+    onOpen: (id) => stageHost.replaceChildren(document.createTextNode(`Opened ${id}`)),
+  });
+  host.append(isolated.root);
+  const older = isolated.refresh();
+  await wait(0);
+  const newer = isolated.refresh();
+  await wait(0);
+  const summary = (id, name) => ({ id, title: name, label: name, modified: '2026-12-01' });
+  pending[1]([summary('new', 'Current/Child')]);
+  await newer;
+  pending[0]([summary('old', 'Stale/Child')]);
+  await older;
+  check('late refresh cannot replace newer results', host.textContent.includes('Current') && !host.textContent.includes('Stale'));
+  const branch = host.querySelector('.toc-fold');
+  branch.click();
+  branch.focus();
+  const same = isolated.refresh();
+  await wait(0);
+  pending[2]([summary('new', 'Current/Child')]);
+  await same;
+  check('refresh preserves branch expansion and keyboard focus', host.querySelector('li.folded') && document.activeElement === host.querySelector('.toc-fold'));
+  host.querySelector('a[data-prefix="title:Current"]').click();
+  const promoted = isolated.refresh();
+  await wait(0);
+  pending[3]([summary('new', 'Current/Child'), summary('parent', 'Current')]);
+  await promoted;
+  check('a parent created externally replaces the open virtual index', stageHost.textContent === 'Opened parent');
+  // Return to an implicit parent before replacing its stage with unrelated content.
+  const implicit = isolated.refresh();
+  await wait(0);
+  pending[4]([summary('new', 'Current/Child')]);
+  await implicit;
+  host.querySelector('a[data-prefix="title:Current"]').click();
+  stageHost.replaceChildren(document.createTextNode('Another stage page'));
+  const flat = [...host.querySelectorAll('[aria-label="Title hierarchy delimiter"] input')].find((input) => input.value === '');
+  flat.click();
+  check('query changes do not dismiss unrelated stage content', closed === 0 && stageHost.textContent === 'Another stage page');
+  host.remove();
+  stageHost.remove();
+  return out;
+}

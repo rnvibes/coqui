@@ -32,6 +32,7 @@ const seen = (id) => {
 };
 /** The keyring whose key opens a note: the note's own, if it is one, or its keyring's. */
 const ringOf = (n) => (n?.ring ? n : n?.sealed?.ring ? M.notes.get(n.sealed.ring) : null);
+const uiRows = new Map();
 const byTitle = (t) => [...M.notes.values()].find((n) => n.title === t);
 
 /**
@@ -229,26 +230,18 @@ const handlers = {
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
   },
-  // the Notes panel (see src-tauri/src/notes_panel.rs): every note but chats and REPLs, newest first or by title; what a
-  // search finds, each word marked as the app marks it; and the notes tagged TOC
+  // the Notes panel (see src-tauri/src/notes_panel.rs): every note but chats and REPLs, newest first or by title
   notes_panel_list: ({ byTitle }) => {
     const all = handlers.list_notes().filter((n) => !/^vnd\.note-(chat|repl)$/.test(M.notes.get(n.id).content_type));
     const at = (n) => M.notes.get(n.id).modified || '';
     const listed = all.map((n) => ({ ...n, icon: n.icon?.startsWith('icon:') ? n.icon.slice(5) : null, icon_src: null, modified: at(n), system: false, locked: Boolean(M.notes.get(n.id).sealed) }));
     return byTitle ? listed : listed.sort((a, b) => at(b).localeCompare(at(a)));
   },
-  notes_panel_search: ({ text }) => {
-    const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-    if (!words.length) return [];
-    const has = (n) => words.every((w) => `${n.title} ${n.content} ${(n.tags || []).join(' ')}`.toLowerCase().includes(w));
-    return [...M.notes.values()].filter((n) => has(n) && n.id !== 'builtin:settings' && !n.fields.some((f) => f.name === 'model-file')).map((n) => {
-      const flat = n.content.replace(/\s+/g, ' ');
-      const at = flat.toLowerCase().indexOf(words[0]);
-      const snippet = at < 0 ? '' : `${flat.slice(Math.max(0, at - 20), at)}\u0002${flat.slice(at, at + words[0].length)}\u0003${flat.slice(at + words[0].length, at + 80)}`;
-      return { id: n.id, title: n.title, label: n.title, snippet, system: false, locked: Boolean(n.sealed) };
-    });
-  },
-  notes_panel_tocs: () => [...M.notes.values()].filter((n) => (n.tags || []).includes('TOC')).map((n) => ({ id: n.id, title: n.title, label: n.title })),
+  // the interface's kept state (src-tauri/src/ui_state.rs): a table of (scope, key) -> JSON text, in memory
+  ui_state_list: ({ scope = '' }) => [...uiRows].filter(([k]) => k.startsWith(`${scope}\0`)).map(([k, v]) => [k.slice(scope.length + 1), v]),
+  ui_state_get: ({ scope = '', key }) => uiRows.get(`${scope}\0${key}`) ?? null,
+  ui_state_set: ({ scope = '', key, value }) => { uiRows.set(`${scope}\0${key}`, value); return null; },
+  ui_state_delete: ({ scope = '', key }) => { uiRows.delete(`${scope}\0${key}`); return null; },
   // the sidebar as the app draws it with its shipped components and no lists: the rail, the Notes panel listing every
   // note, and the Files panel's mount point (see src-tauri/src/component)
   draw_component: ({ location, focus, note }) => {

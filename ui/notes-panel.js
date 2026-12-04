@@ -1,27 +1,19 @@
 // The sidebar's Notes panel with three tabs:
-// - Notes: flat list of notes, title-filterable, sortable (modified, title, created), and groupable by any field.
+// - Notes: title-filtered summaries, flat or projected by a literal title delimiter, with temporary child indexes.
 // - Search: combo search over the vault (FTS + structured query conditions), saved searches, and selectable results
 //   paired with the main-area batch / Inspect / Log workspace (`ui/search-workspace.js`).
 // - Index: tag-hierarchy view where selecting a tag renders a collapsible recursive TOC based on tag hierarchy.
 
 import { el, icon } from './dom.js';
+import { markCurrent as markCurrentIn } from './mark-current.js';
 import { contentTypes } from './content-types.js';
 import { createSearchWorkspace } from './search-workspace.js';
+import { projectTitles, TITLE_DELIMITERS } from './title-tree.js';
 
 export const TAB_NOTES = 'notes';
 export const TAB_SEARCH = 'search';
 export const TAB_INDEX = 'index';
 const SEARCH_DELAY = 140;
-
-/** `text` with the words a search found, which the backend puts between `\u2` and `\u3`, as `<mark>`s. */
-export function marked(text) {
-  const out = [];
-  for (const [i, part] of text.split(/[\u0002\u0003]/).entries()) {
-    if (!part) continue;
-    out.push(i % 2 ? el('mark', part) : document.createTextNode(part));
-  }
-  return out;
-}
 
 /** What a locked note's title shows in a list: the bullets of a password field, as many whatever the title. */
 export const LOCKED_MASK = '[●●●●●●]';
@@ -39,13 +31,6 @@ function noteLink(n) {
 function noteIconEl(n) {
   if (n.icon_src) return el('img', '', { className: 'note-icon', src: n.icon_src, alt: '' });
   return icon(n.icon || (n.media ? 'image' : 'note'));
-}
-
-function noteItem(n) {
-  const li = el('li', '');
-  li.append(noteIconEl(n), ' ', noteLink(n));
-  if (n.system) li.classList.add('system');
-  return li;
 }
 
 function splitComma(text) {
@@ -90,13 +75,15 @@ function hasActiveFilter(f) {
 /**
  * The Notes sidebar panel with Notes, Search, and Index tabs.
  */
-export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, onOpen, confirm }) {
+export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onOpen, confirm }) {
   state.notesTab ??= TAB_NOTES;
-  state.notesSort ??= state.notesByTitle ? 'title' : 'modified';
+  state.notesSort ??= 'modified';
   state.notesDesc ??= state.notesSort !== 'title';
-  state.notesGroupBy ??= '';
   state.notesSystem ??= false;
   state.notesIndexTag ??= '';
+  state.notesSearchIn = state.notesSearchIn === 'content' ? 'content' : 'title';
+  state.notesDelimiter = TITLE_DELIMITERS.includes(state.notesDelimiter) ? state.notesDelimiter : '';
+  state.closed ??= [];
 
   const root = el('div', '', { className: 'notes-panel' });
 
@@ -113,6 +100,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     btn.setAttribute('aria-selected', String(state.notesTab === id));
     btn.addEventListener('click', () => {
       if (state.notesTab === id) return;
+      dismissIndex();
       state.notesTab = id;
       save();
       paintTabs();
@@ -143,24 +131,47 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   });
 
   // =========================================================================
-  // TAB 1: NOTES (flat list, title-filterable, sortable, group-by field)
+  // TAB 1: NOTES (title filtering, ordering, and optional title hierarchy)
   // =========================================================================
   const notesPane = el('div', '', { className: 'notes-pane' });
   const notesFilter = el('input', '', { type: 'search', placeholder: 'Filter notes by title', className: 'notes-search', spellcheck: false });
   notesFilter.setAttribute('aria-label', 'Filter notes by title');
 
+  const titleControls = el('div', '', { className: 'notes-opt-row notes-title-controls' });
+  const modeSelect = el('select', '', { className: 'notes-group-select' });
+  modeSelect.setAttribute('aria-label', 'Search mode');
+  modeSelect.append(el('option', 'Title', { value: 'title' }));
+  const delimiterRow = el('div', '', { className: 'notes-delimiters', role: 'radiogroup' });
+  delimiterRow.setAttribute('aria-label', 'Title hierarchy delimiter');
+  const delimiterName = `title-delimiter-${crypto.randomUUID()}`;
+  for (const d of TITLE_DELIMITERS) {
+    const label = el('label');
+    const input = el('input', '', { type: 'radio', name: delimiterName, value: d, checked: state.notesDelimiter === d });
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      state.notesDelimiter = input.value;
+      save();
+      renderNotesList();
+    });
+    label.append(input, document.createTextNode(d || 'None'));
+    delimiterRow.append(label);
+  }
+  modeSelect.addEventListener('change', () => { delimiterRow.hidden = modeSelect.value !== 'title'; });
+  delimiterRow.hidden = modeSelect.value !== 'title';
+  // a new note, as File ▸ New Note makes one: the list is where notes are, so it is where one is started
+  const newNoteBtn = el('button', '', { type: 'button', className: 'notes-opt-icon', title: 'New note', ariaLabel: 'New note' });
+  newNoteBtn.append(icon('plus'));
+  newNoteBtn.addEventListener('click', () => onNewNote?.());
+  titleControls.append(modeSelect, notesFilter, newNoteBtn);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });
   const sortBtns = {};
   for (const [key, label] of [['modified', 'Modified'], ['title', 'Title'], ['created', 'Created']]) {
     const b = el('button', label, { type: 'button', className: 'notes-opt-btn', role: 'radio' });
     b.addEventListener('click', () => {
-      if (state.notesSort === key) {
-        state.notesDesc = !state.notesDesc;
-      } else {
-        state.notesSort = key;
-        state.notesDesc = key !== 'title';
-      }
+      if (state.notesSort === key) return; // the arrow beside them flips the direction
+      state.notesSort = key;
+      state.notesDesc = key !== 'title';
       save();
       void refreshNotes();
     });
@@ -175,7 +186,6 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   });
 
   const sysBtn = el('button', '', { type: 'button', className: 'notes-opt-icon' });
-  sysBtn.append(icon('gear-six'));
   sysBtn.addEventListener('click', () => {
     state.notesSystem = !state.notesSystem;
     save();
@@ -188,7 +198,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   const notesSep = el('hr', '', { className: 'notes-sep' });
   const notesBody = el('div', '', { className: 'notes-list-aside notes-panel-body' });
-  notesPane.append(notesFilter, notesOptions, notesSep, notesBody);
+  notesPane.append(titleControls, delimiterRow, notesOptions, notesSep, notesBody);
 
   let cachedNotes = [];
 
@@ -201,23 +211,153 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     dirBtn.title = state.notesDesc ? 'Descending (click for ascending)' : 'Ascending (click for descending)';
     dirBtn.setAttribute('aria-label', dirBtn.title);
 
+    sysBtn.replaceChildren(icon(state.notesSystem ? 'eye' : 'eye-slash'));
     sysBtn.title = state.notesSystem ? "Hide Coqui's own notes" : "Show Coqui's own notes";
     sysBtn.setAttribute('aria-label', sysBtn.title);
     sysBtn.setAttribute('aria-pressed', String(state.notesSystem));
   }
 
-  function renderNotesList() {
-    const q = notesFilter.value.trim().toLowerCase();
-    const filtered = q ? cachedNotes.filter((n) => n.label.toLowerCase().includes(q) || n.title.toLowerCase().includes(q)) : cachedNotes;
-    if (!filtered.length) {
-      notesBody.replaceChildren(el('p', q ? `No notes match “${notesFilter.value.trim()}”.` : 'No notes yet.', { className: 'notes-empty' }));
-      return;
-    }
-    const ul = el('ul', '');
-    ul.append(...filtered.map(noteItem));
-    notesBody.replaceChildren(ul);
-    markCurrent();
+  let projection = { roots: [], nodes: new Map() };
+  let virtualKey = null;
+  let virtualPage = null;
+
+  function dismissIndex() {
+    if (virtualPage?.isConnected) closeMain?.('title-index');
+    virtualKey = null;
+    virtualPage = null;
   }
+
+  function openNode(node) {
+    if (node.note) {
+      virtualKey = null;
+      virtualPage = null;
+      onOpen?.(node.note.id);
+    } else {
+      virtualKey = node.key;
+      drawIndex(node);
+    }
+  }
+
+  function nodeLink(node) {
+    const a = node.note ? noteLink({ ...node.note, label: state.notesDelimiter ? node.label : node.note.label }) : el('a', node.label, { href: '#' });
+    a.dataset.prefix = node.key;
+    a.title = node.note?.locked ? 'Locked note' : node.title;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openNode(node);
+    });
+    return a;
+  }
+
+  function drawIndex(node) {
+    const page = el('section', '', { className: 'title-index' });
+    page.append(el('h1', node.title || '(empty title prefix)'));
+    const create = el('button', 'Create note', { type: 'button', disabled: !node.title });
+    create.addEventListener('click', () => onCreate?.(node.title));
+    page.append(create);
+    const list = el('ul');
+    for (const child of node.children) {
+      const li = el('li');
+      li.append(nodeLink(child));
+      list.append(li);
+    }
+    page.append(list);
+    virtualPage = showMain?.(page, { kind: 'title-index', title: node.title, keepFocus: true });
+  }
+
+  function renderTitleTree(nodes) {
+    const ul = el('ul', '', { className: state.notesDelimiter ? 'index-tree title-tree' : '' });
+    for (const node of nodes) {
+      const li = el('li');
+      const a = nodeLink(node);
+      if (node.note?.system) li.classList.add('system');
+      if (node.children.length) {
+        const key = `title:${state.notesDelimiter}:${node.key}`;
+        const folded = state.closed.includes(key);
+        li.classList.add('toc-branch');
+        li.classList.toggle('folded', folded);
+        const fold = el('button', '', { type: 'button', className: 'toc-fold' });
+        fold.dataset.prefix = node.key;
+        fold.setAttribute('aria-label', `Expand or collapse ${node.note?.locked ? 'locked note' : node.label}`);
+        fold.setAttribute('aria-expanded', String(!folded));
+        fold.append(icon('caret-down'));
+        fold.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const closed = li.classList.toggle('folded');
+          fold.setAttribute('aria-expanded', String(!closed));
+          state.closed = state.closed.filter((k) => k !== key);
+          if (closed) state.closed.push(key);
+          save();
+        });
+        li.append(fold, node.note ? noteIconEl(node.note) : icon('folder'), ' ', a, renderTitleTree(node.children));
+      } else {
+        if (state.notesDelimiter) li.classList.add('toc-leaf');
+        li.append(node.note ? noteIconEl(node.note) : icon('folder'), ' ', a);
+      }
+      ul.append(li);
+    }
+    return ul;
+  }
+
+  /** Forget the folds under `prefix` that name a place that is gone: `valid` says which still are. Kept lists would only grow. */
+  function pruneClosed(prefix, valid) {
+    const kept = state.closed.filter((k) => !k.startsWith(prefix) || valid(k.slice(prefix.length)));
+    if (kept.length === state.closed.length) return;
+    state.closed = kept;
+    save();
+  }
+
+  function renderNotesList() {
+    const focused = notesBody.contains(document.activeElement) ? document.activeElement : null;
+    const q = notesFilter.value.trim();
+    projection = projectTitles(cachedNotes, { query: q, delimiter: state.notesDelimiter, sort: state.notesSort, desc: state.notesDesc });
+    // with every note listed, a fold of a title that no note has any more is let go
+    if (!q && state.notesDelimiter) pruneClosed(`title:${state.notesDelimiter}:`, (key) => projection.nodes.has(key));
+    if (!projection.roots.length) {
+      notesBody.replaceChildren(el('p', q ? `No notes match “${q}”.` : 'No notes yet.', { className: 'notes-empty' }));
+    } else {
+      notesBody.replaceChildren(renderTitleTree(projection.roots));
+    }
+    if (focused?.dataset.prefix) [...notesBody.querySelectorAll('[data-prefix]')].find((a) => a.dataset.prefix === focused.dataset.prefix && a.tagName === focused.tagName)?.focus();
+    markCurrent();
+    if (virtualKey && virtualPage?.isConnected) {
+      const node = projection.nodes.get(virtualKey);
+      if (!state.notesDelimiter || !node) dismissIndex();
+      else if (node.note) openNode(node);
+      else drawIndex(node);
+    } else {
+      virtualKey = null;
+      virtualPage = null;
+    }
+  }
+
+  // Arrows (and j k h l) walk a tree of links, Right and Left open and close its branches; `links` says which are its links
+  function wireTreeKeys(body, links) {
+    body.addEventListener('keydown', (e) => {
+      const a = e.target.closest(links);
+      if (!a || e.metaKey || e.ctrlKey || e.altKey) return;
+      const shown = [...body.querySelectorAll(links)].filter((n) => n.getClientRects().length);
+      const at = shown.indexOf(a);
+      const li = a.closest('li');
+      const fold = li.querySelector(':scope > .toc-fold');
+      if (['ArrowDown', 'j'].includes(e.key)) shown[Math.min(at + 1, shown.length - 1)]?.focus();
+      else if (['ArrowUp', 'k'].includes(e.key)) shown[Math.max(at - 1, 0)]?.focus();
+      else if (e.key === 'Home') shown[0]?.focus();
+      else if (e.key === 'End') shown.at(-1)?.focus();
+      else if (['ArrowRight', 'l'].includes(e.key)) {
+        if (fold && li.classList.contains('folded')) fold.click();
+        else li.querySelector(`:scope > ul ${links}`)?.focus();
+      } else if (['ArrowLeft', 'h'].includes(e.key)) {
+        if (fold && !li.classList.contains('folded')) fold.click();
+        else li.parentElement.closest('li')?.querySelector(`:scope > ${links}`)?.focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+  }
+  wireTreeKeys(notesBody, 'a[data-prefix]');
 
   notesFilter.addEventListener('input', renderNotesList);
   notesFilter.addEventListener('keydown', (e) => {
@@ -226,7 +366,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       notesFilter.value = '';
       renderNotesList();
     } else if (e.key === 'Enter') {
-      notesBody.querySelector('a[data-id]')?.click();
+      notesBody.querySelector('a[data-prefix]')?.click();
     }
   });
 
@@ -262,7 +402,21 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   fieldCardBody.append(fieldKeyLabel, fieldKeyWrap);
   fieldCard.append(fieldCardTitle, fieldCardBody);
 
-  searchPane.append(searchInput, searchSep, fieldCard);
+  // where the words typed are looked for: in the titles, or in what the notes say (with the words found shown under each)
+  const scopeSelect = el('select', '', { className: 'notes-group-select' });
+  scopeSelect.setAttribute('aria-label', 'Search in');
+  scopeSelect.append(el('option', 'Titles', { value: 'title' }), el('option', 'Text', { value: 'content' }));
+  scopeSelect.value = state.notesSearchIn;
+  const searchRow = el('div', '', { className: 'notes-opt-row notes-title-controls' });
+  searchRow.append(scopeSelect, searchInput);
+  scopeSelect.addEventListener('change', () => {
+    state.notesSearchIn = scopeSelect.value;
+    save();
+    syncSearchPlaceholder();
+    void runSearch();
+  });
+
+  searchPane.append(searchRow, searchSep, fieldCard);
 
   let suggestItems = [];
   let suggestIndex = 0;
@@ -336,7 +490,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   function syncSearchPlaceholder() {
     const key = fieldKeyInput.value.trim();
-    const label = key ? `Search value of ${key}` : 'Search title';
+    const label = key ? `Search value of ${key}` : scopeSelect.value === 'content' ? 'Search text' : 'Search title';
     searchInput.placeholder = label;
     searchInput.setAttribute('aria-label', label);
   }
@@ -404,7 +558,6 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const indexOptRow = el('div', '', { className: 'notes-opt-row' });
   const tagSelect = el('select', '', { className: 'notes-group-select', ariaLabel: 'Select root tag' });
   const indexSysBtn = el('button', '', { type: 'button', className: 'notes-opt-icon' });
-  indexSysBtn.append(icon('gear-six'));
   indexSysBtn.addEventListener('click', () => {
     state.notesSystem = !state.notesSystem;
     save();
@@ -415,14 +568,17 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const indexSep = el('hr', '', { className: 'notes-sep' });
   const indexBody = el('div', '', { className: 'notes-list-aside notes-panel-body' });
   indexPane.append(indexFilter, indexOptRow, indexSep, indexBody);
+  wireTreeKeys(indexBody, 'a[data-id]');
 
   function paintIndexControls() {
+    indexSysBtn.replaceChildren(icon(state.notesSystem ? 'eye' : 'eye-slash'));
     indexSysBtn.title = state.notesSystem ? "Hide Coqui's own notes" : "Show Coqui's own notes";
     indexSysBtn.setAttribute('aria-label', indexSysBtn.title);
     indexSysBtn.setAttribute('aria-pressed', String(state.notesSystem));
 
     const q = indexFilter.value.trim().toLowerCase();
-    const visibleTags = q ? allTags.filter((t) => t.tag.toLowerCase().includes(q)) : allTags;
+    // the tag whose tree is shown stays on the list, whatever the filter says, so that the select says what is below it
+    const visibleTags = q ? allTags.filter((t) => t.tag.toLowerCase().includes(q) || t.tag === state.notesIndexTag) : allTags;
     tagSelect.replaceChildren(
       el('option', visibleTags.length ? 'Select a tag…' : 'No tags found', { value: '' }),
       ...visibleTags.map((t) => el('option', `${t.tag} (${t.count})`, { value: t.tag })),
@@ -445,12 +601,16 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
         const key = `idx:${rootTag}:${path}`;
         li.classList.add('toc-branch');
         li.classList.toggle('folded', state.closed.includes(key));
-        const fold = el('button', '', { type: 'button', className: 'toc-fold', ariaLabel: 'Fold' });
+        const folded0 = li.classList.contains('folded');
+        const fold = el('button', '', { type: 'button', className: 'toc-fold' });
+        fold.setAttribute('aria-label', `Expand or collapse ${node.locked ? 'locked note' : node.label}`);
+        fold.setAttribute('aria-expanded', String(!folded0));
         fold.append(icon('caret-down'));
         fold.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
           const folded = li.classList.toggle('folded');
+          fold.setAttribute('aria-expanded', String(!folded));
           state.closed = state.closed.filter((k) => k !== key);
           if (folded) state.closed.push(key);
           save();
@@ -487,29 +647,37 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   let ticket = 0;
 
+  // Only the tab being shown asks for what it needs: the field names are for the Search tab's suggester, the tags for the
+  // Index tab's select. The Notes tab, drawn after every save, needs neither.
   async function refreshMeta() {
-    const [fields, tags] = await Promise.all([
-      call('notes_panel_fields').catch(() => []),
-      call('notes_panel_tags', { system: state.notesSystem }).catch(() => []),
-    ]);
-    allFields = fields;
-    allTags = tags;
+    if (state.notesTab === TAB_SEARCH) allFields = await call('notes_panel_fields').catch(() => []);
+    else if (state.notesTab === TAB_INDEX) allTags = await call('notes_panel_tags', { system: state.notesSystem }).catch(() => []);
   }
 
-  async function refreshNotes(mine = ++ticket) {
+  // Each tab's draw is asked for by controls of its own (a sort button, the search box, the tag select) as well as by
+  // `refresh`: a failure of any of them is said in the message line, never left as an error nobody sees. A draw that has been
+  // overtaken by a newer one says nothing.
+  const guarded = (draw) => async (mine = ++ticket) => {
+    try {
+      await draw(mine);
+    } catch (e) {
+      if (mine === ticket) setMessage?.(String(e));
+    }
+  };
+
+  const refreshNotes = guarded(async (mine) => {
     paintNotesControls();
     const notes = await call('notes_panel_list', {
       sort: state.notesSort,
       desc: state.notesDesc,
       system: state.notesSystem,
-      groupBy: null,
     });
     if (mine !== ticket) return;
     cachedNotes = notes;
     renderNotesList();
-  }
+  });
 
-  async function runSearch(mine = ++ticket) {
+  const runSearch = guarded(async (mine) => {
     const text = searchInput.value.trim();
     const key = fieldKeyInput.value.trim();
     if (!text && !key) {
@@ -526,20 +694,29 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
           sort: 'title',
           desc: false,
         }
-      : {
-          ...emptyFilter(),
-          title_mode: text.includes('*') ? 'glob' : 'contains',
-          title_text: text,
-          include_system: state.notesSystem,
-          sort: 'title',
-          desc: false,
-        };
+      : scopeSelect.value === 'content'
+        ? {
+            ...emptyFilter(),
+            text,
+            scopes: ['content'],
+            include_system: state.notesSystem,
+            sort: '', // best match first
+            desc: false,
+          }
+        : {
+            ...emptyFilter(),
+            title_mode: text.includes('*') ? 'glob' : 'contains',
+            title_text: text,
+            include_system: state.notesSystem,
+            sort: 'title',
+            desc: false,
+          };
     const results = await call('search_notes', { filter });
     if (mine !== ticket) return;
-    workspace.show(results, { fieldKey: key || null });
-  }
+    workspace.show(results, { fieldKey: key || null, ranked: !key && scopeSelect.value === 'content' });
+  });
 
-  async function refreshIndex(mine = ++ticket) {
+  const refreshIndex = guarded(async (mine) => {
     paintIndexControls();
     if (!state.notesIndexTag) {
       indexBody.replaceChildren(
@@ -553,11 +730,37 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       indexBody.replaceChildren(el('p', `No notes tagged “${state.notesIndexTag}”.`, { className: 'notes-empty' }));
       return;
     }
+    const places = new Set();
+    const walk = (nodes, prefix) => nodes.forEach((n) => {
+      const path = prefix ? `${prefix}/${n.label}` : n.label;
+      places.add(path);
+      walk(n.children ?? [], path);
+    });
+    walk(tree, '');
+    pruneClosed(`idx:${state.notesIndexTag}:`, (path) => places.has(path));
     indexBody.replaceChildren(renderTagTree(tree, state.notesIndexTag));
     markCurrent();
+  });
+
+  // A save, a vault event and the view coming back each ask for a refresh, often together. One in flight is let finish, and
+  // those that ask meanwhile share a single one after it, so a burst costs two reads of the vault, not one for each.
+  let running = null;
+  let again = false;
+  function refresh() {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        await refreshNow();
+      } while (again);
+    })().finally(() => { running = null; });
+    return running;
   }
 
-  async function refresh() {
+  async function refreshNow() {
     const mine = ++ticket;
     paintTabs();
     try {
@@ -577,18 +780,8 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   }
 
   function markCurrent() {
-    const id = getCurrentId();
-    for (const li of root.querySelectorAll('li.current')) li.classList.remove('current');
-    if (!id) return;
-    for (const a of root.querySelectorAll('a[data-id]')) {
-      if (a.dataset.id === id) {
-        const li = a.closest('li');
-        li?.classList.add('current');
-        if (state.notesTab === TAB_NOTES && notesPane.contains(li)) {
-          li?.scrollIntoView({ block: 'nearest' });
-        }
-      }
-    }
+    const [first] = markCurrentIn(root, getCurrentId()).filter((li) => notesPane.contains(li));
+    if (state.notesTab === TAB_NOTES) first?.scrollIntoView({ block: 'nearest' });
   }
 
   paintTabs();

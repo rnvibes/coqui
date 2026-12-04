@@ -11,13 +11,30 @@ export const fieldShape = (f) => ({ name: f.name, text: f.text, when: f.when ?? 
 /** The fields of `note`, edited in `el`; what is being typed is said by `toast` (and taken back by `clearToast`). */
 export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
 
-  // What is not built yet, said in red where it would be, with the decision it waits for.
-  const FLOATING_TODO =
-    'not implemented: the zone button (it shows after hovering 3 seconds) and its zone picker. ' +
-    'Decision required: adding a zone keeps the reading (15:00 here becomes 15:00 there) rather than converting the moment (15:00 here becomes 18:00 there). ' +
-    "Also not implemented: a change of this computer's zone while the app is open is noticed only when the vault is next opened.";
-  const ZONED_TODO =
-    'not implemented: decision required: a date-time control cannot show this time in your own zone; it edits the reading in the time’s zone and keeps the zone.';
+  // A value is a box of one line that grows as the text wraps at its border (and shrinks again). Enter confirms it, as it does
+  // in a line; Shift+Enter is a new line in it.
+  function grow(box) {
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight}px`;
+  }
+  function valueBox(text, placeholder = '') {
+    const box = el('textarea', '', { value: text, rows: 1, className: 'field-value', autocomplete: 'off', placeholder, spellcheck: false });
+    box.addEventListener('input', () => grow(box));
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) e.preventDefault();
+    });
+    return box;
+  }
+  const growAll = () => {
+    for (const box of fieldsEl.querySelectorAll('textarea.field-value')) grow(box);
+  };
+  // the width changes with the window, and is nothing while the editor is hidden: grown again when it is known
+  // (the grid has no box of its own, its rows being cells of the form around it: that is what is watched)
+  new ResizeObserver(growAll).observe(fieldsEl.parentElement ?? fieldsEl);
+
+  // What is not built yet, said in red where it would be: one line each. The decisions it waits for are in docs/NOTES.md.
+  const FLOATING_TODO = 'not implemented: the zone button and its zone picker (see docs/NOTES.md, Fields)';
+  const ZONED_TODO = 'not implemented: showing this time in your own zone (see docs/NOTES.md, Fields)';
 
   // The (:key value) of the field being edited, in the modeline's toast while its inputs have focus.
   let fieldToast = null;
@@ -42,7 +59,7 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
   /** What each blank setting of a chat (or the chat template) comes to, as the note was last saved: shown in grey. */
   let inherited = {};
   function paintInherited() {
-    for (const input of fieldsEl.querySelectorAll('input.field-value[data-field]')) {
+    for (const input of fieldsEl.querySelectorAll('.field-value[data-field]')) {
       input.placeholder = inherited[input.dataset.field] ?? '';
     }
   }
@@ -54,11 +71,28 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     }, () => {});
   }
 
+  // the row that adds a field, as it was last drawn
+  let pending = null;
+
+  /** Make the field typed in the new row a field of the note, as the + button does. Whether there was one to make. */
+  function commit() {
+    const name = pending?.nameIn.value.trim();
+    if (!name) return false;
+    const text = pending.valueIn.value;
+    const existing = note.fields.find((f) => f.name === name);
+    if (existing) {
+      existing.text = text;
+      toast(`Changed the value of “${name}”.`);
+    } else note.fields.push({ name, text });
+    paintFields();
+    return true;
+  }
+
   function paintFields() {
     fieldsEl.replaceChildren();
     loadInherited();
     note.fields.forEach((f, index) => {
-      const input = el('input', '', { type: 'text', value: f.text, className: 'field-value', autocomplete: 'off' });
+      const input = valueBox(f.text);
       input.dataset.field = f.name;
       input.placeholder = inherited[f.name] ?? '';
       input.addEventListener('input', () => {
@@ -67,7 +101,24 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
       });
       input.addEventListener('focus', () => sayField(f.name, f.text));
       input.addEventListener('blur', unsayField);
-      const label = el('span', `${f.name}:`, { className: 'field-name' });
+      // the key is changed where it is written: a field is renamed in place, not removed and added again
+      const label = el('input', '', { type: 'text', value: f.name, className: 'field-key', autocomplete: 'off', title: 'Rename field' });
+      label.setAttribute('aria-label', `Field name: ${f.name}`);
+      label.addEventListener('change', () => {
+        const name = label.value.trim();
+        if (!name || name === f.name) {
+          label.value = f.name;
+          return;
+        }
+        if (note.fields.some((other) => other !== f && other.name === name)) {
+          toast(`There is already a field “${name}”.`);
+          label.value = f.name;
+          return;
+        }
+        f.name = name;
+        input.dataset.field = name;
+        label.setAttribute('aria-label', `Field name: ${name}`);
+      });
       const remove = el('button', '', { type: 'button', title: 'Remove field', ariaLabel: 'Remove field' });
       remove.append(icon('trash-simple'));
       remove.addEventListener('click', () => {
@@ -86,17 +137,17 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     });
 
     const nameIn = el('input', '', { type: 'text', placeholder: 'Key', className: 'field-key', autocomplete: 'off' });
-    const valueIn = el('input', '', { type: 'text', placeholder: 'Value', className: 'field-value', autocomplete: 'off' });
+    const valueIn = valueBox('', 'Value');
     const add = el('button', '', { type: 'button', title: 'New field', ariaLabel: 'New field' });
     add.append(icon('plus'));
+    pending = { nameIn, valueIn };
     const doAdd = () => {
-      const name = nameIn.value.trim();
-      if (!name) return;
-      const existing = note.fields.find((f) => f.name === name);
-      if (existing) existing.text = valueIn.value;
-      else note.fields.push({ name, text: valueIn.value });
-      paintFields();
-      fieldsEl.querySelector('input[placeholder="Key"]').focus();
+      if (!nameIn.value.trim()) {
+        toast('Give the field a key first.');
+        nameIn.focus();
+        return;
+      }
+      if (commit()) fieldsEl.querySelector('input[placeholder="Key"]').focus();
     };
     add.addEventListener('click', doAdd);
     nameIn.addEventListener('keydown', (e) => {
@@ -106,7 +157,7 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
       }
     });
     valueIn.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         doAdd();
       }
@@ -124,6 +175,8 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
       input.addEventListener('blur', unsayField);
     }
     fieldsEl.append(nameIn, valueIn, addActions);
+    growAll();
   }
-  return { paint: paintFields };
+  // `commit` is for a save made with a field typed in the new row and not yet added: it is a field, not something to lose
+  return { paint: paintFields, commit };
 }
