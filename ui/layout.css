@@ -5682,6 +5682,8 @@ a:any-link:hover {
     font-size: 0.82rem;
   }
 
+  .search-col-relevance { width: 4.5rem; color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+
   .search-snippet {
     margin-top: 0.15rem;
     font-size: 0.76rem;
