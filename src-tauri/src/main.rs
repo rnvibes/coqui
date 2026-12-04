@@ -55,6 +55,7 @@ mod search;
 mod shell;
 mod note;
 mod notes_panel;
+mod ui_state;
 mod pages;
 mod pdf;
 mod query;
@@ -296,6 +297,10 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             notes_panel::notes_panel_fields,
             notes_panel::notes_panel_tags,
             notes_panel::notes_panel_tag_tree,
+            ui_state::ui_state_list,
+            ui_state::ui_state_get,
+            ui_state::ui_state_set,
+            ui_state::ui_state_delete,
             batch::search_notes,
             batch::saved_searches_list,
             batch::saved_search_save,
@@ -359,6 +364,7 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(media::serve(&app, request)));
         })
         .manage(vault::AppState::default())
+        .manage(ui_state::UiState::new().expect("an in-memory database"))
         .manage(session::SessionState::default())
         .manage(capture::CaptureState::default())
         .manage(mcp::McpState::default())
@@ -374,7 +380,11 @@ fn main() {
                 Err(e) => return Err(std::io::Error::other(e).into()),
                 Ok(true) => {}
             }
-            if let Ok(dir) = app.path().app_data_dir() { perf::init(dir); }
+            if let Ok(dir) = app.path().app_data_dir() {
+                // what the pages remembered of how they were left, from the last run (a file that cannot be read starts them as new)
+                if let Err(e) = app.state::<ui_state::UiState>().attach(dir.join("ui-state.sqlite")) { eprintln!("could not read the interface's saved state: {e}"); }
+                perf::init(dir);
+            }
             capture::init(app.handle());
             if quick { capture::open(app.handle()).map_err(std::io::Error::other)?; }
             else if let Some(window) = app.get_webview_window("main") { window.show()?; }
@@ -397,6 +407,7 @@ fn main() {
             if let tauri::RunEvent::Exit = event {
                 session::on_exit(app);
                 vault::on_exit(app);
+                if let Err(e) = app.state::<ui_state::UiState>().save() { eprintln!("could not keep the interface's state: {e}"); }
             }
         });
 }
