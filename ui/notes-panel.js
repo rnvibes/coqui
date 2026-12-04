@@ -628,7 +628,18 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     else if (state.notesTab === TAB_INDEX) allTags = await call('notes_panel_tags', { system: state.notesSystem }).catch(() => []);
   }
 
-  async function refreshNotes(mine = ++ticket) {
+  // Each tab's draw is asked for by controls of its own (a sort button, the search box, the tag select) as well as by
+  // `refresh`: a failure of any of them is said in the message line, never left as an error nobody sees. A draw that has been
+  // overtaken by a newer one says nothing.
+  const guarded = (draw) => async (mine = ++ticket) => {
+    try {
+      await draw(mine);
+    } catch (e) {
+      if (mine === ticket) setMessage?.(String(e));
+    }
+  };
+
+  const refreshNotes = guarded(async (mine) => {
     paintNotesControls();
     const notes = await call('notes_panel_list', {
       sort: state.notesSort,
@@ -639,9 +650,9 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     if (mine !== ticket) return;
     cachedNotes = notes;
     renderNotesList();
-  }
+  });
 
-  async function runSearch(mine = ++ticket) {
+  const runSearch = guarded(async (mine) => {
     const text = searchInput.value.trim();
     const key = fieldKeyInput.value.trim();
     if (!text && !key) {
@@ -669,9 +680,9 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     const results = await call('search_notes', { filter });
     if (mine !== ticket) return;
     workspace.show(results, { fieldKey: key || null });
-  }
+  });
 
-  async function refreshIndex(mine = ++ticket) {
+  const refreshIndex = guarded(async (mine) => {
     paintIndexControls();
     if (!state.notesIndexTag) {
       indexBody.replaceChildren(
@@ -687,7 +698,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     }
     indexBody.replaceChildren(renderTagTree(tree, state.notesIndexTag));
     markCurrent();
-  }
+  });
 
   // A save, a vault event and the view coming back each ask for a refresh, often together. One in flight is let finish, and
   // those that ask meanwhile share a single one after it, so a burst costs two reads of the vault, not one for each.
