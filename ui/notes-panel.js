@@ -1,5 +1,5 @@
 // The sidebar's Notes panel with three tabs:
-// - Notes: flat list of notes, title-filterable, sortable (modified, title, created), and groupable by any field.
+// - Notes: title-filtered summaries, flat or projected by a literal title delimiter, with temporary child indexes.
 // - Search: combo search over the vault (FTS + structured query conditions), saved searches, and selectable results
 //   paired with the main-area batch / Inspect / Log workspace (`ui/search-workspace.js`).
 // - Index: tag-hierarchy view where selecting a tag renders a collapsible recursive TOC based on tag hierarchy.
@@ -7,6 +7,7 @@
 import { el, icon } from './dom.js';
 import { contentTypes } from './content-types.js';
 import { createSearchWorkspace } from './search-workspace.js';
+import { projectTitles, TITLE_DELIMITERS } from './title-tree.js';
 
 export const TAB_NOTES = 'notes';
 export const TAB_SEARCH = 'search';
@@ -39,13 +40,6 @@ function noteLink(n) {
 function noteIconEl(n) {
   if (n.icon_src) return el('img', '', { className: 'note-icon', src: n.icon_src, alt: '' });
   return icon(n.icon || (n.media ? 'image' : 'note'));
-}
-
-function noteItem(n) {
-  const li = el('li', '');
-  li.append(noteIconEl(n), ' ', noteLink(n));
-  if (n.system) li.classList.add('system');
-  return li;
 }
 
 function splitComma(text) {
@@ -90,13 +84,15 @@ function hasActiveFilter(f) {
 /**
  * The Notes sidebar panel with Notes, Search, and Index tabs.
  */
-export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, onOpen, confirm }) {
+export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onOpen, confirm }) {
   state.notesTab ??= TAB_NOTES;
   state.notesSort ??= state.notesByTitle ? 'title' : 'modified';
   state.notesDesc ??= state.notesSort !== 'title';
   state.notesGroupBy ??= '';
   state.notesSystem ??= false;
   state.notesIndexTag ??= '';
+  state.notesDelimiter = TITLE_DELIMITERS.includes(state.notesDelimiter) ? state.notesDelimiter : '';
+  state.closed ??= [];
 
   const root = el('div', '', { className: 'notes-panel' });
 
@@ -113,6 +109,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     btn.setAttribute('aria-selected', String(state.notesTab === id));
     btn.addEventListener('click', () => {
       if (state.notesTab === id) return;
+      dismissIndex();
       state.notesTab = id;
       save();
       paintTabs();
@@ -143,12 +140,26 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   });
 
   // =========================================================================
-  // TAB 1: NOTES (flat list, title-filterable, sortable, group-by field)
+  // TAB 1: NOTES (title filtering, ordering, and optional title hierarchy)
   // =========================================================================
   const notesPane = el('div', '', { className: 'notes-pane' });
   const notesFilter = el('input', '', { type: 'search', placeholder: 'Filter notes by title', className: 'notes-search', spellcheck: false });
   notesFilter.setAttribute('aria-label', 'Filter notes by title');
 
+  const titleControls = el('div', '', { className: 'notes-opt-row notes-title-controls' });
+  const modeSelect = el('select', '', { className: 'notes-group-select' });
+  modeSelect.setAttribute('aria-label', 'Search mode');
+  modeSelect.append(el('option', 'Title', { value: 'title' }));
+  const delimiterSelect = el('select', '', { className: 'notes-group-select' });
+  delimiterSelect.setAttribute('aria-label', 'Title hierarchy delimiter');
+  for (const d of TITLE_DELIMITERS) delimiterSelect.append(el('option', d ? `Delimiter: ${d}` : 'Flat list', { value: d }));
+  delimiterSelect.value = state.notesDelimiter;
+  delimiterSelect.addEventListener('change', () => {
+    state.notesDelimiter = delimiterSelect.value;
+    save();
+    renderNotesList();
+  });
+  titleControls.append(modeSelect, delimiterSelect);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });
   const sortBtns = {};
@@ -188,7 +199,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   const notesSep = el('hr', '', { className: 'notes-sep' });
   const notesBody = el('div', '', { className: 'notes-list-aside notes-panel-body' });
-  notesPane.append(notesFilter, notesOptions, notesSep, notesBody);
+  notesPane.append(titleControls, notesFilter, notesOptions, notesSep, notesBody);
 
   let cachedNotes = [];
 
@@ -206,18 +217,133 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     sysBtn.setAttribute('aria-pressed', String(state.notesSystem));
   }
 
-  function renderNotesList() {
-    const q = notesFilter.value.trim().toLowerCase();
-    const filtered = q ? cachedNotes.filter((n) => n.label.toLowerCase().includes(q) || n.title.toLowerCase().includes(q)) : cachedNotes;
-    if (!filtered.length) {
-      notesBody.replaceChildren(el('p', q ? `No notes match “${notesFilter.value.trim()}”.` : 'No notes yet.', { className: 'notes-empty' }));
-      return;
-    }
-    const ul = el('ul', '');
-    ul.append(...filtered.map(noteItem));
-    notesBody.replaceChildren(ul);
-    markCurrent();
+  let projection = { roots: [], nodes: new Map() };
+  let virtualKey = null;
+  let virtualPage = null;
+
+  function dismissIndex() {
+    if (virtualPage?.isConnected) closeMain?.('title-index');
+    virtualKey = null;
+    virtualPage = null;
   }
+
+  function openNode(node) {
+    if (node.note) {
+      virtualKey = null;
+      virtualPage = null;
+      onOpen?.(node.note.id);
+    } else {
+      virtualKey = node.key;
+      drawIndex(node);
+    }
+  }
+
+  function nodeLink(node) {
+    const a = node.note ? noteLink({ ...node.note, label: state.notesDelimiter ? node.label : node.note.label }) : el('a', node.label, { href: '#' });
+    a.dataset.prefix = node.key;
+    a.title = node.note?.locked ? 'Locked note' : node.title;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openNode(node);
+    });
+    return a;
+  }
+
+  function drawIndex(node) {
+    const page = el('section', '', { className: 'title-index' });
+    page.append(el('h1', node.title || '(empty title prefix)'));
+    const create = el('button', 'Create note', { type: 'button', disabled: !node.title });
+    create.addEventListener('click', () => onCreate?.(node.title));
+    page.append(create);
+    const list = el('ul');
+    for (const child of node.children) {
+      const li = el('li');
+      li.append(nodeLink(child));
+      list.append(li);
+    }
+    page.append(list);
+    virtualPage = showMain?.(page, { kind: 'title-index', title: node.title, keepFocus: true });
+  }
+
+  function renderTitleTree(nodes) {
+    const ul = el('ul', '', { className: state.notesDelimiter ? 'index-tree title-tree' : '' });
+    for (const node of nodes) {
+      const li = el('li');
+      const a = nodeLink(node);
+      if (node.note?.system) li.classList.add('system');
+      if (node.children.length) {
+        const key = `title:${state.notesDelimiter}:${node.key}`;
+        const folded = state.closed.includes(key);
+        li.classList.add('toc-branch');
+        li.classList.toggle('folded', folded);
+        const fold = el('button', '', { type: 'button', className: 'toc-fold' });
+        fold.dataset.prefix = node.key;
+        fold.setAttribute('aria-label', `Expand or collapse ${node.note?.locked ? 'locked note' : node.label}`);
+        fold.setAttribute('aria-expanded', String(!folded));
+        fold.append(icon('caret-down'));
+        fold.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const closed = li.classList.toggle('folded');
+          fold.setAttribute('aria-expanded', String(!closed));
+          state.closed = state.closed.filter((k) => k !== key);
+          if (closed) state.closed.push(key);
+          save();
+        });
+        li.append(fold, node.note ? noteIconEl(node.note) : icon('folder'), ' ', a, renderTitleTree(node.children));
+      } else {
+        if (state.notesDelimiter) li.classList.add('toc-leaf');
+        li.append(node.note ? noteIconEl(node.note) : icon('folder'), ' ', a);
+      }
+      ul.append(li);
+    }
+    return ul;
+  }
+
+  function renderNotesList() {
+    const focused = notesBody.contains(document.activeElement) ? document.activeElement : null;
+    const q = notesFilter.value.trim();
+    projection = projectTitles(cachedNotes, { query: q, delimiter: state.notesDelimiter, sort: state.notesSort, desc: state.notesDesc });
+    if (!projection.roots.length) {
+      notesBody.replaceChildren(el('p', q ? `No notes match “${q}”.` : 'No notes yet.', { className: 'notes-empty' }));
+    } else {
+      notesBody.replaceChildren(renderTitleTree(projection.roots));
+    }
+    if (focused?.dataset.prefix) [...notesBody.querySelectorAll('[data-prefix]')].find((a) => a.dataset.prefix === focused.dataset.prefix && a.tagName === focused.tagName)?.focus();
+    markCurrent();
+    if (virtualKey && virtualPage?.isConnected) {
+      const node = projection.nodes.get(virtualKey);
+      if (!state.notesDelimiter || !node) dismissIndex();
+      else if (node.note) openNode(node);
+      else drawIndex(node);
+    } else {
+      virtualKey = null;
+      virtualPage = null;
+    }
+  }
+
+  notesBody.addEventListener('keydown', (e) => {
+    const a = e.target.closest('a[data-prefix]');
+    if (!a || e.metaKey || e.ctrlKey || e.altKey) return;
+    const links = [...notesBody.querySelectorAll('a[data-prefix]')].filter((n) => n.getClientRects().length);
+    const at = links.indexOf(a);
+    const li = a.closest('li');
+    const fold = li.querySelector(':scope > .toc-fold');
+    if (['ArrowDown', 'j'].includes(e.key)) links[Math.min(at + 1, links.length - 1)]?.focus();
+    else if (['ArrowUp', 'k'].includes(e.key)) links[Math.max(at - 1, 0)]?.focus();
+    else if (e.key === 'Home') links[0]?.focus();
+    else if (e.key === 'End') links.at(-1)?.focus();
+    else if (['ArrowRight', 'l'].includes(e.key)) {
+      if (fold && li.classList.contains('folded')) fold.click();
+      else li.querySelector(':scope > ul a[data-prefix]')?.focus();
+    } else if (['ArrowLeft', 'h'].includes(e.key)) {
+      if (fold && !li.classList.contains('folded')) fold.click();
+      else li.parentElement.closest('li')?.querySelector(':scope > a[data-prefix]')?.focus();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
 
   notesFilter.addEventListener('input', renderNotesList);
   notesFilter.addEventListener('keydown', (e) => {
@@ -226,7 +352,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       notesFilter.value = '';
       renderNotesList();
     } else if (e.key === 'Enter') {
-      notesBody.querySelector('a[data-id]')?.click();
+      notesBody.querySelector('a[data-prefix]')?.click();
     }
   });
 

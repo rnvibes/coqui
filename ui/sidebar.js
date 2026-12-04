@@ -46,6 +46,7 @@ export function loadSidebarState() {
     notesGroupBy: '',
     notesSystem: false,
     notesIndexTag: '',
+    notesDelimiter: '',
   };
   try {
     const kept = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
@@ -65,6 +66,7 @@ export function loadSidebarState() {
       notesGroupBy: typeof kept.notesGroupBy === 'string' ? kept.notesGroupBy : '',
       notesSystem: kept.notesSystem === true,
       notesIndexTag: typeof kept.notesIndexTag === 'string' ? kept.notesIndexTag : '',
+      notesDelimiter: ['', '/', '\\', '-', ':'].includes(kept.notesDelimiter) ? kept.notesDelimiter : '',
     };
   } catch {
     return fresh;
@@ -106,7 +108,7 @@ export function markCurrent(root, id) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
+export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, closeMain, onCreateNote, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
   const state = loadSidebarState();
   // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
   // day). The panel lists around it and the main page shows it; a row or a button says what it becomes.
@@ -127,6 +129,8 @@ export function createSidebar({ aside, rail, panel, call, decorate, getCurrentId
     showMain: (node, opts) => showMain?.(node, opts),
     onOpen,
     confirm: confirmDialog,
+    closeMain,
+    onCreate: onCreateNote,
   });
   const settings = createSettingsPanel({
     call,

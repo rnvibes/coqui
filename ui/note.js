@@ -214,6 +214,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     },
     // the calendar's main view takes the place of the note, as a file does
     showMain: (html, opts) => stage.showPanel(html, opts),
+    closeMain: (kind) => { if (stage.current?.panel === kind) stage.close(); },
+    onCreateNote: (title) => enqueue(() => promiseNote(title)),
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
     onNewChat: () => enqueue(() => newChat()),
