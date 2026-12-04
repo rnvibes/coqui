@@ -27,8 +27,7 @@ export async function runTitleTreeChecks() {
     await wait(60);
   };
   const select = async (value) => {
-    delimiter().value = value;
-    delimiter().dispatchEvent(new Event('change', { bubbles: true }));
+    [...delimiter().querySelectorAll('input')].find((input) => input.value === value).click();
     await wait(60);
   };
   const refresh = async () => { await emit('session:notes-changed'); await wait(180); };
@@ -37,6 +36,14 @@ export async function runTitleTreeChecks() {
   const initialWrites = writes();
 
   check('Title is the explicit mode; flat list is the default', $('[aria-label="Search mode"]').value === 'title' && !$('.title-tree'));
+  const mode = $('[aria-label="Search mode"]');
+  check('mode and query share a row; delimiter radios are below', mode.parentElement === filter().parentElement && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && delimiter().querySelectorAll('input[type="radio"]').length === 5);
+  mode.value = '';
+  mode.dispatchEvent(new Event('change'));
+  check('delimiter choices are hidden outside Title mode', delimiter().hidden);
+  mode.value = 'title';
+  mode.dispatchEvent(new Event('change'));
+  check('Title mode reveals delimiter choices', !delimiter().hidden);
   await input('Complaints');
   check('flat filtering returns the matching note', links().length === 1 && links()[0].textContent === 'Projects/Coqui/UI Complaints');
   await select('/');
@@ -161,9 +168,8 @@ export async function runTitleTreeChecks() {
   await implicit;
   host.querySelector('a[data-prefix="title:Current"]').click();
   stageHost.replaceChildren(document.createTextNode('Another stage page'));
-  const flat = host.querySelector('[aria-label="Title hierarchy delimiter"]');
-  flat.value = '';
-  flat.dispatchEvent(new Event('change'));
+  const flat = [...host.querySelectorAll('[aria-label="Title hierarchy delimiter"] input')].find((input) => input.value === '');
+  flat.click();
   check('query changes do not dismiss unrelated stage content', closed === 0 && stageHost.textContent === 'Another stage page');
   host.remove();
   stageHost.remove();

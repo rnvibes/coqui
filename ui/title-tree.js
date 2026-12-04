@@ -1,5 +1,5 @@
 // A title hierarchy projects visible summaries without changing the saved notes.
-export const TITLE_DELIMITERS = ['', '/', '\\', '-', ':'];
+export const TITLE_DELIMITERS = ['', '/', ':', '-', '\\'];
 
 export function projectTitles(notes, { query = '', delimiter = '', sort = 'modified', desc = true } = {}) {
   const q = query.trim().toLowerCase();
