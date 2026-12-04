@@ -14,16 +14,6 @@ export const TAB_SEARCH = 'search';
 export const TAB_INDEX = 'index';
 const SEARCH_DELAY = 140;
 
-/** `text` with the words a search found, which the backend puts between `\u2` and `\u3`, as `<mark>`s. */
-export function marked(text) {
-  const out = [];
-  for (const [i, part] of text.split(/[\u0002\u0003]/).entries()) {
-    if (!part) continue;
-    out.push(i % 2 ? el('mark', part) : document.createTextNode(part));
-  }
-  return out;
-}
-
 /** What a locked note's title shows in a list: the bullets of a password field, as many whatever the title. */
 export const LOCKED_MASK = '[●●●●●●]';
 
@@ -178,12 +168,9 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   for (const [key, label] of [['modified', 'Modified'], ['title', 'Title'], ['created', 'Created']]) {
     const b = el('button', label, { type: 'button', className: 'notes-opt-btn', role: 'radio' });
     b.addEventListener('click', () => {
-      if (state.notesSort === key) {
-        state.notesDesc = !state.notesDesc;
-      } else {
-        state.notesSort = key;
-        state.notesDesc = key !== 'title';
-      }
+      if (state.notesSort === key) return; // the arrow beside them flips the direction
+      state.notesSort = key;
+      state.notesDesc = key !== 'title';
       save();
       void refreshNotes();
     });
@@ -198,7 +185,6 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   });
 
   const sysBtn = el('button', '', { type: 'button', className: 'notes-opt-icon' });
-  sysBtn.append(icon('gear-six'));
   sysBtn.addEventListener('click', () => {
     state.notesSystem = !state.notesSystem;
     save();
@@ -224,6 +210,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     dirBtn.title = state.notesDesc ? 'Descending (click for ascending)' : 'Ascending (click for descending)';
     dirBtn.setAttribute('aria-label', dirBtn.title);
 
+    sysBtn.replaceChildren(icon(state.notesSystem ? 'eye' : 'eye-slash'));
     sysBtn.title = state.notesSystem ? "Hide Coqui's own notes" : "Show Coqui's own notes";
     sysBtn.setAttribute('aria-label', sysBtn.title);
     sysBtn.setAttribute('aria-pressed', String(state.notesSystem));
@@ -400,7 +387,18 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   fieldCardBody.append(fieldKeyLabel, fieldKeyWrap);
   fieldCard.append(fieldCardTitle, fieldCardBody);
 
-  searchPane.append(searchInput, searchSep, fieldCard);
+  // where the words typed are looked for: in the titles, or in what the notes say (with the words found shown under each)
+  const scopeSelect = el('select', '', { className: 'notes-group-select' });
+  scopeSelect.setAttribute('aria-label', 'Search in');
+  scopeSelect.append(el('option', 'Titles', { value: 'title' }), el('option', 'Text', { value: 'content' }));
+  const searchRow = el('div', '', { className: 'notes-opt-row notes-title-controls' });
+  searchRow.append(scopeSelect, searchInput);
+  scopeSelect.addEventListener('change', () => {
+    syncSearchPlaceholder();
+    void runSearch();
+  });
+
+  searchPane.append(searchRow, searchSep, fieldCard);
 
   let suggestItems = [];
   let suggestIndex = 0;
@@ -474,7 +472,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   function syncSearchPlaceholder() {
     const key = fieldKeyInput.value.trim();
-    const label = key ? `Search value of ${key}` : 'Search title';
+    const label = key ? `Search value of ${key}` : scopeSelect.value === 'content' ? 'Search text' : 'Search title';
     searchInput.placeholder = label;
     searchInput.setAttribute('aria-label', label);
   }
@@ -542,7 +540,6 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const indexOptRow = el('div', '', { className: 'notes-opt-row' });
   const tagSelect = el('select', '', { className: 'notes-group-select', ariaLabel: 'Select root tag' });
   const indexSysBtn = el('button', '', { type: 'button', className: 'notes-opt-icon' });
-  indexSysBtn.append(icon('gear-six'));
   indexSysBtn.addEventListener('click', () => {
     state.notesSystem = !state.notesSystem;
     save();
@@ -555,6 +552,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   indexPane.append(indexFilter, indexOptRow, indexSep, indexBody);
 
   function paintIndexControls() {
+    indexSysBtn.replaceChildren(icon(state.notesSystem ? 'eye' : 'eye-slash'));
     indexSysBtn.title = state.notesSystem ? "Hide Coqui's own notes" : "Show Coqui's own notes";
     indexSysBtn.setAttribute('aria-label', indexSysBtn.title);
     indexSysBtn.setAttribute('aria-pressed', String(state.notesSystem));
@@ -673,14 +671,23 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
           sort: 'title',
           desc: false,
         }
-      : {
-          ...emptyFilter(),
-          title_mode: text.includes('*') ? 'glob' : 'contains',
-          title_text: text,
-          include_system: state.notesSystem,
-          sort: 'title',
-          desc: false,
-        };
+      : scopeSelect.value === 'content'
+        ? {
+            ...emptyFilter(),
+            text,
+            scopes: ['content'],
+            include_system: state.notesSystem,
+            sort: '', // best match first
+            desc: false,
+          }
+        : {
+            ...emptyFilter(),
+            title_mode: text.includes('*') ? 'glob' : 'contains',
+            title_text: text,
+            include_system: state.notesSystem,
+            sort: 'title',
+            desc: false,
+          };
     const results = await call('search_notes', { filter });
     if (mine !== ticket) return;
     workspace.show(results, { fieldKey: key || null });

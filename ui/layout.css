@@ -5682,6 +5682,13 @@ a:any-link:hover {
     font-size: 0.82rem;
   }
 
+  .search-snippet {
+    margin-top: 0.15rem;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
   .search-sort-btn {
     border: 0;
     padding: 0;
