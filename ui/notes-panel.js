@@ -621,13 +621,11 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
 
   let ticket = 0;
 
+  // Only the tab being shown asks for what it needs: the field names are for the Search tab's suggester, the tags for the
+  // Index tab's select. The Notes tab, drawn after every save, needs neither.
   async function refreshMeta() {
-    const [fields, tags] = await Promise.all([
-      call('notes_panel_fields').catch(() => []),
-      call('notes_panel_tags', { system: state.notesSystem }).catch(() => []),
-    ]);
-    allFields = fields;
-    allTags = tags;
+    if (state.notesTab === TAB_SEARCH) allFields = await call('notes_panel_fields').catch(() => []);
+    else if (state.notesTab === TAB_INDEX) allTags = await call('notes_panel_tags', { system: state.notesSystem }).catch(() => []);
   }
 
   async function refreshNotes(mine = ++ticket) {
@@ -691,7 +689,25 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     markCurrent();
   }
 
-  async function refresh() {
+  // A save, a vault event and the view coming back each ask for a refresh, often together. One in flight is let finish, and
+  // those that ask meanwhile share a single one after it, so a burst costs two reads of the vault, not one for each.
+  let running = null;
+  let again = false;
+  function refresh() {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        await refreshNow();
+      } while (again);
+    })().finally(() => { running = null; });
+    return running;
+  }
+
+  async function refreshNow() {
     const mine = ++ticket;
     paintTabs();
     try {

@@ -65,12 +65,13 @@ fn visible_notes(conn: &Connection, system: bool) -> Result<Vec<Listed>, String>
         }
     }
     let internal = crate::builtin::internal_ids(conn)?;
+    let marked = crate::search::system_marked(conn)?; // one query, not one for each note
     let mut out = Vec::new();
     for n in refs {
         if hidden.contains(&n.id) || internal.contains(&n.id) {
             continue;
         }
-        let is_system = crate::search::is_system(conn, &n.id, &n.title)?;
+        let is_system = crate::search::is_system_in(&marked, &n.id, &n.title);
         if is_system && !system {
             continue;
         }
@@ -387,6 +388,24 @@ mod tests {
         let all = titles("title", false, true);
         assert_eq!(all, ["@:/mine", "Alpha", "Beta", "Common gotchas", "How to write a note", "How to write scheme"]);
         assert!(!all.contains(&"A chat".to_string()) && !all.contains(&"A quote".to_string()));
+    }
+
+    #[test]
+    fn the_list_marks_system_notes_as_is_system_does() {
+        let conn = crate::db::open_scratch().unwrap();
+        crate::builtin::seed(&conn).unwrap();
+        put(&conn, "a", "Alpha", crate::content_type::NOTE, &[]);
+        put(&conn, "u", "Under", crate::content_type::NOTE, &[]);
+        put(&conn, "s", "@:/mine", crate::content_type::NOTE, &[]);
+        conn.execute(
+            "INSERT INTO note_field (note_id, name, ord, value_type, value_text) VALUES ('u', 'coqui:system', 0, 'text', 'x')",
+            [],
+        )
+        .unwrap();
+        for n in list_in(&conn, "title", false, true, None).unwrap() {
+            assert_eq!(n.system, crate::search::is_system(&conn, &n.id, &n.title).unwrap(), "{}", n.title);
+        }
+        assert!(list_in(&conn, "title", false, true, None).unwrap().iter().any(|n| n.id == "u" && n.system));
     }
 
     #[test]
