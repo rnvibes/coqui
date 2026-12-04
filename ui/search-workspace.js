@@ -2,6 +2,16 @@
 
 import { el } from './dom.js';
 
+/** `text` with the words a search found, which the backend puts between `\u2` and `\u3`, as `<mark>`s. */
+function marked(text) {
+  const out = [];
+  for (const [i, part] of text.split(/[\u0002\u0003]/).entries()) {
+    if (!part) continue;
+    out.push(i % 2 ? el('mark', part) : document.createTextNode(part));
+  }
+  return out;
+}
+
 function formatDate(iso) {
   if (!iso) return '';
   return iso.slice(0, 10);
@@ -174,6 +184,12 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
         onOpen?.(r.id);
       });
       tdTitle.append(a);
+      if (r.snippet) {
+        // a search of the text of notes says where it found the words
+        const found = el('div', '', { className: 'search-snippet' });
+        found.append(...marked(r.snippet));
+        tdTitle.append(found);
+      }
 
       const tdTags = el('td', (r.tags || []).join(', '), { className: 'search-col-tags' });
       const tdMod = el('td', formatDate(r.modified), { className: 'search-col-modified' });
