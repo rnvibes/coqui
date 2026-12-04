@@ -55,7 +55,7 @@ import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
 import { createSidebar } from './sidebar.js';
 import { scopeOf } from './ui-state.js';
-import { uiStore } from './ui-store.js';
+import { pageState } from './ui-store.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
@@ -73,6 +73,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   if (teardown) teardown();
   root.replaceChildren();
   const vaultId = currentVault();
+  const ui = pageState.use(scopeOf(status, vaultId)); // what this vault's page was left as (ui-state.js)
   const invoke = (command, args = {}) => appInvoke(command, vaultId ? { ...args, vaultId } : args);
 
   /** `invoke`, except that a failure after which the vault is closed takes over the window: with no
@@ -190,7 +191,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   root.append(aside, viewEl, editEl, stageEl, chatSide.el, cmdForm, message, modeline);
 
   const sidebar = createSidebar({
-    ui: uiStore.open(scopeOf(status, vaultId)),
+    ui,
     aside,
     rail,
     panel,
