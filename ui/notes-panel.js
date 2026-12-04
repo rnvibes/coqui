@@ -322,27 +322,31 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     }
   }
 
-  notesBody.addEventListener('keydown', (e) => {
-    const a = e.target.closest('a[data-prefix]');
-    if (!a || e.metaKey || e.ctrlKey || e.altKey) return;
-    const links = [...notesBody.querySelectorAll('a[data-prefix]')].filter((n) => n.getClientRects().length);
-    const at = links.indexOf(a);
-    const li = a.closest('li');
-    const fold = li.querySelector(':scope > .toc-fold');
-    if (['ArrowDown', 'j'].includes(e.key)) links[Math.min(at + 1, links.length - 1)]?.focus();
-    else if (['ArrowUp', 'k'].includes(e.key)) links[Math.max(at - 1, 0)]?.focus();
-    else if (e.key === 'Home') links[0]?.focus();
-    else if (e.key === 'End') links.at(-1)?.focus();
-    else if (['ArrowRight', 'l'].includes(e.key)) {
-      if (fold && li.classList.contains('folded')) fold.click();
-      else li.querySelector(':scope > ul a[data-prefix]')?.focus();
-    } else if (['ArrowLeft', 'h'].includes(e.key)) {
-      if (fold && !li.classList.contains('folded')) fold.click();
-      else li.parentElement.closest('li')?.querySelector(':scope > a[data-prefix]')?.focus();
-    } else return;
-    e.preventDefault();
-    e.stopPropagation();
-  });
+  // Arrows (and j k h l) walk a tree of links, Right and Left open and close its branches; `links` says which are its links
+  function wireTreeKeys(body, links) {
+    body.addEventListener('keydown', (e) => {
+      const a = e.target.closest(links);
+      if (!a || e.metaKey || e.ctrlKey || e.altKey) return;
+      const shown = [...body.querySelectorAll(links)].filter((n) => n.getClientRects().length);
+      const at = shown.indexOf(a);
+      const li = a.closest('li');
+      const fold = li.querySelector(':scope > .toc-fold');
+      if (['ArrowDown', 'j'].includes(e.key)) shown[Math.min(at + 1, shown.length - 1)]?.focus();
+      else if (['ArrowUp', 'k'].includes(e.key)) shown[Math.max(at - 1, 0)]?.focus();
+      else if (e.key === 'Home') shown[0]?.focus();
+      else if (e.key === 'End') shown.at(-1)?.focus();
+      else if (['ArrowRight', 'l'].includes(e.key)) {
+        if (fold && li.classList.contains('folded')) fold.click();
+        else li.querySelector(`:scope > ul ${links}`)?.focus();
+      } else if (['ArrowLeft', 'h'].includes(e.key)) {
+        if (fold && !li.classList.contains('folded')) fold.click();
+        else li.parentElement.closest('li')?.querySelector(`:scope > ${links}`)?.focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+  }
+  wireTreeKeys(notesBody, 'a[data-prefix]');
 
   notesFilter.addEventListener('input', renderNotesList);
   notesFilter.addEventListener('keydown', (e) => {
@@ -550,6 +554,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const indexSep = el('hr', '', { className: 'notes-sep' });
   const indexBody = el('div', '', { className: 'notes-list-aside notes-panel-body' });
   indexPane.append(indexFilter, indexOptRow, indexSep, indexBody);
+  wireTreeKeys(indexBody, 'a[data-id]');
 
   function paintIndexControls() {
     indexSysBtn.replaceChildren(icon(state.notesSystem ? 'eye' : 'eye-slash'));
@@ -558,7 +563,8 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     indexSysBtn.setAttribute('aria-pressed', String(state.notesSystem));
 
     const q = indexFilter.value.trim().toLowerCase();
-    const visibleTags = q ? allTags.filter((t) => t.tag.toLowerCase().includes(q)) : allTags;
+    // the tag whose tree is shown stays on the list, whatever the filter says, so that the select says what is below it
+    const visibleTags = q ? allTags.filter((t) => t.tag.toLowerCase().includes(q) || t.tag === state.notesIndexTag) : allTags;
     tagSelect.replaceChildren(
       el('option', visibleTags.length ? 'Select a tag…' : 'No tags found', { value: '' }),
       ...visibleTags.map((t) => el('option', `${t.tag} (${t.count})`, { value: t.tag })),
@@ -581,12 +587,16 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
         const key = `idx:${rootTag}:${path}`;
         li.classList.add('toc-branch');
         li.classList.toggle('folded', state.closed.includes(key));
-        const fold = el('button', '', { type: 'button', className: 'toc-fold', ariaLabel: 'Fold' });
+        const folded0 = li.classList.contains('folded');
+        const fold = el('button', '', { type: 'button', className: 'toc-fold' });
+        fold.setAttribute('aria-label', `Expand or collapse ${node.locked ? 'locked note' : node.label}`);
+        fold.setAttribute('aria-expanded', String(!folded0));
         fold.append(icon('caret-down'));
         fold.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
           const folded = li.classList.toggle('folded');
+          fold.setAttribute('aria-expanded', String(!folded));
           state.closed = state.closed.filter((k) => k !== key);
           if (folded) state.closed.push(key);
           save();
