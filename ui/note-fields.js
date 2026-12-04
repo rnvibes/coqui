@@ -63,8 +63,10 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     if (!name) return false;
     const text = pending.valueIn.value;
     const existing = note.fields.find((f) => f.name === name);
-    if (existing) existing.text = text;
-    else note.fields.push({ name, text });
+    if (existing) {
+      existing.text = text;
+      toast(`Changed the value of “${name}”.`);
+    } else note.fields.push({ name, text });
     paintFields();
     return true;
   }
@@ -82,7 +84,24 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
       });
       input.addEventListener('focus', () => sayField(f.name, f.text));
       input.addEventListener('blur', unsayField);
-      const label = el('span', `${f.name}:`, { className: 'field-name' });
+      // the key is changed where it is written: a field is renamed in place, not removed and added again
+      const label = el('input', '', { type: 'text', value: f.name, className: 'field-key', autocomplete: 'off', title: 'Rename field' });
+      label.setAttribute('aria-label', `Field name: ${f.name}`);
+      label.addEventListener('change', () => {
+        const name = label.value.trim();
+        if (!name || name === f.name) {
+          label.value = f.name;
+          return;
+        }
+        if (note.fields.some((other) => other !== f && other.name === name)) {
+          toast(`There is already a field “${name}”.`);
+          label.value = f.name;
+          return;
+        }
+        f.name = name;
+        input.dataset.field = name;
+        label.setAttribute('aria-label', `Field name: ${name}`);
+      });
       const remove = el('button', '', { type: 'button', title: 'Remove field', ariaLabel: 'Remove field' });
       remove.append(icon('trash-simple'));
       remove.addEventListener('click', () => {
@@ -106,6 +125,11 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     add.append(icon('plus'));
     pending = { nameIn, valueIn };
     const doAdd = () => {
+      if (!nameIn.value.trim()) {
+        toast('Give the field a key first.');
+        nameIn.focus();
+        return;
+      }
       if (commit()) fieldsEl.querySelector('input[placeholder="Key"]').focus();
     };
     add.addEventListener('click', doAdd);
