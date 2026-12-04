@@ -84,7 +84,7 @@ function hasActiveFilter(f) {
 /**
  * The Notes sidebar panel with Notes, Search, and Index tabs.
  */
-export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onOpen, confirm }) {
+export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onOpen, confirm }) {
   state.notesTab ??= TAB_NOTES;
   state.notesSort ??= state.notesByTitle ? 'title' : 'modified';
   state.notesDesc ??= state.notesSort !== 'title';
@@ -167,7 +167,11 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   }
   modeSelect.addEventListener('change', () => { delimiterRow.hidden = modeSelect.value !== 'title'; });
   delimiterRow.hidden = modeSelect.value !== 'title';
-  titleControls.append(modeSelect, notesFilter);
+  // a new note, as File ▸ New Note makes one: the list is where notes are, so it is where one is started
+  const newNoteBtn = el('button', '', { type: 'button', className: 'notes-opt-icon', title: 'New note', ariaLabel: 'New note' });
+  newNoteBtn.append(icon('plus'));
+  newNoteBtn.addEventListener('click', () => onNewNote?.());
+  titleControls.append(modeSelect, notesFilter, newNoteBtn);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });
   const sortBtns = {};
