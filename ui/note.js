@@ -216,6 +216,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     showMain: (html, opts) => stage.showPanel(html, opts),
     closeMain: (kind) => { if (stage.current?.panel === kind) stage.close(); },
     onCreateNote: (title) => enqueue(() => promiseNote(title)),
+    onNewNote: () => enqueue(() => newNote()),
     getDialog: () => dialogEl,
     onNewRepl: () => enqueue(() => openRepl()),
     onNewChat: () => enqueue(() => newChat()),
