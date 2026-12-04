@@ -54,6 +54,21 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     }, () => {});
   }
 
+  // the row that adds a field, as it was last drawn
+  let pending = null;
+
+  /** Make the field typed in the new row a field of the note, as the + button does. Whether there was one to make. */
+  function commit() {
+    const name = pending?.nameIn.value.trim();
+    if (!name) return false;
+    const text = pending.valueIn.value;
+    const existing = note.fields.find((f) => f.name === name);
+    if (existing) existing.text = text;
+    else note.fields.push({ name, text });
+    paintFields();
+    return true;
+  }
+
   function paintFields() {
     fieldsEl.replaceChildren();
     loadInherited();
@@ -89,14 +104,9 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     const valueIn = el('input', '', { type: 'text', placeholder: 'Value', className: 'field-value', autocomplete: 'off' });
     const add = el('button', '', { type: 'button', title: 'New field', ariaLabel: 'New field' });
     add.append(icon('plus'));
+    pending = { nameIn, valueIn };
     const doAdd = () => {
-      const name = nameIn.value.trim();
-      if (!name) return;
-      const existing = note.fields.find((f) => f.name === name);
-      if (existing) existing.text = valueIn.value;
-      else note.fields.push({ name, text: valueIn.value });
-      paintFields();
-      fieldsEl.querySelector('input[placeholder="Key"]').focus();
+      if (commit()) fieldsEl.querySelector('input[placeholder="Key"]').focus();
     };
     add.addEventListener('click', doAdd);
     nameIn.addEventListener('keydown', (e) => {
@@ -125,5 +135,6 @@ export function createFieldsEditor({ el: fieldsEl, note, toast, clearToast }) {
     }
     fieldsEl.append(nameIn, valueIn, addActions);
   }
-  return { paint: paintFields };
+  // `commit` is for a save made with a field typed in the new row and not yet added: it is a field, not something to lose
+  return { paint: paintFields, commit };
 }

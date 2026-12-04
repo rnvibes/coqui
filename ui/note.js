@@ -529,6 +529,11 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     paintModeline();
   });
 
+  // any change in the editor's form: a title, a type, a tag, a field (the text itself is told by the editor, below)
+  editEl.addEventListener('input', () => scheduleAutosave());
+  editEl.addEventListener('change', () => scheduleAutosave());
+  editEl.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button')) scheduleAutosave(); });
+
   // ---- fields -------------------------------------------------------------
   const fieldsEditor = createFieldsEditor({
     el: fieldsEl,
@@ -654,8 +659,37 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     return free;
   }
 
+  // ---- autosave -----------------------------------------------------------
+  // What is written in the editor is kept a moment after the last change, so that a crash or a quit does not take it. It is
+  // a save like any other, but it asks nothing and moves nothing under the writer's hands: a note whose title is being
+  // changed (a rename rewrites links, and the text) waits for the writer to leave, and so does one that was changed
+  // elsewhere (that is put together, and asked about, when the writer leaves).
+  const AUTOSAVE_MS = 1500;
+  let autosaveTimer = 0;
+  function scheduleAutosave() {
+    if (capture || mode !== 'edit') return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => enqueue(autosave), AUTOSAVE_MS);
+  }
+  async function autosave() {
+    if (mode !== 'edit' || dialogEl.open || savingCapture || view?.composing) return;
+    syncFromEditor();
+    if (note.keyring) return; // taking a note out of its keyring is asked about, and not in the middle of writing
+    if (note.id === SETTINGS_ID || note.title === SETTINGS_TITLE) return; // saving settings applies them: not half written
+    const title = note.title.trim();
+    if (everSaved ? title !== (base?.title ?? '').trim() : !title || document.activeElement === titleInput) return;
+    await save({ auto: true });
+  }
+
   /** Save the note; a blank note that was never saved is not worth a row, and one with nothing changed is not saved again. */
-  async function save() {
+  async function save({ auto = false } = {}) {
+    clearTimeout(autosaveTimer);
+    // what is typed in the tag box and the new field row, and not yet confirmed, is part of the note; not while writing, when
+    // it would take the box from under the writer
+    if (!auto && mode === 'edit') {
+      tags.commit();
+      fieldsEditor.commit();
+    }
     syncFromEditor();
     if (!everSaved && isBlank()) return true; // nothing was written: there is nothing to keep
     // nor has a chat that is being answered: the backend has written the post since the page read it
@@ -678,6 +712,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         saved = await saveOver();
       } catch (e) {
         if (!CHANGED_SINCE.test(String(e))) throw e;
+        if (auto) return false;
         saved = await saveTogether();
         if (!saved) return false;
       }
@@ -1326,6 +1361,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();
+          if (u.docChanged) scheduleAutosave();
           if (capture && u.docChanged) { note.content = u.state.doc.toString(); capture.changed(!isBlank()); }
         }),
       ],
@@ -2074,6 +2110,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     else if (fresh && mode === 'view') { applySaved(fresh); await paintView(); }
   })));
   teardown = () => {
+    clearTimeout(autosaveTimer);
     for (const off of listening) off.then((f) => f());
     if (onCaptureInput) root.removeEventListener('input', onCaptureInput);
     if (onCaptureKey) root.removeEventListener('keydown', onCaptureKey);
