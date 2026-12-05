@@ -8,8 +8,9 @@
 @top Note { line? (Newline line?)* }
 @top Inline { (inl | Newline)* }
 
-line { Heading | Quote | ListItem | Term | Definition | inl+ }
+line { Rule | Heading | Quote | ListItem | Term | Definition | inl+ }
 
+Rule { RuleMark }
 Heading { HeadingMark inl* }
 Quote { QuoteMark+ inl* }
 ListItem { ListMark TaskMark? inl* }
@@ -29,7 +30,7 @@ inl { Strong | Emphasis | Underline | Strike | InlineCode | InlineScript | Escap
   Attribute { AttributeName ("=" AttributeValue)? }
 }
 
-@external tokens blockMarks from "./markup-tokens.js" { HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar }
+@external tokens blockMarks from "./markup-tokens.js" { RuleMark, HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar }
 @external tokens tags from "./markup-tokens.js" { Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath }
 @external tokens rawBodies from "./markup-tokens.js" { ScriptBody, CodeBody, MathBody }
 @external tokens spans from "./markup-tokens.js" { Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Transclusion, Escape }

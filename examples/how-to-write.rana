@@ -166,9 +166,9 @@ A cell that starts with `=` is a formula, worked out when the note is shown. Nam
 | Paper | 4 | 3 | = (* B3 C3) |
 | Total | = (SUM B) | = (SUM C) | = (SUM D2:D3) |
 
-A horizontal rule is the tag `<hr />`, on a line of its own:
+A horizontal rule is a line of exactly three dashes, `---` (or the tag `<hr />`, on a line of its own):
 
-<hr />
+---
 
 ## Tags
 

@@ -5,7 +5,7 @@
 import { ExternalTokenizer } from '@lezer/lr';
 import { sexprLength } from './sexpr.js';
 import {
-  HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar,
+  RuleMark, HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar,
   Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
   ScriptBody, CodeBody, MathBody,
   Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Transclusion, Escape,
@@ -54,7 +54,10 @@ function lineStartsWithPipe(input) {
 export const blockMarks = new ExternalTokenizer(
   (input, stack) => {
     const c = input.next;
-    if (c === HASH && stack.canShift(HeadingMark) && onlyBefore(input, () => false)) {
+    if (c === DASH && stack.canShift(RuleMark) && onlyBefore(input, (p) => p === SPACE || p === TAB) && input.peek(1) === DASH && input.peek(2) === DASH && (input.peek(3) < 0 || input.peek(3) === NL || input.peek(3) === CR)) {
+      // a line of exactly three dashes is a rule, not a dash and a hyphen
+      input.acceptToken(RuleMark, 3);
+    } else if (c === HASH && stack.canShift(HeadingMark) && onlyBefore(input, () => false)) {
       let n = 1;
       while (input.peek(n) === HASH) n++;
       if (n <= 6 && input.peek(n) === SPACE) input.acceptToken(HeadingMark, n);

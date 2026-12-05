@@ -66,7 +66,7 @@ goes missing.
 | `code` | `lang`, `highlight`, `inline` | code, exactly as typed, coloured if `lang` is a language that is known |
 | `math` | `block` | a formula, typeset |
 | `script` | | runs a program: see [SCRIPTS.md](SCRIPTS.md) |
-| `hr` | `class`, `style` | a horizontal rule: `<hr />` |
+| `hr` | `class`, `style` | a horizontal rule: `<hr />`, or a line of `---` |
 | `interstitial-log` | none | the log of the note's `hh:mm` fields, as a table with a box to log the next entry: `<interstitial-log/>`, `<interstitial-log sort="descending"/>` for the latest first, `<interstitial-log disabled/>` for the entries without the box, `<interstitial-log date="2026-11-13"/>` to switch itself off on any other day, and `disabled="false"` to keep the box regardless (see the journal in NOTES.md) |
 | `view` | `note`, `field`, `format`, `digits` | another note's page or a field's value, read-only |
 | `input` | `bind`, `type`, … | a control for a field of a note |

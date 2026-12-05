@@ -32,6 +32,7 @@ const markupStyle = styleTags({
   HeadingMark: t.processingInstruction,
   Quote: t.quote,
   QuoteMark: t.processingInstruction,
+  RuleMark: t.processingInstruction,
   ListMark: t.list,
   TermMark: t.list,
   DefinitionMark: t.list,

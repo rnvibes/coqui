@@ -12,7 +12,7 @@ Rana looks like Markdown, but much of Markdown is plain text here.
 | `- one` | the text - one | `* one`, a bullet |
 | `*italic*` | the stars, as typed | `_italic_` |
 | `[label](https://example.com)` | the brackets, as typed | `<link to="https://example.com">label</link>` |
-| `---` for a rule | a dash and a hyphen | `<hr />` on a line of its own |
+| `----` or `--- ` for a rule | dashes as text: a rule is exactly three dashes and nothing else on the line | `---` alone on a line, or `<hr />` |
 | `#Heading` | the text #Heading | `# Heading`, with a space |
 | two lines one under the other | one line: a single line break is a space | a blank line between them |
 

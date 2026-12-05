@@ -73,7 +73,7 @@ The tags are described in [[Coqui source - markup]]. In terms of rendering:
 + **`citation`** draws a reference from the citation store in a chosen style.
 + **`chart`** normalizes to JSON and is hydrated by ECharts on the client.
 + **`toc`** is filled from the page's headings; **`backlinks`** lists the notes that link here.
-+ **`<hr/>`** is a horizontal rule.
++ **`<hr/>`** is a horizontal rule, and so is a line of `---`.
 
 ## The page after HTML
 
