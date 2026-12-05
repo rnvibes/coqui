@@ -9,11 +9,14 @@ export function projectTitles(notes, { query = '', delimiter = '', sort = 'modif
   const roots = [];
   // Empty segments retain their exact prefix. Locked titles stay atomic so grouping cannot expose them.
   for (const note of matching) {
-    const parts = delimiter && !note.locked ? note.title.split(delimiter) : [note.title];
+    const raw = delimiter && !note.locked ? note.title.split(delimiter) : [note.title];
+    // Whitespace around a delimiter is spacing, not part of a group's name: `Coqui source - a` belongs to `Coqui source`.
+    // The note's own (last) segment keeps its exact title as identity.
+    const parts = raw.length > 1 ? raw.map((p) => p.trim()) : raw;
     let siblings = roots;
     let prefix = '';
     for (let i = 0; i < parts.length; i++) {
-      prefix = i ? prefix + delimiter + parts[i] : parts[i];
+      prefix = i === parts.length - 1 && raw.length > 1 ? note.title : i ? prefix + delimiter + parts[i] : parts[i];
       const key = note.locked || !note.title ? `note:${note.id}` : `title:${prefix}`;
       let node = nodes.get(key);
       if (!node) {

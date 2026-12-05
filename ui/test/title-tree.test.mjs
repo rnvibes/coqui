@@ -68,3 +68,17 @@ test('equal timestamps sort deterministically regardless of input order', () => 
   assert.deepEqual(ids(notes), ['a', 'z']);
   assert.deepEqual(ids([...notes].reverse()), ids(notes));
 });
+
+test('a real parent is not shadowed by an implicit one when the delimiter is spaced', () => {
+  const notes = [
+    note('src', 'Coqui source', '2026-11-01'),
+    note('a', 'Coqui source - a', '2026-12-01'),
+    note('b', 'Coqui source - b', '2026-12-02'),
+    note('c', 'Coqui source - c', '2026-12-03'),
+  ];
+  const { roots, nodes } = projectTitles(notes, { delimiter: '-' });
+  assert.deepEqual([...nodes.values()].filter((n) => !n.note).map((n) => n.title), [], 'no virtual note: Coqui source exists');
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0].note.id, 'src');
+  assert.deepEqual(roots[0].children.map((n) => n.note.id), ['c', 'b', 'a']);
+});

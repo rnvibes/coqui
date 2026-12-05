@@ -38,6 +38,8 @@ Projects
 
 Each node retains its complete title prefix as its identity. `Projects/Coqui` and `Personal/Coqui` are separate nodes
 even though their displayed final segment is the same. Notes without the selected delimiter appear at the root.
+Whitespace around a delimiter is spacing, not part of a group's name: with `-` selected, `Coqui source - a` belongs to
+the node `Coqui source`, which is the saved `Coqui source` note when one exists and an implicit group otherwise.
 
 An exact title match to an eligible saved note makes the node a real note. Otherwise it is an implicit group. Resolve
 real parents against the eligible notes before text filtering: a parent need not match the text to remain a real note.
