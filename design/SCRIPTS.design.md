@@ -2,7 +2,7 @@
 
 A working document. Nothing in it is built unless the section says so. It records where the
 script runtime and its neighbours are going, what is decided, what is only a possibility, and
-what is still open. The end-user guide is [SCRIPTS.md](SCRIPTS.md).
+what is still open. The end-user guide is [How to use scripts](<../docs/How to use scripts.md>).
 
 **Status words.** *Built*: it exists. *Decided*: agreed, not built. *Leaning*: preferred, not
 agreed. *Possible*: valuable, noted so it is not lost. *Open*: needs an answer.

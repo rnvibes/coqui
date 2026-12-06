@@ -76,7 +76,7 @@ Facts: author and committer on all 98 commits is `Blood Orange <blood.orange@nor
 - [x] Working notes `BUGS.md`, `DIALECT_WISHLIST.md`, `RANA_UI_SIDEBAR.md`, `RANA_UI_STYLES.md` moved to `docs/internal/` (git-ignored, untracked); links to them removed (done 2026-11-17, uncommitted)
 - [ ] Convert the open items in `docs/internal/BUGS.md` (especially "Needs a decision") to GitHub issues after launch
 - [ ] These four files still exist in history unless history is rewritten (see History)
-- [ ] Review `docs/CONCERNS.md` and `docs/SCRIPTS.design.md` (kept public)
+- [ ] Review `docs/CONCERNS.md` and `design/SCRIPTS.design.md` (kept public)
 - [ ] `src-tauri/retired/*` (retired Creole/Markdown parsers as `.txt`): delete (the history keeps them) or explain
 - [ ] `CHANGELOG.md` (optional; none exists)
 - [ ] Issue and PR templates in `.github/` (optional): a bug template that warns not to attach real vaults, and a PR template with the CLA line

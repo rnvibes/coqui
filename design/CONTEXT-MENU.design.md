@@ -13,7 +13,7 @@ few **suggested** ones that fit what the text is. A citation offers to become a 
 offers the people the vault knows; a persuasive passage offers to have the chat model argue the other side.
 
 What the text *is* is decided by the decision model (Jev-Style 2B v4, a scorer that gives a probability for each option
-it is given; see `teke/src/decision.rs` and `model:believes` in [SCRIPTS.md](SCRIPTS.md)). It is there for the cases rules
+it is given; see `teke/src/decision.rs` and `model:believes` in [How to use scripts](<../docs/How to use scripts.md>)). It is there for the cases rules
 cannot settle: a citation broken across PDF lines, a passage that argues without saying so.
 
 ## 2. Where it works (Decided)

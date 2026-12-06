@@ -12,7 +12,7 @@ You can expect an acknowledgement within a week. This is a small project maintai
 - Anything that lets a note's output inject HTML or script past the allowlisted writer.
 - A restricted audience (the MCP server, LLM chat) reading or learning of a note whose `coqui:permissions` do not allow it. See [docs/CONCERNS.md](docs/CONCERNS.md) for what is already known.
 - Weaknesses in how vaults are encrypted or how the passphrase is handled. Vaults are SQLCipher files; Coqui adds no cryptography of its own.
-- The MCP server: it listens on 127.0.0.1 behind a bearer token ([docs/MCP.md](docs/MCP.md)).
+- The MCP server: it listens on 127.0.0.1 behind a bearer token ([docs/How to share notes with an AI.md](<docs/How to share notes with an AI.md>)).
 
 ## Supported versions
 

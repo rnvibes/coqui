@@ -17,7 +17,7 @@ pub const MARKDOWN: &str = "text/markdown";
 /// A note locked with a password (see `locked.rs`): it is made by locking one, so it is not a type one chooses.
 pub const ENCRYPTED: &str = "vnd.note-encrypted";
 /// A keyring: its text is an ordinary note's, and its `data` the key that locks the notes tagged with its title
-/// (docs/KEYRING.design.md). It is made with `:keyring`, never by saving.
+/// (design/KEYRING.design.md). It is made with `:keyring`, never by saving.
 pub const KEYRING: &str = "vnd.note-keyring";
 
 /// The types a note can have, with the name the editor shows for each.

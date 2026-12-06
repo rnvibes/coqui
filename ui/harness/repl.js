@@ -1,4 +1,4 @@
-// The REPL's box as a terminal's (ui/repl-composer.js, docs/REPL.md): Enter that waits for the parentheses, Tab, Ctrl-C,
+// The REPL's box as a terminal's (ui/repl-composer.js, docs/How to use the REPL.rana): Enter that waits for the parentheses, Tab, Ctrl-C,
 // Ctrl-L, and a history that is every session's, with Ctrl-R to search it. A check is `[name, passed, detail]`.
 
 import { $, $$, command, key, wait } from './drive.js';

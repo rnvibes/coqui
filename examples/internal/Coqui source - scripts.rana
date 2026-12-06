@@ -2,7 +2,7 @@
 
 A note can compute. A `<script>` runs Scheme, and the page shows only its last value. This note is about the machinery that makes that safe and repeatable.
 
-Read: `script.rs` (the large one), `dialect.rs`, `html.rs`, `query.rs`, `writes.rs`, `deps.rs`, `scheme_refs.rs`, `repl_note.rs`, `chat_jobs.rs`. The user-facing description is `docs/SCRIPTS.md`.
+Read: `script.rs` (the large one), `dialect.rs`, `html.rs`, `query.rs`, `writes.rs`, `deps.rs`, `scheme_refs.rs`, `repl_note.rs`, `chat_jobs.rs`. The user-facing description is `docs/How to use scripts.rana`.
 
 ## The pieces
 

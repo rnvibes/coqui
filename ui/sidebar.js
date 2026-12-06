@@ -1,5 +1,5 @@
 // The sidebar: the rail of panels, and the panel it opens. The rail and the Notes panel are the app's own (see
-// notes-panel.js), and so is Settings (settings-panel.js); every other panel is drawn from components (see src-tauri/src/component and docs/UI.design.md) as a
+// notes-panel.js), and so is Settings (settings-panel.js); every other panel is drawn from components (see src-tauri/src/component and design/UI.design.md) as a
 // page, `draw_component(location)`, such as `sidebar.files`. What the user can do in a drawn page is said by `data-*`
 // attributes, and acted on here: `data-panel` opens a panel, `data-fold` folds the sidebar, `a[data-id]` opens a note.
 // What the user changes in a place (a list folded, the panel open) is that place's own, kept by its location.

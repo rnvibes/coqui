@@ -13,11 +13,11 @@ The full license text is in [LICENSE](LICENSE). The SPDX identifier is `AGPL-3.0
 
 ## What this covers
 
-Everything in this repository is covered except the third-party code listed below. That includes the Rust backend (`src-tauri/`), the page (`ui/`), the documentation (`docs/` and the top-level `.md` files), and the example notes and themes (`examples/`).
+Everything in this repository is covered except the third-party code listed below. That includes the Rust backend (`src-tauri/`), the page (`ui/`), the documentation (`docs/`, `design/` and the top-level `.md` files), and the example notes and themes (`examples/`).
 
 ## Network use (section 13)
 
-Coqui is a desktop application, but it can start a local MCP server (`:mcp on`, see [docs/MCP.md](docs/MCP.md)). If you modify Coqui and let other users interact with your modified version over a network, you must offer those users the complete corresponding source of your version, at no charge, through a standard means of software copying. Running an unmodified Coqui, or using it only on your own machine, carries no such duty.
+Coqui is a desktop application, but it can start a local MCP server (`:mcp on`, see [docs/How to share notes with an AI.md](<docs/How to share notes with an AI.md>)). If you modify Coqui and let other users interact with your modified version over a network, you must offer those users the complete corresponding source of your version, at no charge, through a standard means of software copying. Running an unmodified Coqui, or using it only on your own machine, carries no such duty.
 
 ## Source file header
 

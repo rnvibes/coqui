@@ -141,7 +141,7 @@ The same module carries two related behaviours for any Rana note:
 + **Lists continue themselves.** Enter starts the next item with the same marks and an empty task box; Enter in an empty item goes one level out, or out of the list; Tab and Shift-Tab nest and unnest one level; Backspace undoes marks Enter just filled in.
 + **Scheme mode inside `@(...)`.** An unclosed `@(` shows a `)` cursor, Enter inserts a newline, and parentheses are coloured by depth until the expression closes. The same depth colours are used in `<script>` bodies and Scheme notes.
 
-`ui/test/wysiwyg.test.mjs` tests the pure list and Scheme logic; `?suite=wysiwyg` in the harness drives the mode in the real page. `docs/WYSIWYG.md` is the user-facing description.
+`ui/test/wysiwyg.test.mjs` tests the pure list and Scheme logic; `?suite=wysiwyg` in the harness drives the mode in the real page. `docs/How WYSIWYG mode works.rana` is the user-facing description.
 
 
 ## Dialogs, toasts and the rest

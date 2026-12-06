@@ -3075,7 +3075,7 @@ fn worker(jobs: std::sync::mpsc::Receiver<Job>) {
             },
             Job::Inspect { setup, source, acts, .. } => match engine.as_mut() {
                 Some(e) => {
-                    // the REPL is read-only (docs/REPL.md): this engine asks for no writes, only for chats the REPL owns
+                    // the REPL is read-only (docs/How to use the REPL.rana): this engine asks for no writes, only for chats the REPL owns
                     e.register_fn("__chat", chat_request);
                     e.register_fn("__chat_get", |id: String| {
                         let (kind, text) = crate::chat_jobs::report(&id);

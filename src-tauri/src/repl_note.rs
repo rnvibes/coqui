@@ -129,7 +129,7 @@ fn header(note: &NoteOut, now: jiff::Timestamp, last_note: Option<&str>) -> Resu
     Ok(out)
 }
 
-/// The source a REPL note is drawn from: its log, after its session's environment (docs/REPL.md). The header and the
+/// The source a REPL note is drawn from: its log, after its session's environment (docs/How to use the REPL.rana). The header and the
 /// prelude go first as a script that shows nothing, so what the session defined is there when the log is drawn: a tag made
 /// with `def-xml` is expanded in what was logged, and a `def-css` rule styles it. A prelude that could close the script
 /// early is left out, and the log is drawn as it is.
@@ -396,7 +396,7 @@ pub fn run_input(conn: &Connection, id: &str, input: &str, last_note: Option<&st
     run_input_full(conn, id, input, last_note, now).map(|o| o.note)
 }
 
-/// The chat a `(chat ...)` call is for: one this REPL owns (docs/REPL.md). With `:new-note #t`, a new one; else the chat it
+/// The chat a `(chat ...)` call is for: one this REPL owns (docs/How to use the REPL.rana). With `:new-note #t`, a new one; else the chat it
 /// last made (`repl.owner`), and a new one if there is none or it is nearly full. The REPL is read-only, so it asks in no chat
 /// of yours (`:note`), and names none (`:new-note "Title"`): a chat it makes is `Chat-REPL-...`, tagged `repl`.
 fn chat_for(conn: &Connection, repl_id: &str, call: crate::script::ChatCall) -> Result<crate::chat_jobs::ChatRequest, String> {
@@ -499,7 +499,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
         return Err("nothing to run".into());
     }
     let note = load_repl(conn, id)?;
-    // `(reset)`: the session starts again, with nothing it defined (docs/REPL.md). The log stays: it is a record
+    // `(reset)`: the session starts again, with nothing it defined (docs/How to use the REPL.rana). The log stays: it is a record
     if input.trim() == "(reset)" {
         let mut out = as_in(&note);
         let had = top_forms(field(&note, PRELUDE)).iter().filter(|f| is_definition(f)).count();
@@ -590,7 +590,7 @@ pub fn run_input_full(conn: &Connection, id: &str, input: &str, last_note: Optio
     let current = load_repl(conn, id)?;
     let mut out = as_in(&current);
     // the log reads as a terminal does: the input as typed, in a fence of its own (its inputs are the history, see
-    // docs/REPL.md), then what it gave. A value is a block that shows it as it is; a page, or Rana, is written as it is for
+    // docs/How to use the REPL.rana), then what it gave. A value is a block that shows it as it is; a page, or Rana, is written as it is for
     // the page to draw. An input that gave nothing has its input alone.
     let mut entry = input_block(input);
     if !printed.trim().is_empty() {

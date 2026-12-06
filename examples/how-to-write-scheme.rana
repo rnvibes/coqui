@@ -1,6 +1,6 @@
 # How to write scheme
 
-Quick recipes for the things you do most in a wiki. Each one is a script you can paste into a note. This is the short version, and it comes after [[How to write a note]]; the full reference is `docs/SCRIPTS.md`, in Coqui's source.
+Quick recipes for the things you do most in a wiki. Each one is a script you can paste into a note. This is the short version, and it comes after [[How to write a note]]; the full reference is [[How to use scripts]].
 
 ## Where scheme goes
 
@@ -8,7 +8,7 @@ Quick recipes for the things you do most in a wiki. Each one is a script you can
 |---|---|
 | one value in a sentence | `@(* 6 7)` in the text of a note, which is 42 |
 | a block that builds a page | `<script>` and `</script>` around the code, on their own lines |
-| a list in the sidebar | a note whose script is a `note-query` (see `docs/SCRIPTS.md`) |
+| a list in the sidebar | a note whose script is a `note-query` (see [[How to use scripts]]) |
 
 A call is `(function argument ...)`: `(+ 1 2)` is 3. Everything after `;` is a comment.
 
@@ -91,7 +91,7 @@ Each key is a property (`:title`, `:created`, `:modified`, `:tags`) or a field n
 
 ## Feeds
 
-Items from a feed are notes tagged `feed-item` (docs/FEEDS.md says how a feed is set up), so they are found like any notes:
+Items from a feed are notes tagged `feed-item` ([[How to read feeds]] says how a feed is set up), so they are found like any notes:
 
 ```scheme
 (notes->table (note-query :tag "feed-item" :sort :created :desc #t :limit 20)
@@ -150,4 +150,4 @@ Then `@(require "@:/lib/units")` anywhere in another note gives it `mg->g`. A `d
 - **A field that is not there is `#f`**: guard it with `(or x 0)`, or `(if x ... "")`, before you do arithmetic on it.
 - **Brackets**: every `(` needs its `)`. If a script fails, the error says where.
 
-[[Common gotchas]] has more of these, each with what to write instead. `docs/SCRIPTS.md` has the rest: images, audio, tools, drafts, your own tags and what a script's reads mean for other notes.
+[[Common gotchas]] has more of these, each with what to write instead. [[How to use scripts]] has the rest: images, audio, tools, drafts, your own tags and what a script's reads mean for other notes.

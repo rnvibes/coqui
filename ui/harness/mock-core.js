@@ -19,7 +19,7 @@ const seen = (id) => {
   const n = M.notes.get(id);
   if (!n) return null;
   // a keyring is `ring: { password, open }` here, and a member of one `sealed: { ring: <the keyring's id> }`, which is as open
-  // as its keyring is (docs/KEYRING.design.md)
+  // as its keyring is (design/KEYRING.design.md)
   if (n.ring) {
     const { ring, ...rest } = n;
     return { revision: 1, ...rest, lock: ring.open ? 'open' : 'locked' };

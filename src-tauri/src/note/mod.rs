@@ -639,7 +639,7 @@ pub fn list_notes_in(conn: &Connection) -> Result<Vec<NoteRef>, String> {
         let icon = if component {
             Some("icon:puzzle-piece".to_string())
         } else if ty == crate::content_type::KEYRING {
-            // a keyring is marked so in every list (docs/KEYRING.design.md)
+            // a keyring is marked so in every list (design/KEYRING.design.md)
             Some("icon:keyhole".to_string())
         } else if let Some(name) = raw_icon.as_deref().and_then(|v| v.trim().strip_prefix("icon:")) {
             let name = name.trim();
@@ -896,7 +896,7 @@ pub fn remove_note(conn: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Delete a note. A REPL session takes the chats it owns with it (docs/REPL.md), as a working directory its files: they
+/// Delete a note. A REPL session takes the chats it owns with it (docs/How to use the REPL.rana), as a working directory its files: they
 /// are its, and listed nowhere else.
 #[tauri::command(async)]
 pub fn delete_note(state: crate::session::VaultState, note_id: String) -> Result<(), String> {

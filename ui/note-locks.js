@@ -106,7 +106,7 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
 
   /** What the menu in the note's header offers, as the note is now. */
   function noteMenuItems() {
-    // a keyring's password is its own; a member has none, and leaves by losing its tag (docs/KEYRING.design.md)
+    // a keyring's password is its own; a member has none, and leaves by losing its tag (design/KEYRING.design.md)
     if (note.content_type === KEYRING) {
       const change = ['Change Keyring Password…', 'password', () => enqueue(changeNotePassword)];
       return note.lock === 'open' ? [['Lock Keyring', 'lock', () => enqueue(lockNow)], change] : [change];

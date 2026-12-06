@@ -1,4 +1,4 @@
-# Coqui latent network — parking lot
+# Coqui latnet (the latent network) — parking lot
 
 **Status: parking lot.** Nothing here is decided unless it says **Decided by the user**. This note keeps the shapes
 from a design conversation (2026-12-01) that are worth returning to; it does not replace
@@ -24,6 +24,51 @@ proximity network of encrypted, computational knowledge images.
 - **The metadata tables already answer much of the state question** (types, permissions, versions, dependencies).
 - **WYSIWYG is the on-ramp.** The image is not a programming environment that must be programmed to be useful. The deep
   end is optional; it is not the entry fee.
+- **An edit that cannot be fully placed is never guessed and never dropped (2026-12-06).** An incoming edit applies only
+  if everything it refers to is present in the receiving copy. Otherwise it is set aside whole, as a conflicted copy or
+  suggestion that keeps its text and its source; it is never half-applied. The receiving note is left exactly as it was,
+  the user is told, and the edit is not applied later on its own, even if what it referred to arrives. A person decides.
+  This covers an edit made on another device before that device learned of a change that preceded a share, and so
+  arrives referring to text the shared copy never held. If such cases turn out to be common, a convenience rule can be
+  added later; it is not the default.
+- **The Offer and Accept flow (2026-12-06).** Passive sync happens whenever devices meet by proximity.
+  - *Offering:* the notebook sends a copy of the notes it has shared, gated by each note's permissions, in their current
+    state and with no history, to whichever device is nearby.
+  - *Receiving:* offered notes land in the DMZ. They are not in the vault, not searchable, and run no script until the
+    user decides.
+  - *Rejecting:* the offered notes are discarded from the DMZ and nothing enters the vault. Each rejection adds an entry
+    to the DMZ blocklist (next bullet).
+  - *Accepting:* each note becomes a clone in the vault. Its history starts at that moment, and it stays in the same
+    lineage as the sender's note, so it merges with that lineage from then on. A note whose lineage the vault already
+    holds merges into the existing copy instead of becoming a second note.
+- **The DMZ blocklist (2026-12-06).** A rejected note is added to a local blocklist, which does not sync, and its future
+  updates are held until the user writes a rule or clears the entry.
+  - The user reaches it from the dashboard of prospective offers: reject, then open the blocklist, a table with one row per
+    entry.
+  - Each row has a field, `update me if` (or `exception`), where the user says what would make an update worth seeing,
+    written directly or by transclusion, so one rubric can serve many entries. It works like an email filter, and the
+    responsibility stays with the user.
+  - With no rubric the entry is a plain block: no update gets through until the user writes one or clears the entry.
+  - With a rubric, the decision model (JEV) judges one question: does this new version meet the user's own stated
+    condition. This is a Layer 2 judgment; the entry itself is ordinary data.
+  - Each entry shows how many updates it has held and the judge's reason for each. An update the judge is unsure about
+    waits there with its reason; it is not shown as a fresh offer and not silently dropped.
+  - The last rejected snippet may be kept as context for that judgment. No summary of the original is needed, because the
+    rubric carries the meaning.
+- **Trust is human; enforcement is ours (2026-12-06).** Coqui does not try to defend against a peer the user chose to
+  trust. Its obligation is that what the user granted holds exactly: a peer accepted into a note's lineage can change
+  that note and nothing outside it, nothing runs without the user's consent, and a lock, a permission or a blocklist entry
+  holds every time. A trusted person misusing a grant is a human problem. Coqui allowing more than was granted is a bug.
+- **The sync protocol has three layers, and the CRDT is only the third (2026-12-06).**
+  - *Contact:* how two devices exchange bytes (Bluetooth, Wi-Fi, LAN, LoRa, a file drop, a QR code). Several strategies
+    may coexist; adding one does not touch the merge, because a merge gives the same result however many times, in
+    whatever order, and by whatever route a copy arrives.
+  - *Exchange:* who has what and who takes what: Offer, DMZ, accept, reject and the blocklist.
+  - *Merge (the CRDT):* given two copies of one lineage, produce the merged copy.
+  - In scope for the CRDT: the note body (a lossless tree with text merged inside each block), tags, fields (merged by
+    per-type rules), and a note's lineage identity and deletion record. Out of scope: media (stored by content hash and
+    carried as blobs), permissions, the blocklist and tokens (local), and machine-written content types (they follow the
+    history policy for their type).
 
 ## 2. What the frame changes
 
@@ -193,12 +238,30 @@ Open: what the first optional step is, and how to teach it without a tutorial si
 8. Model dependence: cache, reference, or require? How is stale marked?
 9. LoRa: maximum note size, relaying, privacy, and what a node advertises.
 10. Does the latent network need any discovery at all beyond proximity and explicit pairing?
+11. The blocklist: how a rubric written as a transclusion is shared across entries, and how the judge's reasons are shown
+    on the dashboard.
 
 ## 6. References
 
 - [GUERILLA_SYNC.design.md](GUERILLA_SYNC.design.md) — Sync vs Offer, DMZ, accept, transports, merge leanings.
 - [KEYRING.design.md](KEYRING.design.md) — notes locked together by one password.
-- [CONCERNS.md](CONCERNS.md) — restricted audiences, scripts, leaks.
-- [MCP.md](MCP.md) — sharing notes with an AI client.
+- [CONCERNS.md](../docs/CONCERNS.md) — restricted audiences, scripts, leaks.
+- [How to share notes with an AI](<../docs/How to share notes with an AI.md>) — sharing notes with an AI client.
 - [SHELL.design.md](SHELL.design.md) — what a model may run, and the permission shape.
 - [QUICK_CAPTURE.design.md](QUICK_CAPTURE.design.md) — capture from outside the app.
+
+Outside references, listed from memory on 2026-12-06 and not yet checked; verify the numbers and titles before citing.
+There is no RFC for CRDTs.
+
+- RFC 4838 (Delay-Tolerant Networking architecture) and RFC 9171 (Bundle Protocol version 7): store-and-forward over
+  devices that meet intermittently. The contact layer.
+- RFC 8949 (CBOR): a compact binary encoding for what travels.
+- RFC 9420 (Messaging Layer Security): group keys, if a shared keyring ever has members joining and leaving.
+- The Noise Protocol Framework: an encrypted handshake between two devices that do not know each other.
+- Secure Scuttlebutt and the Bramble Synchronisation Protocol (Briar): offline-first, proximity-based exchange.
+- CouchDB's replication protocol: the closest to a per-note revision tally without history.
+- Kleppmann and others, *Local-first software* (2019).
+- Kleppmann and others, *A highly-available move operation for replicated trees* (2021).
+- *The Art of the Fugue* (2023) and the Eg-walker paper (Gentle and Kleppmann): text merging.
+- Kleppmann and Howard, *Byzantine eventual consistency* (2020): what a CRDT assumes of its peers. Coqui's stance is in
+  section 1, "Trust is human; enforcement is ours".

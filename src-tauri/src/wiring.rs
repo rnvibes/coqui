@@ -87,7 +87,25 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
 
     let listed = ok("list_notes", json!({}));
     let labels: Vec<&str> = listed.as_array().unwrap().iter().map(|n| n["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Common gotchas", "Dune", "How to write a note", "How to write scheme", "Other"], "the guides are in every vault");
+    assert_eq!(
+        labels,
+        [
+            "Common gotchas",
+            "Dune",
+            "Hotkeys",
+            "How to read feeds",
+            "How to share notes with an AI",
+            "How to use notes",
+            "How to use scripts",
+            "How to use tags",
+            "How to use the REPL",
+            "How to write a note",
+            "How to write scheme",
+            "How WYSIWYG mode works",
+            "Other"
+        ],
+        "the guides are in every vault"
+    );
     assert_eq!(ok("get_note", json!({ "id": "n1" }))["tags"], json!(["book"]));
     assert_eq!(ok("open_note", json!({ "title": "Dun" }))["id"], "n1");
     assert_eq!(ok("note_label", json!({ "id": "abcdef123456", "title": "" })), "Untitled (abcdef12)");

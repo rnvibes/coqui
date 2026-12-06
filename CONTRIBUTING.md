@@ -7,7 +7,7 @@ Thanks for helping. This file covers setup, the conventions the code follows, an
 - **Agree to the CLA.** Every contribution is accepted under the [Contributor License Agreement](CLA.md). Your first pull request signs it; [CLA.md](CLA.md#how-to-sign) explains how.
 - **Licensing.** Coqui is AGPL-3.0-or-later ([COPYING.md](COPYING.md)). Only add code you wrote or code under a compatible license (MIT, Apache-2.0, BSD and similar), and name its source and license in the pull request.
 - **Large changes.** Open an issue first for a new tag, a change to the markup or script language, a new dependency, or a new content type, so the design can be agreed before you write it.
-- **Read the specs.** [MARKUP_SPEC.md](MARKUP_SPEC.md) is the language in full; [docs/SCRIPTS.design.md](docs/SCRIPTS.design.md) covers the script design; [docs/CONCERNS.md](docs/CONCERNS.md) lists known security concerns.
+- **Read the specs.** [MARKUP_SPEC.md](MARKUP_SPEC.md) is the language in full; [design/SCRIPTS.design.md](design/SCRIPTS.design.md) covers the script design; [docs/CONCERNS.md](docs/CONCERNS.md) lists known security concerns.
 
 ## Setup
 
@@ -51,7 +51,7 @@ Unit tests must not need a model or a network. A test that needs a GGUF model is
 - **Errors in a note never block saving.** They are listed above the page with line numbers.
 - Match the formatting of the surrounding code: wide lines (about 120 columns). The tree is not `rustfmt`-clean, so don't reformat files you aren't otherwise changing.
 - Each Rust module starts with a `//!` paragraph saying what it is for. Comments state what the code does and why, in plain sentences; don't narrate the obvious or reference conversations or tickets.
-- When you change behavior that a document in `docs/` or [MARKUP_SPEC.md](MARKUP_SPEC.md) describes, update it in the same pull request.
+- When you change behavior that a document in `docs/` or [MARKUP_SPEC.md](MARKUP_SPEC.md) describes, update it in the same pull request. A guide in `docs/` is a `.rana` file, and its `.md` is made from it: edit the `.rana`, then run `pnpm guides`.
 - Keep dependencies few. A new crate or package needs a reason in the pull request: what it replaces, its license, and its maintenance state.
 - A bug fix comes with a test that covers it.
 

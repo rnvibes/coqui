@@ -53,7 +53,7 @@ const ICON_NAME = /^[a-z0-9-]+$/;
 export function noteIcon({ id, media, fields, content_type: type }) {
   const field = (name) => fields.find((f) => f.name === name)?.text.trim();
   if (field('coqui:kind') === 'component') return 'puzzle-piece';
-  if (type === 'vnd.note-keyring') return 'keyhole'; // a keyring is marked so in every list (docs/KEYRING.design.md)
+  if (type === 'vnd.note-keyring') return 'keyhole'; // a keyring is marked so in every list (design/KEYRING.design.md)
   const given = (id?.startsWith('builtin:') ? field('coqui:system-icon') : undefined) ?? field('icon') ?? '';
   const name = given.startsWith('icon:') ? given.slice(5).trim() : '';
   if (ICON_NAME.test(name)) return name;
@@ -90,7 +90,7 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
     headerMenu.append(capture, transfer, shortcut);
   }
 
-  // WYSIWYG mode (docs/WYSIWYG.md): only for a note written in Rana, so hidden for the rest
+  // WYSIWYG mode (docs/How WYSIWYG mode works.rana): only for a note written in Rana, so hidden for the rest
   const wysiwyg = el('button', '', { type: 'button', className: 'note-header-btn note-wysiwyg', title: 'Write in WYSIWYG mode (A)', ariaLabel: 'Write in WYSIWYG mode', hidden: true });
   wysiwyg.append(icon('eye'));
   if (onWysiwyg) wysiwyg.addEventListener('click', () => onWysiwyg());

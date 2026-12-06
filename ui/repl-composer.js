@@ -1,4 +1,4 @@
-// The input of a REPL note, as a terminal's (docs/REPL.md): a prompt and a box under the log. Enter runs what is typed
+// The input of a REPL note, as a terminal's (docs/How to use the REPL.rana): a prompt and a box under the log. Enter runs what is typed
 // once its parentheses are closed (before that it starts another line, as Shift+Enter always does), Up and Down (or Alt+P
 // and Alt+N, from anywhere in the box) walk back through what was run before in any session, Ctrl-R searches it, Tab
 // completes a name, Ctrl-C clears the box and Ctrl-L the screen. An input that fails shows why and stays in the box.

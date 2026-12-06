@@ -858,7 +858,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   const paintHeaderTitle = () => noteHeader.setTitle(note.title.trim(), noteIcon(note));
 
   /**
-   * An image of a keyring that is locked stands in the page as the box to unlock the keyring there (docs/KEYRING.design.md):
+   * An image of a keyring that is locked stands in the page as the box to unlock the keyring there (design/KEYRING.design.md):
    * its name, the keyring's, and the password. Unlocked, the page is drawn again, with the image.
    */
   async function unlockInPlace(ticket) {
@@ -1192,7 +1192,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   const writing = new Compartment(); // WYSIWYG mode, when it is on
   let wysiwyg = false;
 
-  /** WYSIWYG mode (docs/WYSIWYG.md): the blocks that are done are the page, drawn by the backend; the one being written is text. */
+  /** WYSIWYG mode (docs/How WYSIWYG mode works.rana): the blocks that are done are the page, drawn by the backend; the one being written is text. */
   const wysiwygExtension = () =>
     wysiwygMode({
       openBlock: (content) => call('open_block', { content }),
@@ -1598,7 +1598,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       return showBlank();
     }
     const name = note.title ? `“${note.title}”` : 'this note';
-    // a REPL session takes the chats it owns with it (docs/REPL.md): say which
+    // a REPL session takes the chats it owns with it (docs/How to use the REPL.rana): say which
     const owned = repl.isReplNote() ? await call('repl_owned_chats', { id: note.id }).catch(() => []) : [];
     const also = owned.length ? ` So will the ${owned.length === 1 ? 'chat' : `${owned.length} chats`} it owns: ${owned.map((t) => `“${t}”`).join(', ')}.` : '';
     if (!(await confirmDialog(`Delete ${name}?`, `It, its tags and its fields will be gone, and this cannot be undone.${also}`, 'Delete note'))) return;

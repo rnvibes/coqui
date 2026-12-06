@@ -43,12 +43,12 @@ A desktop app: Tauri 2, Rust, and a plain-JS frontend (Vite, CodeMirror 6 with V
 
 ## Using it
 
-- [docs/NOTES.md](docs/NOTES.md): vaults, notes, writing, links and fields
-- [docs/XML.md](docs/XML.md): tags, making your own, and styling
-- [docs/SCRIPTS.md](docs/SCRIPTS.md): scripts, queries, tables and formatting
-- [docs/HOTKEYS.md](docs/HOTKEYS.md): the keys
-- [docs/REPL.md](docs/REPL.md): the REPL note, a log you type into, and writing notes from it
-- [docs/MCP.md](docs/MCP.md): sharing notes with an AI client
+- [docs/How to use notes.md](<docs/How to use notes.md>): vaults, notes, writing, links and fields
+- [docs/How to use tags.md](<docs/How to use tags.md>): tags, making your own, and styling
+- [docs/How to use scripts.md](<docs/How to use scripts.md>): scripts, queries, tables and formatting
+- [docs/Hotkeys.md](docs/Hotkeys.md): the keys
+- [docs/How to use the REPL.md](<docs/How to use the REPL.md>): the REPL note, a log you type into, and writing notes from it
+- [docs/How to share notes with an AI.md](<docs/How to share notes with an AI.md>): sharing notes with an AI client
 
 ## Building
 
@@ -111,7 +111,8 @@ Its last value is shown: text as text, nodes as a page.
 | `src-tauri/src/script.rs`, `html.rs`, `dialect.rs` | Scheme: workers, constructors, reader rewrites |
 | `src-tauri/src/query.rs`, `deps.rs` | queries, dependencies |
 | `ui/` | the page: editor, view, sidebar |
-| `docs/` | the end-user documentation |
+| `docs/` | the end-user guides: each is a Rana note (the initial notes tagged `Help`), and its `.md` is made from it |
+| `design/` | the design documents (`*.design.md`) |
 | `MARKUP_SPEC.md` | the language, in full |
 | `examples/how-to-write.rana` | the guide note every new vault gets |
 

@@ -273,7 +273,7 @@ fn its_own_page_shows_it_while_it_is_open() {
     assert!(!draw().contains(CANARY));
 }
 
-// ---- keyrings (docs/KEYRING.design.md) -------------------------------------------------------------------------------
+// ---- keyrings (design/KEYRING.design.md) -------------------------------------------------------------------------------
 
 const RING: &str = "Clinic";
 

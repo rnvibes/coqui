@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "guides": "cargo run -q --manifest-path ../rana/Cargo.toml -- docs/*.rana -o md -f",
+    "build": "pnpm guides && vite build",
     "harness": "vite --config ui/harness/vite.config.mjs",
     "tauri": "tauri",
     "grammar": "lezer-generator ui/lang/markup.grammar -o ui/lang/markup-parser.js && lezer-generator ui/lang/scheme.grammar -o ui/lang/scheme-parser.js"

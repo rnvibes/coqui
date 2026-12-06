@@ -1,4 +1,5 @@
-//! Notes that ship with the app. A new vault gets three, the guides: ordinary notes with fixed ids, seeded only when
+//! Notes that ship with the app. A new vault gets the guides (three that teach the markup, and the ones in `docs/`, tagged
+//! `Help`): ordinary notes with fixed ids, seeded only when
 //! missing, so the user's edits are never overwritten and renaming one does not bring the original back.
 //!
 //! The app also keeps two notes for itself, never listed and never searched: the settings (`builtin:settings`, written by
@@ -88,7 +89,76 @@ pub const BUILTINS: &[Builtin] = &[
         fields: &[],
         tags: &[],
     },
+    // The user's guides, tagged `Help`. Each is written in Rana in `docs/`, and `docs/<title>.md` is made from it by
+    // `rana -o md` (`pnpm guides`); a test holds the two the same, and holds each note's title to its file name and its `#`.
+    Builtin {
+        id: "builtin:how-to-use-notes",
+        title: "How to use notes",
+        content: include_str!("../../docs/How to use notes.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:how-to-use-tags",
+        title: "How to use tags",
+        content: include_str!("../../docs/How to use tags.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:how-to-use-scripts",
+        title: "How to use scripts",
+        content: include_str!("../../docs/How to use scripts.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:hotkeys",
+        title: "Hotkeys",
+        content: include_str!("../../docs/Hotkeys.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:how-to-use-the-repl",
+        title: "How to use the REPL",
+        content: include_str!("../../docs/How to use the REPL.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:how-to-read-feeds",
+        title: "How to read feeds",
+        content: include_str!("../../docs/How to read feeds.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:how-to-share-notes-with-an-ai",
+        title: "How to share notes with an AI",
+        content: include_str!("../../docs/How to share notes with an AI.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
+        id: "builtin:how-wysiwyg-mode-works",
+        title: "How WYSIWYG mode works",
+        content: include_str!("../../docs/How WYSIWYG mode works.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
 ];
+
+/// The tag on the guides in `docs/`.
+pub const HELP_TAG: &str = "Help";
 
 /// The notes the app keeps for itself in every vault (see `internal_ids`), seeded with the guides.
 pub const HIDDEN: &[Builtin] = &[
@@ -604,7 +674,23 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
         let titles: Vec<String> = conn.prepare("SELECT title FROM notes ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
-        assert_eq!(titles, ["@:/template/chat", "Common gotchas", "How to write a note", "How to write scheme"]);
+        assert_eq!(
+            titles,
+            [
+                "@:/template/chat",
+                "Common gotchas",
+                "Hotkeys",
+                "How WYSIWYG mode works",
+                "How to read feeds",
+                "How to share notes with an AI",
+                "How to use notes",
+                "How to use scripts",
+                "How to use tags",
+                "How to use the REPL",
+                "How to write a note",
+                "How to write scheme"
+            ]
+        );
         let internal = internal_ids(&conn).unwrap();
         assert!(internal.contains(CHAT_DEFAULTS_ID) && internal.contains(SETTINGS_ID) && !internal.contains(guide().id));
         let id = find_note_id(&conn, "How to write a note").unwrap();
@@ -753,9 +839,10 @@ mod tests {
         let (resolved, dangling): (i64, i64) = conn
             .query_row("SELECT count(dst_id), count(*) - count(dst_id) FROM note_edge WHERE src_id = ?1", [guide().id], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
-        // four links name the guide itself (two as tags, two in double brackets), one names Common gotchas and one names a
-        // note that does not exist; the URLs are not edges, and the examples inside code tags are not links
-        assert_eq!((resolved, dangling), (5, 1));
+        // four links name the guide itself (two as tags, two in double brackets), one names Common gotchas, one names How to
+        // use scripts and one names a note that does not exist; the URLs are not edges, and the examples inside code tags are
+        // not links
+        assert_eq!((resolved, dangling), (6, 1));
     }
 
     #[test]
@@ -772,6 +859,39 @@ mod tests {
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
         let html = crate::node::to_html(&parsed.tree);
         assert!(!html.contains("<view") && !html.contains("<script"));
+    }
+
+    fn help() -> impl Iterator<Item = &'static Builtin> {
+        BUILTINS.iter().filter(|b| b.tags.contains(&HELP_TAG))
+    }
+
+    #[test]
+    fn the_help_guides_are_tagged_parse_cleanly_and_link_only_to_notes_that_exist() {
+        let conn = crate::db::open_scratch().unwrap();
+        seed(&conn).unwrap();
+        assert_eq!(help().count(), 8);
+        for b in help() {
+            let parsed = crate::markup::parse_full(b.content);
+            assert!(parsed.errors.is_empty(), "{}: {:?}", b.title, parsed.errors);
+            assert_eq!(b.content.lines().next(), Some(format!("# {}", b.title).as_str()), "{}: its `#` is its title", b.title);
+            let html = crate::node::to_html(&parsed.tree);
+            assert!(!html.contains("<script") && !html.contains("<view"), "{} runs something: its examples belong in code", b.title);
+            let note = load_note(&conn, b.id).unwrap().unwrap();
+            assert_eq!(note.tags, [HELP_TAG], "{}", b.title);
+            let dangling: i64 = conn.query_row("SELECT count(*) FROM note_edge WHERE src_id = ?1 AND dst_id IS NULL", [b.id], |r| r.get(0)).unwrap();
+            assert_eq!(dangling, 0, "{} links to a note that is not there", b.title);
+        }
+    }
+
+    /// `docs/<title>.md` is made from `docs/<title>.rana` by `rana -o md` (`pnpm guides`), so the two are never edited apart.
+    #[test]
+    fn the_markdown_of_each_help_guide_is_what_rana_makes_of_it() {
+        for b in help() {
+            let (md, errors) = rana::convert::export(b.content, rana::convert::Format::Markdown, b.title).unwrap();
+            assert!(errors.is_empty(), "{}: {errors:?}", b.title);
+            let path = format!("{}/../docs/{}.md", env!("CARGO_MANIFEST_DIR"), b.title);
+            assert!(std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == md), "{path} is not what `rana -o md` makes of its .rana: run `pnpm guides`");
+        }
     }
 
     #[test]

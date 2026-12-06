@@ -2296,7 +2296,7 @@
     overflow-wrap: anywhere;
   }
 
-  /* an input, as the log keeps it (docs/REPL.md): a command line, after a mark that stands for the prompt */
+  /* an input, as the log keeps it (docs/How to use the REPL.rana): a command line, after a mark that stands for the prompt */
   #note-view.repl-note pre:has(> code.language-rana-in) {
     display: flex;
     gap: 0.6ch;

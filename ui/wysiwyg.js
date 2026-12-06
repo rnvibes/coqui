@@ -1,6 +1,6 @@
 // Writing a Rana note: lists that go on by themselves, Scheme mode inside an `@(...)` (a `)` for a cursor and its
 // parentheses in colours by depth), and WYSIWYG mode, where the blocks that are done are drawn as the page and only the
-// block being written is text. See docs/WYSIWYG.md.
+// block being written is text. See docs/How WYSIWYG mode works.rana.
 
 import { EditorView, Decoration, ViewPlugin, WidgetType, keymap } from '@codemirror/view';
 import { StateField, StateEffect, Prec, RangeSetBuilder } from '@codemirror/state';

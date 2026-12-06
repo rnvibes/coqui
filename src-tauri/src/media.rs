@@ -33,7 +33,7 @@ pub fn note_url(id: &str) -> String {
 }
 
 /// The address an image in a keyring is loaded from: served only while its keyring is unlocked, and never kept by the
-/// page (docs/KEYRING.design.md). A note's `/note/` address is kept for good, so a member is never served at it.
+/// page (design/KEYRING.design.md). A note's `/note/` address is kept for good, so a member is never served at it.
 pub fn sealed_url(id: &str) -> String {
     format!("{BASE}/sealed/{}", utf8_percent_encode(id, COMPONENT))
 }

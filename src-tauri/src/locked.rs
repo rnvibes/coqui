@@ -27,7 +27,7 @@ use crate::vault::Session;
 
 /// The only format so far: PBKDF2-HMAC-SHA-256 and AES-256-GCM. Another way of doing it is another version.
 const VERSION: u32 = 1;
-/// A note locked with a keyring's key (docs/KEYRING.design.md): the same, and its block says which keyring.
+/// A note locked with a keyring's key (design/KEYRING.design.md): the same, and its block says which keyring.
 const MEMBER: u32 = 2;
 const ROUNDS: u32 = 600_000;
 const SALT: usize = 16;

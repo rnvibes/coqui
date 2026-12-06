@@ -338,7 +338,7 @@ pub async fn render(state: crate::session::VaultState, content: String, content_
     .map_err(|e| e.to_string())
 }
 
-/// Where the block still being written at the end of `content` begins, for the editor's WYSIWYG mode (docs/WYSIWYG.md):
+/// Where the block still being written at the end of `content` begins, for the editor's WYSIWYG mode (docs/How WYSIWYG mode works.rana):
 /// the text before it is drawn as a page, the rest stays text. Nothing is run or kept.
 #[tauri::command]
 pub async fn open_block(state: crate::session::VaultState, content: String) -> Result<usize, String> {
@@ -413,7 +413,7 @@ pub fn render_page_with_safe(vault: Option<(&Connection, &crate::pages::PageCach
             drop(timed);
             let timed = crate::perf::time(conn, "render: parse");
             let mut tree = if content_type == crate::content_type::REPL {
-                // drawn in its session's environment: what the session defined is there for the log (docs/REPL.md)
+                // drawn in its session's environment: what the session defined is there for the log (docs/How to use the REPL.rana)
                 let sourced = note_id.map(|id| crate::repl_note::page_source(conn, id, content));
                 let content = sourced.as_deref().unwrap_or(content);
                 // Keep the REPL note clean: route markup diagnostics to `@:/tmp/log/repl` instead of printing them in the page.

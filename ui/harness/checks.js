@@ -1011,7 +1011,7 @@ export async function runChecks() {
     await wait(200);
   }
 
-  // a keyring: made with :keyring, joined by its tag, locked and opened as one (docs/KEYRING.design.md)
+  // a keyring: made with :keyring, joined by its tag, locked and opened as one (design/KEYRING.design.md)
   {
     const boxes = () => $$('dialog input[type=password]');
     const fill = (...values) => values.forEach((v, i) => (boxes()[i].value = v));
@@ -1139,7 +1139,7 @@ export async function runChecks() {
     button('Cancel').click();
     await wait(100);
     // a note is edited with i, or Edit ▸ Edit Note: the header has no button for it
-    // (beside the menu is the WYSIWYG toggle, docs/WYSIWYG.md, which is about writing, not a button to edit)
+    // (beside the menu is the WYSIWYG toggle, docs/How WYSIWYG mode works.rana, which is about writing, not a button to edit)
     check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button:not(.note-wysiwyg)').length === 1);
     key(document.body, 'i');
     await wait(200);
