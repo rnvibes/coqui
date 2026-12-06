@@ -4890,6 +4890,19 @@ a:any-link:hover {
     min-height: 0;
   }
 
+  /* the actions above the tabs: icons, a row of them */
+  .notes-actions {
+    display: flex;
+    gap: 0.15rem;
+    padding: 0.35rem 0.65rem 0;
+    flex-shrink: 0;
+  }
+
+  .notes-actions .notes-opt-icon:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
   .notes-tabs {
     display: flex;
     gap: 0.25rem;

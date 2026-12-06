@@ -75,7 +75,7 @@ function hasActiveFilter(f) {
 /**
  * The Notes sidebar panel with Notes, Search, and Index tabs.
  */
-export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onOpen, confirm }) {
+export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onImportNote, onOpen, confirm }) {
   state.notesTab ??= TAB_NOTES;
   state.notesSort ??= 'modified';
   state.notesDesc ??= state.notesSort !== 'title';
@@ -90,6 +90,36 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   // ---- Top tab bar: Notes | Search | Index --------------------------------
   const tabBar = el('div', '', { className: 'notes-tabs', role: 'tablist' });
   const tabButtons = {};
+
+  // ---- Actions above the tabs: they do something, where the tabs change what is shown --------------------
+  const actionBar = el('div', '', { className: 'notes-actions', role: 'toolbar', ariaLabel: 'Note actions' });
+  function actionButton(name, label, run) {
+    const b = el('button', '', { type: 'button', className: 'notes-opt-icon', title: label, ariaLabel: label });
+    b.append(icon(name));
+    b.addEventListener('click', run);
+    actionBar.append(b);
+    return b;
+  }
+  /** Fold or unfold every branch of the tree showing. */
+  function foldAll(fold) {
+    const shown = state.notesTab === TAB_INDEX ? indexPane : notesPane;
+    const keys = [];
+    for (const li of shown.querySelectorAll('li.toc-branch[data-fold-key]')) {
+      li.classList.toggle('folded', fold);
+      li.querySelector(':scope > .toc-fold')?.setAttribute('aria-expanded', String(!fold));
+      keys.push(li.dataset.foldKey);
+    }
+    state.closed = state.closed.filter((k) => !keys.includes(k));
+    if (fold) state.closed.push(...keys);
+    save();
+  }
+  actionButton('plus', 'New note', () => onNewNote?.());
+  actionButton('tray-arrow-down', 'Import note', () => onImportNote?.());
+  actionButton('arrows-in-line-vertical', 'Collapse all', () => foldAll(true));
+  actionButton('arrows-out-line-vertical', 'Expand all', () => foldAll(false));
+  // the home note is the page the app lands on; the notion does not exist yet, so the button waits for it
+  const homeBtn = actionButton('house', 'Home note (not set yet)', () => {});
+  homeBtn.disabled = true;
   for (const [id, label] of [
     [TAB_NOTES, 'Notes'],
     [TAB_SEARCH, 'Search'],
@@ -158,11 +188,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   }
   modeSelect.addEventListener('change', () => { delimiterRow.hidden = modeSelect.value !== 'title'; });
   delimiterRow.hidden = modeSelect.value !== 'title';
-  // a new note, as File ▸ New Note makes one: the list is where notes are, so it is where one is started
-  const newNoteBtn = el('button', '', { type: 'button', className: 'notes-opt-icon', title: 'New note', ariaLabel: 'New note' });
-  newNoteBtn.append(icon('plus'));
-  newNoteBtn.addEventListener('click', () => onNewNote?.());
-  titleControls.append(modeSelect, notesFilter, newNoteBtn);
+  titleControls.append(modeSelect, notesFilter);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });
   const sortBtns = {};
@@ -278,6 +304,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
         const key = `title:${state.notesDelimiter}:${node.key}`;
         const folded = state.closed.includes(key);
         li.classList.add('toc-branch');
+        li.dataset.foldKey = key;
         li.classList.toggle('folded', folded);
         const fold = el('button', '', { type: 'button', className: 'toc-fold' });
         fold.dataset.prefix = node.key;
@@ -602,6 +629,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       if (node.children && node.children.length > 0) {
         const key = `idx:${rootTag}:${path}`;
         li.classList.add('toc-branch');
+        li.dataset.foldKey = key;
         li.classList.toggle('folded', state.closed.includes(key));
         const folded0 = li.classList.contains('folded');
         const fold = el('button', '', { type: 'button', className: 'toc-fold' });
@@ -635,7 +663,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   indexFilter.addEventListener('input', paintIndexControls);
 
   // ---- Tab switching & refresh orchestration ------------------------------
-  root.append(tabBar, notesPane, searchPane, indexPane);
+  root.append(actionBar, tabBar, notesPane, searchPane, indexPane);
 
   function paintTabs() {
     for (const [id, btn] of Object.entries(tabButtons)) {

@@ -105,7 +105,7 @@ export function applyVars(root) {
  * as the note view does, `onOpen(id)` opens a note, `onLink(e)` follows any other link, `onFile(entry)` opens a file,
  * `onFilesShown()` is told when the Files panel is opened, `onFilesLeft()` when another panel is.
  */
-export function createSidebar({ ui, aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, closeMain, onCreateNote, onNewNote, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
+export function createSidebar({ ui, aside, rail, panel, call, decorate, getCurrentId, onOpen, onLink, onFile, onFilesShown, onFilesLeft, showMain, closeMain, onCreateNote, onNewNote, onImportNote, getDialog, onNewRepl, onNewChat, onAddModel, setMessage }) {
   const state = loadSidebarState(ui);
   const persist = () => saveSidebarState(state, ui);
   // The calendar looks at one date, `focus` (`2026-03-15`, or null for today), in the main page as `view` (month, week or
@@ -130,6 +130,7 @@ export function createSidebar({ ui, aside, rail, panel, call, decorate, getCurre
     closeMain,
     onCreate: onCreateNote,
     onNewNote,
+    onImportNote,
   });
   const settings = createSettingsPanel({
     call,
