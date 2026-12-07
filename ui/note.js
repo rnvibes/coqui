@@ -91,6 +91,9 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   // the app opens on a blank note: nothing is kept until it has something in it (see `isBlank`)
   const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' }; // see putOnPage
   let mode = 'view'; // 'view' or 'edit'
+  let split = false; // the editor beside the page (Side by Side), which is `mode` 'edit' with the page left showing
+  let previewTimer = 0;
+  let previewTicket = 0;
   const RANA = 'text/vnd.coqui'; // a note written in Rana, the one type WYSIWYG mode is for
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -167,6 +170,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     textEl: bodyEl,
     menuItems: () => locks.noteMenuItems(),
     onWysiwyg: () => enqueue(toggleWysiwyg),
+    onSplit: () => enqueue(toggleSplit),
     sessionActions: inSession ? {
       onCapture: () => postSessionAction('capture'),
       onTransfer: () => postSessionAction('transfer'),
@@ -359,6 +363,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   /** The page in view mode, drawn again: how every way back to the view ends. */
   async function showInView({ sidebar: refreshList = true } = {}) {
+    leaveSplit();
     mode = 'view';
     if (wysiwyg) setWysiwyg(false);
     setEditable(false);
@@ -934,6 +939,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     paintLlmComposer();
     noteHeader.paint(note.id);
     noteHeader.setCanWysiwyg(note.content_type === RANA && !note.media && note.lock !== 'locked' && !capture);
+    noteHeader.setSplit(!note.media && note.lock !== 'locked' && !capture && !isReplNote(), split);
     paintHeaderTitle();
     paintChatHeader();
     void paintChatSide();
@@ -1369,6 +1375,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();
           if (u.docChanged) scheduleAutosave();
+          if (u.docChanged && split) schedulePreview();
           if (capture && u.docChanged) { note.content = u.state.doc.toString(); capture.changed(!isBlank()); }
         }),
       ],
@@ -1456,6 +1463,94 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     } catch (e) {
       setMessage(String(e));
     }
+  }
+
+  // ---- Side by Side ---------------------------------------------------------
+  // The editor and the page in one row, the page drawn from what is written as it is written. It is the editor of
+  // `enterEdit` with the page left showing: autosave, Esc Esc and the rest are the editor's own, and every way back to the
+  // view (`showInView`) puts the two where they were. It is asked for from the view, and asking again leaves it.
+  const splitEl = el('div', '', { id: 'note-split' });
+  const splitBar = el('div', '', { className: 'note-split-bar', role: 'separator', tabIndex: 0, title: 'Drag to resize; double-click to centre' });
+  splitBar.setAttribute('aria-orientation', 'vertical');
+  const SPLIT_KEY = 'note.split';
+
+  /** How much of the row the editor has, in percent. */
+  function setSplitAt(percent, keep = true) {
+    const at = Math.min(80, Math.max(20, Math.round(percent * 10) / 10));
+    splitEl.style.setProperty('--split-edit', `${at}%`);
+    splitBar.setAttribute('aria-valuenow', String(Math.round(at)));
+    if (keep) pageState.set(SPLIT_KEY, at);
+  }
+  splitBar.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    splitBar.setPointerCapture(e.pointerId);
+    splitEl.classList.add('dragging');
+    const move = (ev) => {
+      const box = splitEl.getBoundingClientRect();
+      setSplitAt(((ev.clientX - box.left) / box.width) * 100, false);
+    };
+    const up = () => {
+      splitBar.removeEventListener('pointermove', move);
+      splitBar.removeEventListener('pointerup', up);
+      splitBar.removeEventListener('pointercancel', up);
+      splitEl.classList.remove('dragging');
+      setSplitAt(Number.parseFloat(splitEl.style.getPropertyValue('--split-edit')));
+    };
+    splitBar.addEventListener('pointermove', move);
+    splitBar.addEventListener('pointerup', up);
+    splitBar.addEventListener('pointercancel', up);
+  });
+  splitBar.addEventListener('dblclick', () => setSplitAt(50));
+  splitBar.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -2, ArrowRight: 2 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    setSplitAt(Number.parseFloat(splitEl.style.getPropertyValue('--split-edit')) + step);
+  });
+
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => void paintPreview(), 300);
+  }
+
+  /** The page, drawn from what the editor holds. A text that does not draw (half written) leaves the last drawing. */
+  async function paintPreview() {
+    if (!split || !view) return;
+    const ticket = ++previewTicket;
+    try {
+      const html = await call('render', { content: view.state.doc.toString(), contentType: note.media ? note.content_type : typeSelect.value || note.content_type, noteId: note.id });
+      if (ticket !== previewTicket || !split) return;
+      bodyEl.innerHTML = html;
+      decorate(bodyEl);
+    } catch {
+      /* keep the last drawing */
+    }
+  }
+
+  async function toggleSplit() {
+    if (split) return exitEdit();
+    if (mode !== 'view' || stage.current || capture || note.media || note.lock === 'locked' || isReplNote()) return;
+    enterEdit(); // it declines, with its reason, for a note that cannot be edited
+    if (mode !== 'edit') return;
+    split = true;
+    setSplitAt(Number.parseFloat(pageState.get(SPLIT_KEY, '50')) || 50, false);
+    root.insertBefore(splitEl, editEl);
+    splitEl.append(editEl, splitBar, viewEl);
+    viewEl.hidden = false;
+    noteHeader.setSplit(true, true);
+    await paintPreview();
+    view.focus();
+  }
+
+  /** Put the editor and the page back in the row of the page, as they were before. */
+  function leaveSplit() {
+    if (!split) return;
+    split = false;
+    clearTimeout(previewTimer);
+    previewTicket++;
+    root.insertBefore(viewEl, splitEl);
+    root.insertBefore(editEl, splitEl);
+    splitEl.remove();
   }
 
   async function exitEdit() {
@@ -2083,6 +2178,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     ['note-password', fromMenu(changeNotePassword)],
     ['remove-lock', fromMenu(removeLock)],
     ['edit-note', fromMenu(async () => editNote())],
+    ['side-by-side', fromMenu(async () => toggleSplit())],
     ['copy-note', fromMenu(copyNote)],
     ['find', fromMenu(async () => find(), true)],
     ['find-replace', fromMenu(async () => find({ replace: true }), true)],

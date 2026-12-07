@@ -20,7 +20,7 @@ export function invoke(command, args = {}) {
   });
 }
 
-const MENU = new Set(['new-note', 'new-chat', 'new-repl', 'save', 'save-note', 'save-note-as', 'clone', 'delete-note', 'delete-vault', 'paste-image', 'edit-note', 'copy-note', 'remove-thought-blocks', 'export-html', 'import-file', 'import-folder', 'lock-note', 'note-password', 'remove-lock', 'find', 'find-replace', 'find-next', 'find-previous', 'find-selection', 'extract-transclude', 'extract-link']);
+const MENU = new Set(['new-note', 'new-chat', 'new-repl', 'save', 'save-note', 'save-note-as', 'clone', 'delete-note', 'delete-vault', 'paste-image', 'edit-note', 'side-by-side', 'copy-note', 'remove-thought-blocks', 'export-html', 'import-file', 'import-folder', 'lock-note', 'note-password', 'remove-lock', 'find', 'find-replace', 'find-next', 'find-previous', 'find-selection', 'extract-transclude', 'extract-link']);
 export function listen(name, handler) {
   return nativeEvents.listen(name, (event) => {
     if (MENU.has(name) && window.frameElement?.hidden) return;

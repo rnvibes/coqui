@@ -65,7 +65,7 @@ export function noteIcon({ id, media, fields, content_type: type }) {
  * and all header icon buttons in a single row inside `<note-header-menu>` on its right. It is shown while the pointer is
  * on the header, or once it has been on the text for a while, until it leaves the note.
  */
-export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null, onWysiwyg = null }) {
+export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null, onWysiwyg = null, onSplit = null }) {
   const slot = el('div', '', { className: 'note-bar-slot' });
   const headerMenu = el('note-header-menu');
   const menu = createNoteMenu(menuItems);
@@ -95,7 +95,12 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
   wysiwyg.append(icon('eye'));
   if (onWysiwyg) wysiwyg.addEventListener('click', () => onWysiwyg());
 
-  headerMenu.append(wysiwyg, menu.el);
+  // Side by Side: the editor beside the page, drawn as it is written. It is asked for from the page, so it is here.
+  const split = el('button', '', { type: 'button', className: 'note-header-btn note-split-toggle', title: 'Side by Side: the editor beside the page', ariaLabel: 'Side by Side', ariaPressed: 'false', hidden: true });
+  split.append(icon('columns'));
+  if (onSplit) split.addEventListener('click', () => onSplit());
+
+  headerMenu.append(split, wysiwyg, menu.el);
   bar.append(title, slot, headerMenu);
   host.append(bar);
 
@@ -129,6 +134,11 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
     /** Whether the note on the page can be written in WYSIWYG mode. */
     setCanWysiwyg(can) {
       wysiwyg.hidden = !onWysiwyg || !can;
+    },
+    /** Whether the note on the page can be written beside its page; `on` when it is. */
+    setSplit(can, on) {
+      split.hidden = !onSplit || !can;
+      split.setAttribute('aria-pressed', String(on));
     },
     setCanTransfer(canTransfer) {
       if (transfer) transfer.disabled = !canTransfer;

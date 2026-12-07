@@ -125,7 +125,7 @@
 
   #app:has(> #modeline) {
     display: grid;
-    grid-template-columns: var(--aside-left-width, clamp(12rem, 30vw, 60vw)) minmax(0, 1fr) auto;
+    grid-template-columns: var(--aside-left-width, clamp(13rem, 32vw, 60vw)) minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr) auto auto auto auto;
     height: 100%;
     max-height: 100%;
@@ -279,6 +279,69 @@
     line-height: var(--font-baseline-line-height, normal);
     letter-spacing: var(--font-baseline-letter-spacing, normal);
     font-weight: var(--font-baseline-weight, 400);
+  }
+
+  /* Side by Side: the editor and the page in the place of the one of them, with a border to drag between */
+  #app:has(> #modeline) > #note-split {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    --split-edit: 50%;
+  }
+
+  #note-split > #note-edit,
+  #note-split > #note-view {
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    font-family: var(--font-baseline);
+    font-size: var(--font-baseline-size, 1rem);
+    line-height: var(--font-baseline-line-height, normal);
+    letter-spacing: var(--font-baseline-letter-spacing, normal);
+    font-weight: var(--font-baseline-weight, 400);
+  }
+
+  #note-split > #note-edit {
+    flex: 0 0 var(--split-edit);
+  }
+
+  #note-split > #note-view {
+    flex: 1 1 0;
+  }
+
+  /* the page beside the editor is for reading what is written: its controls are not for use */
+  #note-split > #note-view .note-body :is(input, select, textarea, button) {
+    pointer-events: none;
+  }
+
+  .note-split-bar {
+    flex: 0 0 7px;
+    cursor: col-resize;
+    touch-action: none;
+    background: linear-gradient(to right, transparent 3px, var(--border-faint) 3px 4px, transparent 4px);
+  }
+
+  .note-split-bar:hover,
+  .note-split-bar:focus-visible,
+  #note-split.dragging .note-split-bar {
+    outline: none;
+    background: linear-gradient(to right, transparent 2px, var(--accent) 2px 5px, transparent 5px);
+  }
+
+  #note-split.dragging {
+    cursor: col-resize;
+    user-select: none;
+  }
+
+  #note-split.dragging > * {
+    pointer-events: none;
+  }
+
+  #note-split.dragging > .note-split-bar {
+    pointer-events: auto;
   }
 
   .cm-editor {

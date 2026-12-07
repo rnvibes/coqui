@@ -91,6 +91,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     let delete_vault = MenuItem::with_id(app, "delete-vault", "Delete Vault…", true, Some("CmdOrCtrl+Shift+Backspace"))?;
     let paste_image = MenuItem::with_id(app, "paste-image", "Paste Image", true, Some("CmdOrCtrl+Shift+V"))?;
     let edit_note = MenuItem::with_id(app, "edit-note", "Edit Note", true, None::<&str>)?;
+    let side_by_side = MenuItem::with_id(app, "side-by-side", "Side by Side", true, None::<&str>)?;
     let copy_note = MenuItem::with_id(app, "copy-note", "Copy Note", true, None::<&str>)?;
     let remove_thought_blocks = MenuItem::with_id(app, "remove-thought-blocks", "Remove Thought Blocks", true, None::<&str>)?;
     let extract_transclude = MenuItem::with_id(app, "extract-transclude", "Extract Transclude...", true, None::<&str>)?;
@@ -140,6 +141,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                 sub.append(&find_menu)?;
                 sub.append(&paste_image)?;
                 sub.append(&edit_note)?;
+                sub.append(&side_by_side)?;
                 sub.append(&copy_note)?;
                 sub.append(&remove_thought_blocks)?;
                 sub.append(&extract_transclude)?;
@@ -348,7 +350,7 @@ fn main() {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if id == "quick-capture" { let _ = capture::open(app); return; }
-            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "export-html" | "import-file" | "import-folder" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "lock-note" | "note-password" | "remove-lock" | "edit-note" | "copy-note" | "extract-transclude" | "extract-link" | "find" | "find-replace" | "find-next" | "find-previous" | "find-selection") {
+            if matches!(id, "new-note" | "save" | "delete-note" | "delete-vault" | "paste-image" | "export-html" | "import-file" | "import-folder" | "remove-thought-blocks" | "new-chat" | "new-repl" | "save-note" | "save-note-as" | "clone" | "lock-note" | "note-password" | "remove-lock" | "edit-note" | "side-by-side" | "copy-note" | "extract-transclude" | "extract-link" | "find" | "find-replace" | "find-next" | "find-previous" | "find-selection") {
                 let target = if app.get_webview_window("capture").is_some_and(|w| w.is_focused().unwrap_or(false)) { "capture" } else { "main" };
                 let _ = app.emit_to(target, id, ());
             }
