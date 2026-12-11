@@ -4,24 +4,36 @@ export const TITLE_DELIMITERS = ['', '/', ':', '-', '\\'];
 export function projectTitles(notes, { query = '', delimiter = '', sort = 'modified', desc = true } = {}) {
   const q = query.trim().toLowerCase();
   const matching = notes.filter((n) => !q || n.title.toLowerCase().includes(q) || n.label.toLowerCase().includes(q));
-  const real = new Map(notes.map((n) => [n.title, n]));
+  // Whitespace around a delimiter is spacing, not part of a group's name: `Coqui source - a` belongs to `Coqui source`,
+  // and `Earth 2736 / Nazghul` is the node `Earth 2736/Nazghul` that `Earth 2736 / Nazghul / Ranks` sits under. A title
+  // with no delimiter in it is its own path, exactly.
+  const segments = (title) => {
+    const raw = delimiter ? title.split(delimiter) : [title];
+    return raw.length > 1 ? raw.map((p) => p.trim()) : raw;
+  };
+  // the saved note at each path, an exact title first when two titles differ only in spacing (`A/B`, `A / B`)
+  const real = new Map();
+  for (const n of notes) {
+    const path = segments(n.title).join(delimiter);
+    if (!real.has(path) || n.title === path) real.set(path, n);
+  }
   const nodes = new Map();
   const roots = [];
   // Empty segments retain their exact prefix. Locked titles stay atomic so grouping cannot expose them.
   for (const note of matching) {
-    const raw = delimiter && !note.locked ? note.title.split(delimiter) : [note.title];
-    // Whitespace around a delimiter is spacing, not part of a group's name: `Coqui source - a` belongs to `Coqui source`.
-    // The note's own (last) segment keeps its exact title as identity.
-    const parts = raw.length > 1 ? raw.map((p) => p.trim()) : raw;
+    const parts = note.locked ? [note.title] : segments(note.title);
     let siblings = roots;
     let prefix = '';
     for (let i = 0; i < parts.length; i++) {
-      prefix = i === parts.length - 1 && raw.length > 1 ? note.title : i ? prefix + delimiter + parts[i] : parts[i];
-      const key = note.locked || !note.title ? `note:${note.id}` : `title:${prefix}`;
+      prefix = i ? prefix + delimiter + parts[i] : parts[i];
+      const last = i === parts.length - 1;
+      let key = note.locked || !note.title ? `note:${note.id}` : `title:${prefix}`;
+      // the other of two titles that differ only in spacing is a node of its own, not hidden behind the first
+      if (last && real.get(prefix) !== note) key = `note:${note.id}`;
       let node = nodes.get(key);
       if (!node) {
-        const saved = i === parts.length - 1 ? note : real.get(prefix);
-        node = { key, title: prefix, label: parts[i] || (note.title ? '(empty segment)' : note.label), note: saved || null, children: [], modified: '', created: '' };
+        const saved = last ? note : real.get(prefix);
+        node = { key, title: saved?.title ?? prefix, label: parts[i] || (note.title ? '(empty segment)' : note.label), note: saved || null, children: [], modified: '', created: '' };
         nodes.set(key, node);
         siblings.push(node);
       }

@@ -82,3 +82,24 @@ test('a real parent is not shadowed by an implicit one when the delimiter is spa
   assert.equal(roots[0].note.id, 'src');
   assert.deepEqual(roots[0].children.map((n) => n.note.id), ['c', 'b', 'a']);
 });
+
+test('a spaced title is the folder its spaced children sit in, not a sibling of it', () => {
+  const notes = [note('ranks', 'Earth 2736 / Nazghul / Ranks', '2026-12-02'), note('naz', 'Earth 2736 / Nazghul', '2026-12-01')];
+  for (const order of [notes, [...notes].reverse()]) {
+    const { roots, nodes } = tree(order);
+    assert.equal(roots.length, 1);
+    const earth = roots[0];
+    assert.equal(earth.note, null, 'Earth 2736 is a group: no note has that title');
+    assert.deepEqual(earth.children.map((n) => n.note?.id), ['naz'], 'one Nazghul, and it is the note');
+    const naz = nodes.get('title:Earth 2736/Nazghul');
+    assert.equal(naz.title, 'Earth 2736 / Nazghul', 'a real node keeps its exact title');
+    assert.deepEqual(naz.children.map((n) => n.note.id), ['ranks']);
+  }
+});
+
+test('two titles that differ only in spacing are both shown, the exact path first', () => {
+  const { roots } = tree([note('spaced', 'A / B', '2'), note('exact', 'A/B', '1'), note('kid', 'A/B/C', '3')]);
+  const ids = roots[0].children.map((n) => n.note.id).sort();
+  assert.deepEqual(ids, ['exact', 'spaced']);
+  assert.deepEqual(roots[0].children.find((n) => n.note.id === 'exact').children.map((n) => n.note.id), ['kid']);
+});
