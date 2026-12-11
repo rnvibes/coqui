@@ -143,6 +143,7 @@ impl crate::markup::Vault for ConnVault<'_> {
 
     fn select(&self, q: &crate::query::Query) -> Result<Vec<crate::script::NoteData>, String> {
         self.deps.borrow_mut().query(q);
+        crate::query::ready(self.conn, q)?;
         let (sql, params) = crate::query::compile(q);
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let ids = stmt

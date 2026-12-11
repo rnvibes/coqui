@@ -33,7 +33,9 @@ pub enum Cond {
     EndsWith(String),
     /// The title matches this `*`-wildcard glob (any case).
     TitleGlob(String),
-    /// Every word of this text is in the title, the content or a tag (any case, any order), as TiddlyWiki searches.
+    /// Every word of this text starts a word in the title, the content, a tag or a field (any case, any accent, any
+    /// order), as the sidebar searches: `soup` finds "Soupy", not "bowl of soup" by `oup`. Read from the full-text index
+    /// (`search`), which `ready` brings up to date.
     Search(String),
     /// A field holds exactly this value, of this type.
     Field(String, Operand),
@@ -164,19 +166,14 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
             let p = add(Value::Text(glob_to_like(t)));
             format!("n.title LIKE ?{p} ESCAPE '\\'")
         }
-        Cond::Search(t) => {
-            let words: Vec<String> = t
-                .split_whitespace()
-                .map(|w| {
-                    let p = add(Value::Text(contains(w)));
-                    format!(
-                        "(n.title LIKE ?{p} ESCAPE '\\' OR n.content LIKE ?{p} ESCAPE '\\' \
-                         OR EXISTS (SELECT 1 FROM note_tag st WHERE st.note_id = n.id AND st.tag LIKE ?{p} ESCAPE '\\'))"
-                    )
-                })
-                .collect();
-            if words.is_empty() { "1=1".into() } else { format!("({})", words.join(" AND ")) }
-        }
+        // the full-text index, as the sidebar searches: one lookup, not a read of every note's text
+        Cond::Search(t) => match crate::search::match_expr(t) {
+            None => "1=1".into(),
+            Some(expr) => {
+                let p = add(Value::Text(expr));
+                format!("n.id IN (SELECT k.note_id FROM note_search s JOIN note_search_key k ON k.n = s.rowid WHERE note_search MATCH ?{p})")
+            }
+        },
         Cond::Field(name, value) => {
             if let Some(col) = match name.as_str() {
                 "id" => Some("n.id"),
@@ -294,6 +291,27 @@ fn compile_cond(c: &Cond, add: &mut impl FnMut(Value) -> usize) -> String {
     }
 }
 
+impl Cond {
+    /// Whether this condition reads the full-text index.
+    fn searches(&self) -> bool {
+        match self {
+            Cond::Search(_) => true,
+            Cond::And(cs) | Cond::Or(cs) => cs.iter().any(Cond::searches),
+            Cond::Not(c) => c.searches(),
+            _ => false,
+        }
+    }
+}
+
+/// Make the vault ready to run `q`: a query that searches reads the full-text index, which takes in the notes changed
+/// since it was last read. Call before running what `compile` or `compile_member` gave.
+pub fn ready(conn: &rusqlite::Connection, q: &Query) -> Result<(), String> {
+    if q.conds.iter().any(Cond::searches) {
+        crate::search::flush(conn)?;
+    }
+    Ok(())
+}
+
 /// The conditions of a query as SQL tests on `n`, each parameter added to `params`.
 fn conditions(q: &Query, params: &mut Vec<Value>) -> Vec<String> {
     let mut add = |v: Value| {
@@ -394,6 +412,17 @@ mod tests {
         let (sql, params) = compile(&q);
         assert!(sql.contains("LIKE ?2 ESCAPE"));
         assert_eq!(params[1], Value::Text("% mc\\_p %".into()));
+    }
+
+    #[test]
+    fn a_search_is_one_lookup_in_the_full_text_index_with_the_words_as_prefixes() {
+        let q = Query { conds: vec![Cond::Not(Box::new(Cond::Search("soup \"pot\"".into())))], ..Query::default() };
+        let (sql, params) = compile(&q);
+        assert!(sql.contains("NOT (n.id IN (SELECT k.note_id FROM note_search s JOIN note_search_key k ON k.n = s.rowid WHERE note_search MATCH ?1))"), "{sql}");
+        assert_eq!(params[0], Value::Text("\"soup\"* \"pot\"*".into()), "what is typed is never FTS5's own syntax");
+        assert!(q.conds[0].searches());
+        let (sql, _) = compile(&Query { conds: vec![Cond::Search(" %% ".into())], ..Query::default() });
+        assert!(sql.contains("1=1") && !sql.contains("MATCH"), "no words is no condition: {sql}");
     }
 
     #[test]

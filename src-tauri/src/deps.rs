@@ -82,6 +82,7 @@ pub fn touch(conn: &Connection, id: &str) -> Result<Touch, String> {
         .map_err(err)?;
     for k in keys {
         let Ok(q) = serde_json::from_str::<Query>(&k) else { continue };
+        crate::query::ready(conn, &q)?;
         let (sql, params) = crate::query::compile_member(&q, id);
         if conn.query_row(&sql, rusqlite::params_from_iter(params), |_| Ok(())).optional().map_err(err)?.is_some() {
             queries.insert(k);

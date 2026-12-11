@@ -1241,9 +1241,24 @@ fn select_filters_sorts_and_limits_in_the_database() {
     assert_eq!(titles(":title \"EA\""), "(\"Heat\")", "title contains, any case");
     assert_eq!(titles(":search \"akira\""), "(\"Akira\" \"Ghost\")", "title or content");
     assert_eq!(titles(":search \"100%\""), "(\"Heat\")", "a % in the text is text");
+    assert_eq!(titles(":search \"tokyo\""), "(\"Akira\")", "a field's value is searched, as the sidebar searches");
+    assert_eq!(titles(":search \"aki\""), "(\"Akira\" \"Ghost\")", "a word is found by how it starts");
+    assert_eq!(titles(":search \"kira\""), "()", "and not by its middle");
     assert_eq!(titles(":tag \"anime\" :sort :title :desc #t"), "(\"Ghost\" \"Akira\")");
     assert_eq!(titles(":tag \"anime\" :limit 1"), "(\"Akira\")");
     assert_eq!(titles(":tag \"none\""), "()");
+}
+
+#[test]
+fn a_search_from_a_script_reads_the_full_text_index_as_it_is_after_every_save() {
+    let conn = select_library();
+    let titles = |q: &str| run_script(&conn, &format!("(map note-title (note-query *all-notes* {q}))"));
+    assert_eq!(titles(":search \"akira\""), "(\"Akira\" \"Ghost\")");
+    // saved after the index was last read: the query takes it in first
+    write_note(&conn, &NoteIn { content: "Émile ate at the café".into(), ..with_fields("2", "Ghost", &[]) }).unwrap();
+    assert_eq!(titles(":search \"akira\""), "(\"Akira\")", "the old text is gone from the index");
+    assert_eq!(titles(":search \"emile CAFE\""), "(\"Ghost\")", "any case and any accent, which LIKE could not do");
+    assert_eq!(titles(":search \"émile\" :tag \"anime\""), "()", "the save took its tags away");
 }
 
 #[test]

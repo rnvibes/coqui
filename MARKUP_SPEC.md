@@ -373,7 +373,7 @@ A field keeps its type: a number is a number, a boolean a boolean, a time a `tim
 |---|---|
 | `:tag "x"` | has the tag (repeat it to need several) |
 | `:title "x"` | the title contains the text, any case |
-| `:search "x"` | the title or content contains the text, any case |
+| `:search "x y"` | every word starts a word in the title, content, a tag or a field, any order, case or accent (the full-text index the sidebar searches) |
 | `:field :name value` | the field holds exactly this text, number or true/false, of that type: `:field :year 1995` does not match the text `1995` |
 | `:above :name 3`, `:below :name 3` | a number field above or below |
 | `:has :name` | has the field |
@@ -383,7 +383,7 @@ A field keeps its type: a number is a number, a boolean a boolean, a time a `tim
 | `:desc #t` | reverse the order |
 | `:limit n` | at most n notes: 100 by default (as many as the source has, when there is one), never more than 1000 |
 
-A field name is a keyword (`:year`) or a string. Values are always parameters, never SQL text, and `%` and `_` in `:title` and `:search` are plain characters. Results carry their content, tags and fields, loaded together.
+A field name is a keyword (`:year`) or a string. Values are always parameters, never SQL text, and `%` and `_` in `:title` are plain characters, and `:search` reads only the words it is given, never search syntax. Results carry their content, tags and fields, loaded together.
 
 Not yet: a time condition using Allen relations; `or` and `not`.
 

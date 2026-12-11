@@ -233,6 +233,7 @@ pub fn search_notes_in(conn: &Connection, filter: &SearchFilter) -> Result<Vec<S
         }
     }
 
+    crate::query::ready(conn, &q)?;
     let (sql, params) = compile(&q);
     let mut stmt = conn.prepare(&sql).map_err(err)?;
     let ids: Vec<String> = stmt

@@ -79,6 +79,7 @@ fn permitted_ids(conn: &Connection, scopes: &[Scope], mut conds: Vec<Cond>, from
         conds.push(Cond::FieldWord(PERMISSIONS_FIELD.to_string(), scope.word().to_string()));
     }
     let query = Query { from, conds, sort: Some(Sort::Modified), desc: true, limit: None };
+    crate::query::ready(conn, &query)?;
     let (sql, params) = crate::query::compile(&query);
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let ids = stmt
