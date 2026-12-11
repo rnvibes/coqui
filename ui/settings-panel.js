@@ -8,9 +8,10 @@ import { THEMES } from './themes.js';
 import { createModels, stateBadge } from './settings-models.js';
 import { performancePage } from './performance-page.js';
 import {
-  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY,
+  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY, TITLE_SPACING_KEY,
   applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf,
 } from './settings.js';
+import { DEFAULT_TITLE_SPACING } from './title-spacing.js';
 
 const SANS = [
   ['system-ui, -apple-system, "Segoe UI", sans-serif', 'System UI'],
@@ -92,7 +93,7 @@ function preview() {
  * setup, `showMain(node, { kind, title })` puts a page in the main area. Returns `{ root, refresh, show }`: `root` is the
  * menu, `refresh` reads the settings again and draws the menu and the page shown, `show(page)` shows a page.
  */
-export function createSettingsPanel({ call, setMessage, confirm, onAddModel, showMain }) {
+export function createSettingsPanel({ call, setMessage, confirm, onAddModel, showMain, onTitleSpacing }) {
   const root = el('nav', '', { className: 'settings-menu', ariaLabel: 'Settings' });
   let fields = [];
   let systemFonts = null;
@@ -233,6 +234,19 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
       const { vars } = settingsVars(fields);
       const rows = [row('Icon size', range(SIDEBAR_ICON_KEY, 12, 48, 1, '16', 'px'))];
       const out = [section('Rail', ...rows)];
+      // how titles are written around the Notes tree's mark; picking one cleans the titles, after asking (note.js)
+      const spacing = select([['tight', 'Tight: a/b'], ['spaced', 'Spaced: a / b']], value(TITLE_SPACING_KEY) || DEFAULT_TITLE_SPACING);
+      spacing.dataset.setting = TITLE_SPACING_KEY;
+      spacing.addEventListener('change', async () => {
+        await save({ [TITLE_SPACING_KEY]: spacing.value });
+        onTitleSpacing?.();
+      });
+      out.push(
+        section(
+          'Notes tree',
+          row('Title spacing', spacing, 'With / or - as the tree’s mark, titles are written this way'),
+        ),
+      );
       if (vars['--aurora-1']) {
         out.push(
           section(

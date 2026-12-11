@@ -35,7 +35,8 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
-import { SETTINGS_ID, SETTINGS_TITLE, applySettings, loadSettings } from './settings.js';
+import { SETTINGS_ID, SETTINGS_TITLE, applySettings, loadSettings, titleSpacing } from './settings.js';
+import { CLEANED_DELIMITERS, cleanTitle, titleCleanups } from './title-spacing.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -53,7 +54,7 @@ import { createNoteChat } from './note-chat.js';
 import { openPasteImageModal } from './chat-composer.js';
 import { removeThoughtBlocks } from './thoughts.js';
 import { setCalendarState, wireCalendars } from './calendar.js';
-import { createSidebar } from './sidebar.js';
+import { createSidebar, loadSidebarState } from './sidebar.js';
 import { scopeOf } from './ui-state.js';
 import { pageState } from './ui-store.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
@@ -230,6 +231,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     onNewRepl: () => enqueue(() => openRepl()),
     onNewChat: () => enqueue(() => newChat()),
     onAddModel: () => enqueue(() => setupModel()),
+    // picking `/` or `-` for the tree, or how titles are spaced around it: every title cleaned, after asking
+    onTitleSpacing: (delimiter) => enqueue(() => cleanUpTitles(delimiter)),
     setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
@@ -717,6 +720,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       const name = note.title ? `“${note.title}”` : 'this note';
       if (!(await confirmDialog(`Take ${name} out of the keyring “${note.keyring}”?`, 'It becomes an ordinary note: searches, scripts and exports see what it says.', 'Take it out'))) return false;
     }
+    cleanOwnTitle(auto);
     try {
       let saved;
       try {
@@ -758,6 +762,70 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       setMessage(String(e));
       return false;
     }
+  }
+
+  /**
+   * While the tree splits titles at `/` or `-`, a note's title is saved written one way around it (title-spacing.js). Not
+   * the app's own notes, a locked one, or an image's; nor while the title is being typed, by an autosave.
+   */
+  function cleanOwnTitle(auto) {
+    const delimiter = loadSidebarState(ui).notesDelimiter;
+    if (capture || !CLEANED_DELIMITERS.includes(delimiter)) return;
+    if (note.media || note.lock === 'locked' || note.id.startsWith('builtin:') || note.fields.some((f) => f.name === 'coqui:system')) return;
+    if (auto && document.activeElement === titleInput) return;
+    const title = note.title.trim();
+    const clean = cleanTitle(title, delimiter, titleSpacing());
+    if (clean === title) return;
+    note.title = clean;
+    titleInput.value = clean;
+  }
+
+  /**
+   * Every title in the tree written one way around `delimiter`, after asking: picking `/` or `-`, or the spacing in
+   * Settings, renames the notes whose titles are not. Links to them are rewritten as by any rename. The note on the page
+   * is left when it has changes not saved (its title is cleaned when it is saved), and read again when it was renamed.
+   */
+  async function cleanUpTitles(delimiter) {
+    if (capture || !CLEANED_DELIMITERS.includes(delimiter)) return;
+    const spacing = titleSpacing();
+    let listed;
+    try {
+      listed = await call('notes_panel_list', { sort: 'title', desc: false, system: false });
+    } catch {
+      return;
+    }
+    syncFromEditor();
+    const unsaved = !everSaved || !base || !sameNote(note, base);
+    const { renames, taken } = titleCleanups(listed, delimiter, spacing);
+    const plan = renames.filter((r) => !(unsaved && r.id === note.id));
+    if (!plan.length) return;
+    const shown = plan.slice(0, 3).map((r) => `“${r.from}” → “${r.to}”`).join(', ');
+    const more = plan.length > 3 ? `, and ${plan.length - 3} more` : '';
+    const way = spacing === 'spaced' ? `“a ${delimiter} b”` : `“a${delimiter}b”`;
+    const many = `${plan.length} title${plan.length === 1 ? '' : 's'}`;
+    if (!(await confirmDialog(`Clean up ${many}?`, `Titles are written ${way} around ${delimiter}: ${shown}${more}. Links to them are rewritten. This cannot be undone.`, 'Clean up'))) return;
+    let renamed = 0;
+    const left = [...taken];
+    for (const r of plan) {
+      try {
+        const n = await call('get_note', { id: r.id });
+        if (!n || n.lock === 'locked' || n.title !== r.from) {
+          left.push(r.from);
+          continue;
+        }
+        await call('save_note', { note: { id: n.id, title: r.to, content: n.content, content_type: n.content_type, tags: n.tags, fields: (n.fields ?? []).map(fieldShape) }, base: n.revision });
+        renamed++;
+      } catch {
+        left.push(r.from);
+      }
+    }
+    // the note on the page may have been renamed, or had a link in it rewritten: read it again unless it has changes
+    if (renamed && !unsaved && !stage.current) {
+      const n = await call('get_note', { id: note.id }).catch(() => null);
+      if (n && n.revision !== base.revision) await showLoaded(n);
+    }
+    if (renamed) void refreshSidebar();
+    setMessage(`${renamed ? `Cleaned up ${renamed} title${renamed === 1 ? '' : 's'}. ` : ''}${left.length ? `Left as they are (the clean title is taken, or the note changed): ${left.join(', ')}.` : ''}`.trim());
   }
 
   // ---- view and edit ------------------------------------------------------

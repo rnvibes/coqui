@@ -5,6 +5,7 @@
 
 import { invoke } from './bridge.js';
 import { THEMES } from './themes.js';
+import { DEFAULT_TITLE_SPACING, TITLE_SPACINGS } from './title-spacing.js';
 
 export const SETTINGS_ID = 'builtin:settings';
 export const SETTINGS_TITLE = '@:/settings';
@@ -12,6 +13,8 @@ export const THEME_KEY = 'theme';
 export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
 /** How wide a note's text grows before it stops, in px; unset is the theme's `--measure`. */
 export const TEXT_WIDTH_KEY = 'ui.text-width';
+/** How a title is written around the Notes tree's mark: `tight` (a/b) or `spaced` (a / b). See title-spacing.js. */
+export const TITLE_SPACING_KEY = 'ui.title-spacing';
 /** The aurora's strength (0 to 100), speed and width (percentages of the normal pace and size); empty means the theme's. */
 export const AURORA_KEY = 'ui.aurora';
 export const AURORA_SPEED_KEY = 'ui.aurora-speed';
@@ -117,11 +120,19 @@ export function settingsVars(fields = []) {
 }
 
 let applied = [];
+let spacing = DEFAULT_TITLE_SPACING;
+
+/** How titles are written around the Notes tree's mark, as the settings last applied say. */
+export function titleSpacing() {
+  return spacing;
+}
 
 /** Set what the settings ask for on the page, and take off what they no longer ask for. No fields is the default theme. */
 export function applySettings(fields = []) {
   if (typeof document === 'undefined') return;
   const { theme, vars } = settingsVars(fields);
+  const asked = fields.find((f) => f.name === TITLE_SPACING_KEY)?.text?.toString().trim();
+  spacing = TITLE_SPACINGS.includes(asked) ? asked : DEFAULT_TITLE_SPACING;
   const style = document.documentElement.style;
   for (const name of applied) if (!(name in vars)) style.removeProperty(name);
   for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);

@@ -75,7 +75,7 @@ function hasActiveFilter(f) {
 /**
  * The Notes sidebar panel with Notes, Search, and Index tabs.
  */
-export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onImportNote, onOpen, confirm }) {
+export function createNotesPanel({ call, state, save, getCurrentId, setMessage, showMain, closeMain, onCreate, onNewNote, onImportNote, onOpen, confirm, onDelimiter }) {
   state.notesTab ??= TAB_NOTES;
   state.notesSort ??= 'modified';
   state.notesDesc ??= state.notesSort !== 'title';
@@ -182,6 +182,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
       state.notesDelimiter = input.value;
       save();
       renderNotesList();
+      onDelimiter?.(state.notesDelimiter);
     });
     label.append(input, document.createTextNode(d || 'None'));
     delimiterRow.append(label);

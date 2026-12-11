@@ -49,6 +49,12 @@ Only matching descendants are projected; opening a real parent does not broaden 
 - Clicking an implicit node's label displays a generated child index in the main content pane.
 - A separate disclosure control expands or collapses children without opening content.
 - Creating a real parent does not rename or otherwise change its descendants.
+- With `/` or `-` selected, titles are written one way around the delimiter, as Settings > Sidebar > Notes tree says:
+  tight (`a/b`, the default) or spaced (`a / b`). A title is cleaned when it is saved. Picking the delimiter, or the
+  spacing, asks once with the count and a few examples, then renames every title that is not clean; links to them are
+  rewritten as by any rename. A `-` with no space on either side is part of a word or a date, not a delimiter. Left
+  alone: the app's own notes (`@:/...`, `builtin:`), locked notes, images, titles cleaning would give an empty part
+  (`a//b`, `https://...`), notes whose clean title is taken, and the open note while it has unsaved changes.
 
 For example, these saved notes exist:
 
