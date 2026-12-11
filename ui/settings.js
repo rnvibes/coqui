@@ -10,6 +10,8 @@ export const SETTINGS_ID = 'builtin:settings';
 export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'theme';
 export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
+/** How wide a note's text grows before it stops, in px; unset is the theme's `--measure`. */
+export const TEXT_WIDTH_KEY = 'ui.text-width';
 /** The aurora's strength (0 to 100), speed and width (percentages of the normal pace and size); empty means the theme's. */
 export const AURORA_KEY = 'ui.aurora';
 export const AURORA_SPEED_KEY = 'ui.aurora-speed';
@@ -103,6 +105,8 @@ export function settingsVars(fields = []) {
   vars['--font-monospace-default'] = vars['--font-mono'];
   const iconSize = formatSize(byKey.get(SIDEBAR_ICON_KEY));
   if (iconSize) vars['--sidebar-icon-size'] = iconSize;
+  const textWidth = formatSize(byKey.get(TEXT_WIDTH_KEY));
+  if (textWidth) vars['--measure'] = textWidth;
   if (vars['--aurora-1']) {
     for (const [key, prop] of [[AURORA_KEY, '--aurora-strength'], [AURORA_SPEED_KEY, '--aurora-speed'], [AURORA_WIDTH_KEY, '--aurora-width']]) {
       const n = Number.parseFloat(byKey.get(key));

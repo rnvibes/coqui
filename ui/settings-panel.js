@@ -8,7 +8,7 @@ import { THEMES } from './themes.js';
 import { createModels, stateBadge } from './settings-models.js';
 import { performancePage } from './performance-page.js';
 import {
-  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY,
+  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY,
   applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf,
 } from './settings.js';
 
@@ -157,6 +157,8 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
       row('Letter spacing', text(fontKey(role, 'letter-spacing'), '0')),
       row('Weight', weight),
     ];
+    // how wide a note's text may grow; unset, the theme's measure (Folio: the narrower of 46rem and 68 characters)
+    if (role === 'baseline') rows.push(row('Text width', range(TEXT_WIDTH_KEY, 480, 1600, 16, String(measureNow()), 'px')));
     if (props.smoothing) {
       const smooth = select(SMOOTHING, value(fontKey(role, 'smoothing')));
       smooth.addEventListener('change', () => void save({ [fontKey(role, 'smoothing')]: smooth.value }));
@@ -182,6 +184,20 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
     left.append(...controls);
     grid.append(left, preview());
     return [grid];
+  };
+
+  /** How wide a note's text is let grow now, in px: what the theme's measure comes to in the reading font. */
+  const measureNow = () => {
+    const view = document.getElementById('note-view');
+    if (!view) return 736;
+    // outside the note view, so nothing watching it sees a change; `ch` is read in the note's own font
+    const { fontFamily, fontSize, fontWeight } = getComputedStyle(view);
+    const probe = el('div', '');
+    Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', maxWidth: 'var(--measure, 46rem)', fontFamily, fontSize, fontWeight });
+    document.body.append(probe);
+    const px = Number.parseFloat(getComputedStyle(probe).maxWidth);
+    probe.remove();
+    return Number.isFinite(px) ? Math.round(px) : 736;
   };
 
   const theme = () => themeById(themeIdOf(new Map(fields.map((f) => [f.name, f.text]))));
