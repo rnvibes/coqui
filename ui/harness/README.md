@@ -10,6 +10,7 @@ pnpm harness
 Then open one of:
 
 - `http://localhost:1430/harness/run.html?suite=checks`: the checks for known page bugs, pass or fail
+- `http://localhost:1430/harness/run.html?suite=landing&landing=journal`: the window opens on today's journal and turns to the next day's at midnight, leaving no untouched day behind (the other suites start blank)
 - `http://localhost:1430/harness/run.html?suite=title-tree`: Notes title projection, temporary indexes, keyboard navigation, and deliberate creation
 - `http://localhost:1430/harness/run.html?suite=recording`: 24 steps through the everyday flows, compared with `expected.json`
 

@@ -8,7 +8,7 @@ import { THEMES } from './themes.js';
 import { createModels, stateBadge } from './settings-models.js';
 import { performancePage } from './performance-page.js';
 import {
-  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY, TITLE_SPACING_KEY,
+  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY, TITLE_SPACING_KEY, LANDING_KEY,
   applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf,
 } from './settings.js';
 import { DEFAULT_TITLE_SPACING } from './title-spacing.js';
@@ -37,7 +37,7 @@ const SMOOTHING = [['', 'Automatic'], ['antialiased', 'Antialiased'], ['none', '
 export const MENU = [
   { label: 'Appearance', pages: [['theme', 'Theme'], ['palette', 'Palette'], ['fonts', 'Fonts'], ['sidebar', 'Sidebar']] },
   { label: 'Chat', pages: [['new-chats', 'New chats'], ['models', 'Models']] },
-  { label: 'Vault', pages: [['performance', 'Performance']] },
+  { label: 'Vault', pages: [['opening', 'Opening'], ['performance', 'Performance']] },
 ];
 const PAGE_KEY = 'coqui.settings-page';
 
@@ -207,6 +207,16 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
   const PAGES = {
     // how this vault grows and how long things take in it (performance-page.js)
     performance: () => [performancePage({ call })],
+    // what the window opens on, and turns to at midnight (note.js `land`)
+    opening: () => {
+      const pick = select([['journal', 'Today’s journal'], ['blank', 'A blank note']], value(LANDING_KEY) || 'journal');
+      pick.dataset.setting = LANDING_KEY;
+      pick.addEventListener('change', () => void save({ [LANDING_KEY]: pick.value }));
+      return [
+        section('', row('Opens on', pick)),
+        el('p', 'Today’s journal is where the window opens, and where it turns to when the day does. A day nobody wrote in is never kept, so it leaves nothing behind.', { className: 'settings-hint' }),
+      ];
+    },
     theme: () => {
       const t = theme();
       const pick = select(THEMES.map((x) => [x.id, `${x.label}${x.scheme === 'dark' ? ' (dark)' : ''}`]), t.id);

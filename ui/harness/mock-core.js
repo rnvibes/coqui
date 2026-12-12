@@ -8,6 +8,16 @@
 
 const M = (window.__mock = window.__mock || { notes: new Map(), calls: [], fail: {}, delay: {}, vaultGone: false, ui: new Map() });
 
+// The window lands on today's journal (Settings ▸ Vault ▸ Opening). The suites start from a blank note, so the settings
+// say so, but for `?landing=journal` (the landing suite), where today is the day by the clock, as for the backend.
+if (new URLSearchParams(location.search).get('landing') === 'journal') {
+  const d = new Date();
+  M.today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+} else if (!M.notes.has('builtin:settings')) {
+  M.notes.set('builtin:settings', { id: 'builtin:settings', title: '@:/settings', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: 'ui.landing', text: 'blank' }] });
+}
+
+
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** The note a file was kept as, if it was: `same` unless the test says the file has changed since (`M.changed`). */
 const keptOf = (path) => {

@@ -35,7 +35,7 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
-import { SETTINGS_ID, SETTINGS_TITLE, applySettings, loadSettings, titleSpacing } from './settings.js';
+import { SETTINGS_ID, SETTINGS_TITLE, applySettings, landing, loadSettings, titleSpacing } from './settings.js';
 import { CLEANED_DELIMITERS, cleanTitle, titleCleanups } from './title-spacing.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
@@ -89,7 +89,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
     }
   }
 
-  // the app opens on a blank note: nothing is kept until it has something in it (see `isBlank`)
+  // the app opens on a blank note, then lands on today's journal (`land`): nothing is kept until it has something in it (see `isBlank`)
   const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' }; // see putOnPage
   let mode = 'view'; // 'view' or 'edit'
   let split = false; // the editor beside the page (Side by Side), which is `mode` 'edit' with the page left showing
@@ -1935,6 +1935,34 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     await showInView();
   }
 
+  // ---- the landing: today's journal, and the next day's when the day turns -----------------------------------------
+  /** A day as the journal writes it (`2026-12-11`), by the local clock, as the backend reads it. */
+  const dayOf = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  let landed = null; // { id, day }: the journal day the window opened (or turned) on, while it may still turn
+
+  /** Open on today's journal (Settings ▸ Vault ▸ Opening): the day's note when it has one, so the day goes on where it
+   *  was left; otherwise its prefab, which is saved only once something is written in it. */
+  async function land() {
+    landed = null;
+    if (landing() !== 'journal') return;
+    const day = dayOf();
+    await openJournal(day);
+    if (note.tags.includes('Journal')) landed = { id: note.id, day };
+  }
+
+  /** Checked each minute and when the window is shown again: the day has turned, and the window is still on the day it
+   *  landed on, being read and not written in (nothing typed in its log either): it turns to the new day. The day left
+   *  behind is kept if something was written in it; if nothing was, it was never saved, so nothing is left of it. */
+  function dayTurned() {
+    if (!landed || dayOf() === landed.day) return;
+    if (note.id !== landed.id) {
+      landed = null; // the window was taken elsewhere: it is not the landing any more
+      return;
+    }
+    const busy = mode !== 'view' || stage.current || dialogEl.open || !cmdForm.hidden || viewEl.querySelector('input[data-log-note]')?.value.trim();
+    if (!busy) void enqueue(async () => { if (note.id === landed?.id) await land(); });
+  }
+
   /** Open a note from the sidebar, by id. */
   async function openById(id) {
     syncFromEditor();
@@ -2280,8 +2308,13 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (!fresh && everSaved) await showBlank();
     else if (fresh && mode === 'view') { applySaved(fresh); await paintView(); }
   })));
+  const dayTimer = capture ? 0 : setInterval(dayTurned, 60_000);
+  const onVisible = () => { if (document.visibilityState === 'visible') dayTurned(); };
+  if (!capture) document.addEventListener('visibilitychange', onVisible);
   teardown = () => {
     clearTimeout(autosaveTimer);
+    clearInterval(dayTimer);
+    document.removeEventListener('visibilitychange', onVisible);
     sidebar.dispose();
     for (const off of listening) off.then((f) => f());
     if (onCaptureInput) root.removeEventListener('input', onCaptureInput);
@@ -2306,7 +2339,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   if (!capture) void call('lock_close', { noteId: null }).catch(() => {}); // a page that starts again has no note open
   if (capture) enterEdit();
   else { paintView().then(paintModeline); refreshSidebar(); }
-  void loadSettings();
+  // the settings say what the window opens on; it lands there unless something was opened meanwhile
+  const settled = loadSettings().catch(() => null);
+  if (!capture) void settled.then(() => enqueue(async () => { if (!everSaved && isBlank() && mode === 'view' && !stage.current) await land(); }));
   if (notice) setMessage(notice);
   if (capture) {
     root.classList.add('capture-note');

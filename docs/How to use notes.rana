@@ -344,6 +344,11 @@ to come is in `design/SHELL.design.md`, in Coqui's source.
 an ordinary note: write about your day in its text as you like. The note is not saved until something is written in
 it, so looking at a day leaves nothing behind.
 
+The window opens on today's journal: the day's note when you have written in it, so the day goes on where you left it,
+or a fresh one when you have not. Left open over midnight, a window still on that day, and being read rather than
+written in, turns to the new day; a day nobody wrote in was never saved, so nothing is left of it. Settings ▸ Vault ▸
+Opening has the window open on a blank note instead.
+
 The `<interstitial-log/>` (or `<interstitial-log sort="descending"/>` to list the latest entry first; `ascending` is the default, and
 sorting is by time alone) shows a table of the time of each entry and what happened then. Its first row is the box to log
 the next entry, with the time that entry will have beside it, as a clock that keeps up to date (its colon blinks, the

@@ -15,6 +15,9 @@ export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
 export const TEXT_WIDTH_KEY = 'ui.text-width';
 /** How a title is written around the Notes tree's mark: `tight` (a/b) or `spaced` (a / b). See title-spacing.js. */
 export const TITLE_SPACING_KEY = 'ui.title-spacing';
+/** What the window opens on: `journal`, today's journal (the default), or `blank`, a blank note. See note.js `land`. */
+export const LANDING_KEY = 'ui.landing';
+export const LANDINGS = ['journal', 'blank'];
 /** The aurora's strength (0 to 100), speed and width (percentages of the normal pace and size); empty means the theme's. */
 export const AURORA_KEY = 'ui.aurora';
 export const AURORA_SPEED_KEY = 'ui.aurora-speed';
@@ -127,12 +130,21 @@ export function titleSpacing() {
   return spacing;
 }
 
+let landingOn = 'journal';
+
+/** What the window opens on, and turns to when the day does: `journal` or `blank`. */
+export function landing() {
+  return landingOn;
+}
+
 /** Set what the settings ask for on the page, and take off what they no longer ask for. No fields is the default theme. */
 export function applySettings(fields = []) {
   if (typeof document === 'undefined') return;
   const { theme, vars } = settingsVars(fields);
   const asked = fields.find((f) => f.name === TITLE_SPACING_KEY)?.text?.toString().trim();
   spacing = TITLE_SPACINGS.includes(asked) ? asked : DEFAULT_TITLE_SPACING;
+  const lands = fields.find((f) => f.name === LANDING_KEY)?.text?.toString().trim();
+  landingOn = LANDINGS.includes(lands) ? lands : 'journal';
   const style = document.documentElement.style;
   for (const name of applied) if (!(name in vars)) style.removeProperty(name);
   for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);

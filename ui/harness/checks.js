@@ -332,7 +332,7 @@ export async function runChecks() {
     const pick = () => $('#stage-view .settings-page select[data-setting="theme"]');
     check(
       'settings: the gear opens a menu of pages in the sidebar, and a page of it where the note was',
-      JSON.stringify(rail()) === railOf('settings') && JSON.stringify(menuItems()) === JSON.stringify(['theme', 'palette', 'fonts', 'sidebar', 'new-chats', 'models']) &&
+      JSON.stringify(rail()) === railOf('settings') && JSON.stringify(menuItems()) === JSON.stringify(['theme', 'palette', 'fonts', 'sidebar', 'new-chats', 'models', 'opening', 'performance']) &&
         !!shown() && $('#note-view').hidden && $('aside .settings-menu [aria-current="page"]')?.dataset.settingsPage === shown(),
       { rail: rail(), menu: menuItems(), shown: shown() },
     );
