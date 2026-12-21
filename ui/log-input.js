@@ -1,24 +1,81 @@
-// The box at the top of an `<interstitial-log/>`: Enter logs what was typed. The backend draws the box (`input[data-log-note]`, the
-// note it logs into); the time of the entry is not read here but by the backend, when it is made.
+// The compact note editor at the top of an `<interstitial-log/>`. The backend supplies its note id and timestamps entries.
+import { Compartment, EditorState, Prec } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
+import { insertNewlineAndIndent } from '@codemirror/commands';
+import { noteEditorExtensions } from './note-editor.js';
 
-/** `onEntry(noteId, text)` runs when Enter is pressed in a box that has something in it. */
-export function addLogInputs(target, onEntry) {
+const editors = new WeakMap();
+
+/** Focus the journal's editor when the rendered log requests it. */
+export function focusLogInput(target) {
+  const host = target.querySelector('[data-log-note][data-log-focus]');
+  if (host) editors.get(host)?.focus();
+}
+
+/** An unfinished entry keeps the landing on its day when midnight passes. */
+export function logInputText(target) {
+  return [...target.querySelectorAll('[data-log-note]')].map((host) => editors.get(host)?.state.doc.toString() || '').join('\n');
+}
+
+/** Enter submits; Shift+Enter inserts a newline. The note's core supplies all other editing behavior. */
+export function addLogInputs(target, onEntry, call) {
   for (const cell of target.querySelectorAll('td.interstitial-now')) startClock(cell);
+  const mounted = [];
   for (const box of target.querySelectorAll('input[data-log-note]')) {
-    box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        box.blur();
-        return;
-      }
-      if (e.key !== 'Enter' || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const text = box.value.trim();
-      if (!text) return;
-      box.disabled = true; // the page is drawn again with the entry in it
-      onEntry(box.dataset.logNote, text);
+    const host = document.createElement('div');
+    host.className = 'interstitial-log-input';
+    host.dataset.logNote = box.dataset.logNote;
+    if (box.hasAttribute('data-log-focus')) host.dataset.logFocus = '';
+    box.replaceWith(host);
+    let submitting = false;
+    const editable = new Compartment();
+    const view = new EditorView({
+      parent: host,
+      doc: box.value,
+      extensions: [
+        Prec.highest(keymap.of([
+          { key: 'Enter', run: (view) => {
+            if (view.composing || submitting) return true;
+            const text = view.state.doc.toString().trim();
+            if (!text) return true;
+            submitting = true;
+            view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(false)) });
+            Promise.resolve(onEntry(host.dataset.logNote, text)).finally(() => {
+              submitting = false;
+              if (host.isConnected) view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(true)) });
+            });
+            return true;
+          } },
+          { key: 'Shift-Enter', run: insertNewlineAndIndent },
+          { key: 'Escape', run: (view) => { view.contentDOM.blur(); return true; } },
+        ])),
+        editable.of(EditorView.editable.of(true)),
+        EditorState.transactionFilter.of((tr) => submitting && tr.docChanged ? [] : tr),
+        noteEditorExtensions({ contentType: 'text/vnd.coqui', call }),
+        EditorView.contentAttributes.of({ 'aria-label': 'Journal entry', 'aria-multiline': 'true' }),
+        EditorView.theme({
+          '&': { height: 'calc(3lh + 8px)' },
+          '.cm-scroller': { overflow: 'auto' },
+          '.cm-content': { minHeight: '100%' },
+        }),
+      ],
     });
+    editors.set(host, view);
+    mounted.push([host, view]);
   }
+  if (!mounted.length) return;
+  // Rendered logs can also live in stages and extracted views. Retire each editor when its host leaves the document.
+  const observer = new MutationObserver(() => {
+    for (let i = mounted.length - 1; i >= 0; i--) {
+      const [host, view] = mounted[i];
+      if (host.isConnected) continue;
+      view.destroy();
+      editors.delete(host);
+      mounted.splice(i, 1);
+    }
+    if (!mounted.length) observer.disconnect();
+  });
+  observer.observe(target.ownerDocument.body, { childList: true, subtree: true });
 }
 
 /**

@@ -12,7 +12,8 @@ export async function runWysiwygChecks() {
     editor().dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length }, userEvent: 'input.type' });
   };
   const press = async (k, ms = 30) => {
-    key($('.cm-content'), k);
+    const shift = k.startsWith('Shift-');
+    key($('.cm-content'), shift ? k.slice(6) : k, { shiftKey: shift });
     await wait(ms);
   };
   const page = () => $('.wysiwyg-page')?.textContent ?? null;
@@ -32,16 +33,15 @@ export async function runWysiwygChecks() {
   // a list goes on by itself
   type('\n\n* a');
   await press('Enter');
-  check('Enter in an item: the next item, with the same marks', doc().endsWith('* a\n* '), doc());
+  check('Enter in an item: the next item, its marks and no space', doc().endsWith('* a\n*'), doc());
   await press('Backspace');
-  check('Backspace on marks just filled in: they go, back at the end of the item', doc().endsWith('* a') && editor().state.selection.main.head === doc().length, doc());
-  await press('Enter');
-  type('b');
+  check('Backspace on bare marks: one mark goes', doc().endsWith('* a\n'), doc());
+  type('* b');
   await press('Enter');
   await press('Tab');
-  check('Tab: one level in', doc().endsWith('* b\n** '), doc());
+  check('Tab on bare marks: one level in, the cursor after them', doc().endsWith('* b\n**') && editor().state.selection.main.head === doc().length, doc());
   await press('Enter');
-  check('Enter in an empty item: one level out', doc().endsWith('* b\n* '), doc());
+  check('Enter in an empty item: one level out', doc().endsWith('* b\n*'), doc());
   await press('Enter');
   check('Enter in an empty item at the top: out of the list, a blank line after it', doc().endsWith('* a\n* b\n\n'), doc());
   await wait(300);
@@ -61,6 +61,32 @@ export async function runWysiwygChecks() {
   type('3))');
   await wait(100);
   check('closed: Scheme mode is over', !$('.cm-editor').classList.contains('cm-scheme-mode'), $('.cm-editor').className);
+
+  // a table is filled in from the keyboard
+  const head = () => editor().state.selection.main.head;
+  const lineStart = () => editor().state.doc.lineAt(head()).from;
+  const before = () => doc()[head() - 1];
+  type('\n\n| `a|b` | c |');
+  await press('Enter');
+  check('Enter after a lone row: it is the header, the dashes and an empty row come under it', doc().endsWith('| `a|b` | c |\n|-------|---|\n|       |   |') && head() === lineStart() + 2, { doc: doc(), at: head() - lineStart() });
+  type('x');
+  await press('Tab');
+  check('Tab: the next cell, after the space that opens it', doc().endsWith('| x      |   |') && head() === lineStart() + 11, { doc: doc(), at: head() - lineStart() });
+  type('y');
+  await press('Tab');
+  check('Tab in the last cell of the table: a new row, as wide as the one above', doc().endsWith('| x      | y  |\n|        |    |') && head() === lineStart() + 2, { doc: doc(), at: head() - lineStart() });
+  await press('Shift-Tab');
+  check('Shift-Tab in the first cell: the last cell of the row above', before() === 'y', { doc: doc(), at: head() });
+  await press('Shift-Tab');
+  check('Shift-Tab: the cell before, the cursor after its text', before() === 'x', { doc: doc(), at: head() });
+  editor().dispatch({ selection: { anchor: doc().indexOf('| c |') + 3 } });
+  await press('Tab');
+  check('Tab at the end of the header: over the dashes, to the first cell below', before() === 'x', { doc: doc(), at: head() });
+  const was = doc();
+  await press('Enter');
+  check('Enter in a cell that is not the last: the same cell of the row below, nothing written', doc() === was && head() === lineStart() + 2 && editor().state.doc.lineAt(head()).number === editor().state.doc.lines, { doc: doc(), at: head() });
+  await press('Enter');
+  check('Enter in a blank row at the bottom: out of the table, with the blank line that ends it', doc().endsWith('| x      | y  |\n\n') && head() === doc().length, doc());
 
   // and out
   await command('wysiwyg');

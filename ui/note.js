@@ -20,7 +20,6 @@ import { showFullScreenError } from './full-screen-error.js';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, Compartment, Prec } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el, icon } from './dom.js';
@@ -30,9 +29,8 @@ import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
 import { buildFeedBar, isFeed } from './feed-bar.js';
 import { buildModelBar, isModel } from './model-bar.js';
-import { addLogInputs } from './log-input.js';
-import { pathCompletion } from './path-complete.js';
-import { acceptCompletion } from '@codemirror/autocomplete';
+import { addLogInputs, focusLogInput, logInputText } from './log-input.js';
+import { noteEditorExtensions } from './note-editor.js';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
@@ -41,8 +39,6 @@ import { CLEANED_DELIMITERS, cleanTitle, titleCleanups } from './title-spacing.j
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
-import { thumbnailPreviews } from './lang/thumbnails.js';
-import { INLINE_FORMATS } from './inline-format.js';
 import { buildEditToolbar } from './edit-toolbar.js';
 import { createFieldsEditor, fieldShape } from './note-fields.js';
 import { askConfirm, askConflict } from './dialogs.js';
@@ -62,7 +58,7 @@ import { createNoteHeader, noteIcon } from './note-header.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
 import { findAgain, openFind, selectedText } from './editor-find.js';
-import { listKeys, schemeInput, wysiwyg as wysiwygMode } from './wysiwyg.js';
+import { wysiwyg as wysiwygMode } from './wysiwyg.js';
 
 let teardown = null;
 
@@ -900,7 +896,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addImageThumbs(target, call);
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
-    addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)));
+    addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)), call);
     wireUiWidgets(target);
     wireCalendars(target, {
       getNote: () => ({ ...note, everSaved }),
@@ -928,7 +924,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     }
     await paintView();
     paintModeline();
-    viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
+    focusLogInput(viewEl);
     void refreshSidebar();
   }
 
@@ -1469,13 +1465,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     const state = EditorState.create({
       doc: note.content,
       extensions: [
-        Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])), // Tab takes the highlighted completion, if there is a list
         vim(),
         EditorState.transactionFilter.of((transaction) => savingCapture && transaction.docChanged ? [] : transaction),
         editable.of(EditorView.editable.of(mode === 'edit')),
-        language.of(languageFor(note.content_type)),
-        listKeys(),
-        schemeInput(),
+        noteEditorExtensions({ contentType: note.content_type, call, setup: setup.of(basicSetup), language: language.of(languageFor(note.content_type)) }),
         writing.of(wysiwyg ? wysiwygExtension() : []),
         Prec.highest(
           EditorView.domEventHandlers({
@@ -1485,19 +1478,6 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
             drop: blockNonInsert,
           }),
         ),
-        keymap.of(
-          INLINE_FORMATS.filter((f) => f.key).map((f) => ({
-            key: f.key,
-            run: () => {
-              applyFormat(f);
-              return true;
-            },
-          })),
-        ),
-        setup.of(basicSetup),
-        pathCompletion((typed) => call('complete_path', { typed })),
-        thumbnailPreviews('editor', call),
-        EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();
           if (u.docChanged) scheduleAutosave();
@@ -1948,6 +1928,26 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     await showLoaded(n);
   }
 
+  /** `:edit title`: the note of exactly that title, in the editor; with none, a new one of that title. */
+  async function editNote(title) {
+    if (!title) return setMessage('Usage: :edit title');
+    syncFromEditor();
+    if (!(await save())) return;
+    let n = null;
+    try {
+      n = await call('open_note', { title });
+    } catch (e) {
+      if (!/^(no note titled|several notes start)/.test(String(e))) return setMessage(String(e));
+    }
+    // `open_note` also takes the start of a title: here that is a title of its own
+    if (n?.title !== title) {
+      if (split) await showInView();
+      return promiseNote(title);
+    }
+    await showLoaded(n);
+    enterEdit();
+  }
+
   /** A new chat, after the setup of a model when new chats have none. "Not now" is for as long as the window is open. */
   let setupSkipped = false;
   async function newChat() {
@@ -2058,7 +2058,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       landed = null; // the window was taken elsewhere: it is not the landing any more
       return;
     }
-    const busy = mode !== 'view' || stage.current || dialogEl.open || !cmdForm.hidden || viewEl.querySelector('input[data-log-note]')?.value.trim();
+    const busy = mode !== 'view' || stage.current || dialogEl.open || !cmdForm.hidden || logInputText(viewEl).trim();
     if (!busy) void enqueue(async () => { if (note.id === landed?.id) await land(); });
   }
 
@@ -2203,6 +2203,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
     { name: 'restore', short: 'restore', run: (args) => restoreInitialNote(args.join(' ')) },
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
+    { name: 'edit', short: 'e', run: (args) => editNote(args.join(' ')) },
     { name: 'journal', short: 'journal', run: (args) => openJournal(args[0] || '') },
     { name: 'calendar', short: 'cal', run: (args) => openCalendar(args.join(' ')) },
     { name: 'chat', short: 'chat', run: () => newChat() },

@@ -93,7 +93,7 @@ export async function runChecks() {
   await wait(200);
   check(
     'journal: :journal shows today as an unsaved note with the title and a log with its box',
-    title() === '2026/11/18' && !byTitleIn('2026/11/18') && $('#note-view table.interstitial-log tr.interstitial-entry input[data-log-note]') && $$('#note-view table.interstitial-log tr').length === 1,
+    title() === '2026/11/18' && !byTitleIn('2026/11/18') && $('#note-view table.interstitial-log tr.interstitial-entry [data-log-note] .cm-content') && $$('#note-view table.interstitial-log tr').length === 1,
     { title: title(), view: $('#note-view').innerHTML },
   );
   await command('open Elsewhere');
@@ -101,31 +101,42 @@ export async function runChecks() {
   check('journal: leaving a day nobody wrote in leaves no note behind', !byTitleIn('2026/11/18'), [...M().notes.values()].map((n) => n.title));
   await command('journal');
   await wait(200);
-  const logBox = $('#note-view input[data-log-note]');
-  logBox.value = 'stand-up ran long';
+  const logBox = $('#note-view [data-log-note] .cm-content');
+  const logEditor = EditorView.findFromDOM(logBox);
+  const logHeight = logEditor.dom.getBoundingClientRect().height;
+  const lineHeight = logEditor.defaultLineHeight;
+  check('journal: the note editor has three visible lines and no toolbar', Math.abs(logHeight - (3 * lineHeight + 8)) < 2 && !logEditor.dom.closest('td').querySelector('.edit-toolbar'), { logHeight, lineHeight });
+  logEditor.dispatch({ changes: { from: 0, insert: '**bold** @( + 1 2)' }, selection: { anchor: 17 } });
+  key(logBox, 'Enter', { shiftKey: true });
+  check('journal: Shift+Enter adds a line without submitting', logEditor.state.doc.lines === 2 && !byTitleIn('2026/11/18'), logEditor.state.doc.toString());
+  await wait(100);
+  const logTree = ensureSyntaxTree(logEditor.state, logEditor.state.doc.length, 100);
+  check('journal: markup and embedded Scheme use the note grammars and highlighting', logTree.toString().includes('Strong') && logTree.resolveInner(14, 1).name === 'Number' && logBox.querySelector('span[class]'), { tree: logTree.toString(), html: logBox.innerHTML });
+  EditorView.findFromDOM(logBox).dispatch({ changes: { from: 0, to: EditorView.findFromDOM(logBox).state.doc.length, insert: 'stand-up ran long' } });
   key(logBox, 'Enter');
+  key(logBox, 'Enter'); // a repeated press while saving must not log twice
   await wait(300);
   const day = byTitleIn('2026/11/18');
   check(
     'journal: Enter logs the entry under the minute, the note is saved with its tag, and the log shows it with the box ready',
-    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields.some((f) => f.name === 'icon') && day.fields.find((f) => f.name === '09:31')?.text === 'stand-up ran long' && $('#note-view td.interstitial-time:not(.interstitial-now)')?.textContent === '9:31' && $('#note-view tr:not(.interstitial-entry) td.interstitial-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view input[data-log-note]') && $('#note-view input[data-log-note]').value === '',
+    day && JSON.stringify(day.tags) === '["Journal"]' && day.fields.some((f) => f.name === 'icon') && day.fields.find((f) => f.name === '09:31')?.text === 'stand-up ran long' && $('#note-view td.interstitial-time:not(.interstitial-now)')?.textContent === '9:31' && $('#note-view tr:not(.interstitial-entry) td.interstitial-text')?.textContent === 'stand-up ran long' && document.activeElement === $('#note-view [data-log-note] .cm-content') && EditorView.findFromDOM($('#note-view [data-log-note] .cm-content')).state.doc.length === 0,
     { day, view: $('#note-view').innerHTML },
   );
   const entryRow = $('#note-view table.interstitial-log tr:first-child');
   const clock = $('td.interstitial-now', entryRow);
   check(
     'journal: the box is the first row, above the entries, under a live clock with a colon of its own; the other times are plain',
-    entryRow && entryRow.classList.contains('interstitial-entry') && $('input[data-log-note]', entryRow) && /^\d{1,2}:\d\d$/.test(clock.textContent) && clock.querySelector('.clock-colon') && getComputedStyle(clock.querySelector('.clock-colon')).animationName === 'clock-blink' && !$('td.interstitial-time:not(.interstitial-now) .clock-colon', $('#note-view')) && $$('#note-view table.interstitial-log tr')[1].querySelector('td.interstitial-time').textContent === '9:31',
+    entryRow && entryRow.classList.contains('interstitial-entry') && $('[data-log-note] .cm-content', entryRow) && /^\d{1,2}:\d\d$/.test(clock.textContent) && clock.querySelector('.clock-colon') && getComputedStyle(clock.querySelector('.clock-colon')).animationName === 'clock-blink' && !$('td.interstitial-time:not(.interstitial-now) .clock-colon', $('#note-view')) && $$('#note-view table.interstitial-log tr')[1].querySelector('td.interstitial-time').textContent === '9:31',
     $('#note-view table.interstitial-log')?.outerHTML,
   );
-  const again = $('#note-view input[data-log-note]');
-  again.value = 'and another';
+  const again = $('#note-view [data-log-note] .cm-content');
+  EditorView.findFromDOM(again).dispatch({ changes: { from: 0, to: EditorView.findFromDOM(again).state.doc.length, insert: 'and another\n**still here**' } });
   key(again, 'Enter');
   await wait(300);
-  check('journal: a second entry in the same minute is added to that minute', byTitleIn('2026/11/18').fields.find((f) => f.name === '09:31')?.text === 'stand-up ran long\n\nand another' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('2026/11/18').fields);
+  check('journal: a multiline entry in the same minute is added intact to that minute', byTitleIn('2026/11/18').fields.find((f) => f.name === '09:31')?.text === 'stand-up ran long\n\nand another\n**still here**' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 1, byTitleIn('2026/11/18').fields);
   M().clock = '10:05';
-  const withList = $('#note-view input[data-log-note]');
-  withList.value = '* [ ] call back';
+  const withList = $('#note-view [data-log-note] .cm-content');
+  EditorView.findFromDOM(withList).dispatch({ changes: { from: 0, to: EditorView.findFromDOM(withList).state.doc.length, insert: '* [ ] call back' } });
   key(withList, 'Enter');
   await wait(300);
   const tick = $('#note-view td.interstitial-text input[type=checkbox]');
@@ -148,7 +159,7 @@ export async function runChecks() {
   await wait(200);
   check(
     'journal: sort="descending" lists the entries from the end of the day, the box still first',
-    JSON.stringify($$('#note-view td.interstitial-time:not(.interstitial-now)').map((c) => c.textContent)) === '["12:00","8:00"]' && $('#note-view table.interstitial-log tr:first-child input[data-log-note]'),
+    JSON.stringify($$('#note-view td.interstitial-time:not(.interstitial-now)').map((c) => c.textContent)) === '["12:00","8:00"]' && $('#note-view table.interstitial-log tr:first-child [data-log-note] .cm-content'),
     $('#note-view').innerHTML,
   );
   // disabled, and a day that is not today, show the log without the box; disabled="false" brings the box back
@@ -158,7 +169,7 @@ export async function runChecks() {
     M().notes.set(`T${n}`, { id: `T${n}`, title: `Tagged ${n}`, content: tag, content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }] });
     await command(`open Tagged ${n}`);
     await wait(150);
-    return { entries: $$('#note-view td.interstitial-time:not(.interstitial-now)').length, box: Boolean($('#note-view tr.interstitial-entry input[data-log-note]')) };
+    return { entries: $$('#note-view td.interstitial-time:not(.interstitial-now)').length, box: Boolean($('#note-view tr.interstitial-entry [data-log-note] .cm-content')) };
   };
   const rules = {};
   for (const tag of ['<interstitial-log/>', '<interstitial-log disabled/>', '<interstitial-log date="2026-11-18"/>', '<interstitial-log date="2026-11-17"/>', '<interstitial-log date="2026-11-17" disabled="false"/>', '<interstitial-log date="2026-11-18" disabled/>']) rules[tag] = await rowsOf(tag);

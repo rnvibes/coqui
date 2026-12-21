@@ -37,7 +37,7 @@ export const setTitle = (text) => {
 };
 
 /** The CodeMirror view behind the editor, found from the page. */
-export const editor = () => $('.cm-content').cmTile.view;
+export const editor = () => $('#note-edit .cm-content').cmTile.view;
 export const setDoc = (text) => editor().dispatch({ changes: { from: 0, to: editor().state.doc.length, insert: text } });
 
 /** Esc Esc in the editor: save and back to the view. */

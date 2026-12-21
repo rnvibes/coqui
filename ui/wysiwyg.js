@@ -1,6 +1,6 @@
-// Writing a Rana note: lists that go on by themselves, Scheme mode inside an `@(...)` (a `)` for a cursor and its
-// parentheses in colours by depth), and WYSIWYG mode, where the blocks that are done are drawn as the page and only the
-// block being written is text. See docs/How WYSIWYG mode works.rana.
+// Writing a Rana note: lists that go on by themselves, tables filled in cell by cell, Scheme mode inside an `@(...)` (a
+// `)` for a cursor and its parentheses in colours by depth), and WYSIWYG mode, where the blocks that are done are drawn
+// as the page and only the block being written is text. See docs/How WYSIWYG mode works.rana.
 
 import { EditorView, Decoration, ViewPlugin, WidgetType, keymap } from '@codemirror/view';
 import { StateField, StateEffect, Prec, RangeSetBuilder } from '@codemirror/state';
@@ -19,8 +19,12 @@ export function listPrefix(line) {
   return { indent: m[1], chain: m[2], box: m[3] ? m[3].slice(0, 3) : null, length: m[0].length };
 }
 
-/** The marks the next item starts with: the same chain, and an empty box if this one had a box, ticked or not. */
-export const nextPrefix = (p) => `${p.indent}${p.chain} ${p.box ? '[ ] ' : ''}`;
+/**
+ * The marks the next item starts with: the same chain, bare, so that Backspace or another mark changes its level before
+ * the space that makes it an item. The space is there when text follows (an item split in two), and a task has it and an
+ * empty box, ticked or not.
+ */
+export const nextPrefix = (p, text = false) => `${p.indent}${p.chain}${p.box ? ' [ ] ' : text ? ' ' : ''}`;
 
 /** Whether the marks at the start of the line at `from` are a list's to the grammar (not a fence's or a raw body's). */
 function isListLine(state, from, p) {
@@ -29,17 +33,25 @@ function isListLine(state, from, p) {
   return false;
 }
 
-/** The list item the cursor is in, when there is one cursor and its line is an item. */
+/** A line of marks and nothing else under an item, as Enter leaves it, read as an empty item. Null for any other. */
+function barePrefix(state, line) {
+  const m = /^([ \t]*)([*+]+)$/.exec(line.text);
+  if (!m || !itemAbove(state, line.from)) return null;
+  return { indent: m[1], chain: m[2], box: null, length: line.text.length };
+}
+
+/** The list item the cursor is in, when there is one cursor and its line is an item, bare marks and all. */
 function itemAtCursor(state) {
   const sel = state.selection.main;
   if (!sel.empty || state.selection.ranges.length > 1) return null;
   const line = state.doc.lineAt(sel.head);
-  const p = listPrefix(line.text);
-  if (!p || !isListLine(state, line.from, p)) return null;
+  let p = listPrefix(line.text);
+  if (!p || !isListLine(state, line.from, p)) p = barePrefix(state, line);
+  if (!p) return null;
   return { line, p, head: sel.head };
 }
 
-/** The line start of the item whose marks were just filled in by Enter, until anything else is done to it. */
+/** The line start of the task whose marks were just filled in by Enter, until anything else is done to it. */
 const setFilled = StateEffect.define();
 const filled = StateField.define({
   create: () => -1,
@@ -69,11 +81,11 @@ function continueList(view) {
     }
     return true;
   }
-  const insert = `\n${nextPrefix(p)}`;
+  const insert = `\n${nextPrefix(p, line.text.slice(head - line.from).trim() !== '')}`;
   view.dispatch({
     changes: { from: head, insert },
     selection: { anchor: head + insert.length },
-    effects: setFilled.of(head + 1),
+    effects: p.box ? setFilled.of(head + 1) : [],
     userEvent: 'input',
     scrollIntoView: true,
   });
@@ -99,7 +111,9 @@ function nestItem(view) {
   const above = itemAbove(view.state, line.from);
   if (!above || above.chain.length < p.chain.length) return true; // nothing to go in under: Tab does nothing here
   const at = line.from + p.indent.length + p.chain.length;
-  view.dispatch({ changes: { from: at, insert: p.chain.at(-1) }, userEvent: 'input' });
+  // (a cursor at the end of bare marks is where the new mark goes, and stays after it)
+  const head = item.head >= at ? item.head + 1 : item.head;
+  view.dispatch({ changes: { from: at, insert: p.chain.at(-1) }, selection: { anchor: head }, userEvent: 'input' });
   return true;
 }
 
@@ -114,7 +128,7 @@ function unnestItem(view) {
   return true;
 }
 
-/** Backspace on marks Enter has just filled in: they go in one stroke, and the cursor is back at the end of the item above. */
+/** Backspace on a task's marks Enter has just filled in: they go in one stroke, back to the end of the item above. */
 function unfillItem(view) {
   const { state } = view;
   const at = state.field(filled, false);
@@ -138,6 +152,157 @@ export function listKeys() {
       ]),
     ),
   ];
+}
+
+// ---- tables ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The row at `line`, as the grammar reads its bars (not a `|` in code, a script or an escape): each cell from just after
+ * its bar to the next one, the last running to the end of the line when no bar closes it. Null for a line that does not
+ * start with a bar, or has no cell.
+ */
+export function rowAt(state, line) {
+  const bars = [];
+  syntaxTree(state).iterate({
+    from: line.from,
+    to: line.to,
+    enter: (n) => {
+      if (n.name === 'TableBar' && n.from >= line.from && n.to <= line.to && bars.at(-1) !== n.from) bars.push(n.from);
+    },
+  });
+  if (!bars.length || bars[0] !== line.from + line.text.length - line.text.trimStart().length) return null;
+  const cells = [];
+  for (let i = 0; i < bars.length; i++) {
+    if (i + 1 < bars.length) cells.push({ from: bars[i] + 1, to: bars[i + 1] });
+    else if (state.sliceDoc(bars[i] + 1, line.to).trim() !== '') cells.push({ from: bars[i] + 1, to: line.to });
+  }
+  return cells.length ? { line, cells } : null;
+}
+
+/** Whether the row is the row of dashes under a header (`|---|:---:|`). */
+const isSeparator = (state, row) => row.cells.every((c) => /^\s*:?-+:?\s*$/.test(state.sliceDoc(c.from, c.to)));
+
+/** Whether every cell of the row is blank. */
+const isBlankRow = (state, row) => row.cells.every((c) => state.sliceDoc(c.from, c.to).trim() === '');
+
+/** Where the cursor goes in a cell: after its text, or after the space that opens an empty one. */
+function cellSpot(state, cell) {
+  const end = state.sliceDoc(cell.from, cell.to).trimEnd().length;
+  return end > 0 ? cell.from + end : Math.min(cell.from + 1, cell.to);
+}
+
+/** The nearest row of cells (not dashes) above (`dir` -1) or below (1) the row at `line` in its table, or null. */
+function rowBeside(state, line, dir) {
+  for (let n = line.number + dir; n >= 1 && n <= state.doc.lines; n += dir) {
+    const row = rowAt(state, state.doc.line(n));
+    if (!row) return null;
+    if (!isSeparator(state, row)) return row;
+  }
+  return null;
+}
+
+/** The row the cursor is in, when there is one cursor and it is not in an open `@(`, with the cell it is in (-1: before the first bar). */
+function rowAtCursor(state) {
+  const sel = state.selection.main;
+  if (!sel.empty || state.selection.ranges.length > 1) return null;
+  if (schemeOpenAt(state, sel.head) !== null) return null;
+  const row = rowAt(state, state.doc.lineAt(sel.head));
+  return row && { ...row, head: sel.head, at: row.cells.findLastIndex((c) => c.from <= sel.head) };
+}
+
+/** A row of bars around cells of these widths, filled with `fill`, and where each cell starts in it. */
+function drawRow(indent, widths, fill) {
+  let text = `${indent}|`;
+  const starts = [];
+  for (const w of widths) {
+    starts.push(text.length);
+    text += `${fill.repeat(w)}|`;
+  }
+  return { text, starts };
+}
+
+/**
+ * A new empty row under `row` (and under the dashes, when they follow it), as wide as it cell by cell, with the cursor
+ * in its cell `column`. Under a row that is the whole table, the dashes come first: it is the header.
+ */
+function addRow(view, row, column) {
+  const { state } = view;
+  let after = row.line;
+  while (after.number < state.doc.lines) {
+    const next = rowAt(state, state.doc.line(after.number + 1));
+    if (!next || !isSeparator(state, next)) break;
+    after = state.doc.line(after.number + 1);
+  }
+  const indent = row.line.text.slice(0, row.cells[0].from - 1 - row.line.from);
+  const widths = row.cells.map((c) => Math.max(c.to - c.from, 3));
+  const alone =
+    !isSeparator(state, row) &&
+    (row.line.number === 1 || !rowAt(state, state.doc.line(row.line.number - 1))) &&
+    (row.line.number === state.doc.lines || !rowAt(state, state.doc.line(row.line.number + 1)));
+  const blank = drawRow(indent, widths, ' ');
+  const insert = `${alone ? `\n${drawRow(indent, widths, '-').text}` : ''}\n${blank.text}`;
+  const cell = blank.starts[Math.min(Math.max(column, 0), widths.length - 1)];
+  view.dispatch({
+    changes: { from: after.to, insert },
+    selection: { anchor: after.to + insert.length - blank.text.length + cell + 1 },
+    userEvent: 'input',
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+const moveTo = (view, pos) => (view.dispatch({ selection: { anchor: pos }, scrollIntoView: true }), true);
+
+/** Tab in a row: the next cell, then the first of the row below, then a new row. */
+function nextCell(view) {
+  const { state } = view;
+  const row = rowAtCursor(state);
+  if (!row) return false;
+  if (row.at + 1 < row.cells.length) return moveTo(view, cellSpot(state, row.cells[row.at + 1]));
+  const below = rowBeside(state, row.line, 1);
+  return below ? moveTo(view, cellSpot(state, below.cells[0])) : addRow(view, row, 0);
+}
+
+/** Shift-Tab in a row: the cell before, then the last of the row above. In the first cell of the table, nothing. */
+function prevCell(view) {
+  const { state } = view;
+  const row = rowAtCursor(state);
+  if (!row) return false;
+  if (row.at > 0) return moveTo(view, cellSpot(state, row.cells[row.at - 1]));
+  const above = rowBeside(state, row.line, -1);
+  return above ? moveTo(view, cellSpot(state, above.cells.at(-1))) : true;
+}
+
+/**
+ * Enter in a row. At the end of it, a new row under it; in a blank row at the bottom, out of the table, with the blank
+ * line that ends it; anywhere else, the same cell of the row below, a new one if there is none. Before the first bar
+ * it is a newline.
+ */
+function continueTable(view) {
+  const { state } = view;
+  const row = rowAtCursor(state);
+  if (!row || row.at < 0) return false;
+  const { line, cells, at, head } = row;
+  const last = line.number === state.doc.lines || !rowAt(state, state.doc.line(line.number + 1));
+  if (!isSeparator(state, row) && isBlankRow(state, row) && last) {
+    view.dispatch({ changes: { from: line.from, to: line.to, insert: '\n' }, selection: { anchor: line.from + 1 }, userEvent: 'input', scrollIntoView: true });
+    return true;
+  }
+  if (at === cells.length - 1 && head >= cellSpot(state, cells[at])) return addRow(view, row, 0);
+  const below = rowBeside(state, line, 1);
+  if (!below) return addRow(view, row, at);
+  return moveTo(view, cellSpot(state, below.cells[Math.min(at, below.cells.length - 1)]));
+}
+
+/** Tables you fill in from the keyboard: Tab and Shift-Tab go from cell to cell, and Enter goes on to the next row. */
+export function tableKeys() {
+  return Prec.high(
+    keymap.of([
+      { key: 'Enter', run: continueTable },
+      { key: 'Tab', run: nextCell },
+      { key: 'Shift-Tab', run: prevCell },
+    ]),
+  );
 }
 
 // ---- Scheme -----------------------------------------------------------------------------------------------------------

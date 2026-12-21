@@ -46,15 +46,30 @@ done: that block is text again, with the cursor at its end. Pressed again it goe
 
 In any Rana note, WYSIWYG or not:
 
-| Key                                         | In a list item                                                                                    |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Enter                                       | the next item, with the same marks: `+* [x] done` gives `+* [ ] ` (a box comes back empty)        |
-| Enter in an empty item                      | one level out (the last mark goes); at the top, out of the list, with the blank line that ends it |
-| Backspace on marks Enter has just filled in | they go in one stroke, and the cursor is back at the end of the item above                        |
-| Tab                                         | one level in, by one more of the item's last mark, up to one level deeper than the item above     |
-| Shift-Tab                                   | one level out                                                                                     |
+| Key                                | In a list item                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Enter                              | the same marks, no space yet: add or Backspace one to change level. A task gives `+* [ ] `        |
+| Enter in an empty item             | one level out (the last mark goes); at the top, out of the list, with the blank line that ends it |
+| Backspace on a task just filled in | its marks go in one stroke, and the cursor is back at the end of the item above                   |
+| Tab                                | one level in, by one more of the item's last mark, up to one level deeper than the item above     |
+| Shift-Tab                          | one level out                                                                                     |
 
 Marks inside a fence or a raw body are text, and these keys leave them alone.
+
+## Tables
+
+In any Rana note, WYSIWYG or not, in a row that starts with `|`:
+
+| Key                                | In a table row                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Tab                                | the next cell, the cursor after its text; from the last cell, the first of the row below, or a new row    |
+| Shift-Tab                          | the cell before; from the first cell, the last of the row above                                           |
+| Enter at the end of a row          | a new empty row under it, as wide as it cell by cell. Under a row that is the whole table, the dashes too |
+| Enter in any other cell            | the same cell of the row below, or of a new row when there is none                                        |
+| Enter in a blank row at the bottom | out of the table: the row goes, and the blank line that ends the table is left                            |
+
+Tab and Enter step over the row of dashes. A `|` in backticks, in an `@(...)` or escaped is not a cell's edge. Enter
+before the first bar, and Shift-Enter anywhere, is a newline. Alt Alt lines the columns up again ([Hotkeys](Hotkeys.md)).
 
 ## Scheme mode
 
@@ -66,9 +81,9 @@ script: `<script>` bodies, closed `@(...)`s, and Scheme notes.
 
 ## Where it is
 
-| File                                                | Has                                                                                                                                     |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `ui/wysiwyg.js`                                     | the list keys, Scheme mode and the mode itself (a field with the split, a block widget over the done text, and the call to the backend) |
-| `src-tauri/src/note/render.rs`                      | the `open_block` command, in UTF-16 units as the editor counts                                                                          |
-| `rana/src/markup/mod.rs`                            | `open_block_with`: where each top-level block and list item starts, from the parse                                                      |
-| `ui/test/wysiwyg.test.mjs`, `ui/harness/wysiwyg.js` | the checks (`?suite=wysiwyg` in the harness)                                                                                            |
+| File                                                | Has                                                                                                                                               |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui/wysiwyg.js`                                     | the list and table keys, Scheme mode and the mode itself (a field with the split, a block widget over the done text, and the call to the backend) |
+| `src-tauri/src/note/render.rs`                      | the `open_block` command, in UTF-16 units as the editor counts                                                                                    |
+| `rana/src/markup/mod.rs`                            | `open_block_with`: where each top-level block and list item starts, from the parse                                                                |
+| `ui/test/wysiwyg.test.mjs`, `ui/harness/wysiwyg.js` | the checks (`?suite=wysiwyg` in the harness)                                                                                                      |

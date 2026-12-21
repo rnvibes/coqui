@@ -436,6 +436,8 @@ Red is <red>the text</red> now.
 
 `journal(date?)` gives the note for a day: the one in the vault titled `@:/journal/YYYY/MM/DD` (`:journal` is today by the local clock, `:journal YYYY-MM-DD` is a day; anything else is an error that says how to write it), or when there is none the prefab (a new id, that title, the tag `Journal`, and `# <Month> <d> <yyyy>`, a blank line and `<interstitial-log date="YYYY-MM-DD"/>`, so that a past day shows its log without the box) with `saved: false`. The window shows an unsaved prefab and does not save it while title, text, tags and fields are as the prefab made them; the first entry saves it.
 
+The window replaces the log’s `input[data-log-note]` with a three-line CodeMirror editor using the note editor’s Rana and Scheme grammars, syntax highlighting and core editing extensions, without a toolbar. Enter submits an entry; Shift+Enter inserts a newline.
+
 `log_entry(note_id, text)` reads the clock here (never in the page) and adds the text to the field named for the minute: a new field, or after the text already in it, with a blank line between, or a single newline when both the last line there and the new text are list items (so a list goes on). Empty text is refused. `set_field_task(note_id, field, at, done)` ticks the box at byte `at` of the field's text; the boxes of an entry carry `data-task-note`, `data-task-field` and `data-task-at` (the position in the field's text), and a position that is no box any more is refused. Both save the note with `write_note_refreshing`. The field names are the data: the log shows any field named like a time, so a field added in the field editor is an entry.
 
 ### Draft scripts

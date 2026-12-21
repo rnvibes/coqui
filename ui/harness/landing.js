@@ -1,5 +1,6 @@
 // The window lands on today's journal, and turns to the next day's when the day does (note.js `land`). Run it as
 // `?suite=landing&landing=journal`: the other suites start from a blank note.
+import { EditorView } from '@codemirror/view';
 import { $, M, byTitleIn, key, seed, command, title, wait, editing, escEsc } from './drive.js';
 
 const RealDate = Date;
@@ -30,22 +31,23 @@ export async function runLandingChecks() {
   const check = (name, ok, detail = '') => out.push([name, Boolean(ok), ok ? '' : JSON.stringify(detail)]);
   await wait(500);
   const first = today();
-  const box = () => $('#note-view input[data-log-note]');
+  const box = () => $('#note-view [data-log-note] .cm-content');
+  const setEntry = (text) => { const view = EditorView.findFromDOM(box()); view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); };
   check('landing: the window opens on today’s journal, with its log box, not saved yet', title() === titleOf(first) && box() && !byTitleIn(titleOf(first)), { title: title(), day: first });
 
   await nextDay();
   const second = today();
   check('landing: the day turns, and the window with it: the day nobody wrote in leaves nothing behind', title() === titleOf(second) && !byTitleIn(titleOf(first)), { title: title(), notes: [...M().notes.values()].map((n) => n.title) });
 
-  box().value = 'coffee';
+  setEntry('coffee');
   key(box(), 'Enter');
   await wait(250);
   check('landing: an entry logged saves the day', byTitleIn(titleOf(second))?.fields.some((f) => f.text === 'coffee'), byTitleIn(titleOf(second)));
 
-  box().value = 'half-typed';
+  setEntry('half-typed');
   await nextDay();
   check('landing: something typed in the log box keeps the window on its day', title() === titleOf(second), title());
-  box().value = '';
+  setEntry('');
 
   key(document.body, 'i');
   await wait(200);

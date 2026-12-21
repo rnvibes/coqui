@@ -359,6 +359,31 @@
     letter-spacing: inherit;
   }
 
+  /* Shared by every CodeMirror host. Important rules override CodeMirror's unlayered default theme. */
+  .cm-editor .cm-gutters {
+    background: var(--bg-surface) !important;
+    color: color-mix(in srgb, var(--text-main) 40%, transparent) !important;
+    border: none !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+
+  .cm-editor .cm-gutters * {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+
+  .cm-editor .cm-lineNumbers .cm-gutterElement {
+    min-width: 1.5ch !important;
+    padding: 0 0.3em 0 0.2em !important;
+  }
+
+  .cm-editor .cm-gutterElement.cm-activeLineGutter,
+  .cm-editor .cm-gutterElement:hover {
+    color: var(--text-main) !important;
+    background: var(--current-bg) !important;
+  }
+
   code,
   pre,
   kbd,
@@ -1988,7 +2013,7 @@
     margin-bottom: 0;
   }
 
-  input.interstitial-log-input {
+  .interstitial-log-input {
     width: 100%;
   }
 
