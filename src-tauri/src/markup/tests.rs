@@ -1726,3 +1726,25 @@ fn open_block_counts_as_the_editor_does() {
     assert_eq!(super::open_block("# 🐸\nText", &none), 5);
     assert_eq!(super::open_block("Paragraph\n\n", &none), 11);
 }
+
+/// The tags guide teaches `(def (name args) @{...})` with examples: they are run here as they are printed there.
+#[test]
+fn the_examples_of_a_tag_from_markup_in_the_guide_work() {
+    let guide = include_str!("../../../docs/How to use tags.rana");
+    let section = guide.split("### A tag from markup").nth(1).unwrap().split("\n## ").next().unwrap();
+    let blocks: Vec<&str> = section.split("```").skip(1).step_by(2).collect();
+    let [dose, complaint, library] = blocks[..] else { panic!("{} examples", blocks.len()) };
+
+    let said = "<p>Give <strong>Ibuprofen</strong> 400 mg, <em>by mouth</em>, then <strong>Morphine</strong> 2 mg, <em>IV</em>.</p>";
+    let dose = dose.strip_prefix("coqui\n").unwrap();
+    assert_eq!(resolved(dose), said);
+    assert!(resolved(&format!("{dose}\n@(dose \"Ibuprofen\" \"400 mg\")")).ends_with("<p><strong>Ibuprofen</strong> 400 mg, <em>by mouth</em></p>"));
+    let h = resolved(complaint.strip_prefix("coqui\n").unwrap());
+    assert!(h.contains("A new feature</dt><dd><p>Whatever is here.</p></dd>"), "{h}");
+
+    let v = LibVault(vec![("my-tags", library, crate::content_type::SCHEME)]);
+    let mut t = parse("@(require \"my-tags\")\n\n<dose drug=\"A\" amount=\"1 g\"/>");
+    resolve(&mut t, &v, None, &mut Vec::new());
+    let h = to_html(&t);
+    assert!(h.contains("<strong>A</strong> 1 g, <em>by mouth</em>") && !h.contains("error"), "{h}");
+}

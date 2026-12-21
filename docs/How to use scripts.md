@@ -387,8 +387,8 @@ want a formula. To redo a draft, delete the text it wrote and remove `disabled`.
 
 ## Your own tags and styles
 
-A script can also define tags and style rules for its note: `def-xml` and `def-css`. They are
-described in [How to use tags](How%20to%20use%20tags.md). Scripts in the same note share them, so a function you define
+A script can also define tags and style rules for its note: `(def (name args) @{...})` and `def-xml` make a tag, and
+`def-css` a style rule. They are described in [How to use tags](How%20to%20use%20tags.md). Scripts in the same note share them, so a function you define
 is there for every script below it.
 
 ## When something goes wrong

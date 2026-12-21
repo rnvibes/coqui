@@ -258,7 +258,14 @@ redefine them.
 
 ## Making your own tags
 
-In a script, `def-xml` defines a tag for **that note**:
+There are two ways, both written in a script:
+
+| Write                        | When                                                                                    |
+|------------------------------|-----------------------------------------------------------------------------------------|
+| `(def (name args) @{markup})` | you can write what the tag shows as markup, with blanks to fill in. See _A tag from markup_ |
+| `(def-xml name)`             | the tag is a box to style, or a function builds what it shows                           |
+
+`def-xml` defines a tag for **that note**:
 
 ```coqui
 <script>
@@ -317,10 +324,24 @@ attribute has no look of its own, so it is left out when the page is written:
 `%(span (em _))` gives just the `<em>`. A style rule that selects `span` or `div` by name
 will not find these; select by class.
 
-### A tag from markup
+### A tag from markup: `(def (name args) @{...})`
 
-Often it is shorter to write what the tag shows as markup, with `def` and `@{...}`. The attributes are the parameters, and
-`${_}` is the body:
+Often it is shorter to write what the tag shows as markup. The name and the attributes go together in parentheses, the
+markup goes in `@{...}`, and `${...}` is where a value goes:
+
+```coqui
+<script>
+(def (dose drug amount [route "by mouth"]) @{**${drug}** ${amount}, _${route}_})
+</script>
+
+Give <dose drug="Ibuprofen" amount="400 mg"/>, then <dose drug="Morphine" amount="2 mg" route="IV"/>.
+```
+
+* `drug` and `amount` are attributes the tag must have. `[route "by mouth"]` can be left out, and is then `by mouth`.
+* The name is **inside** the parentheses, unlike `def-xml` and `def-css`. `(def dose @{...})` makes no tag.
+* Markup of one paragraph flows in a sentence, as here. Anything more is a block.
+
+What is between the tag's start and end is `${_}`:
 
 ```coqui
 <script>
@@ -333,7 +354,19 @@ Often it is shorter to write what the tag shows as markup, with `def` and `@{...
 <complaint badge="ADD" title="A new feature">Whatever is here.</complaint>
 ```
 
-See _Markup in Scheme_ in [[How to use scripts]].
+It is a function too, so a script can call it: `@(dose "Ibuprofen" "400 mg")` shows what the tag does.
+
+**In more than one note.** Put the `def` in a note of type Scheme, and name it in a `provide`:
+
+```
+; the note my-tags, type Scheme
+(provide dose)
+(def (dose drug amount [route "by mouth"]) @{**${drug}** ${amount}, _${route}_})
+```
+
+A note that has `@(require "my-tags")` in it can use `<dose>`.
+
+All the rules are under _Markup in Scheme_ in [[How to use scripts]].
 
 ## Styling
 
