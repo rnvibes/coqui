@@ -21,7 +21,7 @@ function formatDate(iso) {
  * Main-area table for Search results.
  * Shows nothing until `show(results)` is called with an active search.
  */
-export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confirm, setMessage }) {
+export function createSearchWorkspace({ call, showMain, onOpen, onChanged, onSelect, confirm, setMessage }) {
   let rows = [];
   let fieldKey = null;
   const selectedIds = new Set();
@@ -68,6 +68,7 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
   }
 
   function render() {
+    onSelect?.(selectedIds.size);
     if (!pageEl) return;
     pageEl.replaceChildren();
 
@@ -244,5 +245,5 @@ export function createSearchWorkspace({ call, showMain, onOpen, onChanged, confi
     if (isOpen()) pageEl.replaceChildren();
   }
 
-  return { show, clear, isOpen };
+  return { show, clear, isOpen, selected: () => [...selectedIds] };
 }

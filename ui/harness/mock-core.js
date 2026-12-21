@@ -243,6 +243,31 @@ const handlers = {
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
   },
+  // Search and batch replace (see src-tauri/src/batch.rs): titles only, read as plain text, a glob or a regular expression
+  search_notes: ({ filter }) => {
+    const text = (filter.text || filter.title_text || '').trim();
+    const glob = (t) => new RegExp(`^${[...t].map((c) => (c === '*' ? '.*' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`, 'i');
+    const test = filter.regex ? new RegExp(text, 'i') : filter.title_mode === 'glob' ? glob(text) : { test: (t) => t.toLowerCase().includes(text.toLowerCase()) };
+    return [...M.notes.values()]
+      .filter((n) => !n.id.startsWith('builtin:') && test.test(n.title))
+      .map((n) => ({ id: n.id, title: n.title, label: n.title, content_type: n.content_type, media: false, locked: false, system: false, created: n.created || '', modified: n.modified || '', tags: n.tags || [], snippet: '', field_value: null }));
+  },
+  batch_preview: ({ noteIds, op }) => {
+    const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const src = op.mode === 'glob' ? [...op.find].map((c) => (c === '*' ? '(.*)' : c === '?' ? '(.)' : esc(c))).join('') : op.mode === 'regex' ? op.find : esc(op.find);
+    const re = new RegExp(src, `g${op.case_sensitive ? '' : 'i'}`);
+    const items = noteIds.map((id) => {
+      const n = M.notes.get(id);
+      const after = op.mode === 'plain' ? n.title.replace(re, () => op.replace) : n.title.replace(re, op.replace.replace(/\$\{?(\d+)\}?/g, '$$$1'));
+      return after === n.title ? { id, title: n.title, status: 'skip', detail: 'No matches', before: null, after: null } : { id, title: n.title, status: 'change', detail: 'title (1)', before: n.title, after };
+    });
+    return { summary: 'Replace', affected: items.filter((i) => i.status === 'change').length, skipped: items.filter((i) => i.status === 'skip').length, errors: 0, items };
+  },
+  batch_apply: ({ noteIds, op }) => {
+    const p = handlers.batch_preview({ noteIds, op });
+    for (const it of p.items) if (it.status === 'change') M.notes.get(it.id).title = it.after;
+    return { applied: p.affected, skipped: p.skipped, summary: p.summary, log_note_id: null, log_note_title: null };
+  },
   // the Notes panel (see src-tauri/src/notes_panel.rs): every note but chats and REPLs, newest first or by title
   notes_panel_list: ({ byTitle }) => {
     const all = handlers.list_notes().filter((n) => !/^vnd\.note-(chat|repl)$/.test(M.notes.get(n.id).content_type));

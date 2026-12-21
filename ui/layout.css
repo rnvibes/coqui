@@ -5897,6 +5897,97 @@ a:any-link:hover {
     border-color: var(--accent);
   }
 
+  /* capture groups in color: an input over a copy of its text, of which only the backgrounds show (pattern-groups.js) */
+  .pg-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    border-radius: 5px;
+    background: var(--bg-surface);
+  }
+
+  .pg-mirror {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    white-space: pre;
+    color: transparent;
+    pointer-events: none;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    font: inherit;
+  }
+
+  .pg-input {
+    position: relative;
+    background: transparent !important;
+  }
+
+  .pg-mark {
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--pg-c, var(--accent)) 38%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--pg-c, var(--accent)) 60%, transparent);
+  }
+
+  .pg-1 { --pg-c: #3b82f6; }
+  .pg-2 { --pg-c: #f59e0b; }
+  .pg-3 { --pg-c: #10b981; }
+  .pg-4 { --pg-c: #ec4899; }
+  .pg-5 { --pg-c: #8b5cf6; }
+  .pg-6 { --pg-c: #06b6d4; }
+
+  .pg-bad {
+    --pg-c: var(--color-danger);
+    text-decoration: underline wavy var(--color-danger);
+  }
+
+  .pg-invalid { border-color: var(--color-danger); }
+
+  .replace-card .replace-checks,
+  .replace-card .replace-actions,
+  .replace-card .replace-hint,
+  .replace-card .replace-preview {
+    padding: 0 0.6rem 0.5rem;
+  }
+
+  .replace-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.9rem;
+    font-size: 0.8rem;
+  }
+
+  .replace-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .replace-hint {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+  }
+
+  .replace-hint.bad { color: var(--color-danger); }
+
+  .replace-preview {
+    max-height: 16rem;
+    overflow-y: auto;
+    font-size: 0.8rem;
+  }
+
+  .replace-row {
+    padding: 0.25rem 0;
+    border-top: 1px solid var(--border-faint);
+    overflow-wrap: anywhere;
+  }
+
+  .replace-row .replace-after::before {
+    content: '→ ';
+    color: var(--text-muted);
+  }
+
+  .replace-row .replace-detail { color: var(--color-danger); }
+
   .search-results-table td.search-col-field,
   .search-results-table th.search-col-field {
     font-weight: 600;

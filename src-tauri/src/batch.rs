@@ -26,6 +26,9 @@ pub const LOG_TAG: &str = "operation-log";
 #[serde(default)]
 pub struct SearchFilter {
     pub text: String,
+    /// `text` is a regular expression, tried against the title (scopes `["title"]`) or the text of each note, not searched
+    /// as words.
+    pub regex: bool,
     /// Optional subset of `["title", "content", "tag", "field"]`. Empty means all four.
     pub scopes: Vec<String>,
     pub tags: Vec<String>,
@@ -202,7 +205,13 @@ pub fn search_notes_in(conn: &Connection, filter: &SearchFilter) -> Result<Vec<S
     let mut q = build_query(filter)?;
     let mut snippets: HashMap<String, String> = HashMap::new();
     let typed = filter.text.trim();
-    if !typed.is_empty() {
+    let by_regex = if filter.regex && !typed.is_empty() {
+        Some(regex::RegexBuilder::new(typed).case_insensitive(true).build().map_err(|e| format!("not a pattern: {e}"))?)
+    } else {
+        None
+    };
+    let regex_on_text = filter.scopes.iter().any(|s| matches!(s.as_str(), "content" | "body"));
+    if !typed.is_empty() && by_regex.is_none() {
         let cols: Vec<&str> = filter
             .scopes
             .iter()
@@ -258,6 +267,19 @@ pub fn search_notes_in(conn: &Connection, filter: &SearchFilter) -> Result<Vec<S
         let Some((title, content_type, created, modified, has_data)) = row else {
             continue;
         };
+        if let Some(re) = &by_regex {
+            if content_type == crate::content_type::ENCRYPTED {
+                continue;
+            }
+            let hay: String = if regex_on_text {
+                conn.query_row("SELECT content FROM notes WHERE id = ?1", [&id], |r| r.get(0)).map_err(err)?
+            } else {
+                title.clone()
+            };
+            if !re.is_match(&hay) {
+                continue;
+            }
+        }
         let is_sys = crate::search::is_system(conn, &id, &title)?;
         if is_sys && !filter.include_system {
             continue;
@@ -398,6 +420,9 @@ pub enum BatchOp {
         field: Option<String>,
         case_sensitive: bool,
         whole_word: bool,
+        /// `"plain"` (the default), `"glob"` or `"regex"`: see `Pattern`.
+        #[serde(default)]
+        mode: String,
     },
     BulkCreate {
         titles: Vec<String>,
@@ -449,50 +474,101 @@ pub struct LogEntry {
     pub applied: String,
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+/// How the text to find is read: as it is (`plain`), with `*` and `?` standing for anything (`glob`), or as a regular
+/// expression (`regex`). In `glob` each `*` and `?` is a numbered group, `$1`, `$2`, ... in the replacement; in `regex` the
+/// groups are the pattern's own (`(...)`, and `(?<name>...)` as `${name}`). `plain` has none, and its replacement is
+/// taken as it is. Write `${1}x` for a group followed by a letter, `$$` for a dollar.
+pub struct Pattern {
+    re: regex::Regex,
+    literal: bool,
 }
 
-/// Replace all non-overlapping occurrences of `find` in `haystack`. Unicode-safe for case-insensitive matching.
-pub fn replace_text(haystack: &str, find: &str, replace: &str, case_sensitive: bool, whole_word: bool) -> (String, usize) {
-    if find.is_empty() {
-        return (haystack.to_string(), 0);
+impl Pattern {
+    pub fn new(mode: &str, find: &str, case_sensitive: bool, whole_word: bool) -> Result<Pattern, String> {
+        let body = match mode {
+            "" | "plain" => regex::escape(find),
+            "glob" => {
+                let mut out = String::new();
+                let mut lit = String::new();
+                for c in find.chars() {
+                    match c {
+                        '*' | '?' => {
+                            out.push_str(&regex::escape(&lit));
+                            lit.clear();
+                            out.push_str(if c == '*' { "(.*)" } else { "(.)" });
+                        }
+                        _ => lit.push(c),
+                    }
+                }
+                out.push_str(&regex::escape(&lit));
+                out
+            }
+            "regex" => find.to_string(),
+            other => return Err(format!("unknown way to read the text to find: {other}")),
+        };
+        let body = if whole_word { format!(r"\b(?:{body})\b") } else { body };
+        let re = regex::RegexBuilder::new(&body)
+            .case_insensitive(!case_sensitive)
+            .build()
+            .map_err(|e| format!("not a pattern: {e}"))?;
+        Ok(Pattern { re, literal: matches!(mode, "" | "plain") })
     }
-    let h_chars: Vec<char> = haystack.chars().collect();
-    let f_chars: Vec<char> = if case_sensitive {
-        find.chars().collect()
-    } else {
-        find.chars().flat_map(char::to_lowercase).collect()
-    };
-    if f_chars.is_empty() || h_chars.len() < f_chars.len() {
-        return (haystack.to_string(), 0);
+
+    /// How many groups the pattern has (not counting the whole match).
+    pub fn groups(&self) -> usize {
+        self.re.captures_len() - 1
     }
-    let cmp_chars: Vec<char> = if case_sensitive {
-        h_chars.clone()
-    } else {
-        // Map each char to its single-char lowercase fold (preserving 1:1 index alignment with `h_chars`).
-        h_chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect()
-    };
-    let mut out = String::with_capacity(haystack.len());
-    let mut count = 0usize;
-    let mut i = 0usize;
-    let flen = f_chars.len();
-    while i < h_chars.len() {
-        if i + flen <= h_chars.len() && cmp_chars[i..i + flen] == f_chars[..] {
-            let boundary_ok = !whole_word
-                || ((i == 0 || !is_word_char(h_chars[i - 1]))
-                    && (i + flen == h_chars.len() || !is_word_char(h_chars[i + flen])));
-            if boundary_ok {
-                out.push_str(replace);
-                count += 1;
-                i += flen;
+
+    /// The replacement names a group the pattern does not have.
+    pub fn check_replacement(&self, replace: &str) -> Result<(), String> {
+        if self.literal {
+            return Ok(());
+        }
+        let names: Vec<&str> = self.re.capture_names().flatten().collect();
+        let b = replace.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] != b'$' {
+                i += 1;
                 continue;
             }
+            if b.get(i + 1) == Some(&b'$') {
+                i += 2;
+                continue;
+            }
+            let (name, next) = if b.get(i + 1) == Some(&b'{') {
+                match replace[i + 2..].find('}') {
+                    Some(end) => (&replace[i + 2..i + 2 + end], i + 3 + end),
+                    None => return Err("a `${` in the replacement is not closed".into()),
+                }
+            } else {
+                let end = replace[i + 1..].find(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(replace.len(), |n| i + 1 + n);
+                (&replace[i + 1..end], end)
+            };
+            if let Ok(n) = name.parse::<usize>() {
+                if n > self.groups() {
+                    return Err(format!("the replacement uses ${n}, and the pattern has {} group{}", self.groups(), if self.groups() == 1 { "" } else { "s" }));
+                }
+            } else if !name.is_empty() && !names.contains(&name) {
+                return Err(format!("the replacement uses ${{{name}}}, and the pattern has no group of that name"));
+            }
+            i = next.max(i + 1);
         }
-        out.push(h_chars[i]);
-        i += 1;
+        Ok(())
     }
-    (out, count)
+
+    pub fn replace(&self, haystack: &str, replacement: &str) -> (String, usize) {
+        let hits = self.re.find_iter(haystack).filter(|m| !m.as_str().is_empty()).count();
+        if hits == 0 {
+            return (haystack.to_string(), 0);
+        }
+        let out = if self.literal {
+            self.re.replace_all(haystack, regex::NoExpand(replacement)).into_owned()
+        } else {
+            self.re.replace_all(haystack, replacement).into_owned()
+        };
+        (out, hits)
+    }
 }
 
 fn op_summary(op: &BatchOp) -> String {
@@ -852,10 +928,12 @@ fn plan_batch(conn: &Connection, note_ids: &[String], op: &BatchOp) -> Result<Pl
                     requests.push(Request { target: Target::Id(note.id), edit: Edit::RenameField { from, to } });
                 }
             }
-            BatchOp::SearchReplace { find, replace, scope, field, case_sensitive, whole_word } => {
+            BatchOp::SearchReplace { find, replace, scope, field, case_sensitive, whole_word, mode } => {
                 if find.is_empty() {
                     return Err("enter text to find".into());
                 }
+                let pattern = Pattern::new(mode, find, *case_sensitive, *whole_word)?;
+                pattern.check_replacement(replace)?;
                 let do_content = matches!(scope.as_str(), "content" | "all");
                 let do_title = matches!(scope.as_str(), "title" | "all");
                 let do_tags = matches!(scope.as_str(), "tags" | "all");
@@ -873,7 +951,7 @@ fn plan_batch(conn: &Connection, note_ids: &[String], op: &BatchOp) -> Result<Pl
                 let mut title_err: Option<String> = None;
 
                 if do_title {
-                    let (next_title, hits) = replace_text(&note.title, find, replace, *case_sensitive, *whole_word);
+                    let (next_title, hits) = pattern.replace(&note.title, replace);
                     if hits > 0 {
                         let trimmed = next_title.trim().to_string();
                         if trimmed.is_empty() {
@@ -896,7 +974,7 @@ fn plan_batch(conn: &Connection, note_ids: &[String], op: &BatchOp) -> Result<Pl
                     continue;
                 }
                 if do_content {
-                    let (next_content, hits) = replace_text(&note.content, find, replace, *case_sensitive, *whole_word);
+                    let (next_content, hits) = pattern.replace(&note.content, replace);
                     if hits > 0 {
                         parts.push(format!("content ({hits})"));
                         if before_sample.is_none() {
@@ -910,7 +988,7 @@ fn plan_batch(conn: &Connection, note_ids: &[String], op: &BatchOp) -> Result<Pl
                     let mut next_tags = Vec::with_capacity(note.tags.len());
                     let mut tag_hits = 0usize;
                     for t in &note.tags {
-                        let (nt, hits) = replace_text(t, find, replace, *case_sensitive, *whole_word);
+                        let (nt, hits) = pattern.replace(t, replace);
                         tag_hits += hits;
                         let nt = nt.trim().to_string();
                         if !nt.is_empty() && !next_tags.iter().any(|x| x == &nt) {
@@ -937,7 +1015,7 @@ fn plan_batch(conn: &Connection, note_ids: &[String], op: &BatchOp) -> Result<Pl
                                 continue;
                             }
                         }
-                        let (nv, hits) = replace_text(&f.text, find, replace, *case_sensitive, *whole_word);
+                        let (nv, hits) = pattern.replace(&f.text, replace);
                         if hits > 0 {
                             field_hits += hits;
                             if before_sample.is_none() {
@@ -1186,6 +1264,35 @@ pub fn batch_logs_list(state: crate::session::VaultState) -> Result<Vec<LogEntry
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_glob_star_is_a_numbered_group() {
+        let p = Pattern::new("glob", "Projects/*/Notes", false, false).unwrap();
+        assert_eq!(p.groups(), 1);
+        assert_eq!(p.replace("Projects/Coqui/Notes", "$1"), ("Coqui".to_string(), 1));
+        let p = Pattern::new("glob", "*-?", false, false).unwrap();
+        assert_eq!(p.replace("a-b-c", "${2}:${1}"), ("c:a-b".to_string(), 1));
+    }
+
+    #[test]
+    fn a_regex_has_its_own_groups_and_names() {
+        let p = Pattern::new("regex", r"(?<y>\d{4})-(\d{2})", true, false).unwrap();
+        assert_eq!(p.groups(), 2);
+        assert_eq!(p.replace("on 2026-12", "$2/${y}").0, "on 12/2026");
+        assert!(p.check_replacement("$3").is_err());
+        assert!(p.check_replacement("${nope}").is_err());
+        assert!(p.check_replacement("$$5 ${y}").is_ok());
+        assert!(Pattern::new("regex", "(", true, false).is_err());
+    }
+
+    #[test]
+    fn plain_text_is_taken_as_it_is() {
+        let p = Pattern::new("plain", "a.b", false, false).unwrap();
+        assert_eq!(p.replace("a.b axb", "$1"), ("$1 axb".to_string(), 1));
+        assert!(p.check_replacement("$9").is_ok());
+        let w = Pattern::new("plain", "cat", false, true).unwrap();
+        assert_eq!(w.replace("cat concat Cat", "dog").0, "dog concat dog");
+    }
     use super::*;
     use crate::note::{write_note, FieldIn, NoteIn};
 
@@ -1271,6 +1378,7 @@ mod tests {
                 field: None,
                 case_sensitive: false,
                 whole_word: false,
+                mode: String::new(),
             },
             false,
         )

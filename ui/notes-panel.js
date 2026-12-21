@@ -8,6 +8,7 @@ import { el, icon } from './dom.js';
 import { markCurrent as markCurrentIn } from './mark-current.js';
 import { contentTypes } from './content-types.js';
 import { createSearchWorkspace } from './search-workspace.js';
+import { PATTERN_MODES, groupsOf, refsOf, replacementProblem, colorInput, capturedSpans, jsPattern } from './pattern-groups.js';
 import { projectTitles, TITLE_DELIMITERS } from './title-tree.js';
 
 export const TAB_NOTES = 'notes';
@@ -83,6 +84,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   state.notesIndexTag ??= '';
   state.notesSearchIn = state.notesSearchIn === 'content' ? 'content' : 'title';
   state.notesDelimiter = TITLE_DELIMITERS.includes(state.notesDelimiter) ? state.notesDelimiter : '';
+  state.notesReplaceMode = PATTERN_MODES.some(([m]) => m === state.notesReplaceMode) ? state.notesReplaceMode : 'glob';
   state.closed ??= [];
 
   const root = el('div', '', { className: 'notes-panel' });
@@ -158,6 +160,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     confirm,
     setMessage,
     onChanged: () => void refresh(),
+    onSelect: () => replaceCardSelectionChanged(),
   });
 
   // =========================================================================
@@ -433,7 +436,10 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   scopeSelect.append(el('option', 'Titles', { value: 'title' }), el('option', 'Text', { value: 'content' }));
   scopeSelect.value = state.notesSearchIn;
   const searchRow = el('div', '', { className: 'notes-opt-row notes-title-controls' });
-  searchRow.append(scopeSelect, searchInput);
+  // the groups of what is searched for, in color: `*` and `?` in a glob, `( )` in a regex (see pattern-groups.js)
+  const searchColored = colorInput(searchInput, () =>
+    groupsOf(state.notesReplaceMode, searchInput.value).map((g) => ({ start: g.start, end: g.end, index: g.index })));
+  searchRow.append(scopeSelect, searchColored.el);
   scopeSelect.addEventListener('change', () => {
     state.notesSearchIn = scopeSelect.value;
     save();
@@ -442,6 +448,171 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   });
 
   searchPane.append(searchRow, searchSep, fieldCard);
+
+  // ---- Replace card: the text searched for, read as a pattern, replaced in the notes selected in the table ----------
+  const replaceCard = el('div', '', { className: 'search-card replace-card' });
+  const replaceBody = el('div', '', { className: 'search-card-body' });
+  const modeSelect = el('select', '', { className: 'notes-group-select', id: 'replace-mode' });
+  modeSelect.setAttribute('aria-label', 'Read the search text as');
+  modeSelect.title = 'How the search text is read: Glob (* and ? are groups), Regex (its own groups), or Plain (as it is)';
+  for (const [value, label] of PATTERN_MODES) modeSelect.append(el('option', label, { value }));
+  modeSelect.value = state.notesReplaceMode;
+  const replaceInput = el('input', '', { type: 'text', placeholder: 'Replace with…', className: 'search-card-input', id: 'replace-with', spellcheck: false, autocomplete: 'off' });
+  replaceInput.setAttribute('autocorrect', 'off');
+  replaceInput.setAttribute('autocapitalize', 'off');
+  const replaceColored = colorInput(replaceInput, () => {
+    const groups = groupsOf(state.notesReplaceMode, searchInput.value);
+    return refsOf(state.notesReplaceMode, replaceInput.value, groups).map((r) => ({ start: r.start, end: r.end, index: r.group?.index ?? 0, bad: !r.group && r.ref !== '0' }));
+  });
+  const replaceScope = el('select', '', { className: 'notes-group-select' });
+  replaceScope.setAttribute('aria-label', 'Replace in');
+  const caseBox = el('input', '', { type: 'checkbox', id: 'replace-case' });
+  const wordBox = el('input', '', { type: 'checkbox', id: 'replace-word' });
+  const checks = el('div', '', { className: 'replace-checks' });
+  checks.append(el('label', '', { htmlFor: 'replace-case' }), el('label', '', { htmlFor: 'replace-word' }));
+  checks.children[0].append(caseBox, ' Match case');
+  checks.children[1].append(wordBox, ' Whole word');
+  const previewBtn = el('button', 'Preview', { type: 'button', className: 'batch-btn' });
+  const applyBtn = el('button', 'Replace', { type: 'button', className: 'batch-btn batch-btn-primary', disabled: true });
+  const replaceActions = el('div', '', { className: 'replace-actions' });
+  replaceActions.append(previewBtn, applyBtn);
+  const replaceHint = el('div', '', { className: 'replace-hint', role: 'status' });
+  const replacePreview = el('div', '', { className: 'replace-preview' });
+  replaceBody.append(
+    el('label', 'Read as', { className: 'search-card-label', htmlFor: 'replace-mode' }), modeSelect,
+    el('label', 'With', { className: 'search-card-label', htmlFor: 'replace-with' }), replaceColored.el,
+    el('label', 'In', { className: 'search-card-label' }), replaceScope,
+  );
+  replaceCard.append(el('div', 'Replace', { className: 'search-card-title' }), replaceBody, checks, replaceActions, replaceHint, replacePreview);
+
+  let previewed = null; // { ids, op } of the preview on show: what Replace does
+  const MODE_HINT = {
+    glob: 'Each * or ? is a group: $1 is what the first one matched.',
+    regex: 'Each ( ) is a group: $1, or ${name} for (?<name>…). Write ${1}x before a letter, $$ for a dollar.',
+    plain: 'The text as it is. No groups.',
+  };
+
+  function syncReplaceScope() {
+    const key = fieldKeyInput.value.trim();
+    const kept = replaceScope.value;
+    replaceScope.replaceChildren(
+      el('option', 'Titles', { value: 'title' }),
+      el('option', 'Text', { value: 'content' }),
+      el('option', 'Tags', { value: 'tags' }),
+      ...(key ? [el('option', `Field ${key}`, { value: 'field' })] : [el('option', 'All fields', { value: 'all_fields' })]),
+      el('option', 'Everything', { value: 'all' }),
+    );
+    const want = key ? 'field' : scopeSelect.value;
+    replaceScope.value = [...replaceScope.options].some((o) => o.value === kept) && replaceScope.dataset.touched ? kept : want;
+  }
+  replaceScope.addEventListener('change', () => {
+    replaceScope.dataset.touched = '1';
+    staleReplace();
+  });
+
+  function replaceProblems() {
+    const mode = state.notesReplaceMode;
+    return replacementProblem(mode, replaceInput.value, groupsOf(mode, searchInput.value));
+  }
+
+  /** What is typed changed: the colors are drawn again, and a preview on show no longer says what Replace would do. */
+  function staleReplace() {
+    searchColored.paint();
+    replaceColored.paint();
+    previewed = null;
+    applyBtn.disabled = true;
+    replacePreview.replaceChildren();
+    const problem = replaceProblems();
+    replaceInput.classList.toggle('pg-invalid', Boolean(problem));
+    replaceHint.textContent = problem || MODE_HINT[state.notesReplaceMode];
+    replaceHint.classList.toggle('bad', Boolean(problem));
+    previewBtn.disabled = Boolean(problem) || !searchInput.value.trim();
+  }
+  function replaceCardSelectionChanged() {
+    previewed = null;
+    applyBtn.disabled = true;
+  }
+
+  function replaceOp() {
+    const scope = replaceScope.value;
+    return {
+      kind: 'search_replace',
+      find: searchInput.value.trim(),
+      replace: replaceInput.value,
+      scope,
+      field: scope === 'field' ? fieldKeyInput.value.trim() : null,
+      case_sensitive: caseBox.checked,
+      whole_word: wordBox.checked,
+      mode: state.notesReplaceMode,
+    };
+  }
+
+  previewBtn.addEventListener('click', async () => {
+    const ids = workspace.selected();
+    replacePreview.replaceChildren();
+    previewed = null;
+    applyBtn.disabled = true;
+    if (!ids.length) {
+      replaceHint.textContent = 'Select the notes to change in the table first.';
+      replaceHint.classList.add('bad');
+      return;
+    }
+    const op = replaceOp();
+    try {
+      const p = await call('batch_preview', { noteIds: ids, op });
+      const re = jsPattern(op.mode, op.find, { caseSensitive: op.case_sensitive });
+      replaceHint.classList.toggle('bad', p.errors > 0);
+      replaceHint.textContent = `${p.affected} to change · ${p.skipped} unchanged${p.errors ? ` · ${p.errors} problem${p.errors === 1 ? '' : 's'}: nothing is changed until they are fixed` : ''}`;
+      for (const it of p.items.filter((i) => i.status !== 'skip').slice(0, 200)) {
+        const row = el('div', '', { className: `replace-row ${it.status}` });
+        const before = el('div', '', { className: 'replace-before' });
+        before.append(...(it.before ? capturedSpans(op.scope === 'title' || op.scope === 'tags' ? re : null, it.before) : [el('span', it.title)]));
+        row.append(before);
+        if (it.after) row.append(el('div', it.after, { className: 'replace-after' }));
+        if (it.status === 'error') row.append(el('div', it.detail, { className: 'replace-detail' }));
+        replacePreview.append(row);
+      }
+      previewed = { ids, op };
+      applyBtn.disabled = p.affected === 0 || p.errors > 0;
+    } catch (e) {
+      replaceHint.textContent = String(e);
+      replaceHint.classList.add('bad');
+    }
+  });
+
+  applyBtn.addEventListener('click', async () => {
+    if (!previewed) return;
+    const { ids, op } = previewed;
+    const ok = confirm ? await confirm('Replace', `Change ${ids.length} selected note${ids.length === 1 ? '' : 's'} where “${op.find}” is found?`, 'Replace') : false;
+    if (!ok) return;
+    try {
+      const r = await call('batch_apply', { noteIds: ids, op, log: false });
+      previewed = null;
+      applyBtn.disabled = true;
+      replacePreview.replaceChildren();
+      replaceHint.classList.remove('bad');
+      replaceHint.textContent = `Changed ${r.applied} note${r.applied === 1 ? '' : 's'}.`;
+      void runSearch();
+      void refresh();
+    } catch (e) {
+      replaceHint.textContent = String(e);
+      replaceHint.classList.add('bad');
+    }
+  });
+
+  modeSelect.addEventListener('change', () => {
+    state.notesReplaceMode = modeSelect.value;
+    save();
+    staleReplace();
+    scheduleSearch();
+  });
+  for (const input of [searchInput, replaceInput, fieldKeyInput]) input.addEventListener('input', () => { syncReplaceScope(); staleReplace(); });
+  for (const box of [caseBox, wordBox]) box.addEventListener('change', staleReplace);
+  scopeSelect.addEventListener('change', () => { syncReplaceScope(); staleReplace(); });
+  syncReplaceScope();
+  staleReplace();
+
+  searchPane.append(replaceCard);
 
   let suggestItems = [];
   let suggestIndex = 0;
@@ -724,6 +895,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
         ? {
             ...emptyFilter(),
             text,
+            regex: state.notesReplaceMode === 'regex',
             scopes: ['content'],
             include_system: state.notesSystem,
             sort: '', // best match first
@@ -731,8 +903,9 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
           }
         : {
             ...emptyFilter(),
-            title_mode: text.includes('*') ? 'glob' : 'contains',
-            title_text: text,
+            ...(state.notesReplaceMode === 'regex'
+              ? { text, regex: true, scopes: ['title'], title_mode: '' }
+              : { title_mode: text.includes('*') && state.notesReplaceMode === 'glob' ? 'glob' : 'contains', title_text: text }),
             include_system: state.notesSystem,
             sort: 'title',
             desc: false,
