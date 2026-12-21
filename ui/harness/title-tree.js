@@ -17,7 +17,7 @@ export async function runTitleTreeChecks() {
   panel('notes');
   await wait(150);
   const filter = () => $('[aria-label="Filter notes by title"]');
-  const delimiter = () => $('[aria-label="Title hierarchy delimiter"]');
+  const delimiter = () => $('fieldset.notes-delimiters');
   const links = () => $$('.notes-pane:not([hidden]) .notes-panel-body a[data-prefix]');
   const link = (prefix) => links().find((a) => a.dataset.prefix === `title:${prefix}`);
   const input = async (value) => {
@@ -35,15 +35,8 @@ export async function runTitleTreeChecks() {
   const writes = () => M().calls.filter(([c]) => c === 'save_note').length;
   const initialWrites = writes();
 
-  check('Title is the explicit mode; flat list is the default', $('[aria-label="Search mode"]').value === 'title' && !$('.title-tree'));
-  const mode = $('[aria-label="Search mode"]');
-  check('mode and query share a row; delimiter radios are below', mode.parentElement === filter().parentElement && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && delimiter().querySelectorAll('input[type="radio"]').length === 5);
-  mode.value = '';
-  mode.dispatchEvent(new Event('change'));
-  check('delimiter choices are hidden outside Title mode', delimiter().hidden);
-  mode.value = 'title';
-  mode.dispatchEvent(new Event('change'));
-  check('Title mode reveals delimiter choices', !delimiter().hidden);
+  check('flat list is the default', !$('.title-tree') && !$('[aria-label="Search mode"]'));
+  check('the delimiter radios are a Tree group below the filter', delimiter().querySelector('legend')?.textContent === 'Tree' && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && delimiter().querySelectorAll('input[type="radio"]').length === 5);
   await input('Complaints');
   check('flat filtering returns the matching note', links().length === 1 && links()[0].textContent === 'Projects/Coqui/UI Complaints');
   await select('/');
@@ -169,7 +162,7 @@ export async function runTitleTreeChecks() {
   await implicit;
   host.querySelector('a[data-prefix="title:Current"]').click();
   stageHost.replaceChildren(document.createTextNode('Another stage page'));
-  const flat = [...host.querySelectorAll('[aria-label="Title hierarchy delimiter"] input')].find((input) => input.value === '');
+  const flat = [...host.querySelectorAll('fieldset.notes-delimiters input')].find((input) => input.value === '');
   flat.click();
   check('query changes do not dismiss unrelated stage content', closed === 0 && stageHost.textContent === 'Another stage page');
   host.remove();

@@ -168,11 +168,8 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   notesFilter.setAttribute('aria-label', 'Filter notes by title');
 
   const titleControls = el('div', '', { className: 'notes-opt-row notes-title-controls' });
-  const modeSelect = el('select', '', { className: 'notes-group-select' });
-  modeSelect.setAttribute('aria-label', 'Search mode');
-  modeSelect.append(el('option', 'Title', { value: 'title' }));
-  const delimiterRow = el('div', '', { className: 'notes-delimiters', role: 'radiogroup' });
-  delimiterRow.setAttribute('aria-label', 'Title hierarchy delimiter');
+  const delimiterRow = el('fieldset', '', { className: 'notes-delimiters', title: 'Show titles as a tree, split at this mark' });
+  delimiterRow.append(el('legend', 'Tree'));
   const delimiterName = `title-delimiter-${crypto.randomUUID()}`;
   for (const d of TITLE_DELIMITERS) {
     const label = el('label');
@@ -187,9 +184,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     label.append(input, document.createTextNode(d || 'None'));
     delimiterRow.append(label);
   }
-  modeSelect.addEventListener('change', () => { delimiterRow.hidden = modeSelect.value !== 'title'; });
-  delimiterRow.hidden = modeSelect.value !== 'title';
-  titleControls.append(modeSelect, notesFilter);
+  titleControls.append(notesFilter);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });
   const sortBtns = {};

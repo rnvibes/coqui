@@ -5262,7 +5262,8 @@ a:any-link:hover {
 
   .notes-title-controls > select { flex: 0 0 5rem; min-width: 0; }
   .notes-title-controls > input { flex: 1; min-width: 0; width: 0; }
-  .notes-delimiters:not([hidden]) { display: flex; gap: 0.7rem; flex-wrap: wrap; font-size: 0.78rem; }
+  .notes-delimiters { display: flex; gap: 0.7rem; flex-wrap: wrap; min-width: 0; margin: 0; padding: 0.2rem 0.6rem 0.4rem; border: 1px solid var(--border-faint); border-radius: 6px; font-size: 0.78rem; }
+  .notes-delimiters legend { padding: 0 0.3rem; color: var(--text-muted); }
   .notes-delimiters label { display: inline-flex; align-items: center; gap: 0.2rem; cursor: pointer; }
   .notes-delimiters input { margin: 0; accent-color: var(--accent); }
   .title-index { max-width: 58rem; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }

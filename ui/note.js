@@ -732,6 +732,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         if (!saved) return false;
       }
       everSaved = true;
+      const wasTitled = everSavedTitle(base);
       base = saved;
       promise = null;
       prefab = null;
@@ -742,6 +743,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         titleInput.value = saved.title;
       }
       void refreshSidebar(); // a new note, or a new title, changes the list
+      if (wasTitled && saved.title && saved.title !== wasTitled) await renameChildren(wasTitled, saved.title);
       // a rename can rewrite links inside this note's own fields
       const savedFields = saved.fields.map(fieldShape);
       if (JSON.stringify(savedFields) !== JSON.stringify(note.fields.filter((f) => f.name.trim()).map(fieldShape))) {
@@ -761,6 +763,61 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     } catch (e) {
       setMessage(String(e));
       return false;
+    }
+  }
+
+  /** The title a saved note had before this save (none for a new one). */
+  const everSavedTitle = (b) => (b?.title ?? '').trim() || '';
+
+  /**
+   * Only when the Notes tab shows a tree (a delimiter is chosen): the notes under the one renamed follow it. A child is a
+   * title that is the old one, then the delimiter (spaces around it allowed), then more; it keeps that rest as it is and takes
+   * the new title in front. Locked notes and a child whose new title is already taken are left, and said so.
+   */
+  async function renameChildren(oldTitle, newTitle) {
+    const delimiter = loadSidebarState(ui).notesDelimiter;
+    if (!delimiter || capture) return;
+    const old = oldTitle.trim();
+    const fresh = newTitle.trim();
+    let all;
+    try {
+      all = await call('list_notes');
+    } catch {
+      return;
+    }
+    const taken = new Set(all.map((n) => n.title));
+    const kids = all.filter((n) => {
+      if (n.locked || n.media || n.id === note.id || !n.title.startsWith(old)) return false;
+      const rest = n.title.slice(old.length).trimStart();
+      return rest.startsWith(delimiter) && rest.length > delimiter.length;
+    });
+    // the longest first, so that a child is never renamed to the title of one still to come
+    kids.sort((a, b) => b.title.length - a.title.length);
+    let renamed = 0;
+    const left = [];
+    for (const k of kids) {
+      const title = cleanTitle(fresh + k.title.slice(old.length), delimiter, titleSpacing());
+      if (taken.has(title)) {
+        left.push(k.title);
+        continue;
+      }
+      try {
+        const n = await call('get_note', { id: k.id });
+        if (!n || n.lock === 'locked' || n.title !== k.title) {
+          left.push(k.title);
+          continue;
+        }
+        await call('save_note', { note: { id: n.id, title, content: n.content, content_type: n.content_type, tags: n.tags, fields: (n.fields ?? []).map(fieldShape) }, base: n.revision });
+        taken.delete(k.title);
+        taken.add(title);
+        renamed++;
+      } catch {
+        left.push(k.title);
+      }
+    }
+    if (renamed) void refreshSidebar();
+    if (renamed || left.length) {
+      setMessage(`${renamed ? `Renamed ${renamed} note${renamed === 1 ? '' : 's'} under it. ` : ''}${left.length ? `Not renamed (locked, or the new title is taken): ${left.join(', ')}.` : ''}`.trim());
     }
   }
 

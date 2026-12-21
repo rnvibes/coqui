@@ -4,10 +4,9 @@ Behavioral specification and acceptance criteria, 2026-12-03. Implemented in the
 
 ## Scope
 
-This change belongs to Notes Sidebar > Notes tab, in the filter above the note list. Title mode is selected through
-a dropdown. Other modes have not been designed and are outside this change; do not add speculative mode choices.
-The mode dropdown and query input share one row. Delimiter radio buttons occupy the next row and appear only in Title
-mode. None restores the flat list; the other choices are `/`, `:`, `-`, and `\`.
+This change belongs to Notes Sidebar > Notes tab, in the filter above the note list. The filter is by title; there is
+no mode to choose. Delimiter radio buttons occupy the next row, in a group labelled Tree. None restores the flat list;
+the other choices are `/`, `:`, `-`, and `\`.
 The Search and Index tabs retain their behavior.
 
 The delimiter controls presentation. The query text controls membership. The notes remain a flat collection in the
@@ -49,6 +48,9 @@ Only matching descendants are projected; opening a real parent does not broaden 
 - Clicking an implicit node's label displays a generated child index in the main content pane.
 - A separate disclosure control expands or collapses children without opening content.
 - Creating a real parent does not rename or otherwise change its descendants.
+- Renaming a real note while a delimiter is selected renames its descendants the same way: their titles take the new
+  prefix and keep the rest as it was. Locked notes, and children whose new title is already taken, are left as they
+  are and named in the message. With no delimiter selected, a rename touches no other note's title.
 - With `/` or `-` selected, titles are written one way around the delimiter, as Settings > Sidebar > Notes tree says:
   tight (`a/b`, the default) or spaced (`a / b`). A title is cleaned when it is saved. Picking the delimiter, or the
   spacing, asks once with the count and a few examples, then renames every title that is not clean; links to them are
