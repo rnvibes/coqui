@@ -215,8 +215,6 @@ fn keep_image_bytes(conn: &Connection, source: &str, mime: &str, bytes: &[u8], m
     if bytes.len() as u64 > max {
         return Err(format!("{name} is {}, over the {} an image kept in the vault may be", megabytes(bytes.len() as u64), megabytes(max)));
     }
-    // an image is never kept larger than the vault allows a side to be
-    let bytes = &crate::image_meta::shrunk(mime, bytes);
     let hash = sha256_hex(bytes);
     match existing(conn, &hash, bytes)? {
         Some(title) => Ok(title),
@@ -570,7 +568,6 @@ fn normalize_pasted_image(mime: &str, bytes: &[u8], max: u64) -> Result<(String,
     } else {
         return Err("clipboard item is not an image".to_string());
     };
-    let final_bytes = crate::image_meta::shrunk(&final_mime, &final_bytes);
     if final_bytes.len() as u64 > max {
         return Err(format!(
             "pasted image is {}, over the {} an image kept in the vault may be",
@@ -1288,6 +1285,33 @@ mod tests {
 
         let again = import_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
         assert_eq!(again, title);
+    }
+
+    #[test]
+    fn a_large_image_is_kept_at_the_size_it_came_in() {
+        // a 2560x1440 BMP (a 2K screenshot), every pixel one colour: what the model is given is the model's concern
+        let (w, h) = (2560u32, 1440u32);
+        let row = (w * 3).div_ceil(4) * 4;
+        let size = 54 + row * h;
+        let mut bmp = b"BM".to_vec();
+        bmp.extend(size.to_le_bytes());
+        bmp.extend([0u8; 4]);
+        bmp.extend(54u32.to_le_bytes());
+        bmp.extend(40u32.to_le_bytes());
+        bmp.extend(w.to_le_bytes());
+        bmp.extend(h.to_le_bytes());
+        bmp.extend(1u16.to_le_bytes());
+        bmp.extend(24u16.to_le_bytes());
+        bmp.extend([0u8; 24]);
+        bmp.resize(size as usize, 0x80);
+        let conn = crate::db::open_scratch().unwrap();
+        let title = import_pasted_image_in(&conn, "image/bmp", &bmp, MAX_IMAGE_BYTES).unwrap();
+        let id = crate::note::find_note_id(&conn, &title).unwrap();
+        let loaded = load_note(&conn, &id).unwrap().unwrap();
+        let field = |name: &str| loaded.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
+        assert_eq!((field("width").as_deref(), field("height").as_deref()), (Some("2560"), Some("1440")));
+        let kept: Vec<u8> = conn.query_row("SELECT data FROM notes WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(kept, bmp, "the bytes are kept as they came");
     }
 
     #[test]
