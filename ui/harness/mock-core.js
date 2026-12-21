@@ -213,6 +213,10 @@ const handlers = {
   ],
   export_pages: ({ ids }) => ids.map((id) => ({ id, title: { x1: 'First', x2: 'Second', x3: 'A chat' }[id], html: M.exported?.[id] ?? '<p>plain</p>' })),
   export_html: () => (M.exportTo === null ? null : { path: '/tmp/First.html', bytes: 2048 }),
+  note_as: ({ content, to }) => `${to.toUpperCase()}:${content}`,
+  export_note: ({ title, to }) => (M.exportTo === null ? null : { path: `/tmp/${title}.${to}`, bytes: 64 }),
+  copy_view_png: () => null,
+  export_view_png: ({ title }) => (M.exportTo === null ? null : { path: `/tmp/${title}.png`, bytes: 4096 }),
   status: () => ({ mode: M.vaultGone ? 'none' : 'scratch', path: null }),
   new_scratch: () => {
     M.notes.clear();
@@ -336,6 +340,19 @@ const handlers = {
     return copy.id;
   },
   get_note: ({ id }) => seen(id),
+  note_meta: ({ id }) => {
+    const n = M.notes.get(id);
+    if (!n) return null;
+    const at = '2026-12-01T10:22:00Z';
+    const linked = (from) => [...(from.content?.matchAll(/\[\[([^\]]+)\]\]/g) ?? [])].map((m) => m[1]);
+    const byTitle = (t) => [...M.notes.values()].find((x) => x.title === t);
+    return {
+      created: at,
+      modified: at,
+      links: linked(n).map((t) => ({ id: byTitle(t)?.id ?? null, title: t })),
+      backlinks: [...M.notes.values()].filter((x) => x.id !== id && linked(x).includes(n.title)).map((x) => ({ id: x.id, title: x.title })),
+    };
+  },
   import_image: ({ noteId, at }) => {
     const note = M.notes.get(noteId);
     const m = note && /^<image path=(["'])(.*?)\1/.exec(note.content.slice(at));
@@ -520,7 +537,8 @@ const handlers = {
     M.closed = [...(M.closed || []), session];
     return null;
   },
-  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-repl', 'REPL'], ['vnd.note-calendar', 'Calendar'], ['text/x-scheme', 'Scheme'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat', 'vnd.note-repl', 'vnd.note-calendar'] }),
+  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-repl', 'REPL'], ['vnd.note-calendar', 'Calendar'], ['text/x-scheme', 'Scheme'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat', 'vnd.note-repl', 'vnd.note-calendar'], converts: [['text/vnd.coqui', ['text/markdown']], ['text/markdown', ['text/vnd.coqui']]] }),
+  convert_text: ({ content, to }) => (to === 'text/markdown' ? `MD:${content}` : content.replace(/^MD:/, '')),
   complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: ({ path }) => {
     const here = path || '/work';

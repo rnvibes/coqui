@@ -41,11 +41,48 @@ pub struct Types {
     default: &'static str,
     types: Vec<(&'static str, &'static str)>,
     markup: Vec<&'static str>,
+    /// For a type, the types its text can be converted to (`convert_text`).
+    converts: Vec<(&'static str, Vec<&'static str>)>,
+}
+
+/// The types a note of type `t` can be converted to, with its text.
+fn converts_to(t: &str) -> Vec<&'static str> {
+    match t {
+        NOTE => vec![MARKDOWN],
+        MARKDOWN => vec![NOTE],
+        _ => Vec::new(),
+    }
+}
+
+fn format_of(t: &str) -> Option<rana::convert::Format> {
+    match t {
+        NOTE => Some(rana::convert::Format::Rana),
+        MARKDOWN => Some(rana::convert::Format::Markdown),
+        _ => None,
+    }
+}
+
+/// `content` of type `from` as text of type `to`. Nothing is saved: the page decides. What the target cannot say is lost
+/// (see `rana::convert`): a script, an input or a view is dropped, and a transclusion becomes a link.
+#[tauri::command]
+pub fn convert_text(content: String, from: String, to: String, title: Option<String>) -> Result<String, String> {
+    if !converts_to(&from).contains(&to.as_str()) {
+        return Err(format!("a {from} note cannot be converted to {to}"));
+    }
+    let (Some(f), Some(t)) = (format_of(&from), format_of(&to)) else { return Err("unknown type".into()) };
+    use rana::convert::Format::{Markdown, Rana};
+    match (f, t) {
+        (Rana, Markdown) => {
+            Ok(rana::convert::export(&content, Markdown, title.as_deref().unwrap_or(""))?.0)
+        }
+        (Markdown, Rana) => rana::convert::import(&content, Markdown),
+        _ => Err("not supported".into()),
+    }
 }
 
 #[tauri::command]
 pub fn content_types() -> Types {
-    Types { default: NOTE, types: ALL.to_vec(), markup: ALL.iter().map(|(t, _)| *t).filter(|t| is_markup(t)).collect() }
+    Types { default: NOTE, types: ALL.to_vec(), markup: ALL.iter().map(|(t, _)| *t).filter(|t| is_markup(t)).collect(), converts: ALL.iter().map(|(t, _)| (*t, converts_to(t))).filter(|(_, c)| !c.is_empty()).collect() }
 }
 
 /// The content type a query means by `name`: what the editor calls it (any case: `chat`, `calendar`), its MIME type, or
@@ -195,5 +232,24 @@ mod tests {
         assert_eq!(to_html(&page("**x**", MARKDOWN)), "<p><strong>x</strong></p>");
         assert_eq!(to_html(&tree_with_inline("**x**", MARKDOWN, &Default::default())), "<pre>**x**</pre>");
         assert!(!is_markup(MARKDOWN));
+    }
+}
+
+#[cfg(test)]
+mod convert_tests {
+    use super::*;
+
+    #[test]
+    fn rana_and_markdown_convert_both_ways() {
+        let md = convert_text("# Hi\n\nsome **bold** and _it_".into(), NOTE.into(), MARKDOWN.into(), Some("T".into())).unwrap();
+        assert!(md.contains("# Hi") && md.contains("**bold**"), "{}", md);
+        let back = convert_text(md, MARKDOWN.into(), NOTE.into(), None).unwrap();
+        assert!(back.contains("# Hi") && back.contains("**bold**"), "{}", back);
+    }
+
+    #[test]
+    fn other_types_do_not_convert() {
+        assert!(convert_text("x".into(), PLAIN.into(), NOTE.into(), None).is_err());
+        assert!(convert_text("x".into(), NOTE.into(), NOTE.into(), None).is_err());
     }
 }

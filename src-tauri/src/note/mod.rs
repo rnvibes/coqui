@@ -671,6 +671,55 @@ pub fn list_notes(state: crate::session::VaultState) -> Result<Vec<NoteRef>, Str
     Ok(list_notes_in(&session.conn)?.into_iter().filter(|n| !internal.contains(&n.id)).collect())
 }
 
+/// A note another one is linked with, for the footer of a page.
+#[derive(Debug, Serialize)]
+pub struct LinkOut {
+    /// The note, or none while no note has the title the link names.
+    pub id: Option<String>,
+    pub title: String,
+}
+
+/// What a note's footer shows beyond what the note carries: when it was made and last saved, what it links to, and what links to it.
+#[derive(Debug, Serialize)]
+pub struct NoteMeta {
+    pub created: String,
+    pub modified: String,
+    pub links: Vec<LinkOut>,
+    pub backlinks: Vec<LinkOut>,
+}
+
+fn edges_of(conn: &Connection, id: &str, back: bool) -> Vec<LinkOut> {
+    let sql = if back {
+        "SELECT DISTINCT e.src_id, n.title FROM note_edge e JOIN notes n ON n.id = e.src_id
+         WHERE e.dst_id = ?1 AND e.src_id <> ?1 ORDER BY n.title"
+    } else {
+        "SELECT e.dst_id, COALESCE(n.title, e.written) FROM note_edge e LEFT JOIN notes n ON n.id = e.dst_id
+         WHERE e.src_id = ?1 AND COALESCE(e.dst_id, '') <> ?1 ORDER BY e.kind, e.ord"
+    };
+    let Ok(mut stmt) = conn.prepare(sql) else { return vec![] };
+    let rows = stmt.query_map([id], |r| Ok(LinkOut { id: r.get(0)?, title: r.get(1)? }));
+    let mut out: Vec<LinkOut> = Vec::new();
+    for edge in rows.into_iter().flatten().flatten() {
+        if !out.iter().any(|o| o.id == edge.id && o.title == edge.title) {
+            out.push(edge);
+        }
+    }
+    out
+}
+
+/// The footer's facts about a note, or nothing for one not in the vault yet.
+#[tauri::command(async)]
+pub fn note_meta(state: crate::session::VaultState, id: String) -> Result<Option<NoteMeta>, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(no_vault)?;
+    let times = session
+        .conn
+        .query_row("SELECT created, modified FROM notes WHERE id = ?1", [&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(times.map(|(created, modified)| NoteMeta { created, modified, links: edges_of(&session.conn, &id, false), backlinks: edges_of(&session.conn, &id, true) }))
+}
+
 /// Marks a note the app ships, with its kind as the value (`setting`, `sidebar`, `font`, `theme`). Only the app sets it,
 /// and only on its own notes (a built-in's id starts `builtin:`): a save that carries it from anywhere else is refused,
 /// and a note that has it without being one of the app's own is shown without it and is not found by `:system`.

@@ -988,6 +988,15 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     root,
     refresh,
     markCurrent,
+    /** The Index, on `tag`. */
+    showTag: async (tag) => {
+      dismissIndex();
+      state.notesTab = TAB_INDEX;
+      state.notesIndexTag = tag;
+      save();
+      paintTabs();
+      await refresh();
+    },
     focusSearch: () => {
       if (state.notesTab === TAB_SEARCH) {
         searchInput.focus();

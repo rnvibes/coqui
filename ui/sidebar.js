@@ -373,6 +373,16 @@ export function createSidebar({ ui, aside, rail, panel, call, decorate, getCurre
       await refresh();
       await settings.show(page);
     },
+    /** Open the Notes panel on the Index, at `tag`. */
+    showTag: async (tag) => {
+      if (state.panel !== NOTES || state.folded) {
+        state.panel = NOTES;
+        state.folded = false;
+        persist();
+        await refresh();
+      }
+      await notes.showTag(tag);
+    },
     /** Open the Notes panel with the search box ready. */
     search: async () => {
       if (state.panel !== NOTES || state.folded) {

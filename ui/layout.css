@@ -2311,6 +2311,101 @@
     cursor: zoom-in;
   }
 
+  /* the footer's card: what is known of the note, in the app's own type, sunk into the page it is under */
+  .note-meta {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.3rem 0.9rem;
+    align-items: baseline;
+    margin: 2rem 0 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border-faint);
+    border-radius: 8px;
+    /* a well: darker than the page, shaded under its top edge, and lit along the lip below. Black, not the text
+       colour, which in the dark theme would make the shade a glow; and much more of it there, where a little is lost */
+    background: light-dark(color-mix(in srgb, var(--color-black) 6%, var(--bg-surface)),
+      color-mix(in srgb, var(--color-black) 35%, var(--bg-surface)));
+    box-shadow:
+      inset 0 2px 6px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.7)),
+      inset 0 0 2px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.5)),
+      0 1px 0 light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.09));
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--text-main);
+  }
+
+  .note-meta[hidden] {
+    display: none;
+  }
+
+  .note-meta-label {
+    color: var(--text-muted);
+    text-align: right;
+    cursor: help;
+    white-space: nowrap;
+  }
+
+  .note-meta-label::after {
+    content: ':';
+  }
+
+  .note-meta-value {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.4rem;
+    min-width: 0;
+  }
+
+  .note-meta-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    max-width: 100%;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border-faint);
+    border-radius: 999px;
+    background: var(--bg-surface);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--color-black) 14%, transparent);
+    color: inherit;
+    font: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  button.note-meta-tag {
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+  }
+
+  button.note-meta-tag:hover,
+  button.note-meta-tag:focus-visible {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+    outline: none;
+    transform: translateY(-1px);
+  }
+
+  .note-meta-link {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px dotted currentColor;
+  }
+
+  .note-meta-link:hover {
+    border-bottom-style: solid;
+  }
+
+  .note-meta-link.missing {
+    opacity: 0.7;
+    font-style: italic;
+  }
+
+  .note-meta-none {
+    color: var(--text-muted);
+  }
+
   #note-view.media-note > note > footer {
     min-height: 0;
   }
@@ -2491,6 +2586,12 @@
     flex: 1 0 auto;
   }
 
+  /* while its picture is taken (Copy To / Export To ▸ PNG), the footer follows the text */
+  #note-view.pictured > note {
+    min-height: 0;
+    flex-grow: 0;
+  }
+
   /* a typed number has room for a few digits, a sign and a point (-0.25), besides its arrows */
   #note-view input[type='number'] {
     width: calc(6ch + 2.5em);
@@ -2652,6 +2753,14 @@
   .note-menu-list > button:is(:hover, :focus-visible) {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
+
+  .context-menu { position: fixed; }
+  .context-menu hr { margin: 0.25rem 0; border: 0; border-top: 1px solid var(--border-strong); }
+  .context-menu > button:disabled { opacity: 0.45; cursor: default; }
+  .context-menu > button:disabled:hover { background: transparent; }
+  .context-menu > button.danger { color: var(--danger, #c0392b); }
+  .context-menu-caret { float: right; margin-left: 1rem; opacity: 0.7; }
+  .context-menu > button[aria-expanded='true'] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
   /* a chat's prompt box is the end of the note, after the last message, on the page's own background */
   #note-view footer > form.llm-composer {

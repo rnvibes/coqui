@@ -77,8 +77,10 @@ the selection's place in its source, which a drawn note does not always give exa
 
 ## 5. What is missing (Open)
 
-- **The menu.** There is no right-click menu in the viewer; the webview's own shows. The note header's menu
-  (`ui/note-header.js`) has most of what it needs.
+- **The menu** (Built, for a note being read: `ui/context-menu.js`, opened in `ui/note.js`). New Note, New Tagged
+  Note (tagged with this note's title), Extract (with a selection), Copy (the selection, or the note's text), Copy To
+  and Export To (submenus: Markdown, Org, HTML, PNG; `src-tauri/src/note_export.rs`), Delete. Items can open submenus;
+  the suggestions would be a group above these. A file on the stage and a chat have no menu of their own yet.
 - **The context.** The selection, its window of text and its metadata, for each place in section 2. The stage already
   gathers a selection for annotating (`ui/annotate.js`).
 - **A call for the page.** Only scripts reach the model now. The page needs one that runs off the main thread and drops

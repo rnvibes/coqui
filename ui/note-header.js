@@ -100,8 +100,8 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
   split.append(icon('columns'));
   if (onSplit) split.addEventListener('click', () => onSplit());
 
-  headerMenu.append(split, wysiwyg, menu.el);
-  bar.append(title, slot, headerMenu);
+  headerMenu.append(wysiwyg, menu.el);
+  bar.append(split, title, slot, headerMenu);
   host.append(bar);
 
   let timer = 0;

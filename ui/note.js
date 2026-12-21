@@ -24,6 +24,7 @@ import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
 import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
+import { openContextMenu } from './context-menu.js';
 import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
@@ -55,6 +56,7 @@ import { createSidebar, loadSidebarState } from './sidebar.js';
 import { scopeOf } from './ui-state.js';
 import { pageState } from './ui-store.js';
 import { createNoteHeader, noteIcon } from './note-header.js';
+import { createNoteFooter } from './note-footer.js';
 import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
 import { findAgain, openFind, selectedText } from './editor-find.js';
@@ -233,6 +235,21 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     setMessage: (text) => setMessage(text),
   });
   const refreshSidebar = () => sidebar.refresh();
+
+  // What is known of a note besides its text, under it: for the notes of the Notes panel, not for a chat, a REPL or a feed
+  const noteFooter = createNoteFooter({ onTag: (tag) => enqueue(() => sidebar.showTag(tag)), onConvert: (type) => enqueue(() => convertTo(type)) });
+  footerEl.append(noteFooter.el);
+  const hasMeta = () =>
+    !capture && !note.media && !note.lock && !isReplNote() && !isFeed(note) && !isModel(note) &&
+    !['vnd.note-chat', 'vnd.note-repl', 'vnd.note-keyring'].includes(note.content_type) && note.title !== '@:/template/chat';
+  let metaTicket = 0;
+  async function paintMeta() {
+    const ticket = ++metaTicket;
+    if (!hasMeta()) return noteFooter.hide();
+    const meta = await call('note_meta', { id: note.id }).catch(() => null);
+    if (ticket !== metaTicket) return;
+    noteFooter.show(note, meta);
+  }
 
   // A link to a note that exists opens it; one that does not says so. A link to the web opens
   // in the browser; no link is ever followed by the window itself.
@@ -555,18 +572,62 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   const paintFields = () => fieldsEditor.paint();
 
   // ---- toolbar ------------------------------------------------------------
-  const { applyFormat, toolbarButton } = buildEditToolbar(toolbar, () => view);
+  const { toolbarButton } = buildEditToolbar(toolbar, () => view);
   // WYSIWYG mode in and out, at the end of the toolbar; pressed while it is on
   toolbarButton({ icon: 'ph-eye', title: 'WYSIWYG mode' }, 'WYSIWYG mode: the blocks that are done drawn as the page (:wysiwyg)', () => enqueue(toggleWysiwyg));
   const wysiwygButton = toolbar.lastElementChild;
   wysiwygButton.classList.add('note-wysiwyg-toggle');
 
+  // What is selected in the page as it is read, found in the note's own text (Extract cuts it from there). The page is
+  // drawn from the text by the backend and keeps no map back, so the selection is matched by its words: the nth time
+  // they are on the page is the nth time they are in the text, with the marks of the markup allowed between letters and
+  // any space for any other. When that is not so (the counts differ and it is not alone, or it runs over a block) there
+  // is no range, and so no Extract. The page is never edited.
+  function readSelectionRange() {
+    if (mode !== 'view' || capture || note.lock || note.media || !isMarkupType(note.content_type)) return null;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    if (!bodyEl.contains(r.commonAncestorContainer)) return null;
+    const raw = sel.toString();
+    const text = raw.trim();
+    if (!text || /\n\s*\n/.test(text)) return null; // over a blank line it is more than one block
+    const upTo = document.createRange();
+    upTo.selectNodeContents(bodyEl);
+    upTo.setEnd(r.startContainer, r.startOffset);
+    const at = upTo.toString().length + (raw.length - raw.trimStart().length);
+    const all = document.createRange();
+    all.selectNodeContents(bodyEl);
+    // the words, with any run of space for any other; in the text the marks of the markup may stand between letters
+    // (a selection across **bold**, a link, a line that was wrapped)
+    const marks = '(?:\\*\\*|__|\\*|_|~|`|\\[\\[|\\]\\]|</?[a-zA-Z][^>\\n]*>)*';
+    const build = (between) => new RegExp([...text].map((c) => (/\s/.test(c) ? '\\s+' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join(between), 'g');
+    const found = (re, hay) => [...hay.matchAll(re)].filter((m) => m[0].length);
+    const onPage = found(build(''), all.toString());
+    const inText = found(build(marks), note.content);
+    // the nth time on the page is the nth in the text; when the two do not count alike, only a lone one in the text is sure
+    const m = onPage.length === inText.length ? inText[onPage.filter((x) => x.index < at).length] : inText.length === 1 ? inText[0] : undefined;
+    return m ? { from: m.index, to: m.index + m[0].length } : null;
+  }
+
+  /** The note's text was changed under the page: save it and draw the page again. */
+  async function rewritten() {
+    syncFromEditor();
+    if (!(await save())) return;
+    await paintView();
+    paintModeline();
+    void refreshSidebar();
+  }
+
   // Extract: the selection becomes a note of its own (in a modal, tagged with this note), and is replaced here
   // by a transclusion of it. Only the new note is saved; this one is saved as it always is.
-  async function extract(kind = 'transclude') {
-    if (!view || dialogEl.open) return;
-    const { from, to } = view.state.selection.main;
-    const text = view.state.sliceDoc(from, to);
+  // `loose` is selected text that could not be found in the source: it is made into a note, and the source is left alone.
+  async function extract(kind = 'transclude', range = null, loose = '') {
+    if (range && !view) makeEditor(); // read, not written: the editor holds the text to cut from
+    if (!loose && (!view || dialogEl.open)) return;
+    if (loose && dialogEl.open) return;
+    const { from, to } = range ?? (view ? view.state.selection.main : { from: 0, to: 0 });
+    const text = loose || view.state.sliceDoc(from, to);
     if (note.lock) return void paintModeline.toast('What is extracted would not be locked.');
     if (!text.trim()) return void paintModeline.toast('Select some text to extract.');
     syncFromEditor();
@@ -582,9 +643,11 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       source,
       commit: (n) => call('save_note', { note: n }),
       done: (title) => {
+        if (loose) return void refreshSidebar(); // nothing to replace: the selection was not found in the source
         const insert = kind === 'link' ? `[[${title}]]` : transcludeOf(title);
         view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
-        view.focus();
+        if (mode === 'view') enqueue(() => rewritten()); // read, not written: this note is saved and drawn again
+        else view.focus();
         void refreshSidebar();
       },
     });
@@ -1068,10 +1131,11 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     paintReplComposer();
     paintFeedBar();
     void paintModelBar();
+    void paintMeta();
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
-      if (!inAppInput) viewEl.querySelector('input[data-log-note][data-log-focus]')?.focus();
+      if (!inAppInput) focusLogInput(viewEl);
     }
   }
 
@@ -1278,6 +1342,107 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       setMessage('Copied the note.');
     } catch (e) {
       setMessage(`Could not copy: ${e}`);
+    }
+  }
+
+  // Copy To and Export To, on the right-click menu: the note's text as Markdown, Org or HTML, or the picture of its view
+  // as a PNG (note_export.rs). Copy To puts it on the clipboard; Export To asks where the file goes, and writes it there.
+  const FORMATS = [['md', 'Markdown', 'markdown-logo'], ['org', 'Org', 'tree-structure'], ['html', 'HTML', 'file-html']];
+  /** Only Rana and Markdown have text that converts. */
+  const hasText = () => !note.media && ['text/vnd.coqui', 'text/markdown'].includes(note.content_type);
+  const exportTitle = () => note.title.trim() || 'note';
+
+  /**
+   * Where the note's picture is taken, in CSS pixels: what is drawn of it on the screen, with a margin. The view is
+   * wider than the text and the note at least as tall as the view, so their boxes are mostly empty page: what is drawn is
+   * the lines of text and the boxes that stand out from the page (a background, a border, a picture). The header's bar
+   * is the app's, not the note's; the part scrolled out of sight is not on the screen to take.
+   */
+  function viewArea(margin = 24) {
+    const v = viewEl.getBoundingClientRect();
+    const { clientWidth: w, clientHeight: h } = document.documentElement;
+    const root = viewEl.querySelector(':scope > note') ?? viewEl;
+    // the header stays at the top of the view, over what is scrolled under it
+    const bar = root.querySelector(':scope > header')?.getBoundingClientRect();
+    const clip = { left: Math.max(0, v.left), top: Math.max(0, v.top, bar?.height ? bar.bottom : 0), right: Math.min(w, v.right), bottom: Math.min(h, v.bottom) };
+    const seen = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    const take = (r) => {
+      if (r.width < 1 || r.height < 1 || r.right <= clip.left || r.left >= clip.right || r.bottom <= clip.top || r.top >= clip.bottom) return;
+      seen.left = Math.min(seen.left, r.left);
+      seen.top = Math.min(seen.top, r.top);
+      seen.right = Math.max(seen.right, r.right);
+      seen.bottom = Math.max(seen.bottom, r.bottom);
+    };
+    const shows = (s) => (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent') || s.backgroundImage !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some((d) => s[`border${d}Style`] !== 'none' && parseFloat(s[`border${d}Width`]) > 0);
+    const line = document.createRange();
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.nodeType === 1 && n.parentElement === root && n.localName === 'header' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.nodeType === 3) {
+        if (!n.data.trim()) continue;
+        line.selectNodeContents(n);
+        for (const r of line.getClientRects()) take(r);
+      } else if (/^(img|svg|canvas|video|iframe|table|pre|hr|input|select|textarea|button)$/.test(n.localName) || shows(getComputedStyle(n))) {
+        take(n.getBoundingClientRect());
+      }
+    }
+    const r = seen.left === Infinity ? clip : {
+      left: Math.max(clip.left, seen.left - margin),
+      top: Math.max(clip.top, seen.top - margin),
+      right: Math.min(clip.right, seen.right + margin),
+      bottom: Math.min(clip.bottom, seen.bottom + margin),
+    };
+    return { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
+  }
+
+  /**
+   * Take the note's picture with `run(area)`. Meanwhile the footer follows the text, not the foot of the view, so a short
+   * note is not a picture of the empty page between them. (Export keeps it so while its dialog is open.)
+   */
+  async function pictured(run) {
+    viewEl.classList.add('pictured');
+    try {
+      return await run(viewArea());
+    } finally {
+      viewEl.classList.remove('pictured');
+    }
+  }
+
+  /** Copy: what is selected, or the whole note's text when nothing is. */
+  async function copyText(picked) {
+    if (!picked) return copyNote();
+    try {
+      await navigator.clipboard.writeText(picked);
+      setMessage('Copied.');
+    } catch (e) {
+      setMessage(`Could not copy: ${e}`);
+    }
+  }
+
+  /** Copy To ▸ `to` (`md`, `org`, `html` or `png`). */
+  async function copyAs(to, label) {
+    syncFromEditor();
+    try {
+      if (to === 'png') await pictured((area) => call('copy_view_png', { area }));
+      else await navigator.clipboard.writeText(await call('note_as', { content: note.content, contentType: note.content_type, title: exportTitle(), to }));
+      setMessage(`Copied the note as ${label}.`);
+    } catch (e) {
+      setMessage(`Could not copy: ${e}`);
+    }
+  }
+
+  /** Export To ▸ `to`: a file the user picks. A locked note is not written out: the file would not be locked. */
+  async function exportAs(to, label) {
+    if (note.lock) return void paintModeline.toast('What is exported would not be locked.');
+    syncFromEditor();
+    try {
+      const done = to === 'png'
+        ? await pictured((area) => call('export_view_png', { title: exportTitle(), area }))
+        : await call('export_note', { content: note.content, contentType: note.content_type, title: exportTitle(), to });
+      if (done) setMessage(`Exported as ${label} to ${done.path}.`);
+    } catch (e) {
+      setMessage(`Could not export: ${e}`);
     }
   }
 
@@ -1628,6 +1793,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       if (ticket !== previewTicket || !split) return;
       bodyEl.innerHTML = html;
       decorate(bodyEl);
+      void paintMeta();
     } catch {
       /* keep the last drawing */
     }
@@ -1810,6 +1976,30 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       return setMessage(String(e));
     }
     await showBlank();
+  }
+
+  /** The type chip of the footer: the note's text is written in the markup of `type`, and it is saved as one. No asking:
+   *  what a format cannot say is lost the same way every time (see `rana::convert`). */
+  async function convertTo(type) {
+    if (dialogEl.open) return;
+    syncFromEditor();
+    const from = note.content_type;
+    let out;
+    try {
+      out = await call('convert_text', { content: note.content, from, to: type, title: note.title });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    note.content = out;
+    note.content_type = type;
+    typeSelect.value = type;
+    setEditorText(out, { fresh: true });
+    setLanguage();
+    toolbar.hidden = !isMarkupType(type);
+    if (!(await save())) return;
+    await paintView();
+    paintModeline();
+    void refreshSidebar();
   }
 
   /** `:backups`: every vault's backups, to restore one as a new vault. */
@@ -2099,14 +2289,62 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   }
 
   /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
-  async function newNote() {
+  async function newNote(withTags = []) {
     stage.close();
     if (!(await save())) return;
-    putOnPage(blankNote(), { saved: false });
+    putOnPage({ ...blankNote(), tags: [...withTags] }, { saved: false });
     mode = 'view';
     viewEl.hidden = true;
     enterEdit();
     await refreshSidebar();
+  }
+
+  // Right-click on the note as it is read. It offers what the File menu and the toolbar do, by the same functions
+  // (newNote, extract, copyNote, deleteNote), so there is one of each. The editor has no menu of its own yet: it will be another.
+  let releaseHeld = () => {};
+  if (!capture) {
+    const showContextMenu = (x, y) => {
+      if (mode !== 'view' || dialogEl.open) return;
+      const read = readSelectionRange(); // what is selected in the page, found in the text: Extract replaces it in place
+      const sel = window.getSelection();
+      const picked = sel && !sel.isCollapsed && sel.rangeCount && bodyEl.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.toString().trim() : '';
+      openContextMenu(x, y, [
+        { label: 'New Note', icon: 'note-pencil', act: () => enqueue(() => newNote()) },
+        // tagged with this note, as Extract's note is (TiddlyWiki's "new here"): this note lists it among its tagged
+        { label: 'New Tagged Note', icon: 'tag', disabled: !note.title.trim(), act: () => enqueue(() => newNote([note.title.trim()])) },
+        ...(picked ? [{ label: 'Extract', icon: 'hand-withdraw', disabled: note.lock, act: () => enqueue(() => (read ? extract('transclude', read) : extract('transclude', null, picked))) }] : []),
+        '-',
+        { label: 'Copy', icon: 'copy', title: picked ? 'Copy what is selected' : 'Copy the note’s text', act: () => enqueue(() => copyText(picked)) },
+        { label: 'Copy To', icon: 'clipboard-text', items: [
+          ...FORMATS.map(([to, label, ic]) => ({ label, icon: ic, disabled: !hasText(), act: () => enqueue(() => copyAs(to, label)) })),
+          { label: 'PNG', icon: 'image', act: () => enqueue(() => copyAs('png', 'PNG')) },
+        ] },
+        { label: 'Export To', icon: 'export', items: [
+          ...FORMATS.map(([to, label, ic]) => ({ label: `${label}…`, icon: ic, disabled: !hasText() || !!note.lock, act: () => enqueue(() => exportAs(to, label)) })),
+          { label: 'PNG…', icon: 'image', disabled: !!note.lock, act: () => enqueue(() => exportAs('png', 'PNG')) },
+        ] },
+        '-',
+        { label: 'Delete', icon: 'trash', danger: true, act: () => enqueue(deleteNote) },
+      ]);
+    };
+    // The menu opens when the button is let go, not when it goes down. Some systems say `contextmenu` on the press
+    // (macOS) and some on the release (Windows): so the press is noted, and the menu waits for the release if it is
+    // still held when the page is told.
+    let held = false;
+    viewEl.addEventListener('mousedown', (e) => {
+      held = e.button === 2 || (e.button === 0 && e.ctrlKey);
+      if (held && !e.target.closest?.('a, input, textarea, select, dialog')) e.preventDefault(); // the press leaves the selection as it is
+    });
+    const letGo = () => { held = false; };
+    document.addEventListener('mouseup', letGo, true);
+    releaseHeld = () => document.removeEventListener('mouseup', letGo, true);
+    viewEl.addEventListener('contextmenu', (e) => {
+      if (mode !== 'view' || dialogEl.open || e.target.closest?.('a, input, textarea, select, dialog')) return;
+      e.preventDefault();
+      const { clientX: x, clientY: y } = e;
+      if (!held) return showContextMenu(x, y);
+      document.addEventListener('mouseup', () => showContextMenu(x, y), { once: true });
+    });
   }
 
   // `:mcp` shows whether the MCP server is on, with the address and token a client needs; `:mcp on` and `:mcp off` switch it,
@@ -2433,6 +2671,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     chat.dropLlmComposer();
     document.removeEventListener('keydown', onEscape, true);
     document.removeEventListener('keydown', onKey);
+    releaseHeld();
     document.removeEventListener('paste', onDocumentPaste);
     document.removeEventListener('click', onExternalLink);
     document.removeEventListener('auxclick', onExternalLink);

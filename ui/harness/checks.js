@@ -2,6 +2,7 @@
 // the fake backend slow or failing, and says what it expects. A check is `[name, passed, detail]`.
 
 import { EditorView } from 'codemirror';
+import { ensureSyntaxTree } from '@codemirror/language';
 import { startCompletion, currentCompletions } from '@codemirror/autocomplete';
 import { redo, undo } from '@codemirror/commands';
 import { Vim, getCM } from '@replit/codemirror-vim';
@@ -33,6 +34,145 @@ export async function runChecks() {
   bar.find((b) => b.getAttribute('aria-label') === 'Highlight').click();
   await wait(50);
   check('toolbar: and a second press takes it off', editor().state.doc.toString() === 'a word here', editor().state.doc.toString());
+  // Extract is offered for a selection across marks and a wrapped line, found in the text between its marks
+  if (editing()) await escEsc();
+  seed('M', 'Marked', 'plain **bold** text and\nwrapped _it_ end');
+  await command('open Marked');
+  await wait(250);
+  $('#note-view .note-body').innerHTML = '<p>plain <strong>bold</strong> text and wrapped <em>it</em> end</p>';
+  const pickAcross = async (a, ao, b, bo) => {
+    const rg = document.createRange();
+    rg.setStart(a, ao);
+    rg.setEnd(b, bo);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(rg);
+    $('#note-view .note-body').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 9, clientY: 9 }));
+    await wait(50);
+    const has = $$('.context-menu > button').some((b2) => b2.textContent.trim() === 'Extract');
+    $('.context-menu')?.hidePopover();
+    return has;
+  };
+  const pp = $('#note-view .note-body p');
+  check('context menu: Extract for a selection across bold', await pickAcross(pp.firstChild, 2, pp.querySelector('strong').firstChild, 4), 'no Extract');
+  check('context menu: Extract for a selection over a wrapped line and italics', await pickAcross(pp.childNodes[2], 1, pp.querySelector('em').firstChild, 2), 'no Extract');
+  window.getSelection().removeAllRanges();
+  M().notes.delete('M');
+  await command('close');
+  await wait(100);
+
+  // right-click on the page: New Note, New Tagged Note, Copy, Copy To, Export To, Delete; Extract only with text selected; none in the editor
+  if (editing()) await escEsc();
+  seed('L', 'Light', 'one two three\n\nfour two five');
+  await command('open Light');
+  await wait(200);
+  const ctx = () => $$('.context-menu > button');
+  const rightClick = async (target) => {
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    await wait(50);
+  };
+  await rightClick($('#note-view .note-body'));
+  check('context menu: no Extract without a selection', ctx().map((b) => b.textContent.trim()).join() === 'New Note,New Tagged Note,Copy,Copy To,Export To,Delete', ctx().map((b) => b.textContent));
+  $('.context-menu')?.hidePopover();
+  // where the system says `contextmenu` on the press, the menu waits for the release
+  const body = $('#note-view .note-body');
+  body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2, clientX: 40, clientY: 40 }));
+  body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 }));
+  await wait(50);
+  const onPress = ctx().length;
+  body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2, clientX: 40, clientY: 40 }));
+  await wait(50);
+  check('context menu: it opens on the release of the button, not the press', onPress === 0 && ctx().length === 6, { onPress, onRelease: ctx().length });
+  $('.context-menu')?.hidePopover();
+  const para =[...$('#note-view .note-body').querySelectorAll('p')][1];
+  const sr = document.createRange();
+  sr.setStart(para.firstChild, 5);
+  sr.setEnd(para.firstChild, 8);
+  window.getSelection().removeAllRanges();
+  window.getSelection().addRange(sr);
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 });
+  para.dispatchEvent(press);
+  await rightClick(para);
+  para.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2 }));
+  await wait(50);
+  check('context menu: the right press and the menu leave the selection as it was', press.defaultPrevented && window.getSelection().toString() === 'two', { prevented: press.defaultPrevented, selected: window.getSelection().toString() });
+  check('context menu: Extract is in with text selected', ctx().some((b) => b.textContent.trim() === 'Extract'), ctx().map((b) => b.textContent));
+  $('.context-menu')?.hidePopover();
+  window.getSelection().removeAllRanges();
+  await rightClick($('#note-view .note-body'));
+  // Copy To and Export To open a menu beside them, on hover; a choice there closes both
+  const sub = () => $$('.context-submenu > button').map((b) => b.textContent.trim());
+  const item = (label) => ctx().find((b) => b.textContent.trim() === label);
+  item('Copy To').dispatchEvent(new MouseEvent('mouseenter'));
+  await wait(50);
+  check('context menu: Copy To offers Markdown, Org, HTML and PNG', sub().join() === 'Markdown,Org,HTML,PNG' && $('.context-menu').matches(':popover-open'), sub());
+  item('Export To').dispatchEvent(new MouseEvent('mouseenter'));
+  await wait(50);
+  check('context menu: Export To offers the same, each asking where, and only one submenu is open', sub().join() === 'Markdown…,Org…,HTML…,PNG…' && $$('.context-submenu').length === 1, sub());
+  M().calls.length = 0;
+  $$('.context-submenu > button').find((b) => b.textContent.trim() === 'Org…').click();
+  await wait(150);
+  const exported = M().calls.find((c) => c[0] === 'export_note')?.[1];
+  check('context menu: Export To ▸ Org writes the note as Org, where the user picks, and says where', !$('.context-menu') && exported?.to === 'org' && exported.content === M().notes.get('L').content && exported.contentType === 'text/vnd.coqui' && message().includes('/tmp/Light.org'), { exported, message: message() });
+  await rightClick($('#note-view .note-body'));
+  item('Copy To').click();
+  await wait(50);
+  check('context menu: a press on Copy To opens it too, with the first of it focused', document.activeElement?.textContent.trim() === 'Markdown', document.activeElement?.textContent);
+  key(document.activeElement, 'ArrowLeft');
+  await wait(50);
+  check('context menu: the left arrow closes the submenu, back on Copy To, and leaves the menu open', !$('.context-submenu') && document.activeElement === item('Copy To') && $('.context-menu')?.matches(':popover-open'), document.activeElement?.textContent);
+  item('Copy To').click();
+  await wait(50);
+  M().calls.length = 0;
+  M().delay.copy_view_png = () => 300; // the page is measured while its picture is being taken
+  $$('.context-submenu > button').find((b) => b.textContent.trim() === 'PNG').click();
+  await wait(100);
+  const area = M().calls.find((c) => c[0] === 'copy_view_png')?.[1]?.area;
+  const r = $('#note-view').getBoundingClientRect();
+  const holds = (b) => area && b.left >= area.x && b.top >= area.y && b.right <= area.x + area.width && b.bottom <= area.y + area.height;
+  const textBox = $('#note-view .note-body p').getBoundingClientRect();
+  const meta = $('#note-view .note-meta').getBoundingClientRect();
+  const headerBar = $('#note-view > note > header').getBoundingClientRect();
+  check('context menu: Copy To ▸ PNG takes what is drawn of the note, its text and its footer, within the view', area && holds(meta) && area.y <= textBox.top && area.x >= r.left && area.x + area.width <= r.right, { area, meta, view: r });
+  check('context menu: and not the empty page around it: the header bar, the room between the text and the footer, and under it', area && area.y >= headerBar.bottom && meta.top - textBox.bottom < 200 && area.y + area.height <= meta.bottom + 24.5, { area, headerBar, text: textBox, meta });
+  await wait(300);
+  delete M().delay.copy_view_png;
+  check('context menu: and then the footer is back at the foot of the view', !$('#note-view').classList.contains('pictured') && message() === 'Copied the note as PNG.', message());
+  await rightClick($('#note-view .note-body'));
+  item('Delete').click();
+  await wait(150);
+  check('context menu: Delete asks in a modal before it deletes', $('dialog[open]') && M().notes.has('L'), 'no dialog');
+  $('dialog[open] button[type=button]')?.click();
+  await wait(100);
+  key(document.body, 'i');
+  await wait(200);
+  await rightClick($('#note-edit'));
+  check('context menu: none in the editor', !$('.context-menu'), 'a menu opened');
+  await escEsc();
+  // the footer's type chip lists what the note can be converted to, and converting asks first
+  await wait(200);
+  const typeChip = () => $$('.note-meta-label').find((l) => l.textContent === 'type')?.nextElementSibling.querySelector('button');
+  typeChip()?.click();
+  await wait(50);
+  check('convert: the type chip of a Rana note offers Markdown', ctx().map((b) => b.textContent.trim()).join() === 'Convert to Markdown', ctx().map((b) => b.textContent));
+  ctx()[0]?.click();
+  await wait(400);
+  check('convert: choosing it rewrites the text, changes the type and saves, with no question', M().notes.get('L').content_type === 'text/markdown' && M().notes.get('L').content.startsWith('MD:one two'), M().notes.get('L'));
+  typeChip()?.click();
+  await wait(50);
+  check('convert: and the Markdown note offers Rana', ctx().map((b) => b.textContent.trim()).join() === 'Convert to Rana', ctx().map((b) => b.textContent));
+  $('.context-menu')?.hidePopover();
+  // New Tagged Note: a blank note in the editor, tagged with this note's title, whether or not this note has tags
+  await rightClick($('#note-view .note-body'));
+  const newTagged = ctx().find((b) => b.textContent.trim() === 'New Tagged Note');
+  check('context menu: New Tagged Note is on for a note with no tags', newTagged && !newTagged.disabled && M().notes.get('L').tags.length === 0, newTagged?.disabled);
+  newTagged?.click();
+  await wait(200);
+  check('context menu: New Tagged Note starts a note tagged with this note’s title', editing() && title() === '' && !!$('button[title="Remove Light"]'), { editing: editing(), title: title() });
+  await escEsc();
+  M().notes.delete('L');
+  await command('close');
+  await wait(100);
+
   // a path being typed in an <image> is completed from the folder; Tab takes one, and a folder opens the list again
   setDoc('<image path="/Pi');
   editor().dispatch({ selection: { anchor: editor().state.doc.length } });

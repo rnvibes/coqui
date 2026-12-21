@@ -55,6 +55,7 @@ mod script;
 mod search;
 mod shell;
 mod note;
+mod note_export;
 mod notes_panel;
 mod ui_state;
 mod pages;
@@ -180,6 +181,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             perf::performance_report,
             perf::performance_shown,
             content_type::content_types,
+            content_type::convert_text,
             fonts::system_fonts,
             citation::ensure_citation,
             citation::entry_types,
@@ -273,6 +275,10 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             html_export::export_list,
             html_export::export_pages,
             html_export::export_html,
+            note_export::note_as,
+            note_export::export_note,
+            note_export::copy_view_png,
+            note_export::export_view_png,
             note::save_note,
             locked::lock_note,
             locked::lock_open,
@@ -300,6 +306,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             vault::set_last_viewed_file,
             vault::get_last_viewed_file,
             note::list_notes,
+            note::note_meta,
             notes_panel::notes_panel_list,
             notes_panel::notes_panel_fields,
             notes_panel::notes_panel_tags,

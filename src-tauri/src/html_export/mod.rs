@@ -58,8 +58,8 @@ pub struct Made {
 
 #[derive(Serialize)]
 pub struct Written {
-    path: String,
-    bytes: usize,
+    pub(crate) path: String,
+    pub(crate) bytes: usize,
 }
 
 fn err(e: rusqlite::Error) -> String {
@@ -319,8 +319,16 @@ fn document(conn: &Connection, title: &str, made: Vec<Made>, source: bool, code_
     ))
 }
 
+/// A file name for `title`, with `ext`: what no system allows in a name is a `-`, and an empty one is `notes`.
+pub(crate) fn file_name(title: &str, ext: &str) -> String {
+    let name: String = title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c }).take(80).collect();
+    let name = name.trim_matches(['.', ' ']);
+    format!("{}.{ext}", if name.is_empty() { "notes" } else { name })
+}
+
 /// Write the file whole, or leave what was there: it is private, so only its owner may read it.
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: impl AsRef<[u8]>) -> Result<(), String> {
+    let text = text.as_ref();
     use std::io::Write;
     let name = path.file_name().ok_or("that is not the name of a file")?.to_string_lossy();
     let part = path.with_file_name(format!(".{name}.{}", uuid::Uuid::new_v4().simple()));
@@ -330,7 +338,7 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&part)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(text)?;
         file.sync_all()?;
         std::fs::rename(&part, path)
     })();
@@ -373,9 +381,7 @@ pub async fn export_html<R: Runtime>(app: AppHandle<R>, state: crate::session::V
             let guard = crate::vault::hold(&session);
             document(&guard.as_ref().ok_or_else(crate::note::no_vault)?.conn, &title, pages, source, &code_style)?
         };
-        let name: String = title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c }).take(80).collect();
-        let name = name.trim_matches(['.', ' ']);
-        let name = format!("{}.html", if name.is_empty() { "notes" } else { name });
+        let name = file_name(&title, "html");
         let Some(to) = app.dialog().file().set_title("Export as HTML").add_filter("HTML", &["html"]).set_file_name(name).blocking_save_file() else {
             return Ok(None);
         };
