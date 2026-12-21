@@ -11,8 +11,11 @@ export const SETTINGS_ID = 'builtin:settings';
 export const SETTINGS_TITLE = '@:/settings';
 export const THEME_KEY = 'theme';
 export const SIDEBAR_ICON_KEY = 'ui.sidebar-icon-size';
-/** How wide a note's text grows before it stops, in px; unset is the theme's `--measure`. */
+/** How wide a note's text grows before it stops, in px; unset is `DEFAULT_TEXT_WIDTH`. */
 export const TEXT_WIDTH_KEY = 'ui.text-width';
+export const DEFAULT_TEXT_WIDTH = 1280;
+/** `true`: a note's text is as wide as the view, whatever the text width says. */
+export const TEXT_FULL_WIDTH_KEY = 'ui.text-full-width';
 /** How a title is written around the Notes tree's mark: `tight` (a/b) or `spaced` (a / b). See title-spacing.js. */
 export const TITLE_SPACING_KEY = 'ui.title-spacing';
 /** What the window opens on: `journal`, today's journal (the default), or `blank`, a blank note. See note.js `land`. */
@@ -79,13 +82,31 @@ function formatSize(raw) {
   return /^-?\d*\.?\d+$/.test(s) ? `${s}px` : s;
 }
 
-/** The fields a theme puts on the settings note when it is picked: its id, every color, and its fonts. */
-export function themeFields(theme) {
+/**
+ * The fields a theme puts on the settings note when it is picked: its id and every color. Its fonts are not written: a
+ * font follows the theme until you choose your own in Fonts, and a font you chose stays when the theme changes. A font
+ * field that holds just what the theme it was set under says (as picking a theme once wrote them) is taken off, so that
+ * font follows the new theme; `fields` is the settings note as it is.
+ */
+export function themeFields(theme, fields = []) {
+  const byKey = new Map(fields.map((f) => [f.name, (f.text ?? '').toString().trim()]));
+  const was = themeById(themeIdOf(byKey));
   const out = { [THEME_KEY]: theme.id };
   for (const [token, value] of Object.entries(theme.colors)) out[COLOR_PREFIX + token] = value;
-  for (const [role, font] of Object.entries(theme.fonts)) {
-    for (const [prop, key] of FONT_PROPS) out[fontKey(role, prop)] = font[key] ?? '';
+  for (const role of Object.keys(FONT_ROLES)) {
+    for (const [prop, key] of FONT_PROPS) {
+      const name = fontKey(role, prop);
+      if (byKey.has(name) && byKey.get(name) === (was.fonts[role]?.[key] ?? '').toString().trim()) out[name] = '';
+    }
   }
+  return out;
+}
+
+/** Back to the theme as it comes: its colors, and every font its own again. */
+export function themeResetFields(theme) {
+  const out = { [THEME_KEY]: theme.id };
+  for (const [token, value] of Object.entries(theme.colors)) out[COLOR_PREFIX + token] = value;
+  for (const role of Object.keys(FONT_ROLES)) for (const [prop] of FONT_PROPS) out[fontKey(role, prop)] = '';
   return out;
 }
 
@@ -111,8 +132,8 @@ export function settingsVars(fields = []) {
   vars['--font-monospace-default'] = vars['--font-mono'];
   const iconSize = formatSize(byKey.get(SIDEBAR_ICON_KEY));
   if (iconSize) vars['--sidebar-icon-size'] = iconSize;
-  const textWidth = formatSize(byKey.get(TEXT_WIDTH_KEY));
-  if (textWidth) vars['--measure'] = textWidth;
+  // the reading measure: the view's whole width, or the width asked for, or 1280px (a theme's own is narrower)
+  vars['--measure'] = byKey.get(TEXT_FULL_WIDTH_KEY) === 'true' ? 'none' : formatSize(byKey.get(TEXT_WIDTH_KEY)) || `${DEFAULT_TEXT_WIDTH}px`;
   if (vars['--aurora-1']) {
     for (const [key, prop] of [[AURORA_KEY, '--aurora-strength'], [AURORA_SPEED_KEY, '--aurora-speed'], [AURORA_WIDTH_KEY, '--aurora-width']]) {
       const n = Number.parseFloat(byKey.get(key));

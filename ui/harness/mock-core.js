@@ -17,7 +17,6 @@ if (new URLSearchParams(location.search).get('landing') === 'journal') {
   M.notes.set('builtin:settings', { id: 'builtin:settings', title: '@:/settings', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: 'ui.landing', text: 'blank' }] });
 }
 
-
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** The note a file was kept as, if it was: `same` unless the test says the file has changed since (`M.changed`). */
 const keptOf = (path) => {
@@ -124,6 +123,9 @@ const handlers = {
   capture_dirty: ({ dirty }) => { M.captureDirty = dirty; },
   capture_hide: () => { M.captureHidden = true; },
   session_note_changed: () => {},
+  // the fonts installed on the machine running the harness, as the app lists them (src-tauri/src/fonts.rs), so the font
+  // picker holds what it holds in the app
+  system_fonts: () => fetch('/__system-fonts').then((r) => (r.ok ? r.json() : []), () => []),
   session_show_main: () => {},
   list_vaults: () => [],
   list_backups: () => [{ vault: '/v/My notes.vault.db', folder: '/b', backups: [{ file: '/b/1', made: '2026-11-24T14:30:05Z', bytes: 3400000 }, { file: '/b/2', made: '2026-11-23T09:00:00Z', bytes: 900 }] }],

@@ -255,6 +255,30 @@ test('settings fields merge, update, and clear cleanly while preserving other fi
   ]);
 });
 
+test('a note\'s text is 1280px wide unless a width is set, and as wide as the view with Full width', async () => {
+  const { settingsVars } = await import('../settings.js');
+  assert.equal(settingsVars([]).vars['--measure'], '1280px');
+  assert.equal(settingsVars([{ name: 'ui.text-width', text: '720' }]).vars['--measure'], '720px');
+  assert.equal(settingsVars([{ name: 'ui.text-width', text: '720' }, { name: 'ui.text-full-width', text: 'true' }]).vars['--measure'], 'none');
+  assert.equal(settingsVars([{ name: 'ui.text-full-width', text: '' }]).vars['--measure'], '1280px');
+});
+
+test('a font you chose stays when the theme changes; one the theme wrote follows the new theme; reset gives the theme all of it', async () => {
+  const { settingsVars, themeFields, themeResetFields, themeById, mergeSettingFields } = await import('../settings.js');
+  const [nord, dracula] = [themeById('nord'), themeById('dracula')];
+  // a vault where picking Nord once wrote its fonts, and then the reading font was changed
+  let fields = mergeSettingFields([], { theme: 'nord', 'font.system.family': nord.fonts.system.family, 'font.mono.family': nord.fonts.mono.family, 'font.baseline.family': 'Charter, serif' });
+  fields = mergeSettingFields(fields, themeFields(dracula, fields));
+  const { vars } = settingsVars(fields);
+  assert.equal(vars['--accent'], dracula.colors.accent);
+  assert.equal(vars['--font-baseline'], 'Charter, serif');
+  assert.equal(vars['--font-mono'], dracula.fonts.mono.family);
+  assert.ok(!fields.some((f) => f.name === 'font.mono.family'), 'the theme’s own font is taken off the note');
+  fields = mergeSettingFields(fields, themeResetFields(dracula));
+  assert.equal(settingsVars(fields).vars['--font-baseline'], dracula.fonts.baseline.family);
+  assert.ok(!fields.some((f) => f.name.startsWith('font.')));
+});
+
 test('settings are the theme picked, its palette and fonts, with what the note lacks taken from the theme', async () => {
   const { settingsVars, themeFields, themeById, themeIdOf, firstFontName, FONT_ROLES, DEFAULT_THEME } = await import('../settings.js');
   const { THEMES } = await import('../themes.js');
@@ -269,10 +293,11 @@ test('settings are the theme picked, its palette and fonts, with what the note l
   const none = settingsVars([]);
   assert.equal(none.theme.id, DEFAULT_THEME);
   assert.equal(none.vars['--accent'], themeById(DEFAULT_THEME).colors.accent);
-  // picking a theme puts all of it on the note; one color changed after is that color only
+  // picking a theme puts its colors on the note, not its fonts, which follow it; one color changed after is that color only
   const nord = themeById('nord');
   const fields = Object.entries(themeFields(nord)).filter(([, v]) => v).map(([name, text]) => ({ name, text }));
-  assert.ok(fields.some((f) => f.name === 'color.accent') && fields.some((f) => f.name === 'font.mono.family'));
+  assert.ok(fields.some((f) => f.name === 'color.accent') && !fields.some((f) => f.name.startsWith('font.')));
+  assert.equal(settingsVars(fields).vars['--font-mono'], nord.fonts.mono.family);
   const mine = settingsVars([...fields.filter((f) => f.name !== 'color.accent'), { name: 'color.accent', text: '#ff0000' }, { name: 'font.baseline.size', text: '18' }]);
   assert.equal(mine.vars['--accent'], '#ff0000');
   assert.equal(mine.vars['--bg-surface'], nord.colors['bg-surface']);

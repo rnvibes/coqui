@@ -1166,6 +1166,11 @@
     min-width: 0;
   }
 
+  .settings-row > input[type="checkbox"] {
+    justify-self: start;
+    margin: 0;
+  }
+
   .settings-row input[type="color"] {
     width: 2.4rem;
     height: 1.5rem;

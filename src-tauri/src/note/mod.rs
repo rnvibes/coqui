@@ -683,9 +683,13 @@ pub fn is_builtin_id(id: &str) -> bool {
 /// A note the app ships is the app's to change, not the user's: the guides, and the help to come. Its page is shown with
 /// no editor, and what a person does to change it (a save, a ticked box, a bound input) is refused; a copy of it is theirs.
 /// A template is the exception: a template is shipped to be edited, and what it makes follows. (The app itself writes
-/// these notes as it must, below this: `ui/apps-own.js` says the same for the page.)
+/// these notes as it must, below this: `ui/apps-own.js` says the same for the page.) The settings and the chat defaults
+/// are not shipped writing but the app's data, which Settings saves as you change it: they are never read-only.
 pub fn is_read_only(id: &str, content_type: &str) -> bool {
-    is_builtin_id(id) && content_type != crate::content_type::TEMPLATE
+    is_builtin_id(id)
+        && content_type != crate::content_type::TEMPLATE
+        && id != crate::builtin::SETTINGS_ID
+        && id != crate::builtin::CHAT_DEFAULTS_ID
 }
 
 /// Refuse a change a person makes to a note that `is_read_only`.

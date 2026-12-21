@@ -5,6 +5,7 @@
 //                                http://localhost:1430/harness/run.html?suite=recording
 
 import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -24,12 +25,32 @@ const record = {
   },
 };
 
+// the fonts installed here, asked of macOS the way the app asks (src-tauri/src/fonts.rs); none elsewhere
+const systemFonts = {
+  name: 'harness-system-fonts',
+  configureServer(server) {
+    let fonts = null;
+    server.middlewares.use('/__system-fonts', (req, res) => {
+      if (fonts === null) {
+        try {
+          const out = execFileSync('osascript', ['-l', 'JavaScript', '-e', 'ObjC.import("AppKit"); JSON.stringify(ObjC.deepUnwrap($.NSFontManager.sharedFontManager.availableFontFamilies))'], { encoding: 'utf8' });
+          fonts = [...new Set(JSON.parse(out).filter((f) => !f.startsWith('.')))].sort();
+        } catch {
+          fonts = [];
+        }
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(fonts));
+    });
+  },
+};
+
 export default {
   root: here('..'),
   base: './',
   clearScreen: false,
   cacheDir: here('../../node_modules/.vite-harness'),
-  plugins: [record],
+  plugins: [record, systemFonts],
   resolve: {
     alias: {
       '@tauri-apps/api/core': here('mock-core.js'),

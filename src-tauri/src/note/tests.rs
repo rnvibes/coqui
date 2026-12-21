@@ -2325,4 +2325,10 @@ fn a_note_the_app_ships_cannot_be_changed_by_a_person_unless_it_is_a_template() 
         assert!(refuse_apps_own(&conn, id).is_ok(), "{id}");
     }
     assert!(is_read_only("builtin:guide", crate::content_type::NOTE) && !is_read_only("mine", crate::content_type::NOTE));
+    // the settings are the app's data, saved from Settings: a theme picked must reach the vault
+    put(crate::builtin::SETTINGS_ID, crate::builtin::SETTINGS_TITLE, crate::content_type::NOTE);
+    put(crate::builtin::CHAT_DEFAULTS_ID, "Chat defaults", crate::content_type::NOTE);
+    for id in [crate::builtin::SETTINGS_ID, crate::builtin::CHAT_DEFAULTS_ID] {
+        assert!(refuse_apps_own(&conn, id).is_ok(), "{id}");
+    }
 }

@@ -8,8 +8,8 @@ import { THEMES } from './themes.js';
 import { createModels, stateBadge } from './settings-models.js';
 import { performancePage } from './performance-page.js';
 import {
-  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY, TITLE_SPACING_KEY, LANDING_KEY,
-  applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf,
+  AURORA_KEY, AURORA_SPEED_KEY, AURORA_WIDTH_KEY, COLOR_GROUPS, COLOR_PREFIX, FONT_ROLES, SIDEBAR_ICON_KEY, TEXT_WIDTH_KEY, TEXT_FULL_WIDTH_KEY, DEFAULT_TEXT_WIDTH, TITLE_SPACING_KEY, LANDING_KEY,
+  applySettings, fontKey, mergeSettingFields, readSettings, saveSettings, settingsVars, themeById, themeFields, themeIdOf, themeResetFields,
 } from './settings.js';
 import { DEFAULT_TITLE_SPACING } from './title-spacing.js';
 
@@ -134,6 +134,18 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
     return box;
   }
 
+  /** A setting that is on (`true`) or off (unset). `onToggle(on)` runs as it is changed, before it is saved. */
+  function toggle(key, onToggle = () => {}) {
+    const input = el('input', '', { type: 'checkbox' });
+    input.dataset.setting = key;
+    input.checked = value(key) === 'true';
+    input.addEventListener('change', () => {
+      onToggle(input.checked);
+      void save({ [key]: input.checked ? 'true' : '' });
+    });
+    return input;
+  }
+
   function text(key, placeholder) {
     const input = el('input', '', { type: 'text', placeholder, className: 'settings-text' });
     input.value = value(key);
@@ -158,8 +170,13 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
       row('Letter spacing', text(fontKey(role, 'letter-spacing'), '0')),
       row('Weight', weight),
     ];
-    // how wide a note's text may grow; unset, the theme's measure (Folio: the narrower of 46rem and 68 characters)
-    if (role === 'baseline') rows.push(row('Text width', range(TEXT_WIDTH_KEY, 480, 1600, 16, String(measureNow()), 'px')));
+    // how wide a note's text may grow: unset, 1280px; Full width, as wide as the view, and the slider has no say
+    if (role === 'baseline') {
+      const width = range(TEXT_WIDTH_KEY, 480, 1600, 16, String(DEFAULT_TEXT_WIDTH), 'px');
+      const slider = width.querySelector('input');
+      slider.disabled = value(TEXT_FULL_WIDTH_KEY) === 'true';
+      rows.push(row('Text width', width), row('Full width', toggle(TEXT_FULL_WIDTH_KEY, (on) => (slider.disabled = on))));
+    }
     if (props.smoothing) {
       const smooth = select(SMOOTHING, value(fontKey(role, 'smoothing')));
       smooth.addEventListener('change', () => void save({ [fontKey(role, 'smoothing')]: smooth.value }));
@@ -187,20 +204,6 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
     return [grid];
   };
 
-  /** How wide a note's text is let grow now, in px: what the theme's measure comes to in the reading font. */
-  const measureNow = () => {
-    const view = document.getElementById('note-view');
-    if (!view) return 736;
-    // outside the note view, so nothing watching it sees a change; `ch` is read in the note's own font
-    const { fontFamily, fontSize, fontWeight } = getComputedStyle(view);
-    const probe = el('div', '');
-    Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', maxWidth: 'var(--measure, 46rem)', fontFamily, fontSize, fontWeight });
-    document.body.append(probe);
-    const px = Number.parseFloat(getComputedStyle(probe).maxWidth);
-    probe.remove();
-    return Number.isFinite(px) ? Math.round(px) : 736;
-  };
-
   const theme = () => themeById(themeIdOf(new Map(fields.map((f) => [f.name, f.text]))));
 
   /** What each page holds: its controls, as nodes. */
@@ -222,16 +225,16 @@ export function createSettingsPanel({ call, setMessage, confirm, onAddModel, sho
       const pick = select(THEMES.map((x) => [x.id, `${x.label}${x.scheme === 'dark' ? ' (dark)' : ''}`]), t.id);
       pick.dataset.setting = 'theme';
       pick.addEventListener('change', async () => {
-        await save(themeFields(themeById(pick.value)));
+        await save(themeFields(themeById(pick.value), fields));
         draw();
       });
       const reset = el('button', 'Reset colors and fonts', { type: 'button', className: 'settings-reset' });
       reset.addEventListener('click', async () => {
-        await save(themeFields(t));
+        await save(themeResetFields(t));
         draw();
       });
       return withPreview(
-        el('p', 'A theme is a palette and three fonts. Picking one sets all of them; Palette and Fonts change one at a time after that.', { className: 'settings-hint' }),
+        el('p', 'A theme is a palette, and three fonts for as long as you keep its own. Picking one sets its colors; a font you chose in Fonts stays. Palette and Fonts change one at a time.', { className: 'settings-hint' }),
         section('', row('Theme', pick), reset),
       );
     },

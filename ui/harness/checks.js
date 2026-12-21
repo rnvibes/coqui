@@ -345,7 +345,7 @@ export async function runChecks() {
     await wait(200);
     const kept = M().notes.get('builtin:settings');
     const field = (name) => kept?.fields.find((f) => f.name === name)?.text;
-    check('settings: a theme picked puts its colors and fonts on the settings note and on the page', field('theme') === 'nord' && field('color.accent') === '#88c0d0' && !!field('font.mono.family') && accent() === '#88c0d0' && document.documentElement.dataset.scheme === 'dark', { fields: kept?.fields?.slice(0, 5), accent: accent() });
+    check('settings: a theme picked puts its colors on the settings note and on the page; its fonts follow it, unwritten', field('theme') === 'nord' && field('color.accent') === '#88c0d0' && !field('font.mono.family') && accent() === '#88c0d0' && document.documentElement.dataset.scheme === 'dark', { fields: kept?.fields?.slice(0, 5), accent: accent() });
     await go('palette');
     check('settings: a page picked in the menu is shown, and marked', shown() === 'palette' && $('aside .settings-menu [aria-current="page"]')?.dataset.settingsPage === 'palette' && !!$('#stage-view .settings-preview'));
     const swatch = $('#stage-view input[type=color][data-color="accent"]');
