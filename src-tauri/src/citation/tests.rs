@@ -138,3 +138,29 @@ fn a_reference_typed_in_the_library_form_is_a_note_of_no_file() {
     let types = entry_types();
     assert!(types.types.iter().any(|t| t == "article") && types.orders["article"].contains(&"journal".to_string()));
 }
+
+#[test]
+fn a_moved_file_finds_its_reference_and_a_file_joins_the_one_its_doi_made() {
+    let conn = crate::db::open_scratch().unwrap();
+    let dir = std::env::temp_dir().join(format!("coqui-cite-dupes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (first, moved) = (dir.join("a.pdf"), dir.join("b.pdf"));
+    std::fs::write(&first, "%PDF the same bytes").unwrap();
+    std::fs::write(&moved, "%PDF the same bytes").unwrap();
+    let (first, moved) = (first.to_string_lossy().to_string(), moved.to_string_lossy().to_string());
+
+    let mut work = Citation { entry_type: "article".into(), ..Citation::default() };
+    work.set("title", "Guidelines for Human-AI Interaction");
+    work.set("doi", "10.1145/ABC");
+    let title = create_reference(&conn, "", &work).unwrap();
+
+    let mut scanned = work.clone();
+    scanned.set("doi", "10.1145/abc");
+    assert_eq!(super::same_work(&conn, &scanned).unwrap().map(|c| c.key), Some(title.clone()));
+    scanned.set("title", "A paper that only cites it");
+    assert_eq!(super::same_work(&conn, &scanned).unwrap(), None);
+
+    assert_eq!(super::find_citation_for_file(&conn, &first).unwrap(), None);
+    super::attach_file(&conn, &title, &first).unwrap();
+    assert_eq!(super::find_citation_for_file(&conn, &moved).unwrap(), Some(title));
+}

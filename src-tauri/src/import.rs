@@ -29,6 +29,11 @@ pub const CAPTURED_PATH: &str = "coqui:captured-path";
 /// says whether the file is the one already kept. (An image note's bytes are kept, and hashed, in the row itself.)
 pub const CAPTURED_SHA256: &str = "coqui:captured-sha256";
 
+/// When a file was brought in, and how its text was made: `prefab` (a routine for its kind), `model` (marked up by the
+/// model) or `verbatim` (as it was).
+pub const CAPTURED_AT: &str = "coqui:captured-at";
+pub const CAPTURED_BY: &str = "coqui:captured-by";
+
 /// The 1-based page number of a PDF soft-imported via the viewer.
 pub const CAPTURED_PAGE: &str = "coqui:captured-page";
 
@@ -329,6 +334,8 @@ pub fn import_file_page_in(conn: &Connection, path: &str, page: Option<usize>, m
         let mut fields = vec![
             FieldIn { name: CAPTURED_PATH.into(), text: path.to_string() },
             FieldIn { name: CAPTURED_SHA256.into(), text: hash },
+            FieldIn { name: CAPTURED_AT.into(), text: jiff::Timestamp::now().to_string() },
+            FieldIn { name: CAPTURED_BY.into(), text: "prefab".into() },
         ];
         if let Some((field_name, num)) = section {
             fields.push(FieldIn { name: field_name.into(), text: num.to_string() });
@@ -438,6 +445,28 @@ pub fn import_file(state: crate::session::VaultState, path: String, page: Option
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     import_file_page_in(&session.conn, &path, page, MAX_IMAGE_BYTES, MAX_TEXT_BYTES)
+}
+
+/// A dropped or chosen file with a routine of its own: its note, and whether it was made now or already held.
+#[derive(serde::Serialize)]
+pub struct Brought {
+    pub id: String,
+    pub title: String,
+    pub created: bool,
+}
+
+fn bring_in(conn: &Connection, path: &str) -> Result<Brought, String> {
+    let count = || conn.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string());
+    let before = count()?;
+    let note = import_file_page_in(conn, path, None, MAX_IMAGE_BYTES, MAX_TEXT_BYTES)?;
+    Ok(Brought { id: note.id, title: note.title, created: count()? > before })
+}
+
+#[tauri::command(async)]
+pub fn import_dropped(state: crate::session::VaultState, path: String) -> Result<Brought, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    bring_in(&session.conn, &path)
 }
 
 /// Bring the image at `at` in the note `note_id` into the vault, and make the tag show it from there. `at` comes from

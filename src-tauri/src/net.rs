@@ -1,7 +1,8 @@
 //! The one way Coqui reaches the internet. Nothing else in the app opens a socket to a server, and a script, a chat or an
 //! MCP client cannot call this: a feed is fetched only by a command that names a note of the user's own, and the address is
 //! that note's field; models are searched for and downloaded only when the setup asks, and only at huggingface.co and where it
-//! redirects to (`model_setup::Hub`).
+//! redirects to (`model_setup::Hub`); and a DOI the user drops on the window is looked up at doi.org and where it redirects
+//! to (`citation::doi`).
 //!
 //! It is made hard to turn against the machine it runs on, or the network that machine is in:
 //!
@@ -189,6 +190,27 @@ pub fn open_file(address: &str, from: u64) -> Result<(bool, Box<dyn std::io::Rea
             }
             200 => return Ok((from == 0, Box::new(response.into_body().into_reader()))),
             206 if header("content-range").starts_with(&format!("bytes {from}-")) => return Ok((true, Box::new(response.into_body().into_reader()))),
+            other => return Err(format!("the server answered {other}")),
+        }
+    }
+    Err(format!("redirected more than {MAX_REDIRECTS} times"))
+}
+
+/// What doi.org says of `doi`, in the form `accept` names, of at most `max` bytes. Each hop of a redirect is checked.
+pub fn doi_record(doi: &str, accept: &str, max: u64) -> Result<String, String> {
+    let agent = agent();
+    let mut url = url::Url::parse("https://doi.org/").map_err(|e| e.to_string())?;
+    url.set_path(doi);
+    for _ in 0..=MAX_REDIRECTS {
+        checked(&url)?;
+        let mut response = agent.get(url.as_str()).header("Accept", accept).call().map_err(|e| describe(&e))?;
+        match response.status().as_u16() {
+            301 | 302 | 303 | 307 | 308 => {
+                let to = response.headers().get("location").and_then(|v| v.to_str().ok()).ok_or("redirected with nowhere to go")?;
+                url = url.join(to).map_err(|e| format!("redirected to something that is not an address: {e}"))?;
+            }
+            200 => return response.body_mut().with_config().limit(max).read_to_string().map_err(|e| describe(&e)),
+            404 => return Err(format!("doi.org does not know {doi}")),
             other => return Err(format!("the server answered {other}")),
         }
     }

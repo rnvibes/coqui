@@ -1,6 +1,7 @@
 import { showBackups } from './backups.js';
 import { showExport } from './html-export.js';
-import { importFiles } from './import-files.js';
+import { choosePaths, importPaths } from './import-files.js';
+import { libraryTakes } from './library-add.js';
 import { askKeyring, buildInlineUnlock, buildOpenBar, buildUnlock } from './locked.js';
 import { APPS_OWN_MESSAGE, isAppsOwn } from './apps-own.js';
 import { createNoteLocks, keepsPage } from './note-locks.js';
@@ -1853,25 +1854,66 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   /** File ▸ Import File / Import Folder: the note being written is saved first; one note imported is opened. */
   async function importFromMenu(folder) {
     if (dialogEl.open) return;
+    let paths;
+    try {
+      paths = await choosePaths(openDialog, folder);
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    if (paths.length) await startImport(paths);
+  }
+
+  /** What the note holds is saved first. The import itself is not waited for: a model may take minutes over a file. */
+  async function startImport(paths) {
     syncFromEditor();
-    if (!(await save())) return;
+    if (await save()) void bringIn(paths);
+  }
+
+  /** A dragged link: one with a DOI becomes a reference. Text dragged about the page is neither, and nothing is said. */
+  async function startDoi() {
+    const { doi, link } = await call('dragged_doi');
+    if (!doi) return link ? setMessage('That link has no DOI in it.') : undefined;
+    syncFromEditor();
+    if (await save()) void bringDoi(doi);
+  }
+
+  async function bringDoi(doi) {
+    setMessage(`Looking up ${doi}…`);
+    let cite;
+    try {
+      cite = await call('reference_from_doi', { doi });
+    } catch (e) {
+      return setMessage(String(e));
+    }
+    await enqueue(async () => {
+      await refreshSidebar();
+      syncFromEditor();
+      if (!(await save())) return;
+      await showLoaded(await call('open_note', { title: cite.title }));
+      setMessage(cite.created ? `Added the reference ${cite.title}.` : `Already in the Library: ${cite.title}.`);
+    });
+  }
+
+  async function bringIn(paths) {
+    setMessage(paths.length === 1 ? `Importing ${paths[0].split(/[\\/]/).pop()}…` : `Importing ${paths.length} files…`);
     let done;
     try {
-      done = await importFiles({ dialogEl, call, pick: openDialog, folder });
+      done = await importPaths({ dialogEl, call, paths });
     } catch (e) {
       return setMessage(String(e));
     }
-    if (!done) return;
-    await refreshSidebar();
-    const ok = done.applied.filter((a) => !a.error);
-    const one = ok.length === 1 && done.applied.length === 1 ? ok[0].id : null;
-    try {
-      if (one) await showLoaded(await call('get_note', { id: one }));
-      else if (done.same && !done.applied.length) await showLoaded(await call('open_note', { title: done.same }));
-    } catch (e) {
-      return setMessage(String(e));
-    }
-    setMessage(done.summary);
+    if (!done) return setMessage('Import stopped.');
+    // in its turn again: show what came in. With nothing to show, the note on show stays
+    await enqueue(async () => {
+      await refreshSidebar();
+      const { openId, openTitle } = done;
+      if (openId || openTitle) {
+        syncFromEditor();
+        if (!(await save())) return;
+        await showLoaded(await call(openId ? 'get_note' : 'open_note', openId ? { id: openId } : { title: openTitle }));
+      }
+      setMessage(done.summary);
+    });
   }
 
   /** File ▸ Delete Vault: after asking, delete the open vault and return to the start. */
@@ -2345,6 +2387,14 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     ['export-html', fromMenu(exportHtml)],
     ['import-file', fromMenu(async () => importFromMenu(false))],
     ['import-folder', fromMenu(async () => importFromMenu(true))],
+    // files dropped on the window: the page on show takes them, but for those dropped on the Library's dropzone. A drop
+    // of no file may be a DOI link (see `dragged_doi`)
+    ['tauri://drag-drop', ({ payload }) => {
+      const paths = payload?.paths ?? [];
+      if (capture || window.frameElement?.hidden || document.querySelector('dialog[open]')) return;
+      if (!paths.length) void enqueue(startDoi);
+      else if (!libraryTakes(payload.position)) void enqueue(() => startImport(paths));
+    }],
     ['delete-note', fromMenu(deleteNote)],
     ['delete-vault', fromMenu(deleteVault)],
     ['paste-image', fromMenu(async () => {

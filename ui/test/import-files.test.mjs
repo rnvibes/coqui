@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { importSummary, importFiles } = await import('../import-files.js');
+const { importSummary, choosePaths, importPaths } = await import('../import-files.js');
 
 test('the summary says what was made, updated, skipped and what failed', () => {
   const applied = [
@@ -21,6 +21,7 @@ test('new files are imported, the same ones skipped, and nothing is asked', asyn
   const calls = [];
   const call = async (cmd, args) => {
     calls.push([cmd, args]);
+    if (cmd === 'drop_plan') return [{ path: '/f', route: 'folder' }];
     if (cmd === 'import_text_scan') {
       return [
         { path: '/f/Soup.rana', title: 'Soup', status: 'new' },
@@ -29,11 +30,26 @@ test('new files are imported, the same ones skipped, and nothing is asked', asyn
     }
     return args.items.map((i) => ({ ...i, id: 'id-' + i.title }));
   };
-  const done = await importFiles({ dialogEl: null, call, pick: async () => '/f', folder: true });
-  assert.deepEqual(calls[1], ['import_text_apply', { items: [{ path: '/f/Soup.rana', action: 'new', title: 'Soup' }] }]);
+  const done = await importPaths({ dialogEl: null, call, paths: ['/f'] });
+  assert.deepEqual(calls[1], ['import_text_scan', { paths: ['/f'] }]);
+  assert.deepEqual(calls[2], ['import_text_apply', { items: [{ path: '/f/Soup.rana', action: 'new', title: 'Soup' }] }]);
+  assert.equal(done.openId, 'id-Soup');
   assert.equal(done.summary, 'Imported 1, skipped 1 already in the vault.');
 });
 
+test('a refused file is named, and a reference already there is opened, not made', async () => {
+  const call = async (cmd) => {
+    if (cmd === 'drop_plan') return [{ path: '/a/x.bin', route: 'refused', reason: 'not a kind Coqui reads' }, { path: '/a/p.pdf', route: 'source' }];
+    if (cmd === 'ensure_citation') return { created: false, title: 'Paper' };
+    throw new Error('unexpected ' + cmd);
+  };
+  const done = await importPaths({ dialogEl: null, call, paths: ['/a/x.bin', '/a/p.pdf'] });
+  assert.equal(done.openId, null);
+  assert.equal(done.openTitle, 'Paper');
+  assert.equal(done.summary, 'Skipped 1 already in the vault, 1 failed (x.bin: not a kind Coqui reads).');
+});
+
 test('nothing chosen is no import', async () => {
-  assert.equal(await importFiles({ dialogEl: null, call: async () => assert.fail(), pick: async () => null, folder: false }), null);
+  assert.deepEqual(await choosePaths(async () => null, false), []);
+  assert.deepEqual(await choosePaths(async () => '/f', true), ['/f']);
 });

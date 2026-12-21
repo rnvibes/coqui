@@ -10,7 +10,7 @@ use super::ids::bare_doi;
 use super::key::{cite_key, unique_title};
 use super::names::split_authors;
 use super::reference::{bibtex_name_of, note_field_name, Citation, ENTRY_TYPE_FIELD};
-use crate::import::CAPTURED_PATH;
+use crate::import::{sha256_hex, CAPTURED_PATH, CAPTURED_SHA256};
 use crate::note::{find_note_id, load_note, write_note, FieldIn, NoteIn};
 
 /// The tag that makes a note a reference.
@@ -27,15 +27,61 @@ const TABLE_HEAD: &str = "| Field | Value |";
 /// `coqui:captured-path` and is a reference (tagged `bibtex`, or holding an entry type). An annotation names the file
 /// too, but is not one.
 pub fn find_citation_for_path(conn: &Connection, path: &str) -> Result<Option<String>, String> {
+    find_with(conn, CAPTURED_PATH, path)
+}
+
+/// The reference for the file at `path`: the one that names it, or one made from the same bytes somewhere else.
+pub fn find_citation_for_file(conn: &Connection, path: &str) -> Result<Option<String>, String> {
+    if let Some(title) = find_citation_for_path(conn, path)? {
+        return Ok(Some(title));
+    }
+    match file_hash(path) {
+        Some(hash) => find_with(conn, CAPTURED_SHA256, &hash),
+        None => Ok(None),
+    }
+}
+
+/// The reference that holds this DOI, whatever the case it was written in.
+pub fn find_citation_by_doi(conn: &Connection, doi: &str) -> Result<Option<String>, String> {
+    find_with(conn, "doi", doi)
+}
+
+fn file_hash(path: &str) -> Option<String> {
+    std::fs::read(path).ok().map(|bytes| sha256_hex(&bytes))
+}
+
+fn captured(path: &str) -> Vec<FieldIn> {
+    if path.is_empty() {
+        return Vec::new();
+    }
+    let mut fields = vec![FieldIn { name: CAPTURED_PATH.into(), text: path.into() }];
+    fields.extend(file_hash(path).map(|hash| FieldIn { name: CAPTURED_SHA256.into(), text: hash }));
+    fields
+}
+
+/// Give the reference titled `title` the file at `path`, when it names no file yet (one made from a DOI).
+pub fn attach_file(conn: &Connection, title: &str, path: &str) -> Result<(), String> {
+    let note = load_note(conn, &find_note_id(conn, title)?)?.ok_or_else(|| "that note is gone".to_string())?;
+    if note.fields.iter().any(|f| f.name == CAPTURED_PATH) {
+        return Ok(());
+    }
+    let mut fields: Vec<FieldIn> = note.fields.into_iter().map(|f| FieldIn { name: f.name, text: f.text }).collect();
+    fields.extend(captured(path));
+    write_note(conn, &NoteIn { id: note.id, title: note.title, content: note.content, content_type: note.content_type, tags: note.tags, fields })?;
+    Ok(())
+}
+
+/// The oldest reference whose field `name` is `value`.
+fn find_with(conn: &Connection, name: &str, value: &str) -> Result<Option<String>, String> {
     conn.query_row(
         "SELECT n.title
          FROM notes n
-         JOIN note_field f ON f.note_id = n.id AND f.name = ?1 AND f.value_text = ?2
+         JOIN note_field f ON f.note_id = n.id AND f.name = ?1 AND f.value_text = ?2 COLLATE NOCASE
          WHERE EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?3)
             OR EXISTS (SELECT 1 FROM note_field b WHERE b.note_id = n.id AND (b.name = ?4 OR b.name LIKE 'bibtex-%'))
          ORDER BY n.created ASC
          LIMIT 1",
-        rusqlite::params![CAPTURED_PATH, path, REFERENCE_TAG, ENTRY_TYPE_FIELD],
+        rusqlite::params![name, value, REFERENCE_TAG, ENTRY_TYPE_FIELD],
         |r| r.get(0),
     )
     .optional()
@@ -79,7 +125,7 @@ fn with_entry(fields: impl IntoIterator<Item = FieldIn>, cite: &Citation) -> Vec
 /// Make the reference note for the file at `path` from what was found of it, and return its title (the cite key). An
 /// empty `path` is a reference of no file: it names none.
 pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Result<String, String> {
-    let captured = || (!path.is_empty()).then(|| FieldIn { name: CAPTURED_PATH.into(), text: path.into() });
+    let from = captured(path);
     let title = unique_title(conn, &cite_key(found, path))?;
     let cite = Citation { key: title.clone(), ..found.clone() };
     let table = table_content(&cite);
@@ -89,7 +135,7 @@ pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Resu
         content: table.clone(),
         content_type: crate::content_type::NOTE.to_string(),
         tags: vec![REFERENCE_TAG.to_string()],
-        fields: with_entry(captured(), &cite),
+        fields: with_entry(from.iter().map(|f| FieldIn { name: f.name.clone(), text: f.text.clone() }), &cite),
     };
     // `@:/template/reference` says how a reference starts (its body, its tags, fields of your own); the entry's own
     // fields are always the ones found. A template gone, or without the `bibtex` tag, leaves the built-in start.
@@ -103,8 +149,10 @@ pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Resu
         .map(|mut n| {
             let mut fields = with_entry(n.fields.drain(..), &cite);
             fields.retain(|f| !f.text.trim().is_empty());
-            if let Some(f) = captured().filter(|_| !fields.iter().any(|f| f.name == CAPTURED_PATH)) {
-                fields.insert(0, f);
+            for (at, f) in from.iter().enumerate() {
+                if !fields.iter().any(|have| have.name == f.name) {
+                    fields.insert(at, FieldIn { name: f.name.clone(), text: f.text.clone() });
+                }
             }
             n.fields = fields;
             n

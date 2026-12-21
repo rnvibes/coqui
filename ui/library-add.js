@@ -15,22 +15,24 @@ const SOURCE = /\.(pdf|epub)$/i;
 let shown = null; // { zone, add(path) }
 let listening = false;
 
+/** Whether a drop at `position` is the dropzone's, and so not for the page to import. */
+export function libraryTakes(position) {
+  if (!shown?.zone.isConnected || !position) return false;
+  const box = shown.zone.getBoundingClientRect();
+  const [x, y] = [position.x / devicePixelRatio, position.y / devicePixelRatio];
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
 function listenForDrops() {
   if (listening) return;
   listening = true;
-  const within = (position) => {
-    if (!shown?.zone.isConnected || !position) return false;
-    const box = shown.zone.getBoundingClientRect();
-    const [x, y] = [position.x / devicePixelRatio, position.y / devicePixelRatio];
-    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-  };
   const hover = (on) => shown?.zone.classList.toggle('over', on);
-  void listen('tauri://drag-over', (e) => hover(within(e.payload?.position))).catch(() => {});
+  void listen('tauri://drag-over', (e) => hover(libraryTakes(e.payload?.position))).catch(() => {});
   void listen('tauri://drag-leave', () => hover(false)).catch(() => {});
   void listen('tauri://drag-drop', (e) => {
     hover(false);
     const path = e.payload?.paths?.[0];
-    if (path && within(e.payload.position)) shown.add(path);
+    if (path && libraryTakes(e.payload.position)) shown.add(path);
   }).catch(() => {});
 }
 

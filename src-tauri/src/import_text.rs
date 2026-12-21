@@ -1,19 +1,23 @@
-//! File ▸ Import File and File ▸ Import Folder: text files become notes, each titled by its file name. A Rana file
-//! (`.rana`, what the exporter writes) is a Rana note as it is; plain text, Markdown and Org files are what the Files tab
-//! makes of them. PDF, EPUB and HTML are left to the Files tab viewer.
+//! A file dropped on Coqui or chosen in File ▸ Import. `drop_plan` says where each one goes: a kind with a routine of
+//! its own (an image, a model, HTML, `.tid`, an Office file) to `import_file`, a PDF or EPUB to the Library, and text
+//! here. A binary with no routine is refused.
+//!
+//! Text files become notes, each titled by its file name. A Rana file (`.rana`, what the exporter writes) is a Rana note
+//! as it is; plain text, Markdown and Org files are what the Files tab makes of them. Any other text is marked up by the
+//! model where it can be (see `refine`), and is otherwise kept verbatim. A folder gives the files of the four kinds.
 //!
 //! An import is two calls. `import_text_scan` says, for each file, whether it is new, the same as the note of its title
 //! (skipped), or different from it; the page asks what to do about each different one, and `import_text_apply` does it:
 //! update the note with the file, or keep both as a copy, `Title 1`, `Title 2`, ...
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::content_type;
-use crate::import::{sha256_hex, CAPTURED_PATH, CAPTURED_SHA256, MAX_TEXT_BYTES};
+use crate::import::{sha256_hex, CAPTURED_AT, CAPTURED_BY, CAPTURED_PATH, CAPTURED_SHA256, MAX_TEXT_BYTES};
 use crate::note::{load_note, write_note_refreshing, FieldIn, NoteIn};
 
 /// The kinds of file these imports take, by extension.
@@ -24,6 +28,60 @@ pub fn is_text_import(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
+/// Whether the start of the file reads as text: UTF-8 (a character may be cut at the end) with no NUL.
+fn reads_as_text(path: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)?.take(8192).read_to_end(&mut head)?;
+    let utf8 = match std::str::from_utf8(&head) {
+        Ok(_) => true,
+        Err(e) => head.len() == 8192 && e.error_len().is_none(),
+    };
+    Ok(utf8 && !head.contains(&0))
+}
+
+/// Where a path goes: `folder` and `text` are imported here, `file` by `import_file`, `source` by the Library, and
+/// `refused` nowhere (with why).
+fn route_of(path: &Path) -> (&'static str, Option<String>) {
+    let name = path.to_string_lossy();
+    if path.is_dir() {
+        ("folder", None)
+    } else if !path.is_file() {
+        ("refused", Some("not a file that can be read".to_string()))
+    } else if is_text_import(path) {
+        ("text", None)
+    } else if crate::pdf::is_pdf(&name) || crate::epub::is_epub(&name) {
+        ("source", None)
+    } else if crate::import::importable(&name) {
+        ("file", None)
+    } else {
+        match reads_as_text(path) {
+            Ok(true) => ("text", None),
+            Ok(false) => ("refused", Some("a binary file of a kind Coqui does not take yet".to_string())),
+            Err(e) => ("refused", Some(format!("can't be read: {e}"))),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Routed {
+    pub path: String,
+    pub route: &'static str,
+    pub reason: Option<String>,
+}
+
+/// What becomes of each dropped or chosen path.
+#[tauri::command(async)]
+pub fn drop_plan(paths: Vec<String>) -> Vec<Routed> {
+    paths
+        .into_iter()
+        .map(|path| {
+            let (route, reason) = route_of(Path::new(&path));
+            Routed { path, route, reason }
+        })
+        .collect()
+}
+
 /// A file as the note it would be.
 struct Converted {
     title: String,
@@ -31,6 +89,8 @@ struct Converted {
     content_type: String,
     tags: Vec<String>,
     fields: Vec<FieldIn>,
+    /// Text of a kind with no routine: kept verbatim, unless the model marks it up.
+    unknown: bool,
 }
 
 /// The title a file name gives: its name without the extension, with what a title cannot hold made into `_`.
@@ -59,7 +119,9 @@ fn convert(path: &Path) -> Result<Converted, String> {
     let mut fields = vec![
         FieldIn { name: CAPTURED_PATH.into(), text: path.to_string_lossy().to_string() },
         FieldIn { name: CAPTURED_SHA256.into(), text: hash },
+        FieldIn { name: CAPTURED_AT.into(), text: jiff::Timestamp::now().to_string() },
     ];
+    let unknown = !is_text_import(path);
     let (content, content_type) = match ext.as_str() {
         "rana" => (text, content_type::NOTE),
         "md" | "markdown" => (text, content_type::MARKDOWN),
@@ -74,9 +136,29 @@ fn convert(path: &Path) -> Result<Converted, String> {
             (imp.content, content_type::NOTE)
         }
         "txt" | "text" => (text, content_type::PLAIN),
-        _ => return Err(format!("{shown} is not a kind of file this imports ({})", EXTENSIONS.join(", "))),
+        _ if route_of(path).0 == "text" && !text.contains('\0') => (text, content_type::PLAIN),
+        _ => return Err(format!("{shown} is not a text file this imports")),
     };
-    Ok(Converted { title: title_of(path), content, content_type: content_type.to_string(), tags, fields })
+    fields.push(FieldIn { name: CAPTURED_BY.into(), text: if unknown { "verbatim" } else { "prefab" }.into() });
+    Ok(Converted { title: title_of(path), content, content_type: content_type.to_string(), tags, fields, unknown })
+}
+
+/// Whether the note `id` was made from the file of this checksum: it may hold the model's markup and not the file's
+/// text, and is still that file.
+fn made_from(conn: &Connection, id: &str, fields: &[FieldIn]) -> Result<bool, String> {
+    let hash = fields.iter().find(|f| f.name == CAPTURED_SHA256).map(|f| f.text.as_str());
+    Ok(load_note(conn, id)?.is_some_and(|n| n.fields.iter().any(|f| f.name == CAPTURED_SHA256 && Some(f.text.as_str()) == hash)))
+}
+
+/// The title of a note, other than `but`, made from the file of this checksum: the same file under another name.
+fn held_as(conn: &Connection, hash: &str, but: Option<&str>) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT n.title FROM note_field f JOIN notes n ON n.id = f.note_id WHERE f.name = ?1 AND f.value_text = ?2 AND n.id <> ?3 ORDER BY n.created LIMIT 1",
+        [CAPTURED_SHA256, hash, but.unwrap_or("")],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
 }
 
 fn title_taken(conn: &Connection, title: &str) -> Result<bool, String> {
@@ -132,10 +214,10 @@ fn files_of(paths: &[String]) -> Vec<(std::path::PathBuf, Option<String>)> {
         let path = Path::new(p);
         if path.is_dir() {
             walk(path, &mut out);
-        } else if is_text_import(path) {
+        } else if route_of(path).0 == "text" {
             out.push((path.to_path_buf(), None));
         } else {
-            out.push((path.to_path_buf(), Some(format!("{p} is not a kind of file this imports ({})", EXTENSIONS.join(", ")))));
+            out.push((path.to_path_buf(), Some(format!("{p} is not a text file this imports"))));
         }
     }
     out
@@ -160,6 +242,7 @@ pub fn scan_in(conn: &Connection, paths: &[String]) -> Result<Vec<Planned>, Stri
     let mut planned = Vec::new();
     // what this import makes, so two files of one name make `Name` and `Name 1`, and the same file twice is made once
     let mut made: Vec<(String, String, String)> = Vec::new(); // (title, content, type)
+    let mut files: HashMap<String, String> = HashMap::new(); // checksum to title, of the files of this import
     for (path, problem) in files_of(paths) {
         let path_text = path.to_string_lossy().to_string();
         let err = |e: String| Planned { path: path_text.clone(), title: title_of(&path), status: "error", can_update: false, copy_title: None, error: Some(e) };
@@ -175,8 +258,24 @@ pub fn scan_in(conn: &Connection, paths: &[String]) -> Result<Vec<Planned>, Stri
             }
         };
         let same_as = |content: &str, ty: &str| content == c.content && ty == c.content_type;
-        let plan = if let Some((id, content, ty)) = note_titled(conn, &c.title)? {
-            if same_as(&content, &ty) {
+        // every empty file has one checksum, so an empty file is told apart by its name alone
+        let hash = c.fields.iter().find(|f| f.name == CAPTURED_SHA256).map(|f| f.text.clone()).filter(|_| !c.content.trim().is_empty());
+        let titled = note_titled(conn, &c.title)?;
+        let elsewhere = match &hash {
+            Some(h) => match files.get(h) {
+                Some(title) => Some(title.clone()),
+                None => held_as(conn, h, titled.as_ref().map(|(id, ..)| id.as_str()))?,
+            },
+            None => None,
+        };
+        let holds_it = match &titled {
+            Some((id, content, ty)) => same_as(content, ty) || (c.unknown && made_from(conn, id, &c.fields)?),
+            None => false,
+        };
+        let plan = if let Some(title) = elsewhere.filter(|_| !holds_it) {
+            Planned { path: path_text, title, status: "same", can_update: false, copy_title: None, error: None }
+        } else if let Some((id, _, ty)) = titled {
+            if holds_it {
                 Planned { path: path_text, title: c.title, status: "same", can_update: false, copy_title: None, error: None }
             } else {
                 let taken: HashSet<String> = made.iter().map(|(t, ..)| t.clone()).collect();
@@ -191,6 +290,10 @@ pub fn scan_in(conn: &Connection, paths: &[String]) -> Result<Vec<Planned>, Stri
             made.push((title.clone(), c.content.clone(), c.content_type.clone()));
             Planned { path: path_text, title, status: "new", can_update: false, copy_title: None, error: None }
         };
+        if let Some(h) = hash {
+            let title = if plan.status == "changed" { plan.copy_title.clone().unwrap_or_default() } else { plan.title.clone() };
+            files.entry(h).or_insert(title);
+        }
         if plan.status == "changed" {
             made.push((plan.copy_title.clone().unwrap_or_default(), c.content, c.content_type));
         }
@@ -213,15 +316,25 @@ pub struct Applied {
     pub action: String,
     pub title: String,
     pub id: Option<String>,
+    /// How the note's text was made, as `coqui:captured-by` says it; blank when it was not.
+    pub by: String,
     pub error: Option<String>,
 }
 
-fn apply_one(conn: &Connection, item: &Apply) -> Result<(String, String), String> {
-    let c = convert(Path::new(&item.path))?;
-    let fresh = |title: String, c: Converted| -> Result<(String, String), String> {
+fn apply_one(conn: &Connection, item: &Apply, rana: Option<&String>) -> Result<(String, String, String), String> {
+    let mut c = convert(Path::new(&item.path))?;
+    if let Some(rana) = rana {
+        c.content = rana.clone();
+        c.content_type = content_type::NOTE.to_string();
+        if let Some(f) = c.fields.iter_mut().find(|f| f.name == CAPTURED_BY) {
+            f.text = "model".to_string();
+        }
+    }
+    let by = c.fields.iter().find(|f| f.name == CAPTURED_BY).map(|f| f.text.clone()).unwrap_or_default();
+    let fresh = |title: String, c: Converted| -> Result<(String, String, String), String> {
         let id = uuid::Uuid::new_v4().to_string();
         write_note_refreshing(conn, &NoteIn { id: id.clone(), title: title.clone(), content: c.content, content_type: c.content_type, tags: c.tags, fields: c.fields })?;
-        Ok((id, title))
+        Ok((id, title, by.clone()))
     };
     match item.action.as_str() {
         "new" => {
@@ -256,23 +369,43 @@ fn apply_one(conn: &Connection, item: &Apply) -> Result<(String, String), String
                 }
             }
             write_note_refreshing(conn, &NoteIn { id: id.clone(), title: old.title.clone(), content: c.content, content_type: c.content_type, tags, fields })?;
-            Ok((id, old.title))
+            Ok((id, old.title, by.clone()))
         }
         other => Err(format!("`{other}` is not something an import does")),
     }
 }
 
-pub fn apply_in(conn: &Connection, items: &[Apply]) -> Vec<Applied> {
+/// Do what `items` say. `marked` holds the model's markup, by path, for the files it could mark up.
+pub fn apply_in(conn: &Connection, items: &[Apply], marked: &HashMap<String, String>) -> Vec<Applied> {
     items
         .iter()
-        .map(|item| match apply_one(conn, item) {
-            Ok((id, title)) => Applied { path: item.path.clone(), action: item.action.clone(), title, id: Some(id), error: None },
-            Err(e) => Applied { path: item.path.clone(), action: item.action.clone(), title: item.title.clone(), id: None, error: Some(e) },
+        .map(|item| {
+            let rana = marked.get(&item.path);
+            let (path, action) = (item.path.clone(), item.action.clone());
+            match apply_one(conn, item, rana) {
+                Ok((id, title, by)) => Applied { path, action, title, id: Some(id), by, error: None },
+                Err(e) => Applied { path, action, title: item.title.clone(), id: None, by: String::new(), error: Some(e) },
+            }
         })
         .collect()
 }
 
-/// File ▸ Import File / Import Folder: what importing these files and folders would do.
+/// The model's markup of those of `items` that have no routine, where it can give one. Slow: nothing is locked.
+fn mark_up(choice: &crate::model_note::Choice, items: &[Apply]) -> HashMap<String, String> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let path = Path::new(&item.path);
+            let c = convert(path).ok().filter(|c| c.unknown && crate::refine::offered(path, &c.content))?;
+            let rana = crate::refine::to_rana(&c.content, |system, piece| {
+                crate::llm::complete_once(choice, system, piece, 4096, Some(false))
+            })?;
+            Some((item.path.clone(), rana))
+        })
+        .collect()
+}
+
+/// Dropped or chosen text files and folders: what importing these files and folders would do.
 #[tauri::command(async)]
 pub fn import_text_scan(state: crate::session::VaultState, paths: Vec<String>) -> Result<Vec<Planned>, String> {
     let guard = crate::vault::hold(&state.session);
@@ -280,12 +413,24 @@ pub fn import_text_scan(state: crate::session::VaultState, paths: Vec<String>) -
     scan_in(&session.conn, &paths)
 }
 
-/// ...and doing it, once the page has asked about the files that differ from their notes.
-#[tauri::command(async)]
-pub fn import_text_apply(state: crate::session::VaultState, items: Vec<Apply>) -> Result<Vec<Applied>, String> {
+/// ...and doing it, once the page has asked about the files that differ from their notes. The model, if it is wanted,
+/// runs first with no lock held, so the notes are written once, finished.
+#[tauri::command]
+pub async fn import_text_apply(state: crate::session::VaultState, items: Vec<Apply>) -> Result<Vec<Applied>, String> {
+    let (vault, choice) = {
+        let guard = crate::vault::hold(&state.session);
+        let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+        (session.path.clone(), crate::model_note::of_new_chats(&session.conn))
+    };
+    let (items, marked) = tauri::async_runtime::spawn_blocking(move || {
+        let marked = choice.map(|c| mark_up(&c, &items)).unwrap_or_default();
+        (items, marked)
+    })
+    .await
+    .map_err(|e| format!("import failed: {e}"))?;
     let guard = crate::vault::hold(&state.session);
-    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    Ok(apply_in(&session.conn, &items))
+    let session = guard.as_ref().filter(|s| s.path == vault).ok_or_else(|| "the vault was closed during the import".to_string())?;
+    Ok(apply_in(&session.conn, &items, &marked))
 }
 
 #[cfg(test)]
@@ -316,7 +461,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        apply_in(conn, &items)
+        apply_in(conn, &items, &HashMap::new())
     }
 
     #[test]
@@ -388,5 +533,62 @@ mod tests {
         let conn = conn();
         let plan = scan_in(&conn, &[dir.join("x.pdf").to_string_lossy().to_string(), dir.join("y.txt").to_string_lossy().to_string()]).unwrap();
         assert!(plan.iter().all(|p| p.status == "error"), "{plan:?}");
+    }
+
+    #[test]
+    fn a_file_the_vault_holds_under_another_name_is_not_made_again() {
+        let dir = folder("renamed");
+        std::fs::write(dir.join("Soup.md"), "# Soup").unwrap();
+        let conn = conn();
+        apply_all(&conn, &scan_in(&conn, &[dir.join("Soup.md").to_string_lossy().to_string()]).unwrap(), "update");
+        std::fs::rename(dir.join("Soup.md"), dir.join("Broth.md")).unwrap();
+        std::fs::write(dir.join("Stock.md"), "# Soup").unwrap();
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        std::fs::write(dir.join("b.txt"), "").unwrap();
+        let plan = scan_in(&conn, &[dir.to_string_lossy().to_string()]).unwrap();
+        let got: Vec<_> = plan.iter().map(|p| (p.title.as_str(), p.status)).collect();
+        assert_eq!(got, [("Soup", "same"), ("Soup", "same"), ("a", "new"), ("b", "new")]);
+    }
+
+    #[test]
+    fn each_dropped_path_goes_to_its_routine_and_only_an_unknown_binary_is_refused() {
+        let dir = folder("route");
+        let files: [(&str, &[u8], &str); 8] = [
+            ("a.md", b"# a", "text"),
+            ("a.rst", b"a\n=\n", "text"),
+            ("README", b"hello", "text"),
+            ("a.pdf", b"%PDF", "source"),
+            ("a.html", b"<p>a</p>", "file"),
+            ("a.png", b"\x89PNG\0", "file"),
+            ("a.docx", b"PK\x03\x04\0", "file"),
+            ("a.zip", b"PK\x03\x04\0", "refused"),
+        ];
+        for (name, bytes, route) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            assert_eq!(route_of(&dir.join(name)).0, route, "{name}");
+        }
+        assert_eq!(route_of(&dir).0, "folder");
+    }
+
+    #[test]
+    fn unknown_text_is_kept_verbatim_or_as_the_models_markup_and_is_the_same_file_again() {
+        let dir = folder("unknown");
+        let file = dir.join("Soup.rst");
+        std::fs::write(&file, "Soup\n====\n").unwrap();
+        let paths = [file.to_string_lossy().to_string()];
+        let (plain, marked) = (conn(), conn());
+
+        apply_all(&plain, &scan_in(&plain, &paths).unwrap(), "update");
+        assert_eq!(content_of(&plain, "Soup").unwrap(), ("Soup\n====\n".into(), content_type::PLAIN.into()));
+
+        let items = [Apply { path: paths[0].clone(), action: "new".into(), title: "Soup".into() }];
+        let done = apply_in(&marked, &items, &HashMap::from([(paths[0].clone(), "# Soup\n".to_string())]));
+        assert!(done[0].by == "model" && done[0].error.is_none(), "{done:?}");
+        assert_eq!(content_of(&marked, "Soup").unwrap(), ("# Soup\n".into(), content_type::NOTE.into()));
+        let note = load_note(&marked, done[0].id.as_deref().unwrap()).unwrap().unwrap();
+        let field = |name: &str| note.fields.iter().find(|f| f.name == name).map(|f| f.text.clone());
+        assert_eq!(field(CAPTURED_BY).as_deref(), Some("model"));
+        assert!(field(CAPTURED_AT).is_some() && field(CAPTURED_PATH).is_some());
+        assert_eq!(scan_in(&marked, &paths).unwrap()[0].status, "same");
     }
 }

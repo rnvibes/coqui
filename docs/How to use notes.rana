@@ -257,6 +257,24 @@ itself: its own scripts, its own tags and styles. A note that includes itself, d
 through others, shows an error in that place. The same page used several times is built once.
 To make one from text you already have, select it and press Extract in the editor's toolbar.
 
+## Bringing in files
+
+Drop files on the window, or use File ▸ _Import File…_. When it is done, a message says what happened and the first new note is shown; if nothing came in, you stay where you were.
+
+| File | What it becomes |
+| ---- | --------------- |
+| `.rana`, `.md`, `.org`, `.txt` | a note titled by its file name. A file that differs from the note of that name is asked about |
+| PDF, EPUB | a reference in the Library |
+| an image, `.html`, `.tid`, an Office file, a `.gguf` model | a note, made as the Files tab makes it |
+| any other text | marked up as Rana by the model of new chats where it recognizes the markup or structure, and otherwise kept as it is. Code, data and logs are always kept as they are |
+| any other binary | not taken, and the message says so |
+
+**Already there.** A file the vault holds is not made again: it is opened, and the message says it was skipped. Text is recognized by its contents, whatever it is now called, and a PDF or EPUB also when it has been moved or renamed. A PDF with the DOI and title of a reference you have joins that reference.
+
+**A DOI.** Drag a `doi.org` link (or any link or text that is one DOI) onto the window: doi.org is asked what it names, and the reference is added to the Library with its BibTeX fields. One the Library has already is opened instead. This sends the DOI to doi.org.
+
+A note made from a file says where it came from (`coqui:captured-path`), and, unless it is an image, a reference or a model, when (`coqui:captured-at`) and how its text was made (`coqui:captured-by`: `prefab`, `model` or `verbatim`). The file on disk is not touched. A dropped folder gives its `.rana`, `.md`, `.org` and `.txt` files.
+
 ## Keeping an image in the vault
 
 An image shown from a file on your computer (`<image path="...">`) is only as permanent as the file. Point at it in

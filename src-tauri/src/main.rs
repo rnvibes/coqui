@@ -30,6 +30,7 @@ mod htmlview;
 mod image_meta;
 mod import;
 mod import_text;
+mod refine;
 mod journal;
 mod links;
 mod scheme_refs;
@@ -251,6 +252,10 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             chromium::chromium_run_select_elements,
             chromium::chromium_clip_note,
             import::import_file,
+            import::import_dropped,
+            citation::doi::dragged_doi,
+            citation::doi::reference_from_doi,
+            import_text::drop_plan,
             import_text::import_text_scan,
             import_text::import_text_apply,
             links::open_external,

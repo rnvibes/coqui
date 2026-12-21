@@ -1,12 +1,9 @@
-// File ▸ Import File and File ▸ Import Folder: text files (Rana, plain text, Markdown, Org) become notes titled by their
-// file names. The backend says what each file would be (`import_text_scan`); a file the vault already holds as it is,
-// is skipped; one that differs from the note of its name is asked about here, to update that note or keep both as a
-// copy (`Name 1`, `Name 2`, ...); then it is done (`import_text_apply`).
+// A file dropped on the window or chosen in File ▸ Import, of any kind. The backend says where each goes (`drop_plan`):
+// text is scanned and applied (`import_text_scan`, `import_text_apply`; a file the vault already holds is skipped, and
+// one that differs from the note of its name is asked about here), a PDF or EPUB becomes a Library reference, a kind
+// with a routine of its own goes to `import_file`, and a binary with none is refused.
 
 import { el } from './dom.js';
-
-/** What the file dialog offers. */
-export const TEXT_EXTENSIONS = ['rana', 'txt', 'text', 'md', 'markdown', 'org'];
 
 const baseName = (path) => path.split(/[\\/]/).pop();
 
@@ -17,6 +14,9 @@ export function importSummary(applied, skipped, errors) {
   const made = count('new') + count('copy');
   if (made) parts.push(`imported ${made}`);
   if (count('update')) parts.push(`updated ${count('update')}`);
+  const by = (how) => applied.filter((a) => !a.error && a.by === how).length;
+  if (by('model')) parts.push(`${by('model')} marked up by the model`);
+  if (by('verbatim')) parts.push(`${by('verbatim')} kept verbatim`);
   if (skipped) parts.push(`skipped ${skipped} already in the vault`);
   const failed = [...errors, ...applied.filter((a) => a.error).map((a) => `${baseName(a.path)}: ${a.error}`)];
   if (failed.length) parts.push(`${failed.length} failed (${failed.join('; ')})`);
@@ -65,18 +65,14 @@ function askChanged(dialogEl, plan, remaining) {
   });
 }
 
-/**
- * Ask for a file (or several) or a folder, and import it. Resolves `{ applied, summary }`, or null when nothing was
- * chosen or the import was stopped.
- */
-export async function importFiles({ dialogEl, call, pick, folder }) {
-  const chosen = await pick(
-    folder
-      ? { title: 'Import a folder', directory: true, multiple: false }
-      : { title: 'Import files', multiple: true, filters: [{ name: 'Text, Rana, Markdown or Org', extensions: TEXT_EXTENSIONS }] },
-  );
-  const paths = chosen == null ? [] : Array.isArray(chosen) ? chosen : [chosen];
-  if (!paths.length) return null;
+/** The files (or the folder) File ▸ Import is asked for; none when the dialog is dismissed. */
+export async function choosePaths(pick, folder) {
+  const chosen = await pick(folder ? { title: 'Import a folder', directory: true, multiple: false } : { title: 'Import files', multiple: true });
+  return chosen == null ? [] : Array.isArray(chosen) ? chosen : [chosen];
+}
+
+/** The text files and folders among them. Resolves `{ applied, skipped, errors, same }`, or null when stopped. */
+async function importText({ dialogEl, call, paths }) {
   const plan = await call('import_text_scan', { paths });
   const items = [];
   const errors = [];
@@ -101,7 +97,50 @@ export async function importFiles({ dialogEl, call, pick, folder }) {
     }
   }
   const applied = items.length ? await call('import_text_apply', { items }) : [];
-  // a file asked for alone and already in the vault is opened, as one just imported is
-  const same = plan.length === 1 && plan[0].status === 'same' ? plan[0].title : null;
-  return { applied, same, summary: importSummary(applied, skipped, errors) };
+  return { applied, skipped, errors, same: plan.find((p) => p.status === 'same')?.title ?? null };
+}
+
+/**
+ * Bring in whatever `paths` name. Resolves `{ openId, openTitle, summary }` (what to show: the first note made, else one
+ * the vault already had, else neither), or null when the import was stopped at a question.
+ */
+export async function importPaths({ dialogEl, call, paths }) {
+  const routed = await call('drop_plan', { paths });
+  const applied = [];
+  const errors = [];
+  let skipped = 0;
+  let same = null;
+  const text = routed.filter((r) => r.route === 'text' || r.route === 'folder').map((r) => r.path);
+  if (text.length) {
+    const done = await importText({ dialogEl, call, paths: text });
+    if (!done) return null;
+    applied.push(...done.applied);
+    errors.push(...done.errors);
+    skipped += done.skipped;
+    same = done.same;
+  }
+  for (const { path, route, reason } of routed) {
+    try {
+      if (route === 'refused') errors.push(`${baseName(path)}: ${reason}`);
+      else if (route === 'file') {
+        const note = await call('import_dropped', { path });
+        if (note.created) applied.push({ path, action: 'new', id: note.id });
+        else {
+          skipped++;
+          same ??= note.title;
+        }
+      } else if (route === 'source') {
+        const cite = await call('ensure_citation', { path });
+        if (cite.created) applied.push({ path, action: 'new', id: (await call('open_note', { title: cite.title })).id });
+        else {
+          skipped++;
+          same ??= cite.title;
+        }
+      }
+    } catch (e) {
+      errors.push(`${baseName(path)}: ${e}`);
+    }
+  }
+  const openId = applied.find((a) => !a.error)?.id ?? null;
+  return { openId, openTitle: openId ? null : same, summary: importSummary(applied, skipped, errors) };
 }

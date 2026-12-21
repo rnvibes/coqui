@@ -381,6 +381,27 @@ const handlers = {
     if (!n) return { ok: false, show: 'hover', text: `@:/thumbnail/note: there is no note titled ${m[1]}`, html: '' };
     return { ok: true, show: 'hover', text: n.content || '', html: '' };
   },
+  // a dragged link is what the suite last put in `M.dragged`
+  dragged_doi: () => M.dragged ?? { doi: null, link: false },
+  reference_from_doi: ({ doi }) => {
+    const id = 'imported-doi';
+    M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
+    return { title: 'amershi2019', created: true };
+  },
+  import_dropped: ({ path }) => ({ id: `imported-${path}`, title: path, created: true }),
+  // dropped and imported files: text by its extension, `.zip` refused, anything else a routine's
+  drop_plan: ({ paths }) => paths.map((path) => /\.zip$/i.test(path)
+    ? { path, route: 'refused', reason: 'a binary file of a kind Coqui does not take yet' }
+    : { path, route: /\.(pdf|epub)$/i.test(path) ? 'source' : /\.(png|jpe?g|html)$/i.test(path) ? 'file' : 'text', reason: null }),
+  import_text_scan: ({ paths }) => paths.map((path) => {
+    const title = path.split('/').pop().replace(/\.[^.]*$/, '');
+    return { path, title, status: byTitle(title) ? 'same' : 'new', can_update: false, copy_title: null, error: null };
+  }),
+  import_text_apply: ({ items }) => items.map(({ path, action, title }) => {
+    const id = `imported-${title}`;
+    M.notes.set(id, { ...M.notes.values().next().value, id, title, content: `from ${path}`, content_type: 'text/plain', tags: [], fields: [] });
+    return { path, action, title, id, by: 'verbatim', error: null };
+  }),
   import_file: ({ path }) => {
     const kept = keptOf(path);
     if (kept && kept.same) return { ...M.notes.get(kept.id) };

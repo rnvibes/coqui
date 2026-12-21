@@ -9,6 +9,7 @@
 //! - [`style`]: the citation styles.
 
 mod bookends;
+pub mod doi;
 mod extract;
 mod ids;
 mod key;
@@ -28,7 +29,9 @@ use serde::Serialize;
 
 pub use extract::scan_file;
 pub use reference::{field_order, known_note_field_names, Citation, ENTRY_TYPES};
-pub use store::{create_reference, find_citation_for_path, load_reference, migrate, save_reference};
+pub use store::{attach_file, create_reference, find_citation_by_doi, find_citation_for_file, load_reference, migrate, save_reference};
+#[cfg(test)]
+pub use store::find_citation_for_path;
 pub use style::{create_renderer, short_label, CitationStyle, Locator};
 
 
@@ -93,9 +96,25 @@ fn with_conn<T>(state: &crate::session::VaultState, f: impl FnOnce(&rusqlite::Co
     f(&session.conn)
 }
 
+/// The reference with the DOI and the title of what was found in a file. The DOI alone is not enough: the scan reads a
+/// file's last pages, where the DOI of a work it cites may be.
+fn same_work(conn: &rusqlite::Connection, found: &Citation) -> Result<Option<Citation>, String> {
+    if !found.has("doi") {
+        return Ok(None);
+    }
+    let plain = |c: &Citation| c.field("title").chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let kept = find_citation_by_doi(conn, found.field("doi"))?.and_then(|t| load_reference(conn, &t));
+    Ok(kept.filter(|kept| {
+        let (a, b) = (plain(kept), plain(found));
+        let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
+        // a subtitle may be missing from one of them
+        !short.is_empty() && (short == long || (short.len() >= 12 && long.starts_with(short.as_str())))
+    }))
+}
+
 /// The reference the file at `path` already has.
 fn existing(state: &crate::session::VaultState, path: &str) -> Result<Option<Citation>, String> {
-    with_conn(state, |conn| Ok(find_citation_for_path(conn, path)?.and_then(|title| load_reference(conn, &title))))
+    with_conn(state, |conn| Ok(find_citation_for_file(conn, path)?.and_then(|title| load_reference(conn, &title))))
 }
 
 /// Scan the file at `path` in the background when it is opened, so its reference is ready to be made the moment
@@ -130,7 +149,12 @@ pub async fn ensure_citation(path: String, state: crate::session::VaultState) ->
     };
     with_conn(&state, |conn| {
         // made meanwhile (a second quote, another window): that one stands
-        if let Some(cite) = find_citation_for_path(conn, &path)?.and_then(|t| load_reference(conn, &t)) {
+        if let Some(cite) = find_citation_for_file(conn, &path)?.and_then(|t| load_reference(conn, &t)) {
+            return Ok(CitationResult::of(cite, false));
+        }
+        // the work is in the Library already, by its DOI: the file joins that reference
+        if let Some(cite) = same_work(conn, &found)? {
+            attach_file(conn, &cite.key, &path)?;
             return Ok(CitationResult::of(cite, false));
         }
         let title = create_reference(conn, &path, &found)?;
