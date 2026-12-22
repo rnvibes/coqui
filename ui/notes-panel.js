@@ -179,23 +179,18 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   const paintDelimiters = () => {
     for (const b of delimiterBtns) b.setAttribute('aria-pressed', String(b.dataset.delimiter === state.notesDelimiter));
   };
-  // the slashes together, then the rest
-  for (const cluster of [['/', '\\'], ['-', ':']]) {
-    const box = el('div', '', { className: 'notes-delimiter-cluster' });
-    for (const d of cluster.filter((m) => TITLE_DELIMITERS.includes(m))) {
-      const b = el('button', d, { type: 'button', className: 'notes-opt-btn notes-delimiter', title: `Split titles at ${d}`, ariaLabel: `Split titles at ${d}` });
-      b.dataset.delimiter = d;
-      b.addEventListener('click', () => {
-        state.notesDelimiter = state.notesDelimiter === d ? '' : d;
-        save();
-        paintDelimiters();
-        renderNotesList();
-        onDelimiter?.(state.notesDelimiter);
-      });
-      delimiterBtns.push(b);
-      box.append(b);
-    }
-    delimiterRow.append(box);
+  for (const d of ['/', '\\', '-', ':'].filter((m) => TITLE_DELIMITERS.includes(m))) {
+    const b = el('button', d, { type: 'button', className: 'notes-opt-btn notes-delimiter', title: `Split titles at ${d}`, ariaLabel: `Split titles at ${d}` });
+    b.dataset.delimiter = d;
+    b.addEventListener('click', () => {
+      state.notesDelimiter = state.notesDelimiter === d ? '' : d;
+      save();
+      paintDelimiters();
+      renderNotesList();
+      onDelimiter?.(state.notesDelimiter);
+    });
+    delimiterBtns.push(b);
+    delimiterRow.append(b);
   }
   paintDelimiters();
   titleControls.append(notesFilter);

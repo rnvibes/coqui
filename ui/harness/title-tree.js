@@ -41,6 +41,9 @@ export async function runTitleTreeChecks() {
 
   check('flat list is the default', !$('.title-tree') && !$('[aria-label="Search mode"]'));
   check('the delimiters are toggles in a Title group below the filter, none on', delimiter().querySelector('legend')?.textContent === 'Title' && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && toggles().map((b) => b.textContent).join(' ') === '/ \\ - :' && !delimiter().querySelector('input') && toggles().every((b) => b.getAttribute('aria-pressed') === 'false'), toggles().map((b) => `${b.textContent}:${b.getAttribute('aria-pressed')}`));
+  const rowStyle = getComputedStyle(delimiter());
+  const tops = new Set(toggles().map((t) => Math.round(t.getBoundingClientRect().top)));
+  check('the toggles are one flex row, its own children', rowStyle.display === 'flex' && rowStyle.flexDirection === 'row' && toggles().every((t) => t.parentElement === delimiter()) && tops.size === 1, { display: rowStyle.display, direction: rowStyle.flexDirection, tops: [...tops] });
   await input('Complaints');
   check('flat filtering returns the matching note', links().length === 1 && links()[0].textContent === 'Projects/Coqui/UI Complaints');
   await select('/');
