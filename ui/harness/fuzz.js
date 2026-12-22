@@ -35,7 +35,10 @@ function problems(errors) {
   const view = $('#note-view');
   const edit = $('#note-edit');
   if (!view || !edit) return [...out, 'the page is gone'];
-  if (view.hidden === edit.hidden) out.push(`View hidden=${view.hidden} and Edit hidden=${edit.hidden}: exactly one should be shown`);
+  // a file on the stage covers the note, view and editor both (ui/stage.js), and gives back the one it covered when it goes
+  const stage = $('#stage-view');
+  const shown = [['View', view], ['Edit', edit], ['Stage', stage]].filter(([, e]) => e && !e.hidden).map(([n]) => n);
+  if (shown.length !== 1) out.push(`${shown.length ? shown.join(' and ') : 'nothing'} shown: exactly one of View, Edit and the stage should be`);
   const dialog = $('dialog');
   if (dialog && dialog.open && !dialog.querySelector('form')) out.push('a dialog is open with nothing in it');
   const titles = [...M().notes.values()].map((n) => n.title).filter(Boolean);
