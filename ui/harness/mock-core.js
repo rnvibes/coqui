@@ -516,6 +516,7 @@ const handlers = {
   },
   delete_vault: () => ({ mode: 'none', path: null }),
   lock: () => ({ mode: 'none', path: null }),
+  session_request_quit: () => null,
   save_scratch: () => ({ mode: 'vault', path: '/tmp/mock.vault.db' }),
   open_external: () => null,
   prettify: ({ content }) => content,

@@ -11,6 +11,7 @@ import { runReplChecks } from './repl.js';
 import { runTitleTreeChecks } from './title-tree.js';
 import { runReplaceChecks } from './replace.js';
 import { runLandingChecks } from './landing.js';
+import { runQuitChecks } from './quit.js';
 
 const params = new URLSearchParams(location.search);
 const suite = params.get('suite') || 'checks';
@@ -30,8 +31,8 @@ function show(lines) {
 const links = 'other suites: ?suite=checks, ?suite=recording, ?suite=fuzz&seed=1&steps=60';
 
 async function main() {
-  if (suite === 'landing' || suite === 'replace' || suite === 'title-tree' || suite === 'checks' || suite === 'fuzz' || suite === 'capture' || suite === 'wysiwyg' || suite === 'repl') {
-    const checks = suite === 'landing' ? await runLandingChecks() : suite === 'replace' ? await runReplaceChecks() : suite === 'title-tree' ? await runTitleTreeChecks() : suite === 'repl' ? await runReplChecks() : suite === 'wysiwyg' ? await runWysiwygChecks() : suite === 'capture' ? await runCaptureChecks() : suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
+  if (suite === 'landing' || suite === 'quit' || suite === 'replace' || suite === 'title-tree' || suite === 'checks' || suite === 'fuzz' || suite === 'capture' || suite === 'wysiwyg' || suite === 'repl') {
+    const checks = suite === 'landing' ? await runLandingChecks() : suite === 'quit' ? await runQuitChecks() : suite === 'replace' ? await runReplaceChecks() : suite === 'title-tree' ? await runTitleTreeChecks() : suite === 'repl' ? await runReplChecks() : suite === 'wysiwyg' ? await runWysiwygChecks() : suite === 'capture' ? await runCaptureChecks() : suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
     const failed = checks.filter((c) => !c[1]);
     show([
       [`checks: ${checks.length - failed.length} passed, ${failed.length} failed`, failed.length ? 'fail' : 'pass'],

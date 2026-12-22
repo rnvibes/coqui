@@ -37,9 +37,9 @@ async function start(notice = '') {
     }
     const vaults = await invoke('list_vaults');
     if (vaults.length === 0) {
-      showNote(root, await remembered(await invoke('new_scratch')), start, notice);
+      window.coquiPage = showNote(root, await remembered(await invoke('new_scratch')), start, notice);
     } else {
-      showLogin(root, async (status) => showNote(root, await remembered(status), start, status.warning ?? ''), null, notice);
+      showLogin(root, async (status) => { window.coquiPage = showNote(root, await remembered(status), start, status.warning ?? ''); }, null, notice);
     }
   } catch (e) {
     showFullScreenError(root, e);

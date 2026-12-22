@@ -534,8 +534,9 @@ The keyboard button in the toolbar enables **double-Option** on macOS. macOS may
 allowing it. The in-app action works without this permission. Two short taps outside Coqui open capture; holds,
 chords and intervening keys cancel the gesture. Inside Coqui, double-Option keeps its editor formatting behavior.
 If Claude Desktop also uses the gesture, disable or remap Claude's Quick access shortcut in its settings.
-With the gesture enabled, closing the main window keeps the session running; the Dock reopens the main window.
-Explicit Quit ends the session. A fully quit app needs to be launched before it can listen for keys; no login or
+Closing the main window with a vault open logs out of it first (see *Closing and quitting* in [Hotkeys](Hotkeys.md)). With the gesture
+enabled, closing it at the login screen keeps the session running; the Dock reopens the main window. Explicit Quit ends the
+session. A fully quit app needs to be launched before it can listen for keys; no login or
 background helper is installed.
 
 Launching Coqui's executable with **`--capture`** opens only capture. If Coqui is already running, the launch is

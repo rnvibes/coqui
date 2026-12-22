@@ -170,6 +170,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             session::session_note_changed,
             session::session_show_main,
             session::session_quit,
+            session::session_request_quit,
             session::capture_dirty,
             session::capture_target,
             session::capture_release,
@@ -354,8 +355,7 @@ fn main() {
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    if window.state::<capture::CaptureState>().keeps_running() { let _ = window.hide(); }
-                    else { session::request_quit(window.app_handle()); }
+                    session::request_close(window.app_handle(), true);
                 }
             }
         })
@@ -413,7 +413,7 @@ fn main() {
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if !app.state::<session::SessionState>().quitting.load(std::sync::atomic::Ordering::SeqCst) {
                     api.prevent_exit();
-                    session::request_quit(app);
+                    session::request_close(app, false);
                 }
             }
             #[cfg(target_os = "macos")]

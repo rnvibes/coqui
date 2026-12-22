@@ -173,8 +173,9 @@ asks before discarding its notes.</p><p>The keyboard button in the toolbar enabl
 allowing it. The in-app action works without this permission. Two short taps outside Coqui open capture; holds,
 chords and intervening keys cancel the gesture. Inside Coqui, double-Option keeps its editor formatting behavior.
 If Claude Desktop also uses the gesture, disable or remap Claude's Quick access shortcut in its settings.
-With the gesture enabled, closing the main window keeps the session running; the Dock reopens the main window.
-Explicit Quit ends the session. A fully quit app needs to be launched before it can listen for keys; no login or
+Closing the main window with a vault open logs out of it first (see <em>Closing and quitting</em> in <a data-target="Hotkeys" href="#">Hotkeys</a>). With the gesture
+enabled, closing it at the login screen keeps the session running; the Dock reopens the main window. Explicit Quit ends the
+session. A fully quit app needs to be launched before it can listen for keys; no login or
 background helper is installed.</p><p>Launching Coqui's executable with <strong><code>--capture</code></strong> opens only capture. If Coqui is already running, the launch is
 forwarded to its existing session through a local, user-only window-action channel. Otherwise it starts a session
 and capture creates its scratch destination. The launch channel carries no note text or credentials.</p><p><strong>Transfer notes between vaults</strong> in the toolbar opens an app-only dialog. Select notes, choose another open

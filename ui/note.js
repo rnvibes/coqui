@@ -1918,32 +1918,21 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     dialogEl.showModal();
   }
 
-  async function lockVault() {
+  /**
+   * `:lock`, and logging out (the window's close, Quit, `:q`): the note on show is saved and the vault closed, to the login
+   * screen. A scratch vault is only in memory: it asks first, unless `discard` says it may go (it has no notes of its own).
+   * Says whether the vault was closed.
+   */
+  async function lockVault({ discard = false } = {}) {
     if (scratch) {
-      const form = el('form', '', { method: 'dialog' });
-      const discard = el('button', 'Discard', { type: 'submit' });
-      const cancel = el('button', 'Cancel', { type: 'button' });
-      cancel.addEventListener('click', () => dialogEl.close());
-      form.append(
-        el('p', 'This scratch vault exists only in memory and will be lost. Use :saveas first to keep it.'),
-        discard,
-        ' ',
-        cancel,
-      );
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        dialogEl.close();
-        const closed = await invoke('lock');
-        onLock(closed?.warning ?? '');
-      });
-      dialogEl.replaceChildren(form);
-      dialogEl.showModal();
-      return;
+      if (!discard && !(await confirmDialog('Discard this scratch vault?', 'This scratch vault exists only in memory and will be lost. Use :saveas first to keep it.', 'Discard'))) return false;
+    } else {
+      if (!(await save())) return false;
+      await locks.drawn();
     }
-    if (!(await save())) return;
-    await locks.drawn();
     const closed = await invoke('lock');
     onLock(closed?.warning ?? '');
+    return true;
   }
 
   const confirmDialog = (heading, text, label) => askConfirm(dialogEl, heading, text, label);
@@ -2430,6 +2419,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     { name: 'close', short: 'c', run: () => closeNote() },
     { name: 'saveas', short: 'sav', run: () => openSaveAs() },
     { name: 'lock', short: 'lock', run: () => lockVault() },
+    { name: 'quit', short: 'q', run: () => invoke('session_request_quit') },
     { name: 'lock-note', short: 'lock-note', run: () => lockNote() },
     { name: 'lock-now', short: 'lock-now', run: () => lockNow() },
     { name: 'note-password', short: 'note-password', run: () => changeNotePassword() },
@@ -2710,6 +2700,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   }, () => {});
   return {
     prepare: () => enqueue(async () => { syncFromEditor(); return save(); }),
+    logout: (options) => enqueue(async () => { syncFromEditor(); return lockVault(options); }),
     content: () => { syncFromEditor(); return note.content; },
     blank: () => { syncFromEditor(); return isBlank(); },
     focus: () => { if (mode === 'view') enterEdit(); else { view?.focus(); if (view && vimMode !== 'insert') Vim.handleKey(getCM(view), 'i', 'user'); } },

@@ -206,8 +206,37 @@ export async function showSession(root) {
       }
     } finally { quitting = false; }
   }
+  // The first close or Quit logs out of every vault open, to the login screen (the next one quits; Rust decides which).
+  // Each page saves its note on show and closes its own vault; a scratch vault with notes asks first, on show, and
+  // Cancel stops there.
+  let loggingOut = false;
+  async function logOut() {
+    if (loggingOut || quitting) return;
+    loggingOut = true;
+    const onShow = state.active;
+    try {
+      const open = (await invoke('session_tabs')).tabs.filter((t) => t.mode !== 'none');
+      open.sort((a, b) => (b.id === onShow) - (a.id === onShow));
+      for (const tab of open) {
+        const discard = tab.mode === 'scratch' && tab.notes === 0;
+        const page = frames.get(tab.id)?.contentWindow?.coquiPage;
+        if (page?.logout) {
+          if (!discard && tab.id !== state.active) await choose(tab.id);
+          if (!(await page.logout({ discard }))) return;
+        } else {
+          // a page that is not drawn yet has nothing unsaved; it is drawn again at the login screen
+          if (!discard && tab.mode === 'scratch' && !(await confirm('Discard this scratch vault?', 'This scratch vault exists only in memory and will be lost.'))) return;
+          await invoke('lock', { vaultId: tab.id });
+          frames.get(tab.id)?.contentWindow?.location.reload();
+        }
+      }
+      await refresh();
+      if (onShow && onShow !== state.active && state.tabs.some((t) => t.id === onShow)) await choose(onShow);
+    } finally { loggingOut = false; }
+  }
   await listen('session:changed', refresh);
   await listen('session:quit-requested', () => void quit().catch(report));
+  await listen('session:logout-requested', () => void logOut().catch(report));
   window.addEventListener('message', (event) => {
     if (event.origin !== location.origin) return;
     const { type, action } = event.data || {};

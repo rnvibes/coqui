@@ -255,14 +255,50 @@ pub fn session_quit<R: Runtime>(app: AppHandle<R>, window: tauri::Webview<R>, st
     Ok(())
 }
 
-pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
+pub fn request_quit<R: Runtime>(app: &AppHandle<R>) { tell_main(app, "session:quit-requested"); }
+
+fn tell_main<R: Runtime>(app: &AppHandle<R>, event: &str) {
     use tauri::Emitter;
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
-        let _ = window.emit("session:quit-requested", ());
+        let _ = window.emit(event, ());
     }
 }
+
+/// What closing does. Quitting is two steps: with a vault open in any tab, the first logs out of every vault, to the login
+/// screen; the second, there, quits. Closing the window on the login screen only hides it while Quick Capture keeps running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction { LogOut, Hide, Quit }
+
+pub fn close_action(any_open: bool, window_close: bool, keeps_running: bool) -> CloseAction {
+    if any_open { CloseAction::LogOut } else if window_close && keeps_running { CloseAction::Hide } else { CloseAction::Quit }
+}
+
+/// Whether a tab has a vault open (not at the login screen). This runs on the main thread, so it does not wait for a vault
+/// that is in use: that one is open.
+pub fn any_open(state: &SessionState) -> bool {
+    session(state).tabs.iter().any(|t| match t.vault.try_lock() {
+        Ok(vault) => vault.is_some(),
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().is_some(),
+        Err(std::sync::TryLockError::WouldBlock) => true,
+    })
+}
+
+/// The window's close button (`window_close`), Quit from the menu or the Dock, and `:q`.
+pub fn request_close<R: Runtime>(app: &AppHandle<R>, window_close: bool) {
+    let open = app.try_state::<SessionState>().is_some_and(|s| any_open(&s));
+    let keeps_running = app.try_state::<crate::capture::CaptureState>().is_some_and(|c| c.keeps_running());
+    match close_action(open, window_close, keeps_running) {
+        CloseAction::LogOut => tell_main(app, "session:logout-requested"),
+        CloseAction::Hide => { if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); } }
+        CloseAction::Quit => request_quit(app),
+    }
+}
+
+/// `:q` / `:quit` in a vault's page: the same as Quit from the menu.
+#[tauri::command(async)]
+pub fn session_request_quit<R: Runtime>(app: AppHandle<R>) { request_close(&app, false); }
 
 /// A locked tab can be unlocked back into its captured vault, but cannot redirect that draft to another vault.
 pub fn check_destination<R: Runtime>(app: &AppHandle<R>, own: &Vault, path: Option<&std::path::Path>) -> Result<(), String> {
@@ -374,6 +410,33 @@ mod tests {
     fn note(conn: &Connection, id: &str, title: &str) {
         crate::note::write_note(conn, &crate::note::NoteIn { id: id.into(), title: title.into(), content: "**captured**".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields: vec![crate::note::FieldIn { name: "amount".into(), text: "12".into() }] }).unwrap();
     }
+    #[test]
+    fn closing_logs_out_while_a_vault_is_open_and_quits_from_the_login_screen() {
+        use CloseAction::*;
+        for (window, keeps) in [(true, false), (true, true), (false, false), (false, true)] {
+            assert_eq!(close_action(true, window, keeps), LogOut, "a vault is open: log out first ({window}, {keeps})");
+        }
+        assert_eq!(close_action(false, true, false), Quit);
+        assert_eq!(close_action(false, false, false), Quit);
+        assert_eq!(close_action(false, false, true), Quit, "Quit and :q quit even with Quick Capture on");
+        assert_eq!(close_action(false, true, true), Hide, "the close button hides the window while Quick Capture keeps running");
+    }
+
+    #[test]
+    fn a_tab_has_a_vault_open_until_it_is_locked() {
+        let state = SessionState::default();
+        assert!(!any_open(&state), "no tabs");
+        let empty: Vault = Default::default();
+        session(&state).tabs.push(Tab { id: "login".into(), vault: empty });
+        assert!(!any_open(&state), "a tab at the login screen");
+        let conn = crate::db::open_scratch().unwrap();
+        let open = Arc::new(Mutex::new(Some(Session { conn, path: None, pages: Default::default(), last_viewed_file: None, safe_mode: false, open: Default::default() })));
+        session(&state).tabs.push(Tab { id: "open".into(), vault: open.clone() });
+        assert!(any_open(&state), "one tab has a vault open");
+        *crate::vault::hold(&open) = None;
+        assert!(!any_open(&state), "and once it is locked, none has");
+    }
+
     #[test]
     fn transfer_commits_the_destination_and_preserves_fields_and_source_on_conflict() {
         let a = crate::db::open_scratch().unwrap();
