@@ -1268,7 +1268,14 @@ export async function runChecks() {
     check('note: header, text and footer follow each other, each with its own room', h.height > 20 && f.height > 20 && h.bottom <= b.top + 0.5 && b.bottom <= f.top + 0.5, [h.bottom, b.top, b.bottom, f.top]);
     const titled = $('.note-bar > .note-header-title');
     const look = getComputedStyle(titled);
-    check('note header: the title is on the left of its bar after the icon of a note, small, strong and monospaced', titled.textContent.trim() === 'Plain one' && !!titled.querySelector('.ph-note') && titled === $('.note-bar').firstElementChild && look.fontWeight === '700' && look.fontSize === '12px' && look.fontFamily.includes('mono'), look.fontFamily);
+    check('note header: the title is on the right of its bar, then the icon of a note, small, strong and monospaced', titled.textContent.trim() === 'Plain one' && titled.lastElementChild?.classList.contains('ph-note') && titled === $('.note-bar').lastElementChild && look.fontWeight === '700' && look.fontSize === '12px' && look.fontFamily.includes('mono'), { html: titled.innerHTML, font: look.fontFamily });
+    // the bar's buttons are on its left, Side by Side and then the menu, on one line with the sidebar's row of icons, which
+    // ends at the sidebar's edge: two rows that read as one
+    const row = $('aside .notes-actions').getBoundingClientRect();
+    const headerBox = $('#note-view > note > header').getBoundingClientRect();
+    const sidebarEdge = $('aside .aside-panel').getBoundingClientRect().right;
+    const buttonsLeft = [...$('.note-bar').children].findIndex((c) => c.matches('note-header-menu')) < [...$('.note-bar').children].indexOf(titled);
+    check('note header: its buttons on the left, on the line of the sidebar\'s icons, which end at the sidebar\'s edge', buttonsLeft && Math.abs(row.top - headerBox.top) < 1 && Math.abs(row.bottom - headerBox.bottom) < 1 && Math.abs(row.right - sidebarEdge) < 1, { row: [row.top, row.bottom, row.right], header: [headerBox.top, headerBox.bottom], sidebarEdge });
     seed('HI', 'With an icon', 'words');
     M().notes.get('HI').fields = [{ name: 'icon', text: 'icon:book-open' }];
     await command('open With an icon');
@@ -1291,7 +1298,7 @@ export async function runChecks() {
     await wait(100);
     // a note is edited with i, or Edit ▸ Edit Note: the header has no button for it
     // (beside the menu is the WYSIWYG toggle, docs/How WYSIWYG mode works.rana, which is about writing, not a button to edit)
-    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button:not(.note-wysiwyg)').length === 1);
+    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button:not(.note-wysiwyg, .note-split-toggle)').length === 1);
     key(document.body, 'i');
     await wait(200);
     check('note header: i edits the note', editing());
@@ -1347,7 +1354,8 @@ export async function runChecks() {
   await wait(100);
   button('Delete vault').click();
   await wait(500);
-  check('B-015 failed delete, vault closed: the start screen, with the error', message() === 'cannot remove the file' && title() === '' && $$('.notes-list-aside li').length === 0, {
+  // the start screen is the window's landing (today's journal, Settings ▸ Vault ▸ Opening), and the error outlives it
+  check('B-015 failed delete, vault closed: the start screen, with the error', message() === 'cannot remove the file' && title() !== 'Changed' && $$('.notes-list-aside li').length === 0, {
     message: message(),
     title: title(),
     sidebar: $$('.notes-list-aside li').length,

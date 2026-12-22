@@ -2119,8 +2119,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     await showLoaded(n);
   }
 
-  /** `:edit title`: the note of exactly that title, in the editor; with none, a new one of that title. */
-  async function editNote(title) {
+  /** `:edit title`: the note of exactly that title, in the editor; with none, a new one of that title. (Not `editNote`,
+   *  which is Edit ▸ Edit Note: two functions of one name in one scope, and the second is the only one.) */
+  async function editTitled(title) {
     if (!title) return setMessage('Usage: :edit title');
     syncFromEditor();
     if (!(await save())) return;
@@ -2443,7 +2444,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     { name: 'restore-initial-notes', short: 'restore-initial-notes', run: () => restoreInitialNotes() },
     { name: 'restore', short: 'restore', run: (args) => restoreInitialNote(args.join(' ')) },
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
-    { name: 'edit', short: 'e', run: (args) => editNote(args.join(' ')) },
+    { name: 'edit', short: 'e', run: (args) => editTitled(args.join(' ')) },
     { name: 'journal', short: 'journal', run: (args) => openJournal(args[0] || '') },
     { name: 'calendar', short: 'cal', run: (args) => openCalendar(args.join(' ')) },
     { name: 'chat', short: 'chat', run: () => newChat() },
@@ -2680,7 +2681,14 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   else { paintView().then(paintModeline); refreshSidebar(); }
   // the settings say what the window opens on; it lands there unless something was opened meanwhile
   const settled = loadSettings().catch(() => null);
-  if (!capture) void settled.then(() => enqueue(async () => { if (!everSaved && isBlank() && mode === 'view' && !stage.current) await land(); }));
+  // a notice the page was started with (a vault's warning, why the last one closed) outlives the landing, which shows a
+  // note and so clears the message line
+  if (!capture) void settled.then(() => enqueue(async () => {
+    if (!everSaved && isBlank() && mode === 'view' && !stage.current) {
+      await land();
+      if (notice) setMessage(notice);
+    }
+  }));
   if (notice) setMessage(notice);
   if (capture) {
     root.classList.add('capture-note');

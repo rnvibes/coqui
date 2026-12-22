@@ -61,8 +61,9 @@ export function noteIcon({ id, media, fields, content_type: type }) {
 }
 
 /**
- * The bar in the header `host`: the note's icon and title on its left, room for what a kind of note puts there (`slot`),
- * and all header icon buttons in a single row inside `<note-header-menu>` on its right. It is shown while the pointer is
+ * The bar in the header `host`: its icon buttons in one row on its left, Side by Side first and then `<note-header-menu>`,
+ * so they follow on from the sidebar's own row of icons; room for what a kind of note puts there (`slot`); and the note's
+ * title, then its icon, on its right. It is shown while the pointer is
  * on the header, or once it has been on the text for a while, until it leaves the note.
  */
 export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null, onWysiwyg = null, onSplit = null }) {
@@ -101,7 +102,7 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
   if (onSplit) split.addEventListener('click', () => onSplit());
 
   headerMenu.append(wysiwyg, menu.el);
-  bar.append(split, title, slot, headerMenu);
+  bar.append(split, headerMenu, slot, title);
   host.append(bar);
 
   let timer = 0;
@@ -127,7 +128,7 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
     slot,
     menu: headerMenu,
     setTitle(text, iconName) {
-      title.replaceChildren(icon(iconName), ` ${text}`);
+      title.replaceChildren(`${text} `, icon(iconName));
       title.title = text;
       title.hidden = !text;
     },

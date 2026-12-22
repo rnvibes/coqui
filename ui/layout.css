@@ -2677,7 +2677,6 @@
     align-items: center;
     gap: 0.25rem;
     flex: none;
-    margin-left: auto;
   }
 
   note-header-menu > note-menu {
@@ -2714,6 +2713,7 @@
   /* on one line, with room left for the rest of the bar; all of it is in its tooltip */
   .note-header-title {
     flex: 0 1 auto;
+    margin-left: auto; /* the buttons on the left, the title on the right */
     min-width: 0;
     max-width: 60%;
     overflow: hidden;
@@ -5092,12 +5092,28 @@ a:any-link:hover {
     min-height: 0;
   }
 
-  /* the actions above the tabs: icons, a row of them */
+  /* the actions above the tabs: icons, a row of them, as tall as a note's header and on its line, at the sidebar's right
+     edge so the note's own buttons follow on from them (the panel's padding is given back to put it there) */
   .notes-actions {
     display: flex;
+    align-items: center;
+    justify-content: flex-end;
     gap: 0.15rem;
-    padding: 0.35rem 0.65rem 0;
+    box-sizing: border-box;
+    height: var(--titlebar-height, 2.25rem);
+    margin: -0.5rem -0.6rem 0;
+    padding: 0 0.5rem;
     flex-shrink: 0;
+  }
+
+  /* on macOS the band at the top of the sidebar is beside the window's buttons and on the header's line: the row is in it */
+  :root[data-titlebar='overlay']:not([data-fullscreen]) .aside-left { position: relative; }
+  :root[data-titlebar='overlay']:not([data-fullscreen]) .notes-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    margin: 0;
+    z-index: 3; /* over the band that moves the window, which it is in */
   }
 
   .notes-actions .notes-opt-icon:disabled {

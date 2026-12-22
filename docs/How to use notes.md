@@ -103,7 +103,8 @@ to save and go back to View of the same note. If a save fails, you stay in the e
 Esc only ever backs out of the editor: in View it does nothing, and a new note left empty goes back to the note you were on.
 
 The header stays at the top as the text scrolls, and is empty until you point at it, or rest on the text for 3 seconds. Then it
-shows the note's icon (from its `icon` field, such as `icon:book-open`) and title on the left, and the edit button and menu on the right.
+shows its buttons on the left (Side by Side, WYSIWYG mode and the menu), on one line with the sidebar's own row of icons, and the
+note's title on the right, then its icon (from its `icon` field, such as `icon:book-open`).
 
 The toolbar above the editor has a button for each inline format: bold, italic, underline,
 strikethrough, monospace, small, highlight, subscript, superscript and inserted. Select some
