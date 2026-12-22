@@ -171,22 +171,33 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
   notesFilter.setAttribute('aria-label', 'Filter notes by title');
 
   const titleControls = el('div', '', { className: 'notes-opt-row notes-title-controls' });
+  // Title: a toggle for each mark a title may be split at. Pressing one shows the titles as a tree split there; pressing it
+  // again, the flat list. (Other ways to project the notes, by tag say, would be groups of their own beside this one.)
   const delimiterRow = el('fieldset', '', { className: 'notes-delimiters', title: 'Show titles as a tree, split at this mark' });
-  delimiterRow.append(el('legend', 'Tree'));
-  const delimiterName = `title-delimiter-${crypto.randomUUID()}`;
-  for (const d of TITLE_DELIMITERS) {
-    const label = el('label');
-    const input = el('input', '', { type: 'radio', name: delimiterName, value: d, checked: state.notesDelimiter === d });
-    input.addEventListener('change', () => {
-      if (!input.checked) return;
-      state.notesDelimiter = input.value;
-      save();
-      renderNotesList();
-      onDelimiter?.(state.notesDelimiter);
-    });
-    label.append(input, document.createTextNode(d || 'None'));
-    delimiterRow.append(label);
+  delimiterRow.append(el('legend', 'Title'));
+  const delimiterBtns = [];
+  const paintDelimiters = () => {
+    for (const b of delimiterBtns) b.setAttribute('aria-pressed', String(b.dataset.delimiter === state.notesDelimiter));
+  };
+  // the slashes together, then the rest
+  for (const cluster of [['/', '\\'], ['-', ':']]) {
+    const box = el('div', '', { className: 'notes-delimiter-cluster' });
+    for (const d of cluster.filter((m) => TITLE_DELIMITERS.includes(m))) {
+      const b = el('button', d, { type: 'button', className: 'notes-opt-btn notes-delimiter', title: `Split titles at ${d}`, ariaLabel: `Split titles at ${d}` });
+      b.dataset.delimiter = d;
+      b.addEventListener('click', () => {
+        state.notesDelimiter = state.notesDelimiter === d ? '' : d;
+        save();
+        paintDelimiters();
+        renderNotesList();
+        onDelimiter?.(state.notesDelimiter);
+      });
+      delimiterBtns.push(b);
+      box.append(b);
+    }
+    delimiterRow.append(box);
   }
+  paintDelimiters();
   titleControls.append(notesFilter);
   const notesOptions = el('div', '', { className: 'notes-options' });
   const sortGroup = el('div', '', { className: 'notes-toggle-group', role: 'radiogroup', ariaLabel: 'Sort by' });

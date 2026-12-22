@@ -26,8 +26,12 @@ export async function runTitleTreeChecks() {
     filter().dispatchEvent(new Event('input', { bubbles: true }));
     await wait(60);
   };
+  // a toggle for each mark: pressing one splits the titles there, and pressing the one that is on gives the flat list
+  const toggles = () => [...delimiter().querySelectorAll('button.notes-delimiter')];
   const select = async (value) => {
-    [...delimiter().querySelectorAll('input')].find((input) => input.value === value).click();
+    const on = toggles().find((b) => b.getAttribute('aria-pressed') === 'true');
+    if (value === '') on?.click();
+    else if (on?.dataset.delimiter !== value) toggles().find((b) => b.dataset.delimiter === value).click();
     await wait(60);
   };
   const refresh = async () => { await emit('session:notes-changed'); await wait(180); };
@@ -36,7 +40,7 @@ export async function runTitleTreeChecks() {
   const initialWrites = writes();
 
   check('flat list is the default', !$('.title-tree') && !$('[aria-label="Search mode"]'));
-  check('the delimiter radios are a Tree group below the filter', delimiter().querySelector('legend')?.textContent === 'Tree' && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && delimiter().querySelectorAll('input[type="radio"]').length === 5);
+  check('the delimiters are toggles in a Title group below the filter, none on', delimiter().querySelector('legend')?.textContent === 'Title' && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && toggles().map((b) => b.textContent).join(' ') === '/ \\ - :' && !delimiter().querySelector('input') && toggles().every((b) => b.getAttribute('aria-pressed') === 'false'), toggles().map((b) => `${b.textContent}:${b.getAttribute('aria-pressed')}`));
   await input('Complaints');
   check('flat filtering returns the matching note', links().length === 1 && links()[0].textContent === 'Projects/Coqui/UI Complaints');
   await select('/');
@@ -162,7 +166,7 @@ export async function runTitleTreeChecks() {
   await implicit;
   host.querySelector('a[data-prefix="title:Current"]').click();
   stageHost.replaceChildren(document.createTextNode('Another stage page'));
-  const flat = [...host.querySelectorAll('fieldset.notes-delimiters input')].find((input) => input.value === '');
+  const flat = [...host.querySelectorAll('fieldset.notes-delimiters button.notes-delimiter')].find((b) => b.getAttribute('aria-pressed') === 'true');
   flat.click();
   check('query changes do not dismiss unrelated stage content', closed === 0 && stageHost.textContent === 'Another stage page');
   host.remove();
