@@ -32,6 +32,9 @@ reason is shown.
 
 - The first Esc is Vim's own: insert mode to normal mode. A second Esc after the window has passed is just another first Esc.
 - The double press is consumed: the next Esc starts over.
+- It only ever backs out of the editor. In the view, Esc does nothing, however often it is pressed.
+- A new note nothing was written in (no title, text, tags or fields) is not kept: Esc Esc goes back to the view of the
+    note that was on show before it.
 
 ## Alt Alt: the formatter
 

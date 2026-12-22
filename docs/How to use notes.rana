@@ -99,7 +99,8 @@ The _Type_ dropdown says how the text is read:
 
 A note is either on show (**View**) or being edited (**Edit**). In View, press `i` to start
 editing; the editor uses Vim keys, and you start in insert mode. Press **Esc twice** quickly
-to save and go back to View. If a save fails, you stay in the editor and the reason is shown.
+to save and go back to View of the same note. If a save fails, you stay in the editor and the reason is shown.
+Esc only ever backs out of the editor: in View it does nothing, and a new note left empty goes back to the note you were on.
 
 The header stays at the top as the text scrolls, and is empty until you point at it, or rest on the text for 3 seconds. Then it
 shows the note's icon (from its `icon` field, such as `icon:book-open`) and title on the left, and the edit button and menu on the right.

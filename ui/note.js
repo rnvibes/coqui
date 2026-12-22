@@ -101,6 +101,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   let everSaved = false;
   let base = null; // the note as the vault had it when the page last read or saved it, with its `revision`
   let promise = null; // the title of a note started from a missing link, until it is saved
+  let backTo = null; // the saved note last left for another: where Esc Esc goes from a new note nothing was written in
   let prefab = null; // a day's journal as it was made ({ title, content, tags, fields }), until something is written in it
   let view = null;
   let savingCapture = false;
@@ -328,6 +329,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
    * has it; `promised` the title of the missing link it was started from; `prefab` a day's journal as it was made.
    */
   function putOnPage(n, { saved, promised = null, prefab: made = null, keepCursor = false }) {
+    if (everSaved && note.id && note.id !== n.id) backTo = note.id;
     const fresh = note.id !== n.id || (note.lock ?? null) !== (n.lock ?? null); // what was open is not to be undone back to
     note.lock = n.lock ?? null;
     note.keyring = n.keyring ?? null;
@@ -1827,6 +1829,16 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   async function exitEdit() {
     if (capture) { syncFromEditor(); await showInView({ sidebar: false }); return; }
+    // a new note nothing was written in is not kept: Esc Esc backs out of it to the note that was on show before
+    syncFromEditor();
+    if (!everSaved && isBlank() && backTo) {
+      const back = await call('get_note', { id: backTo }).catch(() => null);
+      if (back) {
+        setCalendarState(note.id, null);
+        await showLoaded(back);
+        return;
+      }
+    }
     if (!(await save())) return; // stay in the editor if it could not be saved
     setCalendarState(note.id, null);
     await showInView({ sidebar: false }); // saving has already refreshed the list
@@ -2533,17 +2545,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       }
       return;
     }
-    if (capture) return;
-    if (mode === 'view' && !(isBlank() && !everSaved) && doubleEsc.press()) {
-      e.preventDefault();
-      e.stopPropagation();
-      enqueue(async () => {
-        syncFromEditor();
-        if (!(await save())) return;
-        await showBlank();
-        doubleEsc.reset();
-      });
-    }
+    // in the view there is nothing to back out of: Esc Esc only ever leaves the editor
   };
   const onDocumentPaste = (e) => {
     if (e.defaultPrevented || capture) return;
