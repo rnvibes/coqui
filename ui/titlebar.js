@@ -5,17 +5,30 @@
 // A vault's page is in a frame of the window (session.js) and runs to its top edge too: its sidebar keeps the band under
 // the window's buttons, and its note's header is beside them. Tauri moves the window only from its top page, so a frame
 // does it itself, as Tauri would: `data-tauri-drag-region` moves the window from that element, `deep` from anything in it
-// but a control, and `false` never.
+// but a control, and `false` never. `background` is stricter than `deep`: only a press on bare background moves the window,
+// not one on a control, a row, text, a picture, an editor or a scrollbar (the sidebar, where most of what is drawn is one
+// of those, and the space between them is for moving the window).
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 const CONTROL = 'a, button, input, select, textarea, label, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="menuitem"]';
 
-/** Whether a press at `target` moves the window. */
-export function dragsWindow(target) {
+// what a press on is never bare background
+const CONTENT = `${CONTROL}, li, i, img, svg, canvas, video, [draggable="true"], [role], .cm-editor, .aside-resizer, .aside-edge`;
+
+const ownText = (node) => [...node.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim());
+
+/** Whether a press at `target` moves the window; `at`, the press's offset in `target`, finds its scrollbars. */
+export function dragsWindow(target, at = null) {
   for (let node = target; node && node.nodeType === 1; node = node.parentElement) {
     const region = node.getAttribute('data-tauri-drag-region');
     if (region === 'false') return false;
+    if (region === 'background') {
+      for (let n = target; n !== node; n = n.parentElement) if (n.matches(CONTENT) || ownText(n)) return false;
+      if (ownText(node)) return false;
+      // a scrollbar is in the element's box but outside its client area
+      return !(at && (at.x >= target.clientWidth || at.y >= target.clientHeight) && (target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth));
+    }
     if (region === 'deep') {
       const control = target.closest(CONTROL);
       return !(control && node.contains(control));
@@ -27,7 +40,7 @@ export function dragsWindow(target) {
 
 function dragFromFrame() {
   document.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || !dragsWindow(e.target)) return;
+    if (e.button !== 0 || !dragsWindow(e.target, { x: e.offsetX, y: e.offsetY })) return;
     e.preventDefault();
     void invoke(e.detail === 2 ? 'plugin:window|internal_toggle_maximize' : 'plugin:window|start_dragging').catch(() => {});
   });

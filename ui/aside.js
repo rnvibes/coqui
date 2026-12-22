@@ -40,6 +40,8 @@ export function buildAside(side) {
     titlebar.setAttribute('data-tauri-drag-region', '');
     aside.append(titlebar, rail);
   }
+  // its bare background moves the window, as a title bar would (titlebar.js)
+  if (side === 'left') aside.setAttribute('data-tauri-drag-region', 'background');
   aside.append(panel, edge, resizer);
   return { aside, rail, panel };
 }
