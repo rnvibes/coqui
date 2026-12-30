@@ -457,8 +457,9 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
     // a turn that has no one watching it but the note writes what the model has given so far into the note as it comes, and
     // tells any chat page that has the note open to read it again
     let mut hooks = hooks.clone();
-    if hooks.stream_to_note {
-        let (slot, app, id, base) = (Arc::clone(session_slot), app.clone(), note_id.to_string(), base_content.clone());
+    let streamed = hooks.stream_to_note.then(|| Arc::new(Mutex::new(Streamed::after(base_content))));
+    if let Some(streamed) = &streamed {
+        let (slot, app, id, streamed) = (Arc::clone(session_slot), app.clone(), note_id.to_string(), Arc::clone(streamed));
         let before = hooks.on_text.clone();
         hooks.on_text = Some(Arc::new(move |thought: &str, reply: &str| {
             if let Some(before) = &before {
@@ -471,7 +472,8 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
             }
             if let Ok(guard) = slot.lock() {
                 if let Some(s) = guard.as_ref() {
-                    if let Err(e) = write_partial(&s.conn, &id, &base, kept, reply) {
+                    let mut streamed = streamed.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Err(e) = streamed.write(&s.conn, &id, &partial_post(kept, reply)) {
                         eprintln!("could not write what the model has given so far into its chat: {e}");
                     }
                 }
@@ -521,13 +523,14 @@ pub(crate) fn chat_turn_blocking<R: Runtime>(
 
     let guard = crate::vault::hold(&session_slot);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
-    let note = load_note(&session.conn, note_id)?
-        .ok_or_else(|| "chat note not found".to_string())?;
-    // after what was there when the user's post was added: the note may hold what the model had given so far, which this
-    // answer replaces
-    let from = if hooks.stream_to_note { base_content.as_str() } else { note.content.as_str() };
-    let with_assistant = append_assistant_post(from, &assistant_body);
-    write_note(&session.conn, &note_to_in(&note, with_assistant))?;
+    match &streamed {
+        // the note may hold what the model had given so far, which this answer replaces
+        Some(streamed) => streamed.lock().unwrap_or_else(|p| p.into_inner()).write(&session.conn, note_id, &assistant_body)?,
+        None => {
+            let note = load_note(&session.conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
+            write_note(&session.conn, &note_to_in(&note, append_assistant_post(&note.content, &assistant_body)))?;
+        }
+    }
     let updated = load_note(&session.conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
     if hooks.stream_to_note {
         let _ = app.emit("chat:updated", ChatUpdated { note_id: note_id.to_string() });

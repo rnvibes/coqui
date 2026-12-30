@@ -168,11 +168,69 @@ pub(super) fn partial_post(thought: &str, reply: &str) -> String {
     }
 }
 
-/// The chat note with what the model has given so far after `base` (the note as it was when the user's post was added).
-pub(super) fn write_partial(conn: &Connection, note_id: &str, base: &str, thought: &str, reply: &str) -> Result<(), String> {
-    let note = load_note(conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
-    write_note(conn, &note_to_in(&note, append_assistant_post(base, &partial_post(thought, reply))))?;
-    Ok(())
+/// An answer being written into a chat note as it comes: the note's text as it was last written, and where the answer is in
+/// it. Each write puts the answer in the place of the last one and leaves the rest of the note as it is by then, so what
+/// something else (an MCP client, a script, the page) wrote in the note meanwhile stays.
+pub(super) struct Streamed {
+    text: String,
+    answer: std::ops::Range<usize>,
+}
+
+impl Streamed {
+    /// Nothing is answered yet: `text` is the note with the user's post added.
+    pub(super) fn after(text: String) -> Streamed {
+        let end = text.len();
+        Streamed { text, answer: end..end }
+    }
+
+    /// Where the answer last written is in the note's text as it is `now`. None if the answer itself was changed.
+    fn find(&self, now: &str) -> Option<std::ops::Range<usize>> {
+        let (start, end) = (self.answer.start, self.answer.end);
+        // as it was up to the end of the answer: whatever changed is after it
+        if now.starts_with(&self.text[..end]) {
+            return Some(start..end);
+        }
+        // as it was from the start of the answer: whatever changed is before it
+        if now.ends_with(&self.text[start..]) {
+            let start = now.len() - (self.text.len() - start);
+            return Some(start..start + self.answer.len());
+        }
+        // changed on both sides: the answer is where its text stands alone, if that is one place
+        let answer = &self.text[start..end];
+        if answer.is_empty() {
+            return None;
+        }
+        let alone = |at: usize| {
+            let (before, after) = (&now[..at], &now[at + answer.len()..]);
+            (before.is_empty() || before.ends_with("\n\n")) && (after.is_empty() || after.starts_with('\n'))
+        };
+        let mut places = now.match_indices(answer).map(|(at, _)| at).filter(|at| alone(*at));
+        let at = places.next()?;
+        places.next().is_none().then(|| at..at + answer.len())
+    }
+
+    /// The note's text as it is `now`, with `body` for the answer. An answer someone changed is theirs, and is left: the new
+    /// one goes at the end.
+    fn put(&self, now: &str, body: &str) -> Streamed {
+        let at = self.find(now).unwrap_or(now.len()..now.len());
+        let mut text = append_assistant_post(&now[..at.start], body);
+        let end = text.len();
+        let after = now[at.end..].trim_start_matches(['\r', '\n']);
+        if !after.trim().is_empty() {
+            text.push_str("\n\n");
+            text.push_str(after);
+        }
+        Streamed { answer: end - body.trim().len()..end, text }
+    }
+
+    /// Write `body` into the note as the answer so far, or the whole of it.
+    pub(super) fn write(&mut self, conn: &Connection, note_id: &str, body: &str) -> Result<(), String> {
+        let note = load_note(conn, note_id)?.ok_or_else(|| "chat note not found".to_string())?;
+        let next = self.put(&note.content, body);
+        write_note(conn, &note_to_in(&note, next.text.clone()))?;
+        *self = next;
+        Ok(())
+    }
 }
 
 pub(super) fn append_user_post(existing: &str, body: &str) -> String {
@@ -353,16 +411,50 @@ mod tests {
         assert_eq!(partial_post("hm", ""), "<thought>\nhm\n</thought>");
         assert_eq!(partial_post("hm", "Because"), "<thought>\nhm\n</thought>\n\nBecause");
         assert_eq!(partial_post("", "Because"), "Because");
-        write_partial(&conn, &chat.id, &base, "Let me think about", "").unwrap();
+        let mut streamed = Streamed::after(base.clone());
+        streamed.write(&conn, &chat.id, &partial_post("Let me think about", "")).unwrap();
         let mid = load_note(&conn, &chat.id).unwrap().unwrap().content;
         assert_eq!(mid, "> Why is the sky blue?\n\n<thought>\nLet me think about\n</thought>");
-        write_partial(&conn, &chat.id, &base, "Let me think about scattering.", "Because of Rayleigh").unwrap();
+        streamed.write(&conn, &chat.id, &partial_post("Let me think about scattering.", "Because of Rayleigh")).unwrap();
         assert!(load_note(&conn, &chat.id).unwrap().unwrap().content.ends_with("</thought>\n\nBecause of Rayleigh"));
-        // each write is after the user's post, never after the last partial, so the note holds one partial answer; the
-        // final answer is written the same way, after the same base
-        let fin = append_assistant_post(&base, "<thought>\ndone\n</thought>\n\nBecause of Rayleigh scattering.");
-        assert_eq!(fin.matches("<thought>").count(), 1);
-        assert!(fin.starts_with("> Why is the sky blue?\n\n<thought>"));
+        // each write is in the place of the last, so the note holds one answer, and the whole of it is written the same way
+        streamed.write(&conn, &chat.id, "<thought>\ndone\n</thought>\n\nBecause of Rayleigh scattering.").unwrap();
+        let fin = load_note(&conn, &chat.id).unwrap().unwrap().content;
+        assert_eq!(fin, "> Why is the sky blue?\n\n<thought>\ndone\n</thought>\n\nBecause of Rayleigh scattering.");
+    }
+
+    /// A chat with the post `> Q`, answered `One` so far, then changed by `edit`, then answered `One two` and `One two three.`
+    fn edited_while_answered(edit: impl Fn(&str) -> String) -> String {
+        let conn = crate::db::open_scratch().unwrap();
+        let chat = open_chat_in(&conn).unwrap();
+        let content = || load_note(&conn, &chat.id).unwrap().unwrap().content;
+        write_note(&conn, &note_to_in(&chat, "> Q".into())).unwrap();
+        let mut streamed = Streamed::after("> Q".into());
+        streamed.write(&conn, &chat.id, "One").unwrap();
+        write_note(&conn, &note_to_in(&chat, edit(&content()))).unwrap();
+        streamed.write(&conn, &chat.id, "One two").unwrap();
+        streamed.write(&conn, &chat.id, "One two three.").unwrap();
+        content()
+    }
+
+    #[test]
+    fn what_is_written_in_a_chat_while_it_is_answered_stays() {
+        assert_eq!(edited_while_answered(|t| t.to_string()), "> Q\n\nOne two three.");
+        // after the answer, even text that begins as the answer does
+        assert_eq!(edited_while_answered(|t| format!("{t}\n\nOne more note")), "> Q\n\nOne two three.\n\nOne more note");
+        // before it
+        assert_eq!(edited_while_answered(|t| format!("Intro é\n\n{t}")), "Intro é\n\n> Q\n\nOne two three.");
+        // on both sides
+        assert_eq!(edited_while_answered(|t| format!("Intro\n\n{t}\n\nAfter")), "Intro\n\n> Q\n\nOne two three.\n\nAfter");
+        // an answer that was itself changed is kept as it was changed, and the model's goes after it, once
+        assert_eq!(edited_while_answered(|t| t.replace("One", "Mine")), "> Q\n\nMine\n\nOne two three.");
+    }
+
+    #[test]
+    fn what_is_written_in_a_chat_before_the_first_of_its_answer_stays() {
+        let first = |now: &str| Streamed::after("> Q".into()).put(now, "A").text;
+        assert_eq!(first("> Q\n\nadded"), "> Q\n\nA\n\nadded");
+        assert_eq!(first("Intro\n\n> Q"), "Intro\n\n> Q\n\nA");
     }
 
     #[test]
