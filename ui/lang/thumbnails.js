@@ -5,10 +5,13 @@
 
 import { syntaxTree } from '@codemirror/language';
 import { NodeProp } from '@lezer/common';
-import { StateEffect } from '@codemirror/state';
+import { Facet, StateEffect } from '@codemirror/state';
 import { Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
 
 const refreshed = StateEffect.define();
+/** Whether the call at a position is drawn as what it shows (live mode), and so needs no preview: `(state, from) => boolean`. */
+export const drawnCall = Facet.define({ combine: (given) => (state, from) => given.some((drawn) => drawn(state, from)) });
+
 /** How long a preview is kept before it is asked for again, in ms. */
 const KEEP = 5000;
 /** The most previews kept. */
@@ -83,14 +86,16 @@ export function thumbnailPreviews(place, call) {
         this.decorations = this.build(view.state);
       }
       update(u) {
-        if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshed)))) {
+        if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.length)) {
           this.decorations = this.build(u.state);
         }
       }
       build(state) {
         const marks = [];
         const head = state.selection.main.head;
+        const drawn = state.facet(drawnCall);
         for (const c of callsIn(state)) {
+          if (drawn(state, c.from)) continue;
           const got = kept.get(c.expr);
           const inside = head > c.from && head < c.to;
           if (!inside && (!got || Date.now() - got.at > KEEP)) ask(c.expr, this.view);

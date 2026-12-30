@@ -22,12 +22,9 @@ export async function runWysiwygChecks() {
   seed('WY', 'Writing', '# Title\n\nFirst paragraph');
   await command('open Writing');
   await wait(200);
-  const toggle = $('#note-view .note-wysiwyg');
-  check('note bar: a WYSIWYG toggle for a Rana note', toggle && !toggle.hidden, toggle?.outerHTML);
-  toggle.click();
+  await command('wysiwyg-old');
   await wait(300);
-  check('toggle: into the editor, in WYSIWYG mode, the cursor at the end', editing() && $('.cm-editor').classList.contains('cm-wysiwyg') && editor().state.selection.main.head === doc().length, { editing: editing(), head: editor().state.selection.main.head });
-  check('toolbar: its toggle is pressed', $('.note-wysiwyg-toggle')?.getAttribute('aria-pressed') === 'true', $('.note-wysiwyg-toggle')?.outerHTML);
+  check(':wysiwyg-old: into the editor, in WYSIWYG mode, the cursor at the end', editing() && $('.cm-editor').classList.contains('cm-wysiwyg') && editor().state.selection.main.head === doc().length, { editing: editing(), head: editor().state.selection.main.head });
   check('the heading is drawn, the paragraph being written is text', page()?.includes('Title') && !page().includes('First') && $$('.cm-line').some((l) => l.textContent === 'First paragraph'), { page: page(), lines: $$('.cm-line').map((l) => l.textContent) });
 
   // a list goes on by itself
@@ -68,15 +65,15 @@ export async function runWysiwygChecks() {
   const before = () => doc()[head() - 1];
   type('\n\n| `a|b` | c |');
   await press('Enter');
-  check('Enter after a lone row: it is the header, the dashes and an empty row come under it', doc().endsWith('| `a|b` | c |\n|-------|---|\n|       |   |') && head() === lineStart() + 2, { doc: doc(), at: head() - lineStart() });
-  type('x');
+  check('Enter after a lone row: it is the header, the dashes come under it, and a row that stops after its first bar', doc().endsWith('| `a|b` | c |\n|-------|---|\n|') && head() === doc().length, { doc: doc(), at: head() - lineStart() });
+  type(' x');
   await press('Tab');
-  check('Tab: the next cell, after the space that opens it', doc().endsWith('| x      |   |') && head() === lineStart() + 11, { doc: doc(), at: head() - lineStart() });
+  check('Tab: the next cell, opened', doc().endsWith('\n| x | ') && head() === doc().length, { doc: doc(), at: head() - lineStart() });
   type('y');
   await press('Tab');
-  check('Tab in the last cell of the table: a new row, as wide as the one above', doc().endsWith('| x      | y  |\n|        |    |') && head() === lineStart() + 2, { doc: doc(), at: head() - lineStart() });
+  check('Tab in the last cell of the table: a new row, its first bar only', doc().endsWith('\n| x | y\n|') && head() === doc().length, { doc: doc(), at: head() - lineStart() });
   await press('Shift-Tab');
-  check('Shift-Tab in the first cell: the last cell of the row above', before() === 'y', { doc: doc(), at: head() });
+  check('Shift-Tab in a row only started: the last cell of the row above', before() === 'y', { doc: doc(), at: head() });
   await press('Shift-Tab');
   check('Shift-Tab: the cell before, the cursor after its text', before() === 'x', { doc: doc(), at: head() });
   editor().dispatch({ selection: { anchor: doc().indexOf('| c |') + 3 } });
@@ -84,14 +81,14 @@ export async function runWysiwygChecks() {
   check('Tab at the end of the header: over the dashes, to the first cell below', before() === 'x', { doc: doc(), at: head() });
   const was = doc();
   await press('Enter');
-  check('Enter in a cell that is not the last: the same cell of the row below, nothing written', doc() === was && head() === lineStart() + 2 && editor().state.doc.lineAt(head()).number === editor().state.doc.lines, { doc: doc(), at: head() });
+  check('Enter in a cell that is not the last: the row started under it, nothing written', doc() === was && head() === doc().length, { doc: doc(), at: head() });
   await press('Enter');
-  check('Enter in a blank row at the bottom: out of the table, with the blank line that ends it', doc().endsWith('| x      | y  |\n\n') && head() === doc().length, doc());
+  check('Enter in a row only started: out of the table, with the blank line that ends it', doc().endsWith('\n| x | y\n\n') && head() === doc().length, doc());
 
   // and out
-  await command('wysiwyg');
+  await command('wysiwyg-old');
   await wait(100);
-  check(':wysiwyg in the editor: out of the mode, every line text', !$('.wysiwyg-page') && !$('.cm-editor').classList.contains('cm-wysiwyg') && $('.note-wysiwyg-toggle')?.getAttribute('aria-pressed') === 'false', $('.cm-editor').className);
+  check(':wysiwyg-old in the editor: out of the mode, back to live mode', !$('.wysiwyg-page:not(.cm-live-part)') && $('.cm-editor').classList.contains('cm-live') && !$('.cm-editor').classList.contains('cm-wysiwyg'), $('.cm-editor').className);
   await escEsc();
   await wait(200);
   check('Esc Esc: back to the view, saved', !editing(), editing());

@@ -66,7 +66,7 @@ export function noteIcon({ id, media, fields, content_type: type }) {
  * title, then its icon, on its right. It is shown while the pointer is
  * on the header, or once it has been on the text for a while, until it leaves the note.
  */
-export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null, onWysiwyg = null, onSplit = null }) {
+export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActions = null, onUnlock = null, onSource = null, onSplit = null }) {
   const slot = el('div', '', { className: 'note-bar-slot' });
   const headerMenu = el('note-header-menu');
   const menu = createNoteMenu(menuItems);
@@ -91,19 +91,25 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
     headerMenu.append(capture, transfer, shortcut);
   }
 
-  // WYSIWYG mode (docs/How WYSIWYG mode works.rana): only for a note written in Rana, so hidden for the rest
-  const wysiwyg = el('button', '', { type: 'button', className: 'note-header-btn note-wysiwyg', title: 'Write in WYSIWYG mode (A)', ariaLabel: 'Write in WYSIWYG mode', hidden: true });
-  wysiwyg.append(icon('eye'));
-  if (onWysiwyg) wysiwyg.addEventListener('click', () => onWysiwyg());
+  // The lock: a note is read locked, and unlocked is edited in place. It is not in the bar, which fades: it is always there.
+  // (Its other half, open, is at the top of the editor, in the same corner.)
+  const lock = el('button', '', { type: 'button', className: 'note-header-btn note-edit-lock', title: 'Locked. Click to unlock and edit (A)', ariaLabel: 'Unlock to edit', hidden: true });
+  lock.append(icon('lock-simple'));
+  if (onUnlock) lock.addEventListener('click', () => onUnlock());
+
+  // Beside it: the note as the Rana text it is written in, for a note written in Rana.
+  const source = el('button', '', { type: 'button', className: 'note-header-btn note-source', title: 'The note as plain Rana text (:source)', ariaLabel: 'Plain Rana text', hidden: true });
+  source.append(icon('code'));
+  if (onSource) source.addEventListener('click', () => onSource());
 
   // Side by Side: the editor beside the page, drawn as it is written. It is asked for from the page, so it is here.
   const split = el('button', '', { type: 'button', className: 'note-header-btn note-split-toggle', title: 'Side by Side: the editor beside the page', ariaLabel: 'Side by Side', ariaPressed: 'false', hidden: true });
   split.append(icon('columns'));
   if (onSplit) split.addEventListener('click', () => onSplit());
 
-  headerMenu.append(wysiwyg, menu.el);
+  headerMenu.append(menu.el);
   bar.append(split, headerMenu, slot, title);
-  host.append(bar);
+  host.append(lock, source, bar);
 
   let timer = 0;
   const stop = () => {
@@ -132,9 +138,10 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
       title.title = text;
       title.hidden = !text;
     },
-    /** Whether the note on the page can be written in WYSIWYG mode. */
-    setCanWysiwyg(can) {
-      wysiwyg.hidden = !onWysiwyg || !can;
+    /** Whether the note on the page can be unlocked and edited in place, and whether its text is another thing to see. */
+    setCanUnlock(can, hasSource) {
+      lock.hidden = !onUnlock || !can;
+      source.hidden = !onSource || !can || !hasSource;
     },
     /** Whether the note on the page can be written beside its page; `on` when it is. */
     setSplit(can, on) {

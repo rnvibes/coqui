@@ -156,12 +156,8 @@ export function listKeys() {
 
 // ---- tables ---------------------------------------------------------------------------------------------------------
 
-/**
- * The row at `line`, as the grammar reads its bars (not a `|` in code, a script or an escape): each cell from just after
- * its bar to the next one, the last running to the end of the line when no bar closes it. Null for a line that does not
- * start with a bar, or has no cell.
- */
-export function rowAt(state, line) {
+/** Where the bars of the row at `line` are, or null for a line that does not start with one. */
+function barsAt(state, line) {
   const bars = [];
   syntaxTree(state).iterate({
     from: line.from,
@@ -170,7 +166,17 @@ export function rowAt(state, line) {
       if (n.name === 'TableBar' && n.from >= line.from && n.to <= line.to && bars.at(-1) !== n.from) bars.push(n.from);
     },
   });
-  if (!bars.length || bars[0] !== line.from + line.text.length - line.text.trimStart().length) return null;
+  return bars.length && bars[0] === line.from + line.text.length - line.text.trimStart().length ? bars : null;
+}
+
+/**
+ * The row at `line`, as the grammar reads its bars (not a `|` in code, a script or an escape): each cell from just after
+ * its bar to the next one, the last running to the end of the line when no bar closes it. Null for a line that does not
+ * start with a bar, or has no cell.
+ */
+export function rowAt(state, line) {
+  const bars = barsAt(state, line);
+  if (!bars) return null;
   const cells = [];
   for (let i = 0; i < bars.length; i++) {
     if (i + 1 < bars.length) cells.push({ from: bars[i] + 1, to: bars[i + 1] });
@@ -210,22 +216,24 @@ function rowAtCursor(state) {
   return row && { ...row, head: sel.head, at: row.cells.findLastIndex((c) => c.from <= sel.head) };
 }
 
-/** A row of bars around cells of these widths, filled with `fill`, and where each cell starts in it. */
-function drawRow(indent, widths, fill) {
-  let text = `${indent}|`;
-  const starts = [];
-  for (const w of widths) {
-    starts.push(text.length);
-    text += `${fill.repeat(w)}|`;
-  }
-  return { text, starts };
+/** Whether the line is a row that has only been started: its first bar and nothing else. */
+const isStartedRow = (line) => /^\s*\|\s*$/.test(line.text);
+
+/** The end of the row above a row that has only been started, when the cursor is in such a row; or null. */
+function startedRowAtCursor(state) {
+  const sel = state.selection.main;
+  if (!sel.empty || state.selection.ranges.length > 1) return null;
+  const line = state.doc.lineAt(sel.head);
+  if (!isStartedRow(line) || line.number === 1 || sel.head <= line.from + line.text.indexOf('|')) return null;
+  const above = rowAt(state, state.doc.line(line.number - 1));
+  return above && { line, above };
 }
 
 /**
- * A new empty row under `row` (and under the dashes, when they follow it), as wide as it cell by cell, with the cursor
- * in its cell `column`. Under a row that is the whole table, the dashes come first: it is the header.
+ * A new row under `row` (and under the dashes, when they follow it): its first bar, the cursor after it, and the rest is
+ * for you to write. Under a row that is the whole table, the dashes come first: it is the header.
  */
-function addRow(view, row, column) {
+function addRow(view, row) {
   const { state } = view;
   let after = row.line;
   while (after.number < state.doc.lines) {
@@ -233,22 +241,56 @@ function addRow(view, row, column) {
     if (!next || !isSeparator(state, next)) break;
     after = state.doc.line(after.number + 1);
   }
+  if (after.number < state.doc.lines) {
+    const started = state.doc.line(after.number + 1);
+    if (isStartedRow(started)) return moveTo(view, started.to);
+  }
   const indent = row.line.text.slice(0, row.cells[0].from - 1 - row.line.from);
   const widths = row.cells.map((c) => Math.max(c.to - c.from, 3));
   const alone =
     !isSeparator(state, row) &&
     (row.line.number === 1 || !rowAt(state, state.doc.line(row.line.number - 1))) &&
     (row.line.number === state.doc.lines || !rowAt(state, state.doc.line(row.line.number + 1)));
-  const blank = drawRow(indent, widths, ' ');
-  const insert = `${alone ? `\n${drawRow(indent, widths, '-').text}` : ''}\n${blank.text}`;
-  const cell = blank.starts[Math.min(Math.max(column, 0), widths.length - 1)];
+  const dashes = `\n${indent}|${widths.map((w) => `${'-'.repeat(w)}|`).join('')}`;
+  const insert = `${alone ? dashes : ''}\n${indent}|`;
   view.dispatch({
     changes: { from: after.to, insert },
-    selection: { anchor: after.to + insert.length - blank.text.length + cell + 1 },
+    selection: { anchor: after.to + insert.length },
     userEvent: 'input',
     scrollIntoView: true,
   });
   return true;
+}
+
+/** How many columns the table has, by its first row; 0 when `line` is that row. */
+function columnsAbove(state, line) {
+  let columns = 0;
+  for (let n = line.number - 1; n >= 1; n--) {
+    const row = rowAt(state, state.doc.line(n));
+    if (!row) break;
+    columns = row.cells.length;
+  }
+  return columns;
+}
+
+/** Tab in the last cell written of a row with fewer cells than the table: opens the next one. False when there is none to open. */
+function openCell(view) {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (!sel.empty || state.selection.ranges.length > 1 || schemeOpenAt(state, sel.head) !== null) return false;
+  const line = state.doc.lineAt(sel.head);
+  const bars = barsAt(state, line);
+  if (!bars || sel.head <= bars[0]) return false;
+  const columns = columnsAbove(state, line);
+  const last = bars.at(-1);
+  if (bars.length > columns) return false; // every cell is there
+  if (sel.head <= last && bars.length > 1 && sel.head <= bars.at(-2)) return false; // a cell further on is already open
+  const tail = state.sliceDoc(last + 1, line.to);
+  const type = (from, to, insert) => (view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input', scrollIntoView: true }), true);
+  if (tail === '') return type(line.to, line.to, ' ');
+  if (sel.head <= last) return moveTo(view, last + 1 + Math.max(tail.trimEnd().length, 1));
+  if (bars.length === columns) return false; // the last cell: on to the next row
+  return type(line.to, line.to, /\s$/.test(tail) ? '| ' : ' | ');
 }
 
 const moveTo = (view, pos) => (view.dispatch({ selection: { anchor: pos }, scrollIntoView: true }), true);
@@ -256,16 +298,22 @@ const moveTo = (view, pos) => (view.dispatch({ selection: { anchor: pos }, scrol
 /** Tab in a row: the next cell, then the first of the row below, then a new row. */
 function nextCell(view) {
   const { state } = view;
+  if (openCell(view)) return true;
   const row = rowAtCursor(state);
   if (!row) return false;
   if (row.at + 1 < row.cells.length) return moveTo(view, cellSpot(state, row.cells[row.at + 1]));
   const below = rowBeside(state, row.line, 1);
-  return below ? moveTo(view, cellSpot(state, below.cells[0])) : addRow(view, row, 0);
+  return below ? moveTo(view, cellSpot(state, below.cells[0])) : addRow(view, row);
 }
 
 /** Shift-Tab in a row: the cell before, then the last of the row above. In the first cell of the table, nothing. */
 function prevCell(view) {
   const { state } = view;
+  const started = startedRowAtCursor(state);
+  if (started) {
+    const above = rowBeside(state, started.line, -1);
+    return above ? moveTo(view, cellSpot(state, above.cells.at(-1))) : true;
+  }
   const row = rowAtCursor(state);
   if (!row) return false;
   if (row.at > 0) return moveTo(view, cellSpot(state, row.cells[row.at - 1]));
@@ -274,23 +322,23 @@ function prevCell(view) {
 }
 
 /**
- * Enter in a row. At the end of it, a new row under it; in a blank row at the bottom, out of the table, with the blank
+ * Enter in a row. At the end of it, a new row under it; in a blank row at the bottom, or one only started, out of the table, with the blank
  * line that ends it; anywhere else, the same cell of the row below, a new one if there is none. Before the first bar
  * it is a newline.
  */
 function continueTable(view) {
   const { state } = view;
+  const leave = (line) => (view.dispatch({ changes: { from: line.from, to: line.to, insert: '\n' }, selection: { anchor: line.from + 1 }, userEvent: 'input', scrollIntoView: true }), true);
+  const started = startedRowAtCursor(state);
+  if (started) return leave(started.line);
   const row = rowAtCursor(state);
   if (!row || row.at < 0) return false;
   const { line, cells, at, head } = row;
   const last = line.number === state.doc.lines || !rowAt(state, state.doc.line(line.number + 1));
-  if (!isSeparator(state, row) && isBlankRow(state, row) && last) {
-    view.dispatch({ changes: { from: line.from, to: line.to, insert: '\n' }, selection: { anchor: line.from + 1 }, userEvent: 'input', scrollIntoView: true });
-    return true;
-  }
-  if (at === cells.length - 1 && head >= cellSpot(state, cells[at])) return addRow(view, row, 0);
+  if (!isSeparator(state, row) && isBlankRow(state, row) && last) return leave(line);
+  if (at === cells.length - 1 && head >= cellSpot(state, cells[at])) return addRow(view, row);
   const below = rowBeside(state, line, 1);
-  if (!below) return addRow(view, row, at);
+  if (!below) return addRow(view, row);
   return moveTo(view, cellSpot(state, below.cells[Math.min(at, below.cells.length - 1)]));
 }
 

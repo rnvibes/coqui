@@ -496,6 +496,38 @@ const handlers = {
     return { revision, modified: 'now', title, content: note.content, fields };
   },
   render: ({ content, contentType, noteId }) => render(content, contentType, noteId),
+  // what the parts of a note show, for live mode: sums, notes in the vault by title, images kept in it, and blocks as the
+  // real page has them; a definition shows nothing
+  live_parts: ({ content, parts }) => {
+    M.liveAsked = (M.liveAsked || 0) + 1;
+    return parts.map(([from, to]) => {
+      const text = content.slice(from, to);
+      const sum = /^@\(\+((?: \d+)+)\)$/.exec(text);
+      if (sum) return { html: `<span class="result">${sum[1].trim().split(' ').reduce((a, b) => a + Number(b), 0)}</span>`, block: false };
+      if (text.startsWith('@(define')) return { html: '', block: false };
+      if (text.startsWith('@(ul')) return { html: '<ul><li>made</li><li>by a script</li></ul>', block: true };
+      if (text.startsWith('@(')) return { html: `<span class="error">${esc(text)} failed</span>`, block: false };
+      if (text === '---') return { html: '<hr>', block: true };
+      if (text.startsWith('```')) return { html: `<pre><code class="language-${text.slice(3).split('\n')[0]}">${esc(text.split('\n').slice(1, -1).join('\n'))}</code></pre>`, block: true };
+      if (text.startsWith('$')) {
+        const block = text.startsWith('$$');
+        const tex = esc(text.replace(/^\$+\s*|\s*\$+$/g, ''));
+        return { html: block ? `<div class="math" data-math="${tex}">${tex}</div>` : `<span class="math" data-math="${tex}">${tex}</span>`, block };
+      }
+      if (text.startsWith('|')) {
+        const rows = text.split('\n').map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => esc(c.trim())));
+        const row = (cells, tag) => `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join('')}</tr>`;
+        return { html: `<table><thead>${row(rows[0], 'th')}</thead><tbody>${rows.slice(2).map((r) => row(r, 'td')).join('')}</tbody></table>`, block: true };
+      }
+      const tag = /^<(?!image)([\w-]+)[^>]*>([^]*)<\/\1>$/.exec(text);
+      if (tag && tag[1] === 'mark') return { html: `<mark>${esc(tag[2])}</mark>`, block: false };
+      if (tag) return { html: `<div class="${tag[1]}"><p>${esc(tag[2].trim())}</p></div>`, block: true };
+      const image = /^<image note="([^"]*)"/.exec(text);
+      if (image) return { html: `<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="${esc(image[1])}">`, block: false };
+      const note = [...M.notes.values()].find((n) => n.title === text.slice(2, -2));
+      return note ? { html: `<article><p>${esc(note.content)}</p><p><a data-target="Other" href="#">a link in it</a></p></article>`, block: true } : null;
+    });
+  },
   // where the block being written starts, as rana's open_block reads it, for headings, list items and paragraphs only
   open_block: ({ content }) => {
     const probe = `${content}\uE000`;

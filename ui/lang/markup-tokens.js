@@ -256,7 +256,13 @@ export const spans = new ExternalTokenizer(
     } else if (c === BACKTICK) {
       if (!stack.canShift(InlineCode)) return;
       let n = 1;
-      while (input.peek(n) >= 0 && input.peek(n) !== BACKTICK) n++;
+      for (; input.peek(n) >= 0 && input.peek(n) !== BACKTICK; n++) {
+        if (input.peek(n) !== NL) continue;
+        // it ends with its paragraph: a stray backtick is not the start of code further down
+        let m = n + 1;
+        while (input.peek(m) === SPACE || input.peek(m) === TAB || input.peek(m) === CR) m++;
+        if (input.peek(m) === NL || input.peek(m) < 0) return;
+      }
       if (input.peek(n) === BACKTICK) input.acceptToken(InlineCode, n + 1);
     } else if (c === STAR && input.peek(1) === STAR) {
       if (stack.canShift(Strong)) format(input, Strong, [STAR, STAR]);

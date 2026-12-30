@@ -1748,3 +1748,118 @@ fn the_examples_of_a_tag_from_markup_in_the_guide_work() {
     let h = to_html(&t);
     assert!(h.contains("<strong>A</strong> 1 g, <em>by mouth</em>") && !h.contains("error"), "{h}");
 }
+
+/// What each part of `src` written between `⟦` and `⟧` shows, as the editor's live mode asks.
+fn live(src: &str) -> Vec<Option<super::LivePart>> {
+    let (mut text, mut parts, mut open) = (String::new(), Vec::new(), 0);
+    for c in src.chars() {
+        let at = text.encode_utf16().count();
+        match c {
+            '⟦' => open = at,
+            '⟧' => parts.push((open, at)),
+            c => text.push(c),
+        }
+    }
+    super::live_parts(&text, &parts, &NoVault, None, &|_| false)
+}
+
+fn live_html(src: &str) -> Vec<Option<String>> {
+    live(src).into_iter().map(|p| p.map(|p| p.html)).collect()
+}
+
+#[test]
+fn a_live_part_shows_what_it_does_in_the_page() {
+    let result = |s: &str| Some(format!("<span class=\"result\">{s}</span>"));
+    // positions count as the editor's do, and a part has what was defined before it, in a script or another part
+    assert_eq!(live_html("🐸 ⟦@(+ 1 2)⟧ and **⟦@(* 2 3)⟧**"), [result("3"), result("6")]);
+    assert_eq!(live_html("<script>\n(define x 4)\n</script>\n\n* a ⟦@(define y 5)⟧\n* ⟦@(+ x y)⟧"), [Some(String::new()), result("9")]);
+    // one not asked for still runs
+    assert_eq!(live_html("@(define z 1)\n\n⟦@(+ z 1)⟧"), [result("2")]);
+    // it runs once, however many are asked for
+    assert_eq!(live_html("@(define n 0)\n\n⟦@(begin (set! n (+ n 1)) n)⟧ ⟦@(begin (set! n (+ n 1)) n)⟧"), [result("1"), result("2")]);
+}
+
+#[test]
+fn a_live_part_says_whether_it_is_a_block() {
+    let shown = live("⟦@(ul (li \"a\"))⟧\n\nand ⟦@(strong \"b\")⟧");
+    assert_eq!(shown[0], Some(super::LivePart { html: "<ul><li>a</li></ul>".into(), block: true }));
+    assert_eq!(shown[1], Some(super::LivePart { html: "<strong>b</strong>".into(), block: false }));
+}
+
+#[test]
+fn a_live_part_that_fails_says_why_and_the_rest_are_shown() {
+    let shown = live_html("⟦@(no-such-thing)⟧ ⟦@(+ 1 1)⟧");
+    assert!(shown[0].as_ref().unwrap().contains("class=\"error\""), "{shown:?}");
+    assert!(shown[1].as_ref().unwrap().contains('2'), "{shown:?}");
+}
+
+#[test]
+fn a_live_part_the_parser_does_not_read_is_none() {
+    // in a fence and in code it is text; a range that is not a part, or that no longer fits the text, is left alone
+    assert_eq!(live_html("```\n⟦@(+ 1 2)⟧\n```\n`⟦@(+ 1 2)⟧`"), [None, None]);
+    assert_eq!(live_html("⟦plain⟧"), [None]);
+    assert_eq!(super::live_parts("@(+ 1 2)", &[(0, 80), (3, 1), (1, 8)], &NoVault, None, &|_| false), [None, None, None]);
+}
+
+#[test]
+fn a_live_part_has_the_notes_own_style_rules() {
+    let shown = live_html("@(def-css c :selector \".x\" :color \"red\")\n\n⟦@(span :class \"x\" \"hi\")⟧");
+    let html = shown[0].as_ref().unwrap();
+    assert!(html.starts_with("<span data-css=") && html.contains("red") && html.contains("hi"), "{html}");
+}
+
+#[test]
+fn a_live_block_is_drawn_as_it_is_in_the_page() {
+    let page = |src: &str| {
+        let mut t = parse(src);
+        resolve(&mut t, &NoVault, None, &mut Vec::new());
+        to_html(&t)
+    };
+    for src in [
+        "| a | b |\n|---|:-:|\n| 1 | **2** |",
+        "a | b\n--- | ---\n1 | @(+ 1 1)",
+        "| n |\n|---|\n| 2 |\n| = A2 * 3 |",
+        "```rust\nlet a = \"<script>\";\n```",
+        "$$\n\\frac{a}{b}\n$$",
+        "$$x < y$$",
+        "---",
+        "<code lang=\"js\">\na < b\n</code>",
+        "<math block>\nx^2\n</math>",
+        "<callout type=\"tip\" title=\"T\">\nOne\n\n* two\n</callout>",
+        "<well>\n# In\n\n| a |\n</well>",
+        "<well>one</well>",
+        "<script>\n(ul (li \"a\"))\n</script>",
+        "<blockquote>\nq @(+ 1 2)\n</blockquote>",
+    ] {
+        let shown = live(&format!("before\n\n⟦{src}⟧\n\nafter ⟦@(+ 1 1)⟧"));
+        assert_eq!(shown[0], Some(super::LivePart { html: page(src), block: true }), "{src}");
+        assert_eq!(shown[1].as_ref().unwrap().html, "<span class=\"result\">2</span>", "{src}");
+    }
+}
+
+#[test]
+fn live_maths_and_tags_in_a_line_flow_in_it() {
+    let shown = live("a ⟦$x^2$⟧, ⟦<mark>m _i_</mark>⟧ and ⟦<code inline>c</code>⟧");
+    let shown: Vec<_> = shown.into_iter().map(|p| p.unwrap()).collect();
+    assert!(shown.iter().all(|p| !p.block && !p.html.contains("<p>")), "{shown:?}");
+    assert!(shown[0].html.contains("data-math=\"x^2\""), "{shown:?}");
+    assert_eq!(shown[1].html, "<mark>m <em>i</em></mark>");
+    assert_eq!(shown[2].html, "<code>c</code>");
+}
+
+#[test]
+fn a_live_part_in_another_is_shown_by_itself_and_leaves_it_as_it_was() {
+    let shown = live_html("<script>\n(define x 4)\n</script>\n\n⟦<well>\na @(+ x 1)\n</well>⟧");
+    let text = "<script>\n(define x 4)\n</script>\n\n<well>\na @(+ x 1)\n</well>";
+    let (well, script) = (text.find("<well>").unwrap(), text.find("@(").unwrap());
+    let both = super::live_parts(text, &[(script, script + 8), (well, text.len())], &NoVault, None, &|_| false);
+    assert_eq!(both[0].as_ref().unwrap().html, "<span class=\"result\">5</span>");
+    assert_eq!(Some(both[1].as_ref().unwrap().html.clone()), shown[0]);
+}
+
+#[test]
+fn a_live_part_that_would_hide_its_own_end_is_left_as_text() {
+    // the quote opened in the cell runs on to the one after the table
+    let shown = live_html("⟦| <b c=\" |\n| d |⟧\n\n⟦@(+ 1 1)⟧ \">");
+    assert_eq!(shown[1].as_deref(), Some("<span class=\"result\">2</span>"), "{shown:?}");
+}

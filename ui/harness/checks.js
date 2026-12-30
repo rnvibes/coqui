@@ -19,7 +19,7 @@ export async function runChecks() {
   // the toolbar: a button with an icon for each inline format; one wraps the selection in its tag
   key(document.body, 'i');
   await wait(300);
-  const bar = $$('#note-edit button[aria-label]').filter((b) => b.querySelector('i.ph'));
+  const bar = $$('#note-edit .note-edit-toolbar button[aria-label]').filter((b) => b.querySelector('i.ph'));
   const labels = bar.map((b) => b.getAttribute('aria-label'));
   check(
     'toolbar: one icon button for each inline format, marks then tags',
@@ -1298,7 +1298,7 @@ export async function runChecks() {
     await wait(100);
     // a note is edited with i, or Edit ▸ Edit Note: the header has no button for it
     // (beside the menu is the WYSIWYG toggle, docs/How WYSIWYG mode works.rana, which is about writing, not a button to edit)
-    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button:not(.note-wysiwyg, .note-split-toggle)').length === 1);
+    check('note header: no edit button, only the menu inside note-header-menu', !button('Edit note') && !!$('#note-view > note > header note-header-menu') && $$('#note-view > note > header button:not(.note-edit-lock, .note-source, .note-split-toggle)').length === 1);
     key(document.body, 'i');
     await wait(200);
     check('note header: i edits the note', editing());

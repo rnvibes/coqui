@@ -15,6 +15,8 @@ Then open one of:
 - `http://localhost:1430/harness/run.html?suite=recording`: 24 steps through the everyday flows, compared with `expected.json`
 
 - `http://localhost:1430/harness/run.html?suite=wysiwyg`: WYSIWYG mode, the list keys and Scheme mode (see `docs/How WYSIWYG mode works.rana`)
+- `http://localhost:1430/harness/run.html?suite=live`: live mode: marks hidden away from the cursor, task boxes, links, and what `@(...)`, `{{...}}`, tables, math, code and tags show
+- `http://localhost:1430/harness/run.html?suite=seam`: unlocking a note and locking it again moves nothing: every block, the lock and the well are where they were
 - `http://localhost:1430/harness/run.html?suite=repl`: the REPL's box as a terminal's: Enter that waits for the parentheses, Tab, Ctrl-C, Ctrl-L, and every session's history with Ctrl-R (see `docs/How to use the REPL.rana`)
 - `http://localhost:1430/harness/run.html?suite=quit`: `:q` / `:quit` ask the app to close, and logging out of a vault (what the first close does) saves the note on show, or asks first for a scratch vault
 - `http://localhost:1430/harness/run.html?suite=fuzz&seed=7&steps=80`: a seeded run of random actions (type, retitle, tag, save, open, delete, extract, switch tabs), with the fake backend sometimes slow or failing; after each one the page must still make sense. The same seed and steps replay the same run, so a failure comes with its seed. A suite takes a few seconds per ten steps

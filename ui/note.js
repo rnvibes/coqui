@@ -61,6 +61,7 @@ import { createChatHeader, createChatSide } from './chat-side.js';
 import { createModeline, mcpNotice } from './modeline.js';
 import { findAgain, openFind, selectedText } from './editor-find.js';
 import { wysiwyg as wysiwygMode } from './wysiwyg.js';
+import { drawWhole, live as liveMode } from './live.js';
 
 let teardown = null;
 
@@ -145,7 +146,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   const tagsLabel = el('span', 'Tags:', { className: 'meta-label' });
 
   const toolbar = el('div', '', { className: 'note-edit-toolbar' });
-  toolbar.setAttribute('data-tauri-drag-region', 'deep');
+  // the top of the editor, where the page has its header: the lock is in it, in the same place
+  const editHead = el('header', '', { className: 'note-edit-head', hidden: Boolean(capture) });
+  editHead.setAttribute('data-tauri-drag-region', 'deep');
   const editorHost = el('div');
   const fieldsEl = el('div', '', { className: 'fields-grid' });
   const mediaEl = el('div', '', { className: 'media-preview' }); // the picture of an image note, above its fields
@@ -156,7 +159,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   typeSelect.classList.add('meta-control');
   metaEl.append(titleLabel, titleInput, typeLabel, typeSelect, tagsLabel, tags.el, fieldsEl);
   editorHost.className = 'note-edit-editor';
-  editEl.append(toolbar, editorHost, mediaEl, metaEl);
+  // the foot is the page's well, edited: the toolbar, then the title, type, tags and fields. Quick Capture has only the toolbar, on top
+  if (capture) editEl.append(toolbar, editorHost, mediaEl, metaEl);
+  else editEl.append(editHead, editorHost, mediaEl, toolbar, metaEl);
   const { aside, rail, panel } = buildAside('left');
   const chatSide = createChatSide({
     draw: (id) => call('draw_component', { location: 'sidebar.chats.settings', note: id }),
@@ -170,7 +175,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     viewEl,
     textEl: bodyEl,
     menuItems: () => locks.noteMenuItems(),
-    onWysiwyg: () => enqueue(toggleWysiwyg),
+    onUnlock: () => enqueue(toggleLock),
+    onSource: () => enqueue(toggleSource),
     onSplit: () => enqueue(toggleSplit),
     sessionActions: inSession ? {
       onCapture: () => postSessionAction('capture'),
@@ -386,12 +392,22 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     mode = 'view';
     if (wysiwyg) setWysiwyg(false);
     setEditable(false);
-    editEl.hidden = true;
-    viewEl.hidden = false;
     if (document.activeElement) document.activeElement.blur();
     doubleEsc.reset();
     setMessage('');
-    await paintView();
+    // the editor stays in front until the page behind it is drawn, and the page is where the editor was in the text
+    const from = editEl.hidden ? null : editEl.scrollTop;
+    editEl.classList.add('in-front');
+    viewEl.hidden = false;
+    try {
+      await paintView();
+    } finally {
+      editEl.classList.remove('in-front');
+      if (mode === 'view') {
+        editEl.hidden = true;
+        if (from !== null) viewEl.scrollTop = from;
+      }
+    }
     paintModeline();
     if (refreshList && !capture) await refreshSidebar();
   }
@@ -551,6 +567,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   typeSelect.addEventListener('change', () => {
     note.content_type = typeSelect.value;
     toolbar.hidden = !isMarkupType(note.content_type);
+    sourceButton.hidden = note.content_type !== RANA;
     setLanguage();
   });
 
@@ -575,10 +592,17 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   // ---- toolbar ------------------------------------------------------------
   const { toolbarButton } = buildEditToolbar(toolbar, () => view);
-  // WYSIWYG mode in and out, at the end of the toolbar; pressed while it is on
-  toolbarButton({ icon: 'ph-eye', title: 'WYSIWYG mode' }, 'WYSIWYG mode: the blocks that are done drawn as the page (:wysiwyg)', () => enqueue(toggleWysiwyg));
-  const wysiwygButton = toolbar.lastElementChild;
-  wysiwygButton.classList.add('note-wysiwyg-toggle');
+  // the lock, open, where the page's header has it closed
+  const lockButton = el('button', '', { type: 'button', className: 'note-header-btn note-edit-lock', title: 'Unlocked: you are editing. Click to save and lock (Esc Esc)', ariaLabel: 'Save and lock' });
+  lockButton.append(icon('lock-simple-open'));
+  lockButton.addEventListener('mousedown', (e) => e.preventDefault());
+  lockButton.addEventListener('click', () => enqueue(toggleLock));
+  // beside it, the way to the text the note is written in; the page's header has the same two
+  const sourceButton = el('button', '', { type: 'button', className: 'note-header-btn note-source', ariaLabel: 'Plain Rana text', ariaPressed: 'false' });
+  sourceButton.append(icon('code'));
+  sourceButton.addEventListener('mousedown', (e) => e.preventDefault());
+  sourceButton.addEventListener('click', () => enqueue(toggleSource));
+  editHead.append(lockButton, sourceButton);
 
   // What is selected in the page as it is read, found in the note's own text (Extract cuts it from there). The page is
   // drawn from the text by the backend and keeps no map back, so the selection is matched by its words: the nth time
@@ -1073,6 +1097,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   }
 
   let paintTicket = 0;
+  let shownNote = null; // the note the page was last drawn of
   async function paintView() {
     const ticket = ++paintTicket;
     headerEl.querySelector('.note-open')?.remove();
@@ -1124,8 +1149,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       }
     }
     paintLlmComposer();
+    shownNote = note.id;
     noteHeader.paint(note.id);
-    noteHeader.setCanWysiwyg(note.content_type === RANA && !note.media && note.lock !== 'locked' && !capture);
+    noteHeader.setCanUnlock(!isAppsOwn(note) && note.lock !== 'locked' && !capture && !isReplNote(), note.content_type === RANA && !note.media);
     noteHeader.setSplit(!note.media && note.lock !== 'locked' && !capture && !isReplNote(), split);
     paintHeaderTitle();
     paintChatHeader();
@@ -1485,8 +1511,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   const language = new Compartment();
   const editable = new Compartment();
   const setup = new Compartment(); // see setEditorText
-  const writing = new Compartment(); // WYSIWYG mode, when it is on
+  const writing = new Compartment(); // WYSIWYG mode or live mode, when one is on
   let wysiwyg = false;
+  let live = true; // live mode: every edit begins in it, and the source button leaves it for the note's plain text
 
   /** WYSIWYG mode (docs/How WYSIWYG mode works.rana): the blocks that are done are the page, drawn by the backend; the one being written is text. */
   const wysiwygExtension = () =>
@@ -1505,21 +1532,70 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     for (const input of target.querySelectorAll('input, select, textarea, button')) input.disabled = true;
   }
 
+  /** Live mode (docs/How WYSIWYG mode works.rana): the marks of the markup hidden, but where the cursor is. WYSIWYG mode has the editor while it is on. */
+  const isLive = () => live;
+  const liveOptions = {
+    follow: (target) => enqueue(() => followLink(target)),
+    show: (content, parts) => call('live_parts', { content, parts, noteId: note.id }),
+    about: () => note.id,
+    decorate: drawnOnly,
+  };
+  const writingExtension = () => (wysiwyg ? wysiwygExtension() : isLive() ? liveMode(liveOptions) : []);
+  function paintWriting() {
+    const isSource = !live && !wysiwyg;
+    sourceButton.setAttribute('aria-pressed', String(isSource));
+    sourceButton.title = isSource ? 'The note as its page (:source)' : 'The note as plain Rana text (:source)';
+    if (!view) return;
+    view.dispatch({ effects: writing.reconfigure(writingExtension()) });
+    view.measure(); // its lines are of another height now: the numbers beside them go by it
+  }
+
+  /** The lock: unlocked, the note is edited in place, as its page; locked again, it is saved and read. */
+  function toggleLock() {
+    if (mode === 'edit') return exitEdit();
+    enterEdit();
+  }
+
+  /** The source button and `:source`: the note as the Rana text it is written in, and back to its page. From the view, it is unlocked so. */
+  function toggleSource() {
+    if (note.media || note.content_type !== RANA) return setMessage('Only a note written in Rana is drawn as its page: this one is always its text.');
+    if (mode !== 'edit') return enterEdit(false, true);
+    if (wysiwyg) setWysiwyg(false);
+    live = !live;
+    paintWriting();
+    view?.focus();
+  }
+
+  /** `:live`: from the view, into the editor in live mode; in the editor, in or out of it. */
+  function toggleLive() {
+    if (mode === 'edit') return toggleSource();
+    if (note.media || note.content_type !== RANA) return setMessage('Live mode is for notes written in Rana.');
+    enterEdit();
+  }
+
+  /** A link clicked in the editor, by its target: what a click on it in the page does. */
+  async function followLink(target) {
+    if (/^(?:https?:\/\/|mailto:)/i.test(target)) return void call('open_external', { url: target }).catch((err) => setMessage(String(err)));
+    const missing = await call('open_note', { title: target }).then((n) => n.title.toLowerCase() !== target.toLowerCase(), (e) => /^(no note titled|several notes start)/.test(String(e)));
+    if (!missing) return openNote(target);
+    syncFromEditor();
+    return promiseNote(target);
+  }
+
   function setWysiwyg(on) {
     wysiwyg = on;
     if (!view) return;
-    view.dispatch({ effects: writing.reconfigure(on ? wysiwygExtension() : []) });
+    paintWriting();
     if (on) {
       // the writing is at the end, as at a prompt
       view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
       view.focus();
       if (vimMode !== 'insert') Vim.handleKey(getCM(view), 'i', 'user');
     }
-    wysiwygButton.setAttribute('aria-pressed', String(on));
     paintModeline();
   }
 
-  /** `:wysiwyg` and `A`: into WYSIWYG mode from the view, and in the editor, in or out of it. */
+  /** `:wysiwyg-old`: into the older WYSIWYG mode from the view, and in the editor, in or out of it. */
   function toggleWysiwyg() {
     if (mode === 'edit' && wysiwyg) return setWysiwyg(false);
     if (note.media || note.content_type !== RANA) return setMessage('WYSIWYG mode is for notes written in Rana.');
@@ -1636,7 +1712,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         EditorState.transactionFilter.of((transaction) => savingCapture && transaction.docChanged ? [] : transaction),
         editable.of(EditorView.editable.of(mode === 'edit')),
         noteEditorExtensions({ contentType: note.content_type, call, setup: setup.of(basicSetup), language: language.of(languageFor(note.content_type)) }),
-        writing.of(wysiwyg ? wysiwygExtension() : []),
+        writing.of(writingExtension()),
         Prec.highest(
           EditorView.domEventHandlers({
             beforeinput: blockNonInsert,
@@ -1692,14 +1768,20 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (changes.length) view.dispatch({ changes });
   }
 
-  function enterEdit(focusTitle = false) {
+  function enterEdit(focusTitle = false, asSource = false) {
     if (isAppsOwn(note)) return setMessage(APPS_OWN_MESSAGE);
     if (note.lock === 'locked') return void viewEl.querySelector('.note-locked input')?.focus();
     if (turnHere()) return setMessage('This chat is being answered. Stop it to edit it.');
     if (mode === 'edit') return;
     mode = 'edit';
+    live = !asSource;
+    paintWriting();
+    sourceButton.hidden = note.media || note.content_type !== RANA;
     noteHeader.closeMenu();
     setMessage('');
+    const page = !viewEl.hidden && !capture && shownNote === note.id && !focusTitle;
+    const at = viewEl.scrollTop;
+    const wellHeight = page ? viewEl.querySelector('.note-meta')?.offsetHeight ?? 0 : 0;
     viewEl.hidden = true;
     editEl.hidden = false;
     titleInput.value = note.title;
@@ -1724,7 +1806,43 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       view.focus();
       Vim.handleKey(getCM(view), 'i', 'user'); // straight into INSERT
     }
+    fitWell(wellHeight);
+    if (page) void coverEditor(at);
     paintModeline();
+  }
+
+  /** The well is as high as it is under the page: what does not fit in it under the toolbar scrolls. */
+  function fitWell(height) {
+    metaEl.style.height = '';
+    if (!height) return;
+    const room = height - (toolbar.hidden ? 0 : toolbar.offsetHeight);
+    metaEl.style.height = `${Math.max(room, 4 * 24)}px`;
+  }
+
+  /** Scroll the editor to `at`, a screen at a time: it knows how high a line is only once it has been in view. */
+  function scrollEditor(at) {
+    const step = Math.max(editEl.clientHeight * 0.8, at / 60);
+    for (let y = 0; at > 0 && y < at; y += step) {
+      editEl.scrollTop = y;
+      view.measure();
+    }
+    editEl.scrollTop = at;
+  }
+
+  /** The page stays in front of the editor until that is drawn as the page is, at the same place in the text: nothing is seen to move. */
+  async function coverEditor(at) {
+    viewEl.classList.add('in-front');
+    viewEl.hidden = false;
+    viewEl.scrollTop = at;
+    try {
+      if (isLive() && !wysiwyg) await Promise.race([drawWhole(view), new Promise((done) => setTimeout(done, 500))]);
+    } finally {
+      viewEl.classList.remove('in-front');
+      if (mode === 'edit') {
+        if (!split) viewEl.hidden = true;
+        scrollEditor(at);
+      }
+    }
   }
 
   /** The picture of an image note, drawn by the backend like any page, above the fields it is edited with. */
@@ -2450,7 +2568,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     { name: 'chat', short: 'chat', run: () => newChat() },
     { name: 'model-setup', short: 'model-setup', run: () => setupModel() },
     { name: 'repl', short: 'repl', run: () => openRepl() },
-    { name: 'wysiwyg', short: 'wy', run: () => toggleWysiwyg() },
+    { name: 'wysiwyg', short: 'wy', run: () => toggleLock() },
+    { name: 'wysiwyg-old', short: 'wysiwyg-old', run: () => toggleWysiwyg() },
+    { name: 'source', short: 'source', run: () => toggleSource() },
+    { name: 'live', short: 'live', run: () => toggleLive() },
     { name: 'mcp', short: 'mcp', run: (args) => mcpCommand(args[0] || '') },
   ];
 
@@ -2511,7 +2632,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       enterEdit();
     } else if (e.key === 'A') {
       e.preventDefault();
-      toggleWysiwyg();
+      enqueue(toggleLock);
     } else if (e.key === ':') {
       e.preventDefault();
       openCmd();

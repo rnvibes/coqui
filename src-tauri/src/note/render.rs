@@ -355,6 +355,30 @@ pub async fn open_block(state: crate::session::VaultState, content: String) -> R
     .map_err(|e| e.to_string())
 }
 
+/// What the `@(...)`, `{{...}}`, tables, maths, code and tags at `parts` of `content` show, for the editor's live mode (docs/How WYSIWYG mode works.rana).
+/// The ranges count as the editor does. One that is not there to the parser is null, and stays text.
+#[tauri::command]
+pub async fn live_parts(state: crate::session::VaultState, content: String, parts: Vec<(usize, usize)>, note_id: Option<String>) -> Result<Vec<Option<crate::markup::LivePart>>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = crate::vault::hold(&session);
+        let id = note_id.as_deref();
+        let Some(s) = guard.as_ref() else {
+            return crate::markup::live_parts(&content, &parts, &crate::markup::NoVault, None, &|_| false);
+        };
+        let opened = id.and_then(|id| s.open_note(id));
+        // what is drawn with a locked note open is not kept
+        let vault = match opened {
+            Some(note) => ConnVault { opened: Some(note), ..ConnVault::new(&s.conn) },
+            None => ConnVault::with_pages(&s.conn, &s.pages),
+        }
+        .with_safe_mode(s.safe_mode);
+        crate::markup::live_parts(&content, &parts, &vault, id, &|t| matches!(super::resolve(&s.conn, t), Ok(Some(_))))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// The page of a locked note that is open. Nothing of it is kept.
 fn open_page(conn: &Connection, note: super::NoteOut, content: &str, content_type: &str, safe_mode: bool) -> String {
     use crate::markup::Vault;

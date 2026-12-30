@@ -1,21 +1,50 @@
 # How WYSIWYG mode works
 
-A way of writing a Rana note, as at a REPL: the blocks that are done are drawn as the page, and the one being written
-is text, at the end. Once it is done it is drawn too, and the next is text. Backspace at the start of the block being
-written opens the one above again.
+A note is locked while you read it. Unlock it and you edit it in place, as it looks on the page; lock it and it is saved.
 
-## In and out
+| How                                        | Does                                        |
+|--------------------------------------------|---------------------------------------------|
+| the lock at the left of the note's header  | unlocks the note                            |
+| the open lock, in the same place           | saves the note and locks it                 |
+| `i` or `A` in view mode, `:wysiwyg` (`:wy`), `:e Title` | unlock it too                    |
+| the `</>` beside the lock, `:source`       | the note as the plain Rana text it is written in, and back |
+| Esc Esc                                    | saves and locks, as always                  |
 
-| How                                                                                               | Does                                                               |
-|---------------------------------------------------------------------------------------------------|--------------------------------------------------------------------|
-| `A` in view mode                                                                                  | into the editor in WYSIWYG mode, the cursor at the end of the note |
-| the eye in the note bar (shown as the pointer comes to the header, with the note's other buttons) | the same                                                           |
-| the eye in the editor's toolbar, pressed while the mode is on                                     | in or out of the mode, staying in the editor                       |
-| `:wysiwyg` (`:wy`)                                                                                | from the view, in; in the editor, in or out                        |
-| Esc Esc                                                                                           | saves and goes back to the view, as always; the mode is left       |
+## What it looks like unlocked
 
-Only a note written in Rana (`text/vnd.coqui`) has the mode; it is not offered for other types, an image, or a locked note.
-The modeline says `WYSIWYG` while it is on. Everything else is the editor as it is: Vim's keys, saving, undo.
+This is live mode: all of a Rana note can be edited, and it is read as its page. Marks are hidden, and are text again where
+the cursor or the selection is. To see all of the marks, press the `</>` beside the
+lock. Every edit begins drawn, whatever the last one was.
+
+| What                                                  | Drawn as                                                | Is text again when the cursor is |
+|-------------------------------------------------------|---------------------------------------------------------|----------------------------------|
+| heading                                               | its text, in its size                                   | on its line                      |
+| bold, italic, underline, strikethrough, code, escapes | the text without the marks                              | in it or beside it               |
+| `[[Title]]`, `[[Label\|Title]]`                       | the label, as a link                                    | in it or beside it               |
+| quote                                                 | its text beside a bar                                   | at its `>`                       |
+| list item                                             | a bullet, or its number                                 | at its marks                     |
+| task                                                  | a box: a click ticks it in the text, as in the view     | at its marks                     |
+| `@(...)`, `{{...}}`, `<image/>`, `$...$`              | what it shows in the view                               | in it or beside it               |
+| a table, a fence, `$$` math, `---`, a tag and body     | what it shows in the view                               | on its lines                     |
+
+A click on a link follows it, as in the view; Alt-click puts the cursor in it instead. Of tags in one another, the
+outermost is drawn; while the cursor is in it, it is text, and so are the tags in it, but the rest of what is in it (math,
+tables, `@(...)`) is still drawn. A tag over several lines that does not start its line stays text, and so does a fence or
+a table in a quote, and a tag that is not closed. While the older mode is on, it has the editor, and
+live mode comes back after it.
+
+What a part shows is asked of the backend a moment after the writing pauses. The whole note
+is drawn for it, as the view draws it, so that an expression has what the scripts before it defined. Nothing is run
+while the cursor is in an `@(...)` or a `<script>`: it is once the cursor leaves. One that shows nothing, such as a
+definition, stays text, and one that fails shows why. A click on what is drawn opens its text, in a table at the
+cell that was clicked, and the arrow keys (and `j` and `k`) go into it.
+
+## The older mode
+
+`:wysiwyg-old` is another way of writing, as at a REPL: the blocks that are done are drawn as the page, and the one being
+written is text, at the end. Once it is done it is drawn too, and the next is text. Backspace at the start of the block
+being written opens the one above again. The same command leaves it, and so does Esc Esc. The modeline says `WYSIWYG` while
+it is on.
 
 ## A block is done
 
@@ -62,11 +91,11 @@ In any Rana note, WYSIWYG or not, in a row that starts with `|`:
 
 | Key                                | In a table row                                                                                            |
 |------------------------------------|-----------------------------------------------------------------------------------------------------------|
-| Tab                                | the next cell, the cursor after its text; from the last cell, the first of the row below, or a new row    |
+| Tab                                | the next cell, the cursor after its text, opened if the row does not have it yet; from the last cell, the first of the row below, or a new row |
 | Shift-Tab                          | the cell before; from the first cell, the last of the row above                                           |
-| Enter at the end of a row          | a new empty row under it, as wide as it cell by cell. Under a row that is the whole table, the dashes too |
+| Enter at the end of a row          | a new row under it: its first bar, and the rest is yours. Under a row that is the whole table, the dashes too |
 | Enter in any other cell            | the same cell of the row below, or of a new row when there is none                                        |
-| Enter in a blank row at the bottom | out of the table: the row goes, and the blank line that ends the table is left                            |
+| Enter in a blank row at the bottom | (or one that is only its first bar) out of the table: the row goes, and the blank line that ends the table is left                            |
 
 Tab and Enter step over the row of dashes. A `|` in backticks, in an `@(...)` or escaped is not a cell's edge. Enter
 before the first bar, and Shift-Enter anywhere, is a newline. Alt Alt lines the columns up again ([[Hotkeys]]).
@@ -84,6 +113,9 @@ script: `<script>` bodies, closed `@(...)`s, and Scheme notes.
 | File                                                | Has                                                                                                                                               |
 |-----------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `ui/wysiwyg.js`                                     | the list and table keys, Scheme mode and the mode itself (a field with the split, a block widget over the done text, and the call to the backend) |
-| `src-tauri/src/note/render.rs`                      | the `open_block` command, in UTF-16 units as the editor counts                                                                                    |
+| `ui/live.js`                                        | live mode: what is hidden and drawn (`liveMarks`), and the editor extension that does it                                                          |
+| `src-tauri/src/note/render.rs`                      | the `open_block` and `live_parts` commands, in UTF-16 units as the editor counts                                                                  |
+| `src-tauri/src/markup/live.rs`                      | what each `@(...)`, `{{...}}`, table, tag and the like of a note shows, taken out of its page                                                     |
 | `rana/src/markup/mod.rs`                            | `open_block_with`: where each top-level block and list item starts, from the parse                                                                |
 | `ui/test/wysiwyg.test.mjs`, `ui/harness/wysiwyg.js` | the checks (`?suite=wysiwyg` in the harness)                                                                                                      |
+| `ui/test/live.test.mjs`, `ui/harness/live.js`       | live mode's (`?suite=live`)                                                                                                                       |

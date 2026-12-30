@@ -102,11 +102,13 @@ editing; the editor uses Vim keys, and you start in insert mode. Press **Esc twi
 to save and go back to View of the same note. If a save fails, you stay in the editor and the reason is shown.
 Esc only ever backs out of the editor: in View it does nothing, and a new note left empty goes back to the note you were on.
 
-The header stays at the top as the text scrolls, and is empty until you point at it, or rest on the text for 3 seconds. Then it
-shows its buttons on the left (Side by Side, WYSIWYG mode and the menu), on one line with the sidebar's own row of icons, and the
+The header stays at the top as the text scrolls, and is empty but for the lock, which unlocks the note to be edited in place
+([How WYSIWYG mode works](How%20WYSIWYG%20mode%20works.md)), until you point at it, or rest on the text for 3 seconds. Then it
+shows its buttons on the left (Side by Side and the menu), on one line with the sidebar's own row of icons, and the
 note's title on the right, then its icon (from its `icon` field, such as `icon:book-open`).
 
-The toolbar above the editor has a button for each inline format: bold, italic, underline,
+While you edit, the well at the foot of the note has the toolbar, and the title, type, tags and fields under it. The toolbar
+stays in view at the bottom however long the note is. It has a button for each inline format: bold, italic, underline,
 strikethrough, monospace, small, highlight, subscript, superscript and inserted. Select some
 text and press a button to wrap it; press it again to take the format off. Point at a button to
 see what it writes. Cmd+B, Cmd+I and Cmd+U do the first three from the keyboard. Cmd+N starts a

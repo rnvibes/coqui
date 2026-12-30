@@ -11,10 +11,10 @@ Vim's insert mode.
 * Only in view mode, and only when the focus is not in a field, the editor or a dialog.
 * Not with Cmd, Ctrl or Alt held.
 
-## `A`: view to WYSIWYG
+## `A`: unlock and edit
 
-In view mode, press `A` to write in WYSIWYG mode: the editor, with the blocks that are done drawn as the page and the
-cursor at the end ([[How WYSIWYG mode works]]). The eye in the note bar does the same; `:wysiwyg` toggles it.
+In view mode, press `A` to unlock the note and edit it in place, as it looks on the page ([[How WYSIWYG mode works]]). The
+lock at the left of the note's header does the same, and locks it again; so does `:wysiwyg`.
 
 ## Lists, tables and Scheme in the editor
 

@@ -360,6 +360,8 @@
   }
 
   /* Shared by every CodeMirror host. Important rules override CodeMirror's unlayered default theme. */
+  .cm-editor.cm-focused { outline: none !important; } /* the cursor says where the writing is */
+
   .cm-editor .cm-gutters {
     background: var(--bg-surface) !important;
     color: color-mix(in srgb, var(--text-main) 40%, transparent) !important;
@@ -678,7 +680,7 @@
 
   /* with the sidebar folded to its rail the buttons run past it: what is at the top beside them starts after them */
   :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #note-view > note > header,
-  :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #note-edit > .note-edit-toolbar,
+  :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #note-edit > .note-edit-head,
   :root[data-titlebar='overlay']:not([data-fullscreen]) #app:has(> .aside-left.folded) > #stage-view {
     padding-inline-start: 2.25rem;
   }
@@ -2140,7 +2142,7 @@
   /* flat like the toolbar: cells edge to edge, a line under each row and after each label */
   #note-edit .note-edit-meta > *,
   #note-edit .fields-grid > * {
-    min-height: 1.9rem;
+    min-height: 1.5rem;
     box-sizing: border-box;
     border: 0 solid var(--border-faint);
     border-bottom-width: 1px;
@@ -2159,7 +2161,7 @@
   #note-edit .note-edit-meta > :is(.meta-label, input, select),
   #note-edit .fields-grid > :is(.field-name, input, textarea) {
     margin: 0;
-    padding: 0.2rem 0.5rem;
+    padding: 0.05rem 0.5rem;
   }
 
   #note-edit .note-edit-meta > .meta-label,
@@ -2852,13 +2854,127 @@
     padding-bottom: 0.4em;
   }
 
-  .note-edit-toolbar .note-wysiwyg-toggle[aria-pressed='true'] {
+  /* the lock: closed over the page, open and lit while the note is edited, in the same corner */
+  .note-edit-head .note-edit-lock {
     color: var(--accent);
-    background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
+  .note-edit-head .note-source[aria-pressed='true'] {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  :is(.note-edit-lock, .note-source)[hidden] { display: none; }
+  #note-split .note-header-btn:is(.note-edit-lock, .note-source):not(.note-edit-head *) { display: none; } /* the editor beside the page has it */
 
   .cm-wysiwyg .wysiwyg-page :is(input, button, select, textarea) {
     pointer-events: none;
+  }
+
+  /* live mode: the note is edited as it is read, its marks hidden but where the cursor is (see ui/live.js) */
+  .cm-live .cm-content {
+    font-family: var(--font-baseline);
+    font-size: var(--font-baseline-size, 1rem);
+    line-height: var(--font-baseline-line-height, normal);
+    letter-spacing: var(--font-baseline-letter-spacing, normal);
+    font-weight: var(--font-baseline-weight, 400);
+  }
+
+  /* over the page's own text to the pixel: no line numbers, no lit line, no room of the editor's */
+  .cm-live .cm-gutters { display: none !important; }
+  .cm-live .cm-content { padding: 0 !important; max-width: var(--measure, 46rem); }
+  .cm-live .cm-line { padding: 0 !important; background: none !important; }
+  .cm-live .cm-line.cm-live-gap { height: var(--live-gap); line-height: var(--live-gap); overflow: hidden; }
+  .cm-live .cm-live-part-block > :first-child { margin-top: 0 !important; }
+  .cm-live .cm-live-part-block > :last-child { margin-bottom: 0 !important; }
+
+  .cm-live .cm-live-mono {
+    font-family: var(--font-mono);
+    font-size: var(--font-mono-size, 1rem);
+    letter-spacing: var(--font-mono-letter-spacing, normal);
+  }
+
+  .cm-live .cm-live-code {
+    padding: 0.1em 0.35em;
+    border-radius: var(--radius-small);
+    background: var(--bg-hatch);
+  }
+
+  .cm-live .cm-live-strong { font-weight: bold; }
+  .cm-live .cm-live-emphasis { font-style: italic; }
+  .cm-live .cm-live-underline { text-decoration: underline; }
+  .cm-live .cm-live-strike { text-decoration: line-through; }
+
+  /* the sizes of the page's headings (theme-base.css) */
+  .cm-live :is(.cm-live-h1, .cm-live-h2, .cm-live-h3, .cm-live-h4, .cm-live-h5, .cm-live-h6) { font-weight: 600; line-height: 1.25; }
+  .cm-live .cm-live-h1 { font-size: 1.6em; }
+  .cm-live .cm-live-h2 { font-size: 1.3em; }
+  .cm-live .cm-live-h3 { font-size: 1.1em; }
+
+  /* a quote's first and last lines have the room its paragraph has in it */
+  .cm-live :not(.cm-live-quote) + .cm-line.cm-live-quote, .cm-live .cm-line.cm-live-quote:first-child { padding-top: 0.8em !important; }
+  .cm-live .cm-line.cm-live-quote:not(:has(+ .cm-live-quote)) { padding-bottom: 0.8em !important; }
+
+  .cm-live .cm-line.cm-live-quote {
+    padding-left: calc(var(--live-depth, 1) * 1em) !important; /* over CodeMirror's own, which is in no layer */
+    border-left: 3px solid var(--border-subtle);
+  }
+
+  /* an item is set in by its depth, and a long one hangs from its text; its marks have the same room as text or drawn */
+  .cm-live .cm-line.cm-live-item {
+    padding-left: calc(var(--live-depth, 1) * 40px) !important; /* as the browser sets a list in */
+    text-indent: -1.3em;
+  }
+
+  .cm-live .cm-live-bullet {
+    display: inline-block;
+    min-width: 1.3em;
+    text-indent: 0;
+  }
+
+  .cm-live .cm-live-bullet input {
+    margin: 0 0.45em 0 0;
+    vertical-align: -0.1em;
+    cursor: pointer;
+  }
+
+  /* what an @(...), a {{...}} or an image shows, in its place: a click on it opens its text */
+  .cm-live .cm-live-part {
+    white-space: normal;
+    text-indent: 0;
+    cursor: pointer;
+  }
+
+  /* a block in a line of text (a list from a script in a sentence) stands in the line as one piece */
+  .cm-live span.cm-live-part:has(> :is(p, div, ul, ol, dl, table, pre, blockquote, article, section, figure, details)) {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+  }
+
+  .cm-live .cm-live-part-block {
+    padding: 0;
+    border-radius: var(--radius-small);
+  }
+
+  .cm-live .cm-live-part:hover {
+    background: var(--bg-hover, rgba(127, 127, 127, 0.08));
+  }
+
+  .cm-live .cm-live-part img {
+    max-width: 100%;
+    vertical-align: middle;
+  }
+
+  .cm-live .cm-live-part :is(input, button, select, textarea) {
+    pointer-events: none;
+  }
+
+  .cm-live .cm-live-link,
+  .cm-live .cm-live-link * {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+    cursor: pointer;
   }
 
   /* five lines high, the full width beside the buttons; a longer message scrolls inside it */
@@ -3215,6 +3331,81 @@
     display: flex;
     gap: 1rem;
     align-items: flex-start;
+  }
+
+  .note-edit-head:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: none;
+    min-height: 2.25rem;
+    padding: 0.2rem var(--page-inset);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-surface);
+  }
+
+  /* the header's fade, as over the page */
+  .note-edit-head::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    height: 1.25rem;
+    background: linear-gradient(to bottom, var(--bg-surface), transparent);
+    pointer-events: none;
+  }
+  .note-edit-head:not([hidden]) ~ .note-edit-editor:has(> .cm-live) { margin: 0.75rem var(--page-inset) 0; } /* with the gap, the fade's height */
+
+  /* the page scrolls whole, header to well, as when it is read; the editor in it does not */
+  #note-edit > .note-edit-head:not([hidden]) ~ .note-edit-editor:not([hidden]) { flex: 1 0 auto; }
+  #note-edit > .note-edit-head:not([hidden]) ~ .note-edit-editor > .cm-editor { flex: 1 0 auto; }
+
+  /* while one takes the other's place, the one that is drawn is in front (note.js) */
+  :is(#note-view, #note-edit).in-front {
+    z-index: 6;
+    pointer-events: none;
+    background: var(--bg-surface);
+  }
+
+  #app #note-edit:has(> .note-edit-head:not([hidden])) { padding-bottom: 3rem; }
+  #app #note-edit:has(> .note-edit-head:not([hidden])) { padding-top: 0 !important; } /* as the page's, whose header is at the very top */
+
+  /* the foot of the editor is the page's well: the toolbar on top, in view however long the note is, and the title, type,
+     tags and fields under it, one box */
+  #note-edit:has(> .note-edit-head:not([hidden])) {
+    --page-inset: 1.5rem; /* the page's own, so that the lock and the well are where they are in it */
+    --well: light-dark(color-mix(in srgb, var(--color-black) 6%, var(--bg-surface)),
+      color-mix(in srgb, var(--color-black) 35%, var(--bg-surface)));
+  }
+  .note-edit-head:not([hidden]) ~ .note-edit-toolbar {
+    top: auto;
+    bottom: 0;
+    margin: calc(1.5rem + 0.7em) var(--page-inset) 0; /* with the gap, the card's and a last paragraph's */
+    max-width: var(--measure, 46rem);
+    box-sizing: border-box;
+    border: 1px solid var(--border-faint);
+    border-radius: 8px 8px 0 0;
+    background: var(--well);
+    box-shadow: inset 0 2px 6px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.7));
+  }
+  #note-edit > .note-edit-head:not([hidden]) ~ .note-edit-meta {
+    margin: -0.5rem var(--page-inset) 1rem; /* no gap between the two */
+    border: 1px solid var(--border-faint);
+    border-top: 0;
+    border-radius: 0 0 8px 8px;
+    background: var(--well);
+    overflow: hidden auto;
+    align-content: start;
+    max-width: var(--measure, 46rem);
+    box-sizing: border-box;
+    font: 11pt/1.4 var(--font-mono);
+  }
+  #note-edit > .note-edit-toolbar[hidden] ~ .note-edit-meta {
+    margin-top: 1rem;
+    border-top: 1px solid var(--border-faint);
+    border-radius: 8px;
   }
 
   .note-edit-toolbar {
