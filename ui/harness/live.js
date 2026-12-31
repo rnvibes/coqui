@@ -227,6 +227,31 @@ export async function runLiveChecks() {
   await wait(100);
   await escEsc();
   await wait(300);
+  // Enter in an item: the next one is at its indent at once, and stays there as it is written
+  const LIST = '* one\n** two\n*** three';
+  seed('LI', 'Listed', LIST);
+  await command('edit Listed');
+  await wait(300);
+  await cursor(doc().length);
+  const last = () => $$('#note-edit .cm-line').at(-1);
+  const indent = (l) => ({ pad: getComputedStyle(l).paddingLeft, left: Math.round(rangeLeft(l)) });
+  const rangeLeft = (l) => {
+    const r = document.createRange();
+    r.selectNodeContents(l);
+    return r.getClientRects()[0].left;
+  };
+  const three = indent(last());
+  key($('#note-edit .cm-content'), 'Enter', { keyCode: 13 });
+  await wait(30);
+  const bare = indent(last());
+  check('Enter in an item: the next is at its indent at once', doc() === `${LIST}\n***` && JSON.stringify(bare) === JSON.stringify(three), { doc: doc(), three, bare });
+  editor().dispatch({ changes: { from: doc().length, insert: ' x' }, selection: { anchor: doc().length + 2 }, userEvent: 'input.type' });
+  await wait(100);
+  check('and stays there as it is written', JSON.stringify(indent(last())) === JSON.stringify(three), { three, now: indent(last()) });
+  await escEsc();
+  await wait(300);
+  await command('open Parts');
+  await wait(300);
   $('#note-view .note-source').click();
   await wait(300);
   check('from the page, it opens the text', editing() && !$('.cm-live-part') && lines().includes('{{Other}}'), lines());

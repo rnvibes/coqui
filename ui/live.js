@@ -11,7 +11,7 @@ import { NodeProp } from '@lezer/common';
 import { getCM } from '@replit/codemirror-vim';
 import { coquiMarkup } from './lang/language.js';
 import { drawnCall } from './lang/thumbnails.js';
-import { listPrefix, schemeOpenAt } from './wysiwyg.js';
+import { barePrefix, listPrefix, schemeOpenAt } from './wysiwyg.js';
 
 /** How many characters of mark open and close each format. */
 const FORMATS = { Strong: 2, Underline: 2, Emphasis: 1, Strike: 1, InlineCode: 1 };
@@ -287,6 +287,16 @@ export function liveMarks(state, from = 0, to = state.doc.length) {
   };
 
   walkNote(syntaxTree(state), from, to, (name, a, b) => void enter(name, a, b));
+
+  // the bare marks Enter leaves are no item to the parser until a space follows; the line is set in as one from the start
+  for (const { head } of state.selection.ranges) {
+    const at = doc.lineAt(head);
+    if (at.to < from || at.from > to || seen.has(`bare${at.from}`) || isRaw(at.from) || !touched(at.from, at.to)) continue;
+    seen.add(`bare${at.from}`);
+    const p = barePrefix(state, at);
+    const above = p && [...listItems(doc, at.number)].filter(([n]) => n < at.number).at(-1);
+    if (above) line(at.from, 'cm-live-item', Math.min(p.chain.length, above[1].depth + 1));
+  }
   return out;
 }
 

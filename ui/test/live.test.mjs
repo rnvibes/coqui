@@ -69,6 +69,25 @@ test('items are drawn with their bullet, their number as the page counts it, or 
   assert.equal(listItems(Text.of(['* a', '**** b']), 2).get(2).depth, 2);
 });
 
+test('the bare marks Enter leaves are set in as the item they begin', () => {
+  const depth = (src, head = src.length) => {
+    const at = src.lastIndexOf('\n') + 1;
+    return liveMarks(stateOf(src, head)).find((m) => m.type === 'line' && m.class === 'cm-live-item' && m.from === at)?.depth;
+  };
+  assert.equal(depth('* a\n*'), 1);
+  assert.equal(depth('* a\n** b\n*** c\n***'), 3);
+  assert.equal(depth('+ a\n++ b\n++'), 2);
+  // the space after them changes nothing
+  assert.equal(depth('* a\n** b\n*** c\n*** '), 3);
+  // no deeper than under the item above
+  assert.equal(depth('* a\n***'), 2);
+  // text to the parser: with no item above, or in a fence, or with the cursor elsewhere
+  assert.equal(depth('a\n***'), undefined);
+  assert.equal(depth('* a\n\n***'), undefined);
+  assert.equal(depth('* a\n```\n**'), undefined);
+  assert.equal(depth('* a\n**', 1), undefined);
+});
+
 test('what is not markup keeps its marks: fences, math, code, tags, scripts and table rows', () => {
   for (const src of [
     '```\n# x\n* **a** _b_\n```', '````\n```\n**x**\n````', '> ```\n> **x**\n> ```'.replace(/> /g, ''),

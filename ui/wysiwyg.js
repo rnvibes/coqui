@@ -34,7 +34,7 @@ function isListLine(state, from, p) {
 }
 
 /** A line of marks and nothing else under an item, as Enter leaves it, read as an empty item. Null for any other. */
-function barePrefix(state, line) {
+export function barePrefix(state, line) {
   const m = /^([ \t]*)([*+]+)$/.exec(line.text);
   if (!m || !itemAbove(state, line.from)) return null;
   return { indent: m[1], chain: m[2], box: null, length: line.text.length };
