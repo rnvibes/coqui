@@ -102,6 +102,14 @@ pub fn by_name(name: &str) -> Result<String, String> {
     Err(format!("no note type \"{name}\"; use one of: {}, image", names.join(", ")))
 }
 
+/// What the editor calls the type `mime`; one it has no name for is itself.
+pub fn label(mime: &str) -> &str {
+    if mime == ENCRYPTED {
+        return "Encrypted";
+    }
+    ALL.iter().find(|(m, _)| *m == mime).map_or(mime, |(_, label)| label)
+}
+
 pub fn is_llm(t: &str) -> bool {
     t == LLM
 }

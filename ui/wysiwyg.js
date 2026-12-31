@@ -611,7 +611,7 @@ export function wysiwyg({ openBlock, render, decorate }) {
           try {
             html = open > 0 ? await render(prefix) : '';
           } catch (e) {
-            html = `<div class="error">${String(e).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</div>`;
+            html = `<div class="error"><strong>Error</strong> ${String(e).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</div>`;
           }
           remember(prefix, html);
         }

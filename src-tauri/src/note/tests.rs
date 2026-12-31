@@ -845,7 +845,7 @@ fn a_number_field_can_be_a_number_box_a_slider_or_a_dropdown_but_not_a_checkbox(
     let h = shown(&conn, "a", "<input bind=\"dose\" type=\"dropdown\" options=\"1, 5, 10\"/>");
     assert!(h.contains("<option value=\"5\" selected=\"\">5</option>") && h.contains("<option value=\"1\">1</option>"), "{h}");
     let h = shown(&conn, "a", "<input bind=\"dose\" type=\"checkbox\"/>");
-    assert!(h.contains("`checkbox` does not fit dose") && h.contains("holds a number"), "{h}");
+    assert!(h.contains("<em>checkbox</em> does not fit dose") && h.contains("holds a number"), "{h}");
     assert!(h.contains("type=\"number\""), "it falls back to the number box");
 }
 
@@ -1966,12 +1966,29 @@ fn view_formats_numbers_booleans_text_and_times_by_what_the_value_is() {
 }
 
 #[test]
+fn a_notes_type_and_tags_are_shown_as_its_fields_are() {
+    let conn = crate::db::open_scratch().unwrap();
+    let mut tagged = with_fields("a", "A", &[]);
+    tagged.tags = vec!["x".into(), "y".into()];
+    write_note(&conn, &tagged).unwrap();
+    write_note(&conn, &with_fields("b", "B", &[])).unwrap();
+    let v = |id: &str, src: &str| shown(&conn, id, src);
+    let kind = "<data value=\"text/vnd.coqui\">Rana</data>";
+    assert_eq!(v("a", "is of @(field :type) but"), format!("<p>is of {kind} but</p>"));
+    assert_eq!(v("b", "@(field :type \"A\")"), format!("<p>{kind}</p>"));
+    assert_eq!(v("a", "@(field :tags)"), "<p><data value=\"x, y\">x, y</data></p>");
+    assert_eq!(v("b", "@(field :tags \"none\")"), "<p>none</p>");
+    assert_eq!(v("a", "has @(length (note-tags))"), "<p>has <span class=\"result\">2</span></p>");
+    assert!(v("a", "has @(count (field :tags))").contains("<span class=\"error\"><strong>Undefined</strong> <em>count</em> is not defined</span>"));
+}
+
+#[test]
 fn a_format_from_the_wrong_kind_is_an_error_beside_the_default() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_fields("a", "A", &[("n", "5"), ("t", "hello"), ("b", "true"), ("d", "2026-11-09")])).unwrap();
     let v = |src: &str| shown(&conn, "a", src);
     let h = v("<view field=\"n\" format=\"yesno\"/>");
-    assert!(h.starts_with("<p><data value=\"5\">5</data><span class=\"error\">") && h.contains("`yesno` does not fit n: this holds a number, so use plain, fixed, percent"), "{h}");
+    assert!(h.starts_with("<p><data value=\"5\">5</data><span class=\"error\">") && h.contains("<strong>Error</strong> <em>yesno</em> does not fit n: this holds a number, so use plain, fixed, percent"), "{h}");
     assert!(v("<view field=\"t\" format=\"fixed\"/>").contains("holds text, so use markup, plain, code"));
     assert!(v("<view field=\"b\" format=\"percent\"/>").contains("holds true or false"));
     assert!(v("<view field=\"d\" format=\"markup\"/>").contains("holds a date or time"));

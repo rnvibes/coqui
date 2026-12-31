@@ -36,6 +36,8 @@ button, input, select { font: inherit; color: inherit; }
 .body li[data-task] { list-style: none; }
 .body .missing, .body .not-here { font-style: italic; color: var(--muted); }
 .body :is(.error, .component-error, .ui-citation-error) { color: var(--bad); }
+.body :is(span, div).error { padding: .1em .5em; border: 1px solid; border-radius: 4px; font: 9pt/1.5 ui-monospace, Menlo, Consolas, monospace; }
+.body div.error { width: fit-content; max-width: 100%; margin: .7em 0; }
 .body div.math { overflow-x: auto; margin: 1rem 0; text-align: center; }
 .body math { font-size: 1.1em; }
 .body .ui-chart { height: auto !important; }

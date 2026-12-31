@@ -210,7 +210,7 @@ const PRELUDE: &str = r##"
     (cond [(equal? name "id") (__note-id n)]
           [(equal? name "title") (__note-title n)]
           [(equal? name "content") (__note-content n)]
-          [(equal? name "content-type") (__note-content-type n)]
+          [(member name '("type" "content-type")) (__note-content-type n)]
           [(equal? name "created") (__note-created n)]
           [(equal? name "modified") (__note-modified n)]
           [(equal? name "tags") (__note-tags n)]
@@ -219,7 +219,7 @@ const PRELUDE: &str = r##"
 (define (coqui:field-exists? f #:note [n0 *self*])
   (let ([n (__as-note n0)] [name (__field-name f)])
     (cond [(not n) #f]
-          [(member name '("id" "title" "content" "content-type" "created" "modified" "tags")) #t]
+          [(member name '("id" "title" "content" "type" "content-type" "created" "modified" "tags")) #t]
           [else (hash-contains? (__note-fields n) name)])))
 (define (coqui:note-tags [n0 *self*])
   (let ([n (__as-note n0)]) (if n (__visible-tags (__note-tags n)) '())))
@@ -245,7 +245,7 @@ const PRELUDE: &str = r##"
         [(equal? name "id") (__note-id n)]
         [(equal? name "title") (__note-title n)]
         [(equal? name "content") (__note-content n)]
-        [(equal? name "content-type") (__note-content-type n)]
+        [(member name '("type" "content-type")) (__note-content-type n)]
         [(equal? name "created") (__note-created n)]
         [(equal? name "modified") (__note-modified n)]
         [(equal? name "tags") (__visible-tags (__note-tags n))]
@@ -338,7 +338,7 @@ const PRELUDE: &str = r##"
 (define (__key-name k) (substring (symbol->string k) 2))
 (define (__has? n key)
   (let ([name (__key-name key)])
-    (or (member name '("id" "title" "content" "content-type" "created" "modified" "tags"))
+    (or (member name '("id" "title" "content" "type" "content-type" "created" "modified" "tags"))
         (hash-contains? (__note-fields n) name))))
 (define (__show v)
   (cond [(string? v) v]
@@ -384,7 +384,7 @@ const PRELUDE: &str = r##"
 (define (__default-cell n key)
   (let ([name (__key-name key)])
     (cond [(equal? name "tags") (string-join (note-tags n) ", ")]
-          [(equal? name "content-type") (note-content-type n)]
+          [(member name '("type" "content-type")) (note-content-type n)]
           [else (__cell (note-id n) name)])))
 (define (__plain? v) (or (string? v) (number? v) (boolean? v) (time-span? v)))
 (define (__all-plain? l) (or (null? l) (and (__plain? (car l)) (__all-plain? (cdr l)))))
@@ -4655,6 +4655,14 @@ mod tests {
         assert_eq!(with_vault("(note-field *self* #:brand)").unwrap(), "Bayer");
         assert_eq!(with_vault("(note-field *self* #:on)").unwrap(), "#true");
         assert_eq!(with_vault("(note-field *self* #:nothing)").unwrap(), "#false");
+    }
+
+    #[test]
+    fn a_notes_type_is_read_by_the_name_the_editor_gives_it() {
+        for k in [":type", ":content-type"] {
+            assert_eq!(with_vault(&format!("(note-field *self* {k})")).unwrap(), "text/vnd.coqui");
+            assert_eq!(with_vault(&format!("(note:read {k})")).unwrap(), "text/vnd.coqui");
+        }
     }
 
     #[test]

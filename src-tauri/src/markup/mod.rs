@@ -13,6 +13,7 @@ mod literal;
 mod live;
 pub mod note_index;
 mod passes;
+pub(crate) mod problem;
 mod sheet;
 mod show;
 mod ui;

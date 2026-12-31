@@ -192,6 +192,7 @@ pub fn resolve(node: &mut Node, vault: &dyn Vault, scope: Option<&str>, stack: &
     super::ui::populate_toc(node);
     stamp_tasks(node, scope);
     stamp_imports(node, scope);
+    super::problem::flag(node);
     scope_styles(node, scope, &session);
 }
 

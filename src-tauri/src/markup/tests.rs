@@ -659,8 +659,8 @@ fn an_included_note_keeps_its_own_rules_inside_its_own_marker() {
 fn def_css_refuses_what_style_refuses_and_says_so_in_place() {
     for (script, says) in [
         ("(def-css a :selector \"x\" :position \"fixed\")", "not an allowed style property"),
-        ("(def-css a :selector \"x\" :background \"url(http://x/y)\")", "value of `background`"),
-        ("(def-css a :selector \"x\" :color \"red !important\")", "value of `color`"),
+        ("(def-css a :selector \"x\" :background \"url(http://x/y)\")", "value of <em>background</em>"),
+        ("(def-css a :selector \"x\" :color \"red !important\")", "value of <em>color</em>"),
         ("(def-css a :padding \"1px\")", "needs :selector"),
         ("(def-css a :selector 5 :padding \"1px\")", "needs a selector"),
         ("(def-css a :selector \"a + b\" :padding \"1px\")", "not a selector"),
@@ -724,7 +724,7 @@ fn the_formatting_tags_are_built_in() {
     assert!(!resolved("<em>x</em>").contains("class=\"error\""));
     // a note cannot define what is built in
     let h = resolved("<script>(def-xml s :tag \"small\")</script>");
-    assert!(h.contains("`small` is a built-in tag"), "{h}");
+    assert!(h.contains("<em>small</em> is a built-in tag"), "{h}");
     // an unclosed one is an error like any tag
     assert!(!errors("a <em>never closed").is_empty());
 }
@@ -1705,7 +1705,7 @@ fn a_require_names_its_library_as_written() {
         assert_eq!(super::passes::required_title(computed), None, "{computed}");
     }
     let h = with_widgets("<spo2 v=\"93\"/>\n\n@(require (string-append \"wid\" \"gets\"))");
-    assert!(h.contains("error") && !h.contains("<strong>"), "a title made by an expression is not looked up: {h}");
+    assert!(h.contains("class=\"error\"") && !h.contains("<strong>93"), "a title made by an expression is not looked up: {h}");
 }
 
 #[test]

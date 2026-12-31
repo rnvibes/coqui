@@ -209,6 +209,27 @@ aside.ui-callout:not(:has(> .ui-callout-title)) .ui-callout-body > :first-child 
 }
 .ui-badge.ui-pill { border-radius: 999px; padding: 0 0.7em; }
 
+/* What went wrong, where it did: a flag, the message, and the names in it (markup/problem.rs). A long one wraps. */
+:is(span, div).error {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 0.1em 0.5em;
+  border: 1px solid color-mix(in srgb, var(--status-danger) 40%, var(--bg-surface));
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--status-danger) calc(var(--tint) + 3%), var(--bg-surface));
+  color: var(--status-danger-ink);
+  font-family: var(--font-mono);
+  font-size: 9pt;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+span.error { line-height: 1; vertical-align: 0.08em; }
+div.error { width: fit-content; max-width: 100%; margin: 0.7em 0; line-height: 1.5; }
+.error > strong { font-weight: 700; }
+.error > em { font-style: italic; }
+
 /* Keyboard key */
 .ui-kbd {
   display: inline-block;

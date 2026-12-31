@@ -22,7 +22,7 @@ fn box_text(node: &Node, at: usize) -> Option<Result<String, String>> {
     if tag == "div" && attrs.iter().any(|(k, v)| k == "data-draft-at" && *v == at.to_string()) {
         return Some(match children.first() {
             Some(Node::Element { tag, children, .. }) if tag == "pre" => Ok(text_of(children)),
-            Some(Node::Element { tag, children, .. }) if tag == "div" => Err(text_of(children)),
+            Some(Node::Element { tag, children, .. }) if tag == "div" => Err(crate::markup::problem::message(children)),
             _ => Err("this draft script made nothing".to_string()),
         });
     }
