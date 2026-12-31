@@ -26,6 +26,7 @@ import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { openContextMenu } from './context-menu.js';
+import { createNoteHistory } from './note-history.js';
 import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
@@ -105,6 +106,8 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   let promise = null; // the title of a note started from a missing link, until it is saved
   let begun = null; // { note, delimiter } of a New Tagged Note as it was started, until it is saved: the title is the path it is under
   let backTo = null; // the saved note last left for another: where Esc Esc goes from a new note nothing was written in
+  const visited = createNoteHistory(); // the notes behind this one and ahead of it (Back and Forward)
+  let travelling = null; // { dir, place } while Back or Forward opens a note
   let prefab = null; // a day's journal as it was made ({ title, content, tags, fields }), until something is written in it
   let view = null;
   let savingCapture = false;
@@ -332,12 +335,25 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (fresh) view.dispatch({ effects: setup.reconfigure(basicSetup) });
   }
 
+  /** A note as a place to go back to (note-history.js): one the vault has, or a day of the journal not written in yet. */
+  const placeOf = (id, saved, made) => (saved ? { id } : made ? { day: made.title.replaceAll('/', '-') } : null);
+  /** The place on show, and how far down it is read. */
+  function place() {
+    const here = placeOf(note.id, everSaved, prefab);
+    return here && { ...here, top: viewEl.scrollTop };
+  }
+
   /**
    * Make `n` the note on the page: the one place that says what a note on the page is. `saved` is whether the vault
    * has it; `promised` the title of the missing link it was started from; `prefab` a day's journal as it was made.
    */
   function putOnPage(n, { saved, promised = null, prefab: made = null, keepCursor = false }) {
     if (everSaved && note.id && note.id !== n.id) backTo = note.id;
+    if (!capture && note.id !== n.id) {
+      if (travelling) visited.travel(travelling.dir, travelling.place, place());
+      else visited.visit(place(), placeOf(n.id, saved, made));
+      travelling = null;
+    }
     const fresh = note.id !== n.id || (note.lock ?? null) !== (n.lock ?? null); // what was open is not to be undone back to
     note.lock = n.lock ?? null;
     note.keyring = n.keyring ?? null;
@@ -2127,7 +2143,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     } catch (e) {
       return setMessage(String(e));
     }
+    const gone = note.id;
     await showBlank();
+    visited.forget(gone);
   }
 
   /** The type chip of the footer: the note's text is written in the markup of `type`, and it is saved as one. No asking:
@@ -2496,6 +2514,28 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     await showLoaded(n);
   }
 
+  /** Back and Forward (`dir`): save this note, then show the one it names, where it was read to. One that is gone is
+   *  passed over. */
+  async function travel(dir) {
+    syncFromEditor();
+    if (!(await save())) return;
+    for (let to = visited.next(dir, place()); to; to = visited.next(dir, place())) {
+      const n = to.day ? null : await call('get_note', { id: to.id });
+      if (!to.day && !n) {
+        visited.forget(to.id);
+        continue;
+      }
+      travelling = { dir, place: to };
+      try {
+        await (to.day ? openJournal(to.day) : showLoaded(n));
+      } finally {
+        travelling = null;
+      }
+      viewEl.scrollTop = to.top;
+      return;
+    }
+  }
+
   /** Make a note loaded from the vault the one on show, in view mode. */
   async function showLoaded(n) {
     if (note.id && note.id !== n.id && note.title && !isReplNote()) repl.setLastTitle(note.title);
@@ -2549,6 +2589,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       const sel = window.getSelection();
       const picked = sel && !sel.isCollapsed && sel.rangeCount && bodyEl.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.toString().trim() : '';
       openContextMenu(x, y, [
+        { label: 'Back', icon: 'arrow-left', disabled: !visited.next('back', place()), act: () => enqueue(() => travel('back')) },
+        { label: 'Forward', icon: 'arrow-right', disabled: !visited.next('forward', place()), act: () => enqueue(() => travel('forward')) },
+        '-',
         { label: 'New Note', icon: 'note-pencil', act: () => enqueue(() => newNote()) },
         // tagged with this note, as Extract's note is (TiddlyWiki's "new here"): this note lists it among its tagged
         { label: 'New Tagged Note', icon: 'tag', disabled: !note.title.trim(), act: () => enqueue(newTagged) },

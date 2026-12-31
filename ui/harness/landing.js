@@ -1,7 +1,7 @@
 // The window lands on today's journal, and turns to the next day's when the day does (note.js `land`). Run it as
 // `?suite=landing&landing=journal`: the other suites start from a blank note.
 import { EditorView } from '@codemirror/view';
-import { $, M, byTitleIn, key, seed, command, title, wait, editing, escEsc } from './drive.js';
+import { $, $$, M, byTitleIn, key, seed, command, title, wait, editing, escEsc } from './drive.js';
 
 const RealDate = Date;
 let shift = 0; // how far the clock of the page is ahead of the real one
@@ -63,6 +63,16 @@ export async function runLandingChecks() {
   seed('elsewhere', 'Elsewhere', 'something else');
   await command('open Elsewhere');
   await wait(200);
+  const back = async (label) => {
+    $('#note-view .note-body').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    await wait(50);
+    $$('.context-menu > button').find((b) => b.textContent.trim() === label).click();
+    await wait(250);
+  };
+  await back('Back');
+  check('landing: Back goes to a day nothing is written in yet, and still leaves no note of it', title() === titleOf(third) && !byTitleIn(titleOf(third)), title());
+  await back('Forward');
+  check('landing: and Forward leaves it again', title() === 'Elsewhere', title());
   await nextDay();
   check('landing: a window taken to another note stays there when the day turns', title() === 'Elsewhere', title());
 

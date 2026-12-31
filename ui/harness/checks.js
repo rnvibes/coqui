@@ -71,7 +71,7 @@ export async function runChecks() {
     await wait(50);
   };
   await rightClick($('#note-view .note-body'));
-  check('context menu: no Extract without a selection', ctx().map((b) => b.textContent.trim()).join() === 'New Note,New Tagged Note,Copy,Copy To,Export To,Delete', ctx().map((b) => b.textContent));
+  check('context menu: no Extract without a selection', ctx().map((b) => b.textContent.trim()).join() === 'Back,Forward,New Note,New Tagged Note,Copy,Copy To,Export To,Delete', ctx().map((b) => b.textContent));
   $('.context-menu')?.hidePopover();
   // where the system says `contextmenu` on the press, the menu waits for the release
   const body = $('#note-view .note-body');
@@ -81,7 +81,7 @@ export async function runChecks() {
   const onPress = ctx().length;
   body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2, clientX: 40, clientY: 40 }));
   await wait(50);
-  check('context menu: it opens on the release of the button, not the press', onPress === 0 && ctx().length === 6, { onPress, onRelease: ctx().length });
+  check('context menu: it opens on the release of the button, not the press', onPress === 0 && ctx().length === 8, { onPress, onRelease: ctx().length });
   $('.context-menu')?.hidePopover();
   const para =[...$('#note-view .note-body').querySelectorAll('p')][1];
   const sr = document.createRange();
@@ -170,6 +170,41 @@ export async function runChecks() {
   check('context menu: New Tagged Note starts a note tagged with this note’s title', editing() && title() === '' && !!$('button[title="Remove Light"]'), { editing: editing(), title: title() });
   await escEsc();
   M().notes.delete('L');
+  await command('close');
+  await wait(100);
+
+  // Back and Forward: the notes the window was on, each where it was read to; a deleted one is passed over
+  const long = Array.from({ length: 80 }, (_, i) => `line ${i}`).join('\n\n');
+  seed('B1', 'First stop', long);
+  seed('B2', 'Second stop', 'two');
+  seed('B3', 'Third stop', 'three');
+  const go = async (label) => {
+    await rightClick($('#note-view .note-body'));
+    const b = item(label);
+    const off = b.disabled;
+    if (off) $('.context-menu')?.hidePopover();
+    else b.click();
+    await wait(200);
+    return !off;
+  };
+  await command('open First stop');
+  await wait(200);
+  $('#note-view').scrollTop = 300;
+  const readTo = $('#note-view').scrollTop;
+  await command('open Second stop');
+  await wait(200);
+  await command('open Third stop');
+  await wait(200);
+  check('back and forward: nothing is ahead of a note just opened', !(await go('Forward')) && title() === 'Third stop', title());
+  await go('Back');
+  check('back and forward: Back shows the note before', title() === 'Second stop', title());
+  await go('Back');
+  check('back and forward: and the one before it, where it was read to', title() === 'First stop' && readTo > 0 && $('#note-view').scrollTop === readTo, { title: title(), top: $('#note-view').scrollTop, readTo });
+  await go('Forward');
+  check('back and forward: Forward goes on again', title() === 'Second stop', title());
+  M().notes.delete('B3');
+  check('back and forward: a note that is gone is passed over, and the note on show stays', (await go('Forward')) && title() === 'Second stop' && !(await go('Forward')), title());
+  for (const id of ['B1', 'B2']) M().notes.delete(id);
   await command('close');
   await wait(100);
 
