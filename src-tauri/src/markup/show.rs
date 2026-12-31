@@ -55,23 +55,22 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
     crate::script::with_params(params, || show_given(attrs, &given, vault, scope, stack))
 }
 
-/// What every note has besides its text and dates, as it is shown: the name of its type (`Rana`), its tags. `None` when
-/// `field` is neither, and `Some(None)` when the note has nothing there.
-fn built_in(field: &str, note_id: &str, vault: &dyn Vault) -> Option<Option<Node>> {
-    let (value, shown) = match field {
+/// What every note has besides its text and dates, as its value and as it is shown: its type (`text/vnd.coqui`, shown as
+/// `Rana`) and its tags. `None` when `field` is neither; blank when the note has none.
+pub(crate) fn built_in(field: &str, note_id: &str, vault: &dyn Vault) -> Option<(String, String)> {
+    match field.trim() {
         "type" | "content-type" => {
             let mime = vault.value(note_id, "content_type").unwrap_or_default();
             let name = content_type::label(&mime).to_string();
-            (mime, name)
+            Some((mime, name))
         }
         "tags" => {
             let tags = vault.note_data(note_id).map(|n| n.tags).unwrap_or_default();
             let tags = tags.into_iter().filter(|t| vault.tag_visible(t)).collect::<Vec<_>>().join(", ");
-            (tags.clone(), tags)
+            Some((tags.clone(), tags))
         }
-        _ => return None,
-    };
-    Some((!shown.is_empty()).then(|| Node::el_attrs("data", vec![("value", value)], vec![Node::text(shown)])))
+        _ => None,
+    }
 }
 
 fn show_given(attrs: &[(String, String)], given: &str, vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<String>) -> Option<Node> {
@@ -84,8 +83,15 @@ fn show_given(attrs: &[(String, String)], given: &str, vault: &dyn Vault, scope:
         None => (scope?.to_string(), None),
     };
     let field = attr(attrs, "field").unwrap_or("content").trim();
-    if let Some(shown) = built_in(field, &id, vault) {
-        return shown;
+    if let Some((value, shown)) = built_in(field, &id, vault) {
+        if shown.is_empty() {
+            return None;
+        }
+        let shown = Node::el_attrs("data", vec![("value", value)], vec![Node::text(shown)]);
+        return Some(match attr(attrs, "format").map(str::trim).filter(|f| *f != "plain") {
+            None => shown,
+            Some(f) => Node::Fragment(vec![shown, problem(false, format!("`{f}` does not fit {field}: it is always shown plain"))]),
+        });
     }
     let prop = canonical(field).ok()?;
     let (text, loaded_ct) = if prop == "content" {

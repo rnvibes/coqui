@@ -124,6 +124,9 @@ pub(super) fn transcluded(vault: &LlmVault, scope: Option<&str>, written: &str, 
     if t.field.is_empty() && crate::content_type::is_media(&note.content_type) {
         return Some(format!("(note {} is media; name a field of it to read)", note.title));
     }
+    if let Some((_, shown)) = crate::markup::built_in(&t.field, &id, vault) {
+        return Some(shown);
+    }
     let prop = rana::markup::bind::canonical(if t.field.is_empty() { "content" } else { &t.field }).ok()?;
     let text = vault.value(&id, &prop)?;
     // a note that is the chat itself, or that comes round to itself, is as it is written
@@ -201,6 +204,9 @@ pub(super) fn model_text(node: &crate::node::Node, vault: &dyn Vault, max_bytes:
                     if field == "content" && crate::content_type::is_media(&loaded.content_type) {
                         out.push_str(&format!("(note {title}) is media; name a field of it to read"));
                         return;
+                    }
+                    if let Some((_, shown)) = crate::markup::built_in(field, &loaded.id, vault) {
+                        return out.push_str(&shown);
                     }
                     let prop = rana::markup::bind::canonical(field).unwrap_or_else(|_| format!("fields.{field}"));
                     match if prop == "content" { Some(loaded.content) } else { vault.value(&loaded.id, &prop) } {
@@ -619,6 +625,8 @@ mod tests {
             x(r#"Look at @(note "vegeta" :field 'title) (@(note-field "vegeta" 'powerLevel)): @(note "vegeta")"#),
             "Look at vegeta (9001): Prince of all Saiyans."
         );
+        assert_eq!(x(r#"@(note "vegeta" :field 'type)"#), "Rana");
+        assert_eq!(x("{{vegeta::type}}"), "Rana");
         assert_eq!(x(r#"@(note "vegeta" :field 'non-existant-field)"#), "(note vegeta) does not have a field `:non-existant-field` to read from");
         assert_eq!(x(r#"@(note "nobody")"#), "(note nobody) does not exist.");
         assert_eq!(x(r#"@(note "huge")"#), r#"((note "huge") gives more than the size limit)"#);

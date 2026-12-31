@@ -60,7 +60,7 @@ ends at the next <code>,</code> or at <code>}}</code>; put one that holds <code>
 <code>\{{</code> for the braces themselves; in code and math they are only text. In a chat's
 post or system prompt it is the text of the note or the field, for the model to read, unless the model may not read that
 note. A title that holds <code>::</code> or a brace needs the tag:</p><p><code>&lt;view field=&quot;dose&quot;/&gt;</code> shows a value without letting you change it. Give <code>note</code>, <code>field</code>, or
-both; with only <code>note</code> it shows that note's text.</p><pre><code>Dose: &lt;view field=&quot;dose&quot;/&gt; mg
+both; with only <code>note</code> it shows that note's text. <code>field</code> may also be <code>type</code> or <code>tags</code>, which every note has.</p><pre><code>Dose: &lt;view field=&quot;dose&quot;/&gt; mg
 &lt;view note=&quot;Dose table&quot;/&gt;
 &lt;view note=&quot;Dose table&quot; field=&quot;notes&quot; block/&gt;</code></pre><p><code>field</code> is a field name or one of <code>title</code>, <code>content</code>, <code>created</code>, <code>modified</code>, <code>id</code>. Text that is
 markup is read as markup. A view flows in the sentence; add <code>block</code> for the whole page.

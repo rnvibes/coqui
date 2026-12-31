@@ -207,7 +207,7 @@ Not wired yet: recurrence (`TimePoint` with every-N-days, yearly and Easter rule
 
 ## Views
 
-`<view note="Title" field="NAME" [inline|block]/>` is the one tag for showing another note's content or a field's value, read-only. `note` is the exact title of the note and defaults to the one in scope. `field` is a property (`title`, `content`, `created`, `modified`, `id`) or a field name, with properties first as for inputs, and defaults to `content`. At least one of `note` and `field` must be given; `<view/>` is an error.
+`<view note="Title" field="NAME" [inline|block]/>` is the one tag for showing another note's content or a field's value, read-only. `note` is the exact title of the note and defaults to the one in scope. `field` is a property (`title`, `content`, `created`, `modified`, `id`, and two no input can be bound to: `type`, shown by its name, and `tags`) or a field name, with properties first as for inputs, and defaults to `content`. At least one of `note` and `field` must be given; `<view/>` is an error.
 
 - Text that is markup is read as markup: a field always is, and so is the content of a note of type Note. The result is resolved with the viewed note as the scope, so inputs, scripts, tags, styles, and inclusions in it belong to that note. Titles and times are shown as text.
 - **Layout.** Without `field`, a view is a block by default and shows the note's whole page. With `field`, it flows inline in the paragraph by default. The `inline` and `block` flags override either way.

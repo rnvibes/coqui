@@ -197,7 +197,7 @@ post or system prompt it is the text of the note or the field, for the model to 
 note. A title that holds `::` or a brace needs the tag:
 
 `<view field="dose"/>` shows a value without letting you change it. Give `note`, `field`, or
-both; with only `note` it shows that note's text.
+both; with only `note` it shows that note's text. `field` may also be `type` or `tags`, which every note has.
 
 ```
 Dose: <view field="dose"/> mg

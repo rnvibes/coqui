@@ -24,6 +24,7 @@ pub(crate) use literal::{build as literal, flows as literal_flows};
 #[cfg(test)]
 pub use interstitial_log::is_time_key;
 pub(crate) use interstitial_log::accepts_input as interstitial_log_accepts_input;
+pub(crate) use show::built_in;
 pub use show::{cell, root_stack, view_content_block};
 pub use live::{live_parts, LivePart};
 pub use sheet::column_key;

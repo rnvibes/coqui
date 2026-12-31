@@ -1883,7 +1883,7 @@ fn view_is_blank_without_a_note_or_a_field() {
     // the current note with an empty field: nothing, and no mistake
     assert!(crate::markup::parse_full("<view/>").errors.is_empty());
     assert_eq!(crate::markup::parse_full("<view note=\"\"/>").errors.len(), 1);
-    assert_eq!(crate::markup::parse_full("<view field=\"tags\"/>").errors.len(), 1, "a built-in that is not shown");
+    assert_eq!(crate::markup::parse_full("<view field=\"size\"/>").errors.len(), 1, "a built-in that is not shown");
     assert_eq!(crate::markup::parse_full("<view field=\"dose\"/>").errors.len(), 0);
     assert_eq!(crate::markup::parse_full("<view note=\"X\"/>").errors.len(), 0);
 }
@@ -1976,6 +1976,11 @@ fn a_notes_type_and_tags_are_shown_as_its_fields_are() {
     let kind = "<data value=\"text/vnd.coqui\">Rana</data>";
     assert_eq!(v("a", "is of @(field :type) but"), format!("<p>is of {kind} but</p>"));
     assert_eq!(v("b", "@(field :type \"A\")"), format!("<p>{kind}</p>"));
+    for src in ["<view field=\"type\" note=\"A\"/>", "{{A::type}}"] {
+        assert_eq!(v("b", src), format!("<p>{kind}</p>"), "{src}");
+    }
+    assert_eq!(v("b", "<view field=\"tags\">none</view>"), "<p>none</p>");
+    assert!(v("a", "<view field=\"type\" format=\"date\"/>").contains("<em>date</em> does not fit type"));
     assert_eq!(v("a", "@(field :tags)"), "<p><data value=\"x, y\">x, y</data></p>");
     assert_eq!(v("b", "@(field :tags \"none\")"), "<p>none</p>");
     assert_eq!(v("a", "has @(length (note-tags))"), "<p>has <span class=\"result\">2</span></p>");
