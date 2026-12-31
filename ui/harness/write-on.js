@@ -4,7 +4,8 @@ import { $, M, command, editing, editor, escEsc, key, message, seed, setDoc, wai
 export async function runWriteOnChecks() {
   const out = [];
   const check = (name, passed, detail) => out.push([name, Boolean(passed), passed ? '' : JSON.stringify(detail)]);
-  const press = async (ms = 80) => { key(editor().contentDOM, 'Enter', { metaKey: true, ctrlKey: !/Mac/.test(navigator.platform), shiftKey: true, keyCode: 13 }); await wait(ms); };
+  const press = async (ms = 500) => { key(editor().contentDOM, 'Enter', { metaKey: true, ctrlKey: !/Mac/.test(navigator.platform), shiftKey: true, keyCode: 13 }); await wait(ms); };
+  const typed = () => $('#note-edit .write-on')?.textContent ?? '';
   const text = () => editor().state.doc.toString();
   const at = (anchor, head = anchor) => editor().dispatch({ selection: { anchor, head } });
   const head = () => editor().state.selection.main.head;
@@ -49,7 +50,7 @@ export async function runWriteOnChecks() {
   await press();
   check('pressed again while it writes: nothing', asked().length === 1, asked());
   editor().dispatch({ changes: { from: text().length, insert: ' More.' } });
-  answer(); await wait(80);
+  answer(); await wait(500);
   check('what is after it may change meanwhile', text() === 'Before. Sentence 1. After. More.', text());
 
   await begin('Before.');
@@ -87,5 +88,50 @@ export async function runWriteOnChecks() {
   answer(); await wait(80);
   check('and the note is as it was left', M().notes.get('won').content === 'Leaving.' && !$('#note-view').textContent.includes('Sentence'), M().notes.get('won').content);
   M().writing = null;
+
+  key(document.body, 'i');
+  await wait(200);
+  await begin('Why? After.', 4);
+  M().writing = new Promise((r) => { answer = r; });
+  await press(60);
+  check('before the first word: a message', $('.modeline-toast').textContent === 'Writing…', $('.modeline-toast').textContent);
+  const sent = ' It is because they are far apart, and the sea is dark.';
+  M().writeSoFar(sent);
+  await wait(50);
+  const some = typed();
+  check('what comes types itself, a part at a time', some.length > 0 && some.length < sent.length && sent.startsWith(some), some);
+  await wait(900);
+  check('until it has all been typed', typed() === sent, typed());
+  check('the note is as it was until the sentence is whole', text() === 'Why? After.', text());
+  // (drawn only while the page has the focus, which it may not have here)
+  const caret = () => { const c = $('#note-edit .cm-cursor-primary'); c?.style.setProperty('display', 'block', 'important'); return c?.getBoundingClientRect(); };
+  const span = $('#note-edit .write-on').getBoundingClientRect();
+  check('the cursor is after what is typed', caret() && Math.abs(caret().left - span.right) < 4, [caret()?.left, caret()?.width, span.right]);
+  M().writeSoFar(' It is because.');
+  await wait(60);
+  check('what comes shorter than before is shown as it is', typed() === ' It is because.', typed());
+  answer(); await wait(300);
+  check('then the sentence is in the note, once', text() === 'Why? Sentence 1. After.' && !typed(), [text(), typed()]);
+  M().writing = null;
+
+  await begin('One.');
+  await press(10);
+  key(editor().contentDOM, 'Shift', { shiftKey: true });
+  check('a key while the last of it is typed puts it in at once', text() === 'One. Sentence 1.' && !typed(), [text(), typed()]);
+  await press(10);
+  await press(500);
+  check('so pressing on does not wait for the typing', text() === 'One. Sentence 1. Sentence 2. Sentence 3.', text());
+
+  await begin('Two.');
+  M().writing = new Promise((r) => { answer = r; });
+  await press(30);
+  M().writeSoFar(' Half of');
+  await wait(200);
+  editor().dispatch({ changes: { from: 0, to: 3, insert: 'Three' } });
+  await wait(40);
+  check('given up: what was typed is gone', text() === 'Three.' && !typed(), [text(), typed()]);
+  answer(); await wait(80);
+  M().writing = null;
+  await escEsc();
   return out;
 }

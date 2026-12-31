@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState } from '@codemirror/state';
-import { insertion, placeOf } from '../write-on.js';
+import { insertion, placeOf, typedNext } from '../write-on.js';
 
 const state = (doc, anchor, head = anchor) => EditorState.create({ doc, selection: { anchor, head } });
 
@@ -25,4 +25,13 @@ test('it does not run into what follows', () => {
   assert.equal(put('a. b', 3, 'New.'), 'a. New. b');
   assert.equal(put('a. b', 2, ' New.'), 'a. New. b');
   assert.equal(put('a.\nb', 2, ' New.'), 'a. New.\nb');
+});
+
+test('what has come is typed in about half a second, however much it is', () => {
+  for (const n of [1, 30, 200, 2000]) {
+    let [left, frames] = [n, 0];
+    while (left > 0) { left -= typedNext(left); frames++; }
+    assert.equal(left, 0);
+    assert.ok(frames * 16 < 1100, `${n}: ${frames}`);
+  }
 });

@@ -391,8 +391,8 @@ impl Held {
         Ok(Held { turn, _chat: chat, _model: model, path: choice.path.clone(), before: before.to_string(), ahead: String::new() })
     }
 
-    /// The next step the model says, and whether it is the last.
-    fn next(&mut self, switch: &Switch) -> Result<(String, bool), String> {
+    /// The next step the model says, and whether it is the last. `so_far` is given what there is of it as it comes.
+    fn next(&mut self, switch: &Switch, so_far: &dyn Fn(&str)) -> Result<(String, bool), String> {
         switch.attach(self.turn.control());
         let mut done = false;
         loop {
@@ -405,6 +405,9 @@ impl Held {
             }
             if done {
                 return Ok((String::new(), true));
+            }
+            if !self.ahead.trim().is_empty() {
+                so_far(&self.ahead);
             }
             match self.turn.next() {
                 Some(ChatEvent::Delta(text)) => self.ahead.push_str(&text),
@@ -467,17 +470,25 @@ impl Drop for Writing {
     }
 }
 
-/// The next sentence after `before`, by the model `choice` gives, which is asked for only when a reply is to begin.
-fn write_on(before: &str, content_type: &str, window: u32, choice: impl FnOnce() -> Result<crate::model_note::Choice, String>) -> Result<Written, String> {
+/// The next sentence after `before`, by the model `choice` gives, which is asked for only when a reply is to begin. `show` is
+/// given what there is of the sentence each time there is more of it, as it would go into the note.
+fn write_on(
+    before: &str,
+    content_type: &str,
+    window: u32,
+    show: &dyn Fn(String),
+    choice: impl FnOnce() -> Result<crate::model_note::Choice, String>,
+) -> Result<Written, String> {
     if before.trim().is_empty() {
         return Err("there is nothing before the cursor to go on from".to_string());
     }
     let writing = Writing::begin()?;
     let held = slot().held.take();
     if let Some(mut held) = held.filter(|h| h.before == before) {
-        let (step, last) = held.next(&writing.0)?;
+        let shaped = |step: &str| followed(before, as_note(step, content_type), content_type);
+        let (step, last) = held.next(&writing.0, &|step| show(shaped(step)))?;
         if !step.trim().is_empty() {
-            let text = followed(before, as_note(&step, content_type), content_type);
+            let text = shaped(&step);
             if !last {
                 held.before.push_str(&text);
                 writing.hold(held);
@@ -487,8 +498,14 @@ fn write_on(before: &str, content_type: &str, window: u32, choice: impl FnOnce()
         // it had nothing more to say: what is there now is a text to go on from like any other
     }
     let mut held = Held::begin(&choice()?, before, window, &writing.0, writing.1)?;
+    let repeated = last_sentence(before);
     loop {
-        let (step, last) = held.next(&writing.0)?;
+        // what may turn out to be the last sentence over again is not shown
+        let (step, last) = held.next(&writing.0, &|step| {
+            if !repeated.starts_with(step.trim()) {
+                show(joined(before, step, content_type));
+            }
+        })?;
         let text = joined(before, &step, content_type);
         if text.trim().is_empty() {
             if last {
@@ -504,10 +521,10 @@ fn write_on(before: &str, content_type: &str, window: u32, choice: impl FnOnce()
     }
 }
 
-/// One more sentence at the cursor of a note: `before` is the note's text up to it.
+/// One more sentence at the cursor of a note: `before` is the note's text up to it. `so_far` is sent the sentence as it grows.
 #[tauri::command(async)]
-pub fn llm_write_on(state: crate::session::VaultState, before: String, content_type: String) -> Result<Written, String> {
-    write_on(&before, &content_type, DEFAULT_CONTEXT_WINDOW, || {
+pub fn llm_write_on(state: crate::session::VaultState, before: String, content_type: String, so_far: tauri::ipc::Channel<String>) -> Result<Written, String> {
+    write_on(&before, &content_type, DEFAULT_CONTEXT_WINDOW, &|text| drop(so_far.send(text)), || {
         let guard = crate::vault::hold(&state.session);
         let session = guard.as_ref().ok_or_else(crate::note::no_vault)?;
         crate::model_note::of_new_chats(&session.conn).ok_or_else(|| "no model is set for new chats: run :model-setup to choose one".to_string())
@@ -608,17 +625,23 @@ mod tests {
         let path = std::env::var("WRITE_ON_MODEL").unwrap();
         let choice = || Ok(crate::model_note::Choice { path: path.clone(), unload_after: None, lazy: true });
         let mut note = "I have been reading about whales. Why do whales sing?\n\n".to_string();
+        let shown = std::cell::RefCell::new(Vec::<String>::new());
+        let show = |text: String| shown.borrow_mut().push(text);
         for n in 0..3 {
             let t = std::time::Instant::now();
-            let w = write_on(&note, NOTE, DEFAULT_CONTEXT_WINDOW, choice).unwrap();
+            shown.borrow_mut().clear();
+            let w = write_on(&note, NOTE, DEFAULT_CONTEXT_WINDOW, &show, choice).unwrap();
             eprintln!("{n} {:?} {w:?}", t.elapsed());
             assert_eq!(slot().held.is_some(), !w.done);
+            // it is shown as it grows, and what was shown is what is put in
+            eprintln!("shown {} {:?}", shown.borrow().len(), shown.borrow().iter().rev().take(3).collect::<Vec<_>>());
+            assert!(n == 2 || shown.borrow().last().is_some_and(|s| w.text.starts_with(s.trim_end())));
             note.push_str(&w.text);
         }
         // other text before the cursor: begun again
         note.push_str(" But is that so for the blue whale?");
-        eprintln!("edited {:?}", write_on(&note, NOTE, DEFAULT_CONTEXT_WINDOW, choice).unwrap());
-        eprintln!("middle {:?}", write_on("The capital of France is", NOTE, DEFAULT_CONTEXT_WINDOW, choice).unwrap());
+        eprintln!("edited {:?}", write_on(&note, NOTE, DEFAULT_CONTEXT_WINDOW, &show, choice).unwrap());
+        eprintln!("middle {:?}", write_on("The capital of France is", NOTE, DEFAULT_CONTEXT_WINDOW, &show, choice).unwrap());
         forget_writing();
         assert!(slot().held.is_none());
     }
@@ -632,7 +655,7 @@ mod tests {
         let long = format!("My cat is called Biscuit and is nine years old.\n\n{}\n\nWhat is my cat called?", "The weather was mild and the walk was long. ".repeat(500));
         for _ in 0..2 {
             let t = std::time::Instant::now();
-            let w = write_on(&long, NOTE, 4096, choice).unwrap();
+            let w = write_on(&long, NOTE, 4096, &|_| (), choice).unwrap();
             eprintln!("long {:?} {w:?}", t.elapsed());
             eprintln!("summary {:?}", slot().summary.as_ref().map(|s| s.text.clone()));
             drop(slot().held.take()); // so that the second begins again, with the summary that was made

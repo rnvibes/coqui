@@ -13,7 +13,8 @@ A note is locked while you read it. Unlock it and you edit it in place, as it lo
 ## Let the model write on
 
 Press Cmd+Shift+Enter while editing and the model writes one sentence at the cursor, then waits. Press it again for the next.
-If the text ends on a question it is answered, and if not it is gone on with.
+If the text ends on a question it is answered, and if not it is gone on with. The sentence types itself out as the model
+gives it; it is part of the note, and is saved, once it is whole.
 
 * The model reads what is before the cursor, and nothing after it. What is after it stays as it is.
 * In a word, the sentence goes in after the word. With text selected, it goes in after the selection.

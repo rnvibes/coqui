@@ -697,8 +697,9 @@ const handlers = {
   chat_inherited_settings: () => [['mmproj-model', 'none'], ['context-window', '32768'], ['max-tokens', '8192']],
   llm_stop: () => null,
   llm_pause: () => null,
-  llm_write_on: async ({ before }) => {
+  llm_write_on: async ({ before, soFar }) => {
     M.wroteOn = [...(M.wroteOn ?? []), before];
+    M.writeSoFar = (text) => soFar.onmessage(text);
     await M.writing;
     if (M.writeFails) throw M.writeFails;
     return { text: `${/\s$/.test(before) ? '' : ' '}Sentence ${M.wroteOn.length}.`, done: false };
@@ -798,6 +799,8 @@ const handlers = {
     return `<section class="ui-calendar" data-cal-mode="${esc(m)}" data-cal-date="${esc(d)}"${noteId ? ` data-cal-note="${esc(noteId)}"` : ''}><header class="ui-calendar-header"><strong class="ui-calendar-title">${esc(d)} (${esc(m)})</strong></header></section>`;
   },
 };
+
+export class Channel {}
 
 export async function invoke(cmd, args = {}) {
   M.calls.push([cmd, JSON.parse(JSON.stringify(args))]);

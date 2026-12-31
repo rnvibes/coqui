@@ -4,7 +4,7 @@ import { register } from 'node:module';
 
 // only the pure parts are tested: what they import is stood in for
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) {
-  return s.startsWith('@tauri-apps/') ? { url: 'data:text/javascript,export const invoke=null,save=null', shortCircuit: true } : n(s, c);
+  return s.startsWith('@tauri-apps/') ? { url: 'data:text/javascript,export class Channel {} export const invoke=null,save=null', shortCircuit: true } : n(s, c);
 }`));
 const { restoredName, sizeText } = await import('../backups.js');
 

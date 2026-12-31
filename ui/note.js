@@ -10,7 +10,7 @@ import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
-import { inHiddenFrame, invoke as appInvoke, listen, scopeMedia, currentVault } from './bridge.js';
+import { channel, inHiddenFrame, invoke as appInvoke, listen, scopeMedia, currentVault } from './bridge.js';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderCharts } from './charts.js';
@@ -102,7 +102,7 @@ export function showNote(root, status, onLock, notice = '', capture = null, pane
   const RANA = 'text/vnd.coqui'; // a note written in Rana, the one type WYSIWYG mode is for
   let vimMode = 'normal';
   const writeOn = createWriteOn({
-    ask: (before) => call('llm_write_on', { before, contentType: note.content_type }),
+    ask: (before, onText) => call('llm_write_on', { before, contentType: note.content_type, soFar: channel(onText) }),
     stop: () => call('llm_write_stop').catch(() => {}),
     say: (text, opts) => paintModeline.toast(text, opts),
     fail: (text) => setMessage(text),

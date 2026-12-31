@@ -1,6 +1,6 @@
 // Every vault page has its own module graph and a fixed vault identity. Child pages share the native window's IPC
 // transport; callback registration still belongs to the parent transport, so native replies reach their caller.
-import { invoke as nativeInvoke } from '@tauri-apps/api/core';
+import { Channel, invoke as nativeInvoke } from '@tauri-apps/api/core';
 import * as nativeEvents from '@tauri-apps/api/event';
 
 if (typeof window !== 'undefined' && window.parent !== window && window.parent.location.origin === window.location.origin) {
@@ -20,6 +20,13 @@ export function invoke(command, args = {}) {
     }
     return result;
   });
+}
+
+/** What a command is given to send things back by while it runs: each goes to `handler`, in order. */
+export function channel(handler) {
+  const c = new Channel();
+  c.onmessage = handler;
+  return c;
 }
 
 /** Whether this page is out of sight: its frame, or the one that is in (a second pane is in a frame of its vault's page). */
