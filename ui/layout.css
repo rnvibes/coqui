@@ -2904,6 +2904,11 @@
   .cm-live .cm-live-emphasis { font-style: italic; }
   .cm-live .cm-live-underline { text-decoration: underline; }
   .cm-live .cm-live-strike { text-decoration: line-through; }
+  /* as the page draws <sub> and <sup>, raised or lowered a little in a smaller size, so the line keeps its height */
+  .cm-live .cm-live-subscript,
+  .cm-live .cm-live-superscript { font-size: 0.75em; line-height: 0; position: relative; }
+  .cm-live .cm-live-subscript { top: 0.25em; }
+  .cm-live .cm-live-superscript { top: -0.5em; }
 
   /* the sizes of the page's headings (theme-base.css) */
   .cm-live :is(.cm-live-h1, .cm-live-h2, .cm-live-h3, .cm-live-h4, .cm-live-h5, .cm-live-h6) { font-weight: 600; line-height: 1.25; }

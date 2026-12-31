@@ -43,6 +43,7 @@ const markupStyle = styleTags({
   Emphasis: t.emphasis,
   Underline: t.link,
   Strike: t.strikethrough,
+  'Subscript Superscript': t.special(t.content),
   InlineCode: t.monospace,
   CodeBody: t.monospace,
   MathBody: t.special(t.string),
@@ -71,7 +72,7 @@ export const scheme = schemeParser.configure({
 });
 
 /** How many characters of delimiter open and close each format. */
-const FORMATS = { Strong: 2, Underline: 2, Emphasis: 1, Strike: 1 };
+const FORMATS = { Strong: 2, Underline: 2, Emphasis: 1, Strike: 1, Subscript: 2, Superscript: 2 };
 
 const markupBase = markupParser.configure({ props: [markupStyle] });
 

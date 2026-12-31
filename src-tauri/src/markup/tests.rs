@@ -910,7 +910,7 @@ fn pathological_inputs_stay_fast() {
 // ---- the Rust parser and the editor's grammar read the same prose --------------------------------------------------
 //
 // `ui/test/corpus.json` holds a set of prose inputs and what the Rust parser finds in each (how many bold, italic,
-// underline, strike, code, link, arrow, dash and ellipsis). This test checks the file is what Rust finds now; the
+// underline, strike, subscript, superscript, code, link, arrow, dash and ellipsis). This test checks the file is what Rust finds now; the
 // Lezer grammar that colours the editor is checked against the same file in `ui/test/agree.test.mjs`. So if the
 // colouring and the meaning part ways, one of the two tests fails. Regenerate with `UPDATE_CORPUS=1 cargo test corpus`.
 
@@ -928,6 +928,8 @@ fn corpus_inputs() -> Vec<String> {
         ": Vegeta\n:: The Saiyan prince\n:: Rival to Goku\n: Nappa\n:: Vegeta's partner.", ":: alone", ": **T** -- t", "  :: indented", ":) hi", "::: x",
         "{{T}}", "a {{T::f}} b", "{{::f}}", "{{*self*::f}}", "{{T|a=1,b=\"x, }} y\"}}", "{{}}", "{{T", "{{T::}}", "{{{T}}}", "{{{{T}}}}", "`{{T}}`", "\\{{T}}", "**{{T}}**", "**a {{T::f}}**", "{{T|a}}", "{{T|a={{x}}}}", "{{a}} {{b}}", "| {{T|a=1}} | b |", "[[T]] {{T}}", "@(f \"{{T}}\")",
         "\\: x", "a:: b", ":x", "prose\n: T\n:: d", ": [[Vegeta]]\n:: ~gone~",
+        "H,,2,,O", "x^^2^^", "CO,,2,,", "HCO,,3,,^^-^^", "y^^n+1^^", "a, b,, c ^ d ^^ e", "1,,000 and a,,b,", ",,a,,", "^^a^^", ",, a,,", ",,a ,,", ",,,,", "^^^^",
+        "text with ,,, and ^^^ marks", "\\,,not\\,,", "\\^^x\\^^", "a\\,b \\^c", "**x^^2^^**", "_H,,2,,O_", ",,**b**,,", "`H,,2,,O`", ",,a\n\nb,,", ",,a\nb,,", "x^^2^^ and y,,i,,",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -943,6 +945,12 @@ fn corpus_inputs() -> Vec<String> {
     for _ in 0..300 {
         let n = (next() % 9) as usize + 1;
         v.push((0..n).map(|_| pieces[(next() % pieces.len() as u64) as usize]).collect());
+    }
+    // and the same for `,,sub,,` and `^^sup^^`, which sit inside words, from pieces of their own so the set above stays as it was
+    let marks = [",,", "^^", ",", "^", "a", "2", " ", "**", "_", "`", "\\", "-", "H", "\n"];
+    for _ in 0..150 {
+        let n = (next() % 8) as usize + 1;
+        v.push((0..n).map(|_| marks[(next() % marks.len() as u64) as usize]).collect());
     }
     v.dedup();
     v
@@ -961,7 +969,7 @@ fn features(src: &str) -> serde_json::Value {
     let out = html(src);
     let n = |needle: &str| out.matches(needle).count();
     serde_json::json!({
-        "Strong": n("<strong>"), "Emphasis": n("<em>"), "Underline": n("text-decoration: underline"), "Strike": n("<del>"),
+        "Strong": n("<strong>"), "Emphasis": n("<em>"), "Underline": n("text-decoration: underline"), "Strike": n("<del>"), "Subscript": n("<sub>"), "Superscript": n("<sup>"),
         "InlineCode": n("<code>"), "InlineScript": parse_full(src).scripts.len(), "Comment": rana::markup::comment::ranges(src).len(), "Term": n("<dt>"), "Definition": n("<dd>"), "WikiLink": n("<a "), "Arrow": n("→") + n("←"), "Dash": n("—"), "Ellipsis": n("…"), "Transclusion": transcluded(&parse_full(src).tree),
     })
 }

@@ -19,7 +19,7 @@ lock. Every edit begins drawn, whatever the last one was.
 | What                                                  | Drawn as                                                | Is text again when the cursor is |
 |-------------------------------------------------------|---------------------------------------------------------|----------------------------------|
 | heading                                               | its text, in its size                                   | on its line                      |
-| bold, italic, underline, strikethrough, code, escapes | the text without the marks                              | in it or beside it               |
+| bold, italic, underline, strikethrough, subscript, superscript, code, escapes | the text without the marks | in it or beside it               |
 | `[[Title]]`, `[[Label\|Title]]`                       | the label, as a link                                    | in it or beside it               |
 | quote                                                 | its text beside a bar                                   | at its `>`                       |
 | list item                                             | a bullet, or its number                                 | at its marks                     |

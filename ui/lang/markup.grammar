@@ -17,7 +17,7 @@ ListItem { ListMark TaskMark? inl* }
 Term { TermMark inl* }
 Definition { DefinitionMark inl* }
 
-inl { Strong | Emphasis | Underline | Strike | InlineCode | InlineScript | Escape | Dash | Ellipsis | Arrow | Entity | WikiLink | Transclusion | TableBar
+inl { Strong | Emphasis | Underline | Strike | Subscript | Superscript | InlineCode | InlineScript | Escape | Dash | Ellipsis | Arrow | Entity | WikiLink | Transclusion | TableBar
     | Comment | Tag | CloseTag | Script | Code | Math | text | other }
 
 @skip { space }
@@ -33,12 +33,12 @@ inl { Strong | Emphasis | Underline | Strike | InlineCode | InlineScript | Escap
 @external tokens blockMarks from "./markup-tokens.js" { RuleMark, HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar }
 @external tokens tags from "./markup-tokens.js" { Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath }
 @external tokens rawBodies from "./markup-tokens.js" { ScriptBody, CodeBody, MathBody }
-@external tokens spans from "./markup-tokens.js" { Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Transclusion, Escape }
+@external tokens spans from "./markup-tokens.js" { Strong, Emphasis, Underline, Strike, Subscript, Superscript, InlineCode, InlineScript, Transclusion, Escape }
 
 @tokens {
   space { $[ \t]+ }
   Newline { "\r"? "\n" }
-  text { ![ \t\r\n<>*_~`\\|#+\-.\[&@{]+ }
+  text { ![ \t\r\n<>*_~`\\|#+\-.\[&@{,^]+ }
   other { _ }
   Dash { "--" }
   Ellipsis { "..." }

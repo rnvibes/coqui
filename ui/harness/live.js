@@ -340,5 +340,21 @@ export async function runLiveChecks() {
   check('once the backend has caught up, it is still text where the cursor is', !drawnTable() && lines().includes('| 5'), lines());
   await escEsc();
   await wait(200);
+
+  // subscript and superscript are drawn as they are read, their marks hidden, and are text again where the cursor is
+  const CHEM = 'You can write CO,,2,, here.\n\nOk, So HCO,,3,,^^-^^ shows.\n\nNot \\,,this\\,,.\n\nend';
+  seed('CH', 'Chemistry', CHEM);
+  await command('edit Chemistry');
+  await wait(300);
+  await cursor(CHEM.length);
+  const sized = (q) => $$(`#note-edit ${q}`).map((e) => [e.textContent, parseFloat(getComputedStyle(e).fontSize) < parseFloat(getComputedStyle($('#note-edit .cm-content')).fontSize)]);
+  check('sub and superscript: their marks are hidden', lines().includes('You can write CO2 here.') && lines().includes('Ok, So HCO3- shows.'), lines());
+  check('and they are drawn smaller, below and above the line', JSON.stringify(sized('.cm-live-subscript')) === JSON.stringify([['2', true], ['3', true]]) && JSON.stringify(sized('.cm-live-superscript')) === JSON.stringify([['-', true]]), { sub: sized('.cm-live-subscript'), sup: sized('.cm-live-superscript') });
+  check('an escaped mark is the mark as text', lines().includes('Not ,,this,,.'), lines());
+  await cursor(CHEM.indexOf('3,,') + 1);
+  check('the cursor in one: its marks are text, and no others', lines().includes('Ok, So HCO,,3,,- shows.'), lines());
+  check('the text is as it was', doc() === CHEM, doc());
+  await escEsc();
+  await wait(200);
   return out;
 }

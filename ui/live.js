@@ -14,7 +14,7 @@ import { drawnCall } from './lang/thumbnails.js';
 import { barePrefix, listPrefix, schemeOpenAt } from './wysiwyg.js';
 
 /** How many characters of mark open and close each format. */
-const FORMATS = { Strong: 2, Underline: 2, Emphasis: 1, Strike: 1, InlineCode: 1 };
+const FORMATS = { Strong: 2, Underline: 2, Emphasis: 1, Strike: 1, Subscript: 2, Superscript: 2, InlineCode: 1 };
 
 // ---- what is not marks ------------------------------------------------------------------------------------------------
 
@@ -212,7 +212,7 @@ function readLink(text, from) {
  *   { type: 'item', from, to, ordinal, done }  a list item's marks, drawn as its bullet, number or box (`done` null: no box)
  *   { type: 'link', from, to, target }   a link's label
  *   { type: 'mono', from, to }           code in a line
- *   { type: 'format', from, to, name }   a bold, italic, underlined or struck span, marks and all
+ *   { type: 'format', from, to, name }   a bold, italic, underlined, struck, subscript or superscript span, marks and all
  *   { type: 'line', from, class, depth } how a whole line looks
  * Marks the selection touches are left as text.
  */

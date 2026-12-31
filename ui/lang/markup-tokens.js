@@ -8,7 +8,7 @@ import {
   RuleMark, HeadingMark, QuoteMark, ListMark, TaskMark, TermMark, DefinitionMark, TableBar,
   Comment, TagOpen, ScriptOpen, CodeOpen, MathOpen, CloseTag, CloseScript, CloseCode, CloseMath,
   ScriptBody, CodeBody, MathBody,
-  Strong, Emphasis, Underline, Strike, InlineCode, InlineScript, Transclusion, Escape,
+  Strong, Emphasis, Underline, Strike, Subscript, Superscript, InlineCode, InlineScript, Transclusion, Escape,
 } from './markup-parser.terms.js';
 
 const code = (c) => c.charCodeAt(0);
@@ -16,6 +16,7 @@ const NL = 10, CR = 13, TAB = 9, SPACE = 32;
 const [AT, LPAREN, RPAREN, SEMI, BANG, DASH, COLON] = ['@', '(', ')', ';', '!', '-', ':'].map(code);
 const [HASH, STAR, PLUS, GT, LT, SLASH, PIPE, LBRACKET, RBRACKET, BACKSLASH, BACKTICK, UNDERSCORE, TILDE, QUOTE1, QUOTE2] =
   ['#', '*', '+', '>', '<', '/', '|', '[', ']', '\\', '`', '_', '~', "'", '"'].map(code);
+const [COMMA, CARET] = [',', '^'].map(code);
 
 const isSpace = (c) => c === SPACE || c === TAB || c === NL || c === CR;
 const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
@@ -241,12 +242,44 @@ function transclusionLength(input) {
   return 0;
 }
 
-/** Escapes, code spans, `@(...)`, `{{...}}`, and the four formats. */
+/**
+ * `,,sub,,` and `^^sup^^`, as one token from opener to closer. They sit inside words (`H,,2,,O`, `x^^2^^`), so only
+ * the neighbour inside each mark matters: the opener is followed by a non-space and the closer follows one. The mark is
+ * only ever doubled, and like the other formats one never crosses a blank line; backticks and escapes inside are skipped.
+ */
+function pairFormat(input, term, mark) {
+  const after = input.peek(2);
+  if (after < 0 || isSpace(after)) return false;
+  for (let n = 2; n < 20000; n++) {
+    const c = input.peek(n);
+    if (c < 0) return false;
+    if (c === NL) {
+      let m = n + 1;
+      while (input.peek(m) === SPACE || input.peek(m) === TAB) m++;
+      if (input.peek(m) === NL || input.peek(m) < 0) return false;
+    } else if (c === BACKSLASH) n++;
+    else if (c === BACKTICK) {
+      let m = n + 1;
+      while (input.peek(m) >= 0 && input.peek(m) !== BACKTICK) m++;
+      if (input.peek(m) === BACKTICK) n = m;
+    } else if (c === mark && input.peek(n + 1) === mark && n > 2 && !isSpace(input.peek(n - 1))) {
+      input.acceptToken(term, n + 2);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Escapes, code spans, `@(...)`, `{{...}}`, and the formats. */
 export const spans = new ExternalTokenizer(
   (input, stack) => {
     const c = input.next;
     if (c === BACKSLASH) {
-      if (stack.canShift(Escape) && ESCAPABLE.has(input.peek(1))) input.acceptToken(Escape, 2);
+      const mark = input.peek(1);
+      // `\,,` and `\^^` are the two marks as text; a single `\,` or `\^` is no escape
+      if ((mark === COMMA || mark === CARET) && input.peek(2) === mark) {
+        if (stack.canShift(Escape)) input.acceptToken(Escape, 3);
+      } else if (stack.canShift(Escape) && ESCAPABLE.has(mark)) input.acceptToken(Escape, 2);
     } else if (c === AT && input.peek(1) === LPAREN) {
       const len = stack.canShift(InlineScript) ? sexprLength(input, 1) : 0;
       if (len) input.acceptToken(InlineScript, 1 + len);
@@ -271,6 +304,8 @@ export const spans = new ExternalTokenizer(
         if (stack.canShift(Underline)) format(input, Underline, [UNDERSCORE, UNDERSCORE]);
       } else if (stack.canShift(Emphasis)) format(input, Emphasis, [UNDERSCORE]);
     } else if (c === TILDE && stack.canShift(Strike)) format(input, Strike, [TILDE]);
+    else if (c === COMMA && input.peek(1) === COMMA && stack.canShift(Subscript)) pairFormat(input, Subscript, COMMA);
+    else if (c === CARET && input.peek(1) === CARET && stack.canShift(Superscript)) pairFormat(input, Superscript, CARET);
   },
   { contextual: true },
 );

@@ -16,16 +16,16 @@ This is live mode: all of a Rana note can be edited, and it is read as its page.
 the cursor or the selection is. To see all of the marks, press the `</>` beside the
 lock. Every edit begins drawn, whatever the last one was.
 
-| What                                                  | Drawn as                                            | Is text again when the cursor is |
-| ----------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
-| heading                                               | its text, in its size                               | on its line                      |
-| bold, italic, underline, strikethrough, code, escapes | the text without the marks                          | in it or beside it               |
-| `[[Title]]`, `[[Label\\|Title]]`                      | the label, as a link                                | in it or beside it               |
-| quote                                                 | its text beside a bar                               | at its `>`                       |
-| list item                                             | a bullet, or its number                             | at its marks                     |
-| task                                                  | a box: a click ticks it in the text, as in the view | at its marks                     |
-| `@(...)`, `{{...}}`, `<image/>`, `$...$`              | what it shows in the view                           | in it or beside it               |
-| a table, a fence, `$$` math, `---`, a tag and body    | what it shows in the view                           | on its lines                     |
+| What                                                                          | Drawn as                                            | Is text again when the cursor is |
+| ----------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
+| heading                                                                       | its text, in its size                               | on its line                      |
+| bold, italic, underline, strikethrough, subscript, superscript, code, escapes | the text without the marks                          | in it or beside it               |
+| `[[Title]]`, `[[Label\\|Title]]`                                              | the label, as a link                                | in it or beside it               |
+| quote                                                                         | its text beside a bar                               | at its `>`                       |
+| list item                                                                     | a bullet, or its number                             | at its marks                     |
+| task                                                                          | a box: a click ticks it in the text, as in the view | at its marks                     |
+| `@(...)`, `{{...}}`, `<image/>`, `$...$`                                      | what it shows in the view                           | in it or beside it               |
+| a table, a fence, `$$` math, `---`, a tag and body                            | what it shows in the view                           | on its lines                     |
 
 A click on a link follows it, as in the view; Alt-click puts the cursor in it instead. Of tags in one another, the
 outermost is drawn; while the cursor is in it, it is text, and so are the tags in it, but the rest of what is in it (math,

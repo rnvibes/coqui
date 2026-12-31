@@ -8,13 +8,13 @@ import { NodeProp } from '@lezer/common';
 import { coquiMarkup } from '../lang/language.js';
 
 const corpus = JSON.parse(readFileSync(new URL('./corpus.json', import.meta.url), 'utf8'));
-const NAMES = ['Strong', 'Emphasis', 'Underline', 'Strike', 'InlineCode', 'InlineScript', 'Comment', 'Term', 'Definition', 'WikiLink', 'Arrow', 'Dash', 'Ellipsis', 'Transclusion'];
+const NAMES = ['Strong', 'Emphasis', 'Underline', 'Strike', 'Subscript', 'Superscript', 'InlineCode', 'InlineScript', 'Comment', 'Term', 'Definition', 'WikiLink', 'Arrow', 'Dash', 'Ellipsis', 'Transclusion'];
 
 const ordered = (counts) => Object.fromEntries(NAMES.map((n) => [n, counts[n]]));
 
 function found(src) {
   const counts = Object.fromEntries(NAMES.map((n) => [n, 0]));
-  // the inside of a bold, italic, underline or struck span is a second parse, mounted in the first: count in both
+  // the inside of a bold, italic, underline, struck, subscript or superscript span is a second parse, mounted in the first: count in both
   const walk = (tree) =>
     tree.iterate({
       enter(n) {
