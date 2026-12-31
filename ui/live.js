@@ -445,38 +445,85 @@ function decorationOf(m) {
 
 /**
  * The room the page puts between two blocks, as a CSS length: what its styles (theme-base.css) leave under a block
- * and over the next, whichever is more. A line is `heading1`..`heading6`, `list`, `quote`, `table`, `code`, `rule` or `text`.
+ * and over the next, whichever is more. A block is `heading1`..`heading6`, `list`, `quote`, `table`, `code`, `rule`, `terms` or `text`.
  */
 const HEADING_SIZES = [1.6, 1.3, 1.1, 1, 1, 1];
+const MARGINS = { quote: 1, table: 1, rule: 1.5, terms: 1 };
 export function gapBetween(a, b) {
   const size = (kind) => HEADING_SIZES[Number(kind.slice(7)) - 1] ?? 1;
   const isHeading = (kind) => kind.startsWith('heading');
-  const under = isHeading(a) ? 0.2 * size(a) : a === 'text' && b === 'list' ? 0.2 : { quote: 1, table: 1, rule: 1.5 }[a] ?? 0.7;
-  const over = isHeading(b) ? (isHeading(a) ? 0.45 : 1) * size(b) : b === 'list' ? 0.2 : b === 'text' && isHeading(a) ? 0 : { quote: 1, table: 1, rule: 1.5 }[b] ?? 0.7;
+  const under = isHeading(a) ? 0.2 * size(a) : a === 'text' && b === 'list' ? 0.2 : MARGINS[a] ?? 0.7;
+  const over = isHeading(b) ? (isHeading(a) ? 0.45 : 1) * size(b) : b === 'list' ? 0.2 : b === 'text' && isHeading(a) ? 0 : MARGINS[b] ?? 0.7;
   const most = `${+Math.max(under, over).toFixed(3)}em`;
   // around code it is an em of the code's own size
   return a === 'code' || b === 'code' ? `max(${most}, var(--font-mono-size, 1rem))` : most;
 }
 
-/** What a line of text is the start, or the end, of. */
-function kindOf(state, line, parts) {
-  const part = parts.find((p) => p.block && p.from <= line.to && p.to >= line.from);
-  if (part) return ['table', 'code', 'rule'].includes(part.kind) ? part.kind : 'text';
-  const heading = /^\s*(#{1,6})\s/.exec(line.text);
-  if (heading) return `heading${heading[1].length}`;
-  if (/^\s*>/.test(line.text)) return 'quote';
-  if (/^\s*\|/.test(line.text)) return 'table';
-  return listPrefix(line.text) ? 'list' : 'text';
+const known = new WeakMap(); // the blocks of a text, by the text: they are asked for at every drawing
+
+/**
+ * The blocks of the note as the parser has them, `{ first, last, kind }` by line number, in order. They need no blank line
+ * between them: a heading and a rule are always blocks of their own, and text goes on the list item or definition above it.
+ * `spans` are the tags and scripts that are blocks (`{ from, to }`), which only the backend knows.
+ */
+export function blocksIn(state, spans = []) {
+  const { doc } = state;
+  const had = known.get(doc);
+  if (had?.spans === spans) return had.blocks;
+  const whole = [
+    ...(state.field(rawField, false) ?? rawBlocks(doc)).map((b) => ({ ...b, kind: doc.sliceString(b.from, b.to).trimStart().startsWith('$$') ? 'text' : 'code' })),
+    ...tablesIn(doc).map((b) => ({ ...b, kind: 'table' })),
+    ...spans.map((b) => ({ from: b.from, to: b.to, kind: 'text' })),
+  ].sort((a, b) => a.from - b.from || b.to - a.to);
+  const blocks = [];
+  let next = 0;
+  let open = null; // the block a line may go on: none after a blank line, a heading or a rule
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    while (next < whole.length && whole[next].from < line.from) next++;
+    // (one in a quote is the quote's)
+    const at = next < whole.length && whole[next].from <= line.to && !/^\s*>/.test(line.text) ? whole[next] : null;
+    if (at) {
+      const last = doc.lineAt(at.to).number;
+      blocks.push({ first: n, last, kind: at.kind });
+      open = null;
+      n = last;
+      continue;
+    }
+    if (!line.text.trim()) {
+      open = null;
+      continue;
+    }
+    const heading = /^\s*(#{1,6})\s/.exec(line.text);
+    const item = listPrefix(line.text);
+    const kind = heading ? `heading${heading[1].length}` : /^---\s*$/.test(line.text) ? 'rule' : /^\s*>/.test(line.text) ? 'quote' : /^\s*::?[ \t]/.test(line.text) ? 'terms' : item ? 'list' : 'text';
+    const goesOn = open && (kind === 'text' ? open.kind !== 'quote' : kind === open.kind && !(item?.chain.length === 1 && item.chain[0] !== open.mark));
+    if (goesOn) open.last = n;
+    else {
+      open = { first: n, last: n, kind, ...(item && { mark: item.chain[0] }) };
+      blocks.push(open);
+      if (heading || kind === 'rule') open = null;
+    }
+  }
+  known.set(doc, { spans, blocks });
+  return blocks;
+}
+
+/** Where one block follows another with no blank line between them, and the page's room there: `{ from, size }`, `from` the start of the second. */
+export function seamsIn(state, spans) {
+  const blocks = blocksIn(state, spans);
+  return blocks.flatMap((b, i) => (i && blocks[i - 1].last + 1 === b.first ? [{ from: state.doc.line(b.first).from, size: gapBetween(blocks[i - 1].kind, b.kind) }] : []));
 }
 
 /**
  * The blank lines between blocks, as the page's room between them, so that nothing moves when a note is unlocked: `{ from,
  * size }`, the size a CSS length. One the cursor is on is a whole line, to be written in.
  */
-export function gapsIn(state, from, to, parts = []) {
+export function gapsIn(state, from, to, spans) {
   const { doc } = state;
   const out = [];
-  const raw = state.field(rawField, false) ?? rawBlocks(doc);
+  const blocks = blocksIn(state, spans);
+  let b = 0; // the first block that ends after the blank lines
   let n = doc.lineAt(from).number;
   const end = doc.lineAt(to).number;
   while (n > 1 && !doc.line(n).text.trim()) n--;
@@ -485,9 +532,9 @@ export function gapsIn(state, from, to, parts = []) {
     const first = n;
     while (n < doc.lines && !doc.line(n + 1).text.trim()) n++;
     if (first === 1 || n === doc.lines) continue; // before the first block, or after the last
-    const start = doc.line(first).from;
-    if (raw.some((b) => b.from <= start && start <= b.to)) continue;
-    const whole = gapBetween(kindOf(state, doc.line(first - 1), parts), kindOf(state, doc.line(n + 1), parts));
+    while (b < blocks.length && blocks[b].last < first) b++;
+    if (!b || !blocks[b] || blocks[b].first < first) continue; // in a block: a blank line of code
+    const whole = gapBetween(blocks[b - 1].kind, blocks[b].kind);
     const size = n > first ? `calc(${whole} / ${n - first + 1})` : whole;
     for (let i = first; i <= n; i++) if (!touches(state, doc.line(i).from, doc.line(i).to)) out.push({ from: doc.line(i).from, size });
   }
@@ -565,22 +612,46 @@ export function openAt(state, p, target) {
   return Math.min(p.from + (p.kind === 'math' && !p.text.startsWith('$$') && p.text[0] === '$' ? 1 : 2), p.to);
 }
 
-/** The decorations of the parts: a block that has its lines to itself takes their place, and anything else is in its line. */
-function drawParts(state, parts, widget) {
+/** The page's room over a block that follows another with no blank line between, where the block is text. */
+class SeamWidget extends WidgetType {
+  constructor(size) {
+    super();
+    this.size = size;
+  }
+  eq(other) {
+    return other.size === this.size;
+  }
+  toDOM() {
+    const room = document.createElement('div');
+    room.className = 'cm-live-seam';
+    room.style.height = this.size;
+    return room;
+  }
+}
+
+/**
+ * The decorations of the parts: a block that has its lines to itself takes their place, and anything else is in its line.
+ * With them the room at the `seams`: a part that takes the place of its lines has it in itself, as nothing can stand before it.
+ */
+function drawParts(state, parts, seams, widget) {
   const out = [];
+  const rooms = new Map(seams.map((s) => [s.from, s.size]));
   for (const p of drawnOf(state, parts)) {
     const { from, to, lines } = placeOf(state, p);
-    out.push(Decoration.replace({ widget: widget(p, lines), ...(lines && { block: true }) }).range(from, to));
+    out.push(Decoration.replace({ widget: widget(p, lines, lines ? rooms.get(from) : undefined), ...(lines && { block: true }) }).range(from, to));
+    if (lines) rooms.delete(from);
   }
+  for (const [from, size] of rooms) out.push(Decoration.widget({ widget: new SeamWidget(size), block: true, side: -1 }).range(from));
   return Decoration.set(out, true);
 }
 
 /** The parts and how they are drawn. (They are a field and not a plugin's, since a part may be lines and may be a block.) */
-export function partsField(widget = () => undefined) {
+export function partsField(widget = () => undefined, seamed = () => false) {
+  const drawn = (state, parts, spans) => ({ parts, spans, deco: drawParts(state, parts, seamed(state) ? seamsIn(state, spans) : [], widget) });
   return StateField.define({
-    create: () => ({ parts: [], deco: Decoration.none }),
+    create: (state) => drawn(state, [], []),
     update(value, tr) {
-      let { parts } = value;
+      let { parts, spans } = value;
       if (tr.docChanged) {
         // a part goes along with the text around it, and is drawn as it was until its own text changes. One the change
         // touches, at an edge too, is text until the backend says what it is now: what is typed at its end may be more
@@ -589,12 +660,17 @@ export function partsField(widget = () => undefined) {
           .filter((p) => !tr.changes.touchesRange(p.from, p.to))
           .map((p) => ({ ...p, from: tr.changes.mapPos(p.from, 1), to: tr.changes.mapPos(p.to, -1) }))
           .filter((p) => p.to > p.from && tr.state.sliceDoc(p.from, p.to) === p.text);
+        // a tag being written in is a block all the while, so the room around it does not come and go
+        spans = spans.map((b) => ({ from: tr.changes.mapPos(b.from, 1), to: tr.changes.mapPos(b.to, -1) })).filter((b) => b.to > b.from);
       }
       const told = tr.effects.find((e) => e.is(setParts));
-      if (told) parts = told.value;
+      if (told) {
+        parts = told.value;
+        spans = parts.filter((p) => p.block && (p.kind === 'tag' || p.kind === 'script') && placeOf(tr.state, p).lines);
+      }
       const over = told || tr.effects.some((e) => e.is(settled) || e.is(untouched));
-      if (!tr.docChanged && !over && (!tr.selection || tr.isUserEvent('select.pointer'))) return value;
-      return { parts, deco: drawParts(tr.state, parts, widget) };
+      if (!tr.docChanged && !tr.reconfigured && !over && (!tr.selection || tr.isUserEvent('select.pointer'))) return value;
+      return drawn(tr.state, parts, spans);
     },
     provide: (f) => EditorView.decorations.from(f, (value) => value.deco),
   });
@@ -646,7 +722,7 @@ export function live({ follow, show, about = () => '', decorate }) {
             const key = `${m.type} ${m.from} ${m.class ?? m.to}`; // two ranges may share a node
             if (!seen.has(key)) seen.add(key), marks.push(decorationOf(m));
           }
-          for (const g of gapsIn(view.state, from, to, view.state.field(parts, false)?.parts)) {
+          for (const g of gapsIn(view.state, from, to, view.state.field(parts, false)?.spans)) {
             const key = `gap ${g.from}`;
             if (!seen.has(key)) seen.add(key), marks.push(Decoration.line({ class: 'cm-live-gap', attributes: { style: `--live-gap: ${g.size}` } }).range(g.from));
           }
@@ -687,17 +763,19 @@ export function live({ follow, show, about = () => '', decorate }) {
   );
 
   class PartWidget extends WidgetType {
-    constructor(html, block) {
+    constructor(html, block, room) {
       super();
+      this.room = room; // over it, when it follows another block with no blank line between
       this.html = html;
       this.block = block;
     }
     eq(other) {
-      return other.html === this.html && other.block === this.block;
+      return other.html === this.html && other.block === this.block && other.room === this.room;
     }
     toDOM(view) {
       const el = document.createElement(this.block ? 'div' : 'span');
       el.className = `cm-live-part ${this.block ? 'cm-live-part-block' : ''} wysiwyg-page note-body`;
+      if (this.room) el.style.borderTop = `${this.room} solid transparent`;
       el.innerHTML = this.html; // the app's own page, built from nodes
       decorate?.(el);
       // a picture has its height once it is there, and a callout another when it is unfolded
@@ -725,7 +803,7 @@ export function live({ follow, show, about = () => '', decorate }) {
       return true;
     }
   }
-  const parts = partsField((p, block) => new PartWidget(p.html, block));
+  const parts = partsField((p, block, room) => new PartWidget(p.html, block, room), isRana);
 
   // Asks what the parts show, once the writing pauses. Nothing runs while Scheme is being written: what it was goes on
   // being shown, and it is asked again when the cursor leaves it.

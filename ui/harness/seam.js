@@ -1,6 +1,7 @@
 // Unlocking a note and locking it again moves nothing: each block of the page is where it was, and so is the well.
 // The page here is drawn as the backend draws it (the fake one draws plain text). A check is `[name, passed, detail]`.
 
+import { Vim, getCM } from '@replit/codemirror-vim';
 import { $, command, editor, seed, wait } from './drive.js';
 
 const BLOCKS = [
@@ -23,7 +24,15 @@ const BLOCKS = [
   ['+ one\n+ two', '<ol><li>one</li><li>two</li></ol>'],
   ['end', '<p>end</p>'],
 ];
-const WORDS = ['Title one', 'First with', 'Second.', 'Section', 'Intro', 'apple', 'pear', 'After list', 'Drug', '1 g', 'After table', 'quoted', 'After quote', 'let', 'After code', 'After rule', 'Third', 'one', 'two', 'end'];
+// blocks with no blank line between them, as the parser ends each where the next starts
+const TIGHT = [
+  ['# Title one\n---\n* apple\n* pear', '<h1>Title one</h1><hr><ul><li>apple</li><li>pear</li></ul>'],
+  ['## Section\nIntro line:\n* one\n+ two', '<h2>Section</h2><p>Intro line:</p><ul><li>one</li></ul><ol><li>two</li></ol>'],
+  ['### Third\n#### Fourth\n> quoted words\nAfter quote.', '<h3>Third</h3><h4>Fourth</h4><blockquote><p>quoted words</p></blockquote><p>After quote.</p>'],
+  ['| Drug | Dose |\n|---|---|\n| A | 1 g |\nAfter table.', '<table><thead><tr><th>Drug</th><th>Dose</th></tr></thead><tbody><tr><td>A</td><td>1 g</td></tr></tbody></table><p>After table.</p>'],
+  ['```js\nlet a = 1;\n```\nAfter code.\n---\n---\nAfter rule.\n# Fifth\nend', '<pre><code class="language-js">let a = 1;</code></pre><p>After code.</p><hr><hr><p>After rule.</p><h1>Fifth</h1><p>end</p>'],
+];
+const WORDS = ['Title one', 'First with', 'Second.', 'Section', 'Intro', 'apple', 'pear', 'After list', 'Drug', '1 g', 'After table', 'quoted', 'After quote', 'let', 'After code', 'After rule', 'Third', 'Fourth', 'Fifth', 'one', 'two', 'end'];
 
 /** Where each of the words is in `root`, on the screen. */
 function placesIn(root) {
@@ -53,6 +62,7 @@ export async function runSeamChecks() {
   seed('SM', 'Seam', SRC);
   seed('LG', 'Long', [...filler(80), SRC].join('\n\n'));
   seed('SH', 'Short', 'one line');
+  seed('TI', 'Tight', TIGHT.map(([text]) => text).join('\n\n'));
 
   const compare = async (title, html, scroll) => {
     await command(`open ${title}`);
@@ -79,6 +89,21 @@ export async function runSeamChecks() {
   $('#note-edit .note-edit-lock').click();
   await wait(300);
   await compare('Seam', HTML, false);
+  $('#note-edit .note-edit-lock').click();
+  await wait(300);
+  await compare('Tight', TIGHT.map(([, html]) => html).join(''), false);
+  // down and up go line by line over the room between blocks, as over blank lines
+  const lineAt = () => editor().state.doc.lineAt(editor().state.selection.main.head).number;
+  const cm = getCM(editor());
+  Vim.handleKey(cm, '<Esc>', 'user');
+  editor().dispatch({ selection: { anchor: 0 } });
+  const down = [];
+  for (let i = 0; i < 6; i++) { Vim.handleKey(cm, 'j', 'user'); down.push(lineAt()); }
+  const up = [];
+  for (let i = 0; i < 6; i++) { Vim.handleKey(cm, 'k', 'user'); up.push(lineAt()); }
+  check('Tight: j and k go line by line', down.join() === '2,3,4,5,6,7' && up.join() === '6,5,4,3,2,1', { down, up });
+  editor().dispatch({ selection: { anchor: 0 } });
+  await wait(100);
   $('#note-edit .note-edit-lock').click();
   await wait(300);
   await compare('Long', filler(80).map((t) => `<p>${t}</p>`).join('') + HTML, true);

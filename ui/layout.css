@@ -2907,6 +2907,8 @@
 
   /* the sizes of the page's headings (theme-base.css) */
   .cm-live :is(.cm-live-h1, .cm-live-h2, .cm-live-h3, .cm-live-h4, .cm-live-h5, .cm-live-h6) { font-weight: 600; line-height: 1.25; }
+  /* CodeMirror's spacers beside a hidden mark are an em high, which a heading's close line has no room for */
+  .cm-live :is(.cm-live-h1, .cm-live-h2, .cm-live-h3, .cm-live-h4, .cm-live-h5, .cm-live-h6) .cm-widgetBuffer { height: 0 !important; vertical-align: baseline !important; }
   .cm-live .cm-live-h1 { font-size: 1.6em; }
   .cm-live .cm-live-h2 { font-size: 1.3em; }
   .cm-live .cm-live-h3 { font-size: 1.1em; }
@@ -2954,6 +2956,7 @@
 
   .cm-live .cm-live-part-block {
     padding: 0;
+    background-clip: padding-box; /* the room over it is not lit with it */
     border-radius: var(--radius-small);
   }
 

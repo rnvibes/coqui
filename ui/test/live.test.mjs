@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { EditorState, Text } from '@codemirror/state';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { coquiMarkup } from '../lang/language.js';
-import { liveMarks, listItems, mathIn, openAt, partsField, partsIn, rawBlocks, setParts, tablesIn, toggleTask, writingScheme } from '../live.js';
+import { blocksIn, gapsIn, liveMarks, listItems, mathIn, openAt, partsField, partsIn, rawBlocks, seamsIn, setParts, tablesIn, toggleTask, writingScheme } from '../live.js';
 
 /** A note's text, parsed, with the cursor at `head` (by default at the end, on a line of its own). */
 function stateOf(src, head = null) {
@@ -246,4 +246,21 @@ test('a block is opened in its body, and maths after its dollar', () => {
   assert.equal(at('<well>\na\n</well>', 'tag'), 'a\n</well>');
   assert.equal(at('$x$', 'math'), 'x$');
   assert.equal(at('$$x$$', 'math'), 'x$$');
+});
+
+test('blocks are the parser\'s, with or without blank lines between them', () => {
+  const kinds = (src) => blocksIn(EditorState.create({ doc: src })).map((b) => `${b.kind} ${b.first}-${b.last}`);
+  assert.deepEqual(kinds('# T\n---\n* a\n* b'), ['heading1 1-1', 'rule 2-2', 'list 3-4']);
+  assert.deepEqual(kinds('one\ntwo\n* a\nmore\n** b\n*+ c\n+ d'), ['text 1-2', 'list 3-6', 'list 7-7']);
+  assert.deepEqual(kinds('> q\n> r\nafter\n: T\n:: D\nmore'), ['quote 1-2', 'text 3-3', 'terms 4-6']);
+  assert.deepEqual(kinds('a\n```\nx\n\n# y\n```\nb\n| A |\n|---|\n| 1 |\nc'), ['text 1-1', 'code 2-6', 'text 7-7', 'table 8-10', 'text 11-11']);
+  assert.deepEqual(kinds('* a\n\n* b'), ['list 1-1', 'list 3-3']);
+});
+
+test('blocks that touch have the page\'s room between them, and those apart have it in the blank line', () => {
+  const src = '# T\n---\n* a\n\nend';
+  const state = EditorState.create({ doc: src });
+  assert.deepEqual(seamsIn(state), [{ from: 4, size: '1.5em' }, { from: 8, size: '1.5em' }]);
+  assert.deepEqual(gapsIn(state, 0, src.length), [{ from: 12, size: '0.7em' }]);
+  assert.deepEqual(seamsIn(EditorState.create({ doc: '# T\ntext\nmore' })), [{ from: 4, size: '0.32em' }]);
 });
