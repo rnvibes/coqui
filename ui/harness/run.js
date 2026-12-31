@@ -49,9 +49,27 @@ function show(lines) {
 
 const links = 'other suites: ?suite=checks, ?suite=recording, ?suite=fuzz&seed=1&steps=60';
 
+/** The suites that give a list of checks; `recording`, which is any other name, is compared with `expected.json` below. */
+const SUITES = {
+  checks: runChecks,
+  panes: runPanesChecks,
+  transcribe: runTranscribe,
+  landing: runLandingChecks,
+  escape: runEscapeChecks,
+  quit: runQuitChecks,
+  replace: runReplaceChecks,
+  'title-tree': runTitleTreeChecks,
+  repl: runReplChecks,
+  wysiwyg: runWysiwygChecks,
+  live: runLiveChecks,
+  seam: runSeamChecks,
+  capture: runCaptureChecks,
+  fuzz: () => runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)),
+};
+
 async function main() {
-  if (suite === 'panes' || suite === 'transcribe' || suite === 'landing' || suite === 'escape' || suite === 'quit' || suite === 'replace' || suite === 'title-tree' || suite === 'checks' || suite === 'fuzz' || suite === 'capture' || suite === 'wysiwyg' || suite === 'live' || suite === 'seam' || suite === 'repl') {
-    const checks = suite === 'panes' ? await runPanesChecks() : suite === 'transcribe' ? await runTranscribe() : suite === 'landing' ? await runLandingChecks() : suite === 'escape' ? await runEscapeChecks() : suite === 'quit' ? await runQuitChecks() : suite === 'replace' ? await runReplaceChecks() : suite === 'title-tree' ? await runTitleTreeChecks() : suite === 'repl' ? await runReplChecks() : suite === 'wysiwyg' ? await runWysiwygChecks() : suite === 'live' ? await runLiveChecks() : suite === 'seam' ? await runSeamChecks() : suite === 'capture' ? await runCaptureChecks() : suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
+  if (Object.hasOwn(SUITES, suite)) {
+    const checks = await SUITES[suite]();
     const failed = checks.filter((c) => !c[1]);
     show([
       [`checks: ${checks.length - failed.length} passed, ${failed.length} failed`, failed.length ? 'fail' : 'pass'],

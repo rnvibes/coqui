@@ -223,7 +223,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       take: (left) => take(left),
       focus: () => focusPane(),
       openNote: (title) => openNote(title),
-      box: () => (mode === 'edit' && !stage.current ? editEl : stage.current ? stageEl : viewEl).getBoundingClientRect(),
+      shown: () => (stage.current ? stageEl : mode === 'edit' ? editEl : viewEl),
     },
   });
   let paneFocused = true; // in the second pane: whether it has the focus, as the first says
@@ -240,6 +240,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     newChat: () => enqueue(() => newChat()),
     link: (e) => onLinkClick(e),
     noteId: () => note.id,
+    lock: () => note.lock,
   };
   const active = () => panes?.active() ?? actions;
   /** A file and the calendar are shown in the first pane, which has the sidebar they are of. */
@@ -2132,7 +2133,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     },
     refreshSidebar,
     setMessage,
-    settleOther,
+    // a note that is not an unlocked one is not in the way of locking
+    settleOther: async () => (pane ?? panes?.page())?.lock() !== 'open' || settleOther(),
     changed: () => (pane ? pane.changed() : void panes?.page()?.sync()),
     pane, // the first pane alone counts the time nothing is done, for both
   });
@@ -2188,7 +2190,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       if (!pass.value) return void (err.textContent = 'Enter a passphrase.');
       if (pass.value !== confirm.value) return void (err.textContent = 'The passphrases do not match.');
       if (!(await save())) return void (err.textContent = message.textContent);
-      if (!(await panes?.settle() ?? true)) return void (err.textContent = 'The note in the other pane could not be saved.');
+      if (!(await settleOther())) return void (err.textContent = 'The note in the other pane could not be saved.');
       try {
         await call('save_scratch', { path: chosen, passphrase: pass.value });
         scratch = false;
@@ -2214,14 +2216,11 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (scratch) {
       if (!discard && !(await confirmDialog('Discard this scratch vault?', 'This scratch vault exists only in memory and will be lost. Use :saveas first to keep it.', 'Discard'))) return false;
     } else {
-      if (panes && !(await panes.settle())) {
-        panes.focus(true);
-        return false;
-      }
+      if (panes && !(await panes.settle())) return false;
       if (!(await save())) return false;
       await locks.drawn();
     }
-    panes?.drop();
+    panes?.drop(true);
     const closed = await invoke('lock');
     onLock(closed?.warning ?? '');
     return true;
@@ -2450,7 +2449,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       ? 'This scratch vault exists only in memory. Everything in it will be lost.'
       : `This deletes the file ${vaultPath} and every note in it. It cannot be undone. Backups already made are kept (:backups).`;
     if (!(await confirmDialog('Delete this vault?', text, 'Delete vault'))) return;
-    panes?.drop();
+    panes?.drop(true);
     try {
       await invoke('delete_vault');
     } catch (e) {
@@ -3126,7 +3125,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   for (const name of ['pointerdown', 'focusin']) document.addEventListener(name, onPaneUse, true);
   const offSettings = pane || capture ? () => {} : whenSettingsApplied((fields) => panes.page()?.applySettings(fields));
   teardown = () => {
-    panes?.drop();
+    panes?.drop(true);
     offSettings();
     for (const name of ['pointerdown', 'focusin']) document.removeEventListener(name, onPaneUse, true);
     clearTimeout(autosaveTimer);
@@ -3225,6 +3224,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     forPane: panes && {
       ui,
       sidebar,
+      lock: actions.lock,
       changed: () => void enqueue(sync),
       settle: () => enqueue(async () => { syncFromEditor(); return save(); }),
       attach: panes.attach,

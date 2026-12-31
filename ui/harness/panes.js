@@ -1,14 +1,14 @@
 // The split (ui/panes.js): a second pane, which is the page again in a frame, on the same vault.
 import { Vim, getCM } from '@replit/codemirror-vim';
-import { $, M, button, click, command, editing, editor, emit, escEsc, key, message, seed, setDoc, title, view, wait } from './drive.js';
+import { $, M, click, command, editing, editor, emit, escEsc, key, message, seed, setDoc, title, view, wait } from './drive.js';
 
 export async function runPanesChecks() {
   const out = [];
   const check = (name, passed, detail) => out.push([name, Boolean(passed), passed ? '' : JSON.stringify(detail)]);
   const app = () => $('#app');
-  const frame = () => $('.pane-frame:not(.pane-gone)');
-  const doc = () => frame()?.contentDocument;
-  const page = () => frame()?.contentWindow.coquiPage;
+  const frame = () => $('.pane-frame:not(.pane-gone, .pane-leaving)');
+  const doc = () => (app().dataset.split ? frame()?.contentDocument : null);
+  const page = () => (app().dataset.split ? frame()?.contentWindow.coquiPage : null);
   const second = () => doc()?.querySelector('#note-view')?.textContent ?? '';
   const secondTitle = () => doc()?.querySelector('input[name=title]')?.value;
   const secondEditing = () => !doc().querySelector('#note-edit').hidden;
@@ -54,6 +54,8 @@ export async function runPanesChecks() {
   check('the two are side by side, of one height', a.right <= b.left && Math.abs(a.width - b.width) < 12 && b.height > 300, { a, b });
   check('each has its modeline, and the second no sidebar', $('#modeline').getBoundingClientRect().right <= b.left + 1 && !doc().querySelector('.aside-left'), $('#modeline').getBoundingClientRect());
   check('opening a split locks no note', M().calls.filter(([c, x]) => c === 'lock_close' && x.noteId === null).length <= 1, M().calls.filter(([c]) => c === 'lock_close'));
+
+  check('it was drawn before it was shown', second().includes('alpha text'), second());
 
   // the sidebar goes to the pane with the focus
   const row = () => $('.aside-left [data-id="p-b"]');
@@ -127,6 +129,22 @@ export async function runPanesChecks() {
   await command('lock-now');
   check('locked in one, it is locked in the other', await until(() => !second().includes('sealed text') && doc().querySelector('.note-locked')), second());
 
+  // an unlocked note is locked though the other pane holds one that cannot be saved
+  M().notes.get('p-s').sealed.open = true;
+  await command('open Sealed');
+  await until(() => view().includes('sealed text'));
+  page().openNote('Gamma');
+  await until(() => secondTitle() === 'Gamma');
+  await inSecond('edit Gamma');
+  secondEditor().dispatch({ changes: { from: 0, insert: 'unsaved ' } });
+  M().fail.save_note = 'the disk is full';
+  await command('lock-now');
+  await wait(400);
+  check('a note that cannot be saved in one pane does not keep one open in the other', !view().includes('sealed text') && !M().notes.get('p-s').sealed.open, view());
+  delete M().fail.save_note;
+  secondEditor().dispatch({ changes: { from: 0, to: 8, insert: '' } });
+  await page().preview();
+
   // closing: the first, with :q, and the second takes its place
   page().openNote('Gamma');
   await until(() => secondTitle() === 'Gamma');
@@ -185,10 +203,12 @@ export async function runPanesChecks() {
   secondEditor().dispatch({ changes: { from: 0, insert: 'kept ' } });
   await window.coquiPage.prepare();
   check('what the shell asks to be saved is saved in both', M().notes.get('p-c').content === 'kept gamma text', M().notes.get('p-c').content);
-  await inSecond('only');
-  await page()?.preview();
-  await command('only');
+  await ctrlW(doc().body, 'h');
+  key(document.body, 'i');
+  await wait(250);
+  Vim.handleEx(getCM(editor()), 'only');
   await until(() => !frame());
+  check(':only in the editor closes the other pane', !frame() && title() === 'Beta', title());
   await wait(600);
   if (editing()) await escEsc();
 
@@ -215,6 +235,5 @@ export async function runPanesChecks() {
   await wait(200);
   check(':w alone still only saves', M().calls.filter(([c]) => c === 'save_note').length === n && title() === 'From Vim', title());
   await escEsc();
-  void button;
   return out;
 }

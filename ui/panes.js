@@ -5,18 +5,30 @@
 // split: it opens and closes the second, says which of the two has the focus, and passes on what one must know of the other.
 //
 // Whoever waits: the first may wait for the second (to save, before it closes), never the other way round. What the second
-// asks of the first (`forSecond`) is asked and not waited for, so that the two queues never wait on each other.
+// asks of the first (`forPane` in note.js) is asked and not waited for, so that the two queues never wait on each other.
 import { el } from './dom.js';
 import { pageState } from './ui-store.js';
+
+const READY_MS = 1500; // a pane not drawn by then is shown as it is, with whatever it has to say
+
+/** Move `parts` by the pixels `x`, `y`: in from there, or `out` to there. Only they move, so no text is laid out again on the way. */
+function slide(parts, { x, y }, out = false) {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  const away = { transform: `translate(${x}px, ${y}px)` };
+  const steps = out ? [{ transform: 'none' }, away] : [away, { transform: 'none' }];
+  const timing = { duration: out ? 170 : 240, easing: out ? 'cubic-bezier(0.4, 0, 1, 1)' : 'cubic-bezier(0.16, 1, 0.3, 1)', fill: out ? 'forwards' : 'none' };
+  return Promise.all(parts.map((part) => part.animate(steps, timing).finished)).catch(() => {});
+}
 
 const SIZE = { columns: 'note.split', rows: 'note.split.rows' };
 
 /**
- * `self` is the first pane's page: `save()`, `leaving()` (what is on show, for `take`), `take(left)`, `focus()` and `key(e)`.
+ * `self` is the first pane's page: `save()`, `leaving()` (what is on show, for `take`), `take(left)`, `focus()`, `openNote(title)`
+ * and `shown()`, the element on show.
  * `onChange` is called when the split opens, closes, or its focus moves.
  */
 export function createPanes({ root, enqueue, self, setMessage, onChange }) {
-  let split = null; // { dir, frame, bar, page, start }: `page` is the second pane's, once it has been drawn
+  let split = null; // { dir, frame, bar, page, start, at, shown }: `page` is the second pane's, once there is one; `shown` once it is in the row
   let second = false; // the second pane has the focus
 
   function setSize(percent, keep = true) {
@@ -32,7 +44,7 @@ export function createPanes({ root, enqueue, self, setMessage, onChange }) {
   /** `columns` is side by side, `rows` one over the other. */
   function setDir(dir) {
     split.dir = dir;
-    root.dataset.split = dir;
+    if (split.shown) root.dataset.split = dir;
     split.bar.setAttribute('aria-orientation', dir === 'columns' ? 'vertical' : 'horizontal');
     setSize(Number.parseFloat(pageState.get(SIZE[dir], '50')) || 50, false);
   }
@@ -43,7 +55,7 @@ export function createPanes({ root, enqueue, self, setMessage, onChange }) {
       e.preventDefault();
       bar.setPointerCapture(e.pointerId);
       root.classList.add('pane-dragging');
-      const from = self.box();
+      const from = self.shown().getBoundingClientRect();
       const to = split.frame.getBoundingClientRect();
       const move = (ev) => {
         if (!split) return;
@@ -72,8 +84,8 @@ export function createPanes({ root, enqueue, self, setMessage, onChange }) {
   /** Which pane has the focus, as it is told by a press or the keyboard; `move` puts the cursor there too. */
   function focus(onSecond, move = true) {
     const was = second;
-    second = Boolean(split && onSecond);
-    if (split) root.dataset.paneFocus = second ? 'second' : 'first';
+    second = Boolean(split?.shown && onSecond);
+    if (split?.shown) root.dataset.paneFocus = second ? 'second' : 'first';
     if (split?.page) split.page.setFocused(second);
     if (move) {
       if (second) {
@@ -105,46 +117,82 @@ export function createPanes({ root, enqueue, self, setMessage, onChange }) {
     const vault = new URLSearchParams(location.search).get('vault');
     const page = location.pathname.includes('/harness/') ? '../index.html' : './index.html';
     const frame = el('iframe', '', { className: 'pane-frame', title: 'Second pane', src: `${page}?pane=1${vault ? `&vault=${encodeURIComponent(vault)}` : ''}` });
-    split = { dir, frame, bar: buildBar(), page: null, start: { ...self.leaving(), title }, at: 50 };
+    split = { dir, frame, bar: buildBar(), page: null, start: { ...self.leaving(), title }, at: 50, shown: false };
     setDir(dir);
-    root.append(split.bar, frame);
-    focus(true);
+    root.append(frame);
     onChange();
+    const mine = split;
+    setTimeout(() => show(mine), READY_MS);
   }
 
-  /** Take the second pane away. What it holds is saved, or let go, before this. */
-  function drop() {
+  /** The second pane's note is drawn: make room for it, and slide it in. */
+  function show(opened) {
+    if (split !== opened || opened.shown) return;
+    opened.shown = true;
+    root.insertBefore(opened.bar, opened.frame);
+    setDir(opened.dir);
+    focus(true);
+    void slide([opened.bar, opened.frame], beyond(opened));
+  }
+
+  /** How far a pane is from being out of sight past its own edge. */
+  function beyond({ dir, frame }) {
+    const { width, height } = frame.getBoundingClientRect();
+    return dir === 'columns' ? { x: width + 8, y: 0 } : { x: 0, y: height + 8 };
+  }
+
+  /**
+   * Take the second pane away. What it holds is saved, or let go, before this. It slides out over the first, which has the
+   * room at once; `quietly`, it is only gone (the first has just taken its place, or the vault is closing).
+   */
+  function drop(quietly = false) {
     if (!split) return;
-    const { frame, bar, page } = split;
+    const gone = split;
+    const { frame, bar, page, shown } = gone;
+    const box = frame.getBoundingClientRect();
+    const from = root.getBoundingClientRect();
     split = null;
+    second = false;
+    page?.setFocused(false); // the menu is not for it on its way out
     bar.remove();
-    // it stays a moment, out of sight, to take back what it listens to: a frame that is gone runs nothing more
-    frame.classList.add('pane-gone');
-    page?.dispose();
-    setTimeout(() => frame.remove(), 500);
     delete root.dataset.split;
     delete root.dataset.paneFocus;
-    second = false;
     onChange();
+    // it stays a moment, out of sight, to take back what it listens to: a frame that is gone runs nothing more
+    const leave = () => {
+      frame.classList.add('pane-gone');
+      page?.dispose();
+      setTimeout(() => frame.remove(), 500);
+    };
+    if (quietly || !shown) return leave();
+    frame.classList.add('pane-leaving');
+    Object.assign(frame.style, { left: `${box.left - from.left}px`, top: `${box.top - from.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    void slide([frame], beyond(gone), true).then(leave);
   }
 
-  /** Save what the second pane holds. False when it could not be saved, and the reason is shown there. */
+  /** Save what the second pane holds. False when it could not be saved: the reason is shown there, and it has the focus. */
   async function settle() {
-    return !split?.page || (await split.page.prepare()) !== false;
+    if (!split?.page || (await split.page.prepare()) !== false) return true;
+    focus(true);
+    return false;
   }
 
   /** Close a pane, its note saved first. When it is the first, the page takes on what the second has, which is the one that stays. */
   async function close(theSecond) {
     if (!split) return;
-    if (!(await settle())) return focus(true);
+    if (!(await settle())) return;
     if (theSecond || !split.page) {
       drop();
       return self.focus();
     }
     if (!(await self.save())) return focus(false);
-    const left = split.page.leaving();
-    drop();
-    await self.take(left);
+    // the second stays in view until the first shows what it has: the first's old note is not seen again
+    await self.take(split.page.leaving());
+    const was = split.frame.getBoundingClientRect();
+    drop(true);
+    const now = self.shown().getBoundingClientRect();
+    void slide([self.shown()], { x: was.left - now.left, y: was.top - now.top }); // from where it was
+    self.focus();
   }
 
   /** Close the pane without the focus. */
@@ -187,9 +235,8 @@ export function createPanes({ root, enqueue, self, setMessage, onChange }) {
     attach(page, frame) {
       if (!split || split.frame !== frame) return page.dispose(); // closed before it was drawn
       split.page = page;
-      page.setFocused(second);
-      page.begin(split.start);
-      if (second) focus(true);
+      const mine = split;
+      void page.begin(split.start).then(() => show(mine));
     },
   };
 }
