@@ -222,6 +222,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             llm::llm_chat,
             llm::llm_stop,
             llm::llm_pause,
+            llm::llm_write_on,
+            llm::llm_write_stop,
             llm::chat_title,
             model_note::model_status,
             model_note::model_list,

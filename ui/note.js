@@ -36,6 +36,7 @@ import { buildHeadlines, isNews } from './news.js';
 import { buildModelBar, isModel } from './model-bar.js';
 import { addLogInputs, focusLogInput, logInputText } from './log-input.js';
 import { noteEditorExtensions } from './note-editor.js';
+import { createWriteOn } from './write-on.js';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
@@ -100,6 +101,12 @@ export function showNote(root, status, onLock, notice = '', capture = null, pane
   let mode = 'view'; // 'view' or 'edit'
   const RANA = 'text/vnd.coqui'; // a note written in Rana, the one type WYSIWYG mode is for
   let vimMode = 'normal';
+  const writeOn = createWriteOn({
+    ask: (before) => call('llm_write_on', { before, contentType: note.content_type }),
+    stop: () => call('llm_write_stop').catch(() => {}),
+    say: (text, opts) => paintModeline.toast(text, opts),
+    fail: (text) => setMessage(text),
+  });
   let scratch = status.mode === 'scratch';
   let vaultPath = status.path || null; // where the open vault is saved, once it is
   let everSaved = false;
@@ -461,6 +468,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   /** The page in view mode, drawn again: how every way back to the view ends. */
   async function showInView({ sidebar: refreshList = true } = {}) {
     mode = 'view';
+    writeOn.giveUp();
     if (wysiwyg) setWysiwyg(false);
     setEditable(false);
     if (document.activeElement && document.activeElement !== panes?.frame()) document.activeElement.blur(); // the other pane keeps the keyboard
@@ -1853,6 +1861,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         writing.of(writingExtension()),
         // the source button's key; Quick Capture has no such button
         capture ? [] : Prec.highest(keymap.of([{ key: 'Mod-Shift-i', preventDefault: true, run: () => (enqueue(toggleSource), true) }])),
+        // the model writes the next sentence; in Quick Capture the key saves
+        capture ? [] : [writeOn.extension, Prec.highest(keymap.of([{ key: 'Mod-Shift-Enter', preventDefault: true, run: writeOnHere }]))],
         Prec.highest(
           EditorView.domEventHandlers({
             beforeinput: blockNonInsert,
@@ -1890,6 +1900,12 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       },
       true,
     );
+  }
+
+  /** Cmd+Shift+Enter: one more sentence at the cursor, by the model. */
+  function writeOnHere(target) {
+    if (mode === 'edit') void writeOn.go(target, !/^(insert|replace)/.test(vimMode));
+    return true;
   }
 
   /** Alt, Alt, the formatter: ask the backend to line up the tables and toggle the symbols in the scripts, and apply what comes back. */
@@ -3149,6 +3165,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     viewEl.removeEventListener('scroll', onScroll);
     stageEl.removeEventListener('scroll', onScroll);
     stage.close();
+    writeOn.giveUp();
     if (view) view.destroy();
     teardown = null;
   };

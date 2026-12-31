@@ -697,6 +697,13 @@ const handlers = {
   chat_inherited_settings: () => [['mmproj-model', 'none'], ['context-window', '32768'], ['max-tokens', '8192']],
   llm_stop: () => null,
   llm_pause: () => null,
+  llm_write_on: async ({ before }) => {
+    M.wroteOn = [...(M.wroteOn ?? []), before];
+    await M.writing;
+    if (M.writeFails) throw M.writeFails;
+    return { text: `${/\s$/.test(before) ? '' : ' '}Sentence ${M.wroteOn.length}.`, done: false };
+  },
+  llm_write_stop: () => { M.writeStops = (M.writeStops ?? 0) + 1; return null; },
   llm_chat: async ({ noteId, prompt }) => {
     await M.answering;
     const n = M.notes.get(noteId);

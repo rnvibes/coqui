@@ -6,6 +6,7 @@
 //! - `tools`: the vault's tools, and the question asked before one does what it may not alone.
 //! - `turn`: one turn, from the note to the model and back, and how it is stopped.
 //! - `title`: a chat titled by its model.
+//! - `write_on`: a note written on at the cursor, a sentence at a time.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ mod chat_note;
 mod expand;
 mod tools;
 mod title;
+mod write_on;
 
 pub use settings::*;
 pub use turn::*;
@@ -41,3 +43,4 @@ pub use chat_note::*;
 pub use expand::*;
 pub use tools::*;
 pub use title::*;
+pub use write_on::*;

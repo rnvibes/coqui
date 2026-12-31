@@ -651,6 +651,7 @@ pub(crate) fn start_backend() {
 /// The model in memory, loaded if it is not.
 pub fn take(choice: &Choice) -> Result<Lease<Model>, String> {
     let path = &choice.path;
+    let _wanted = crate::llm::make_way(path);
     POOL.take(path, choice.unload_after, || {
         start_backend();
         let loaded = Model::load(Path::new(path), &teke::Config::default().model).map_err(|e| format!("failed to load model {path}: {e}"));
@@ -689,6 +690,7 @@ pub fn load_later(path: &str, unload_after: &str) -> Result<bool, String> {
 pub fn unload(path: &str) {
     let path = expand_tilde(path);
     failed(&path, None);
+    crate::llm::let_go(&path);
     POOL.unload(Some(&path));
 }
 

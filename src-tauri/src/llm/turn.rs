@@ -33,7 +33,7 @@ impl Switch {
     }
 
     /// The turn has started: what was asked while it was not there is asked of it now.
-    fn attach(&self, turn: TurnControl) {
+    pub(super) fn attach(&self, turn: TurnControl) {
         *self.turn.lock().unwrap_or_else(|p| p.into_inner()) = Some(turn);
         self.tell();
     }

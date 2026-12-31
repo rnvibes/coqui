@@ -3171,6 +3171,7 @@ impl Pool {
 /// Let go of every worker that has run in the vault that was open, and of what is kept of its global
 /// scripts. For when a vault is opened or closed: what one vault's scripts made must not be there for the next.
 pub fn forget_vault() {
+    crate::llm::forget_writing(); // a reply that is held has a note's text
     let mut pool = POOL.lock().unwrap();
     pool.forget();
     pool.warm();

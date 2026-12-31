@@ -10,6 +10,19 @@ A note is locked while you read it. Unlock it and you edit it in place, as it lo
 | the `</>` beside the lock, Cmd+Shift+I, `:source`       | the note as the plain Rana text it is written in, and back |
 | Esc Esc                                    | saves and locks, as always                  |
 
+## Let the model write on
+
+Press Cmd+Shift+Enter while editing and the model writes one sentence at the cursor, then waits. Press it again for the next.
+If the text ends on a question it is answered, and if not it is gone on with.
+
+* The model reads what is before the cursor, and nothing after it. What is after it stays as it is.
+* In a word, the sentence goes in after the word. With text selected, it goes in after the selection.
+* A list item, a heading, a table or a block of code comes whole.
+* Change what is before the cursor, or move the cursor, and the next press begins afresh from the text as it is now.
+* One undo takes back one sentence.
+* When the text is too long for the model, all but the end of it is summarized first, which takes a while.
+* It is the model set for new chats: `:model-setup` chooses it. What it writes is text: its scripts do not run.
+
 ## What it looks like unlocked
 
 This is live mode: all of a Rana note can be edited, and it is read as its page. Marks are hidden, and are text again where

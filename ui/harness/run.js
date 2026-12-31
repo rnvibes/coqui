@@ -17,6 +17,7 @@ import { runQuitChecks } from './quit.js';
 import { runEscapeChecks } from './escape.js';
 import { runTranscribe } from './transcribe.js';
 import { runPanesChecks } from './panes.js';
+import { runWriteOnChecks } from './write-on.js';
 
 const params = new URLSearchParams(location.search);
 const suite = params.get('suite') || 'checks';
@@ -53,6 +54,7 @@ const links = 'other suites: ?suite=checks, ?suite=recording, ?suite=fuzz&seed=1
 const SUITES = {
   checks: runChecks,
   panes: runPanesChecks,
+  'write-on': runWriteOnChecks,
   transcribe: runTranscribe,
   landing: runLandingChecks,
   escape: runEscapeChecks,
