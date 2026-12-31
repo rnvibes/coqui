@@ -281,68 +281,59 @@
     font-weight: var(--font-baseline-weight, 400);
   }
 
-  /* Side by Side: the editor and the page in the place of the one of them, with a border to drag between */
-  #app:has(> #modeline) > #note-split {
-    grid-column: 2;
-    grid-row: 1;
-    display: flex;
+  /* The split (panes.js): a second pane, a frame, beside the note or under it, with a border to drag between. Each has its
+     own modeline, so the first's is under the first alone. */
+  #app[data-split='columns']:has(> #modeline) {
+    grid-template-columns: var(--aside-left-width, clamp(13rem, 32vw, 60vw)) minmax(0, var(--pane-first, 50fr)) auto 7px minmax(0, var(--pane-second, 50fr));
+  }
+  #app[data-split='rows']:has(> #modeline) {
+    grid-template-rows: minmax(0, var(--pane-first, 50fr)) auto auto auto auto 7px minmax(0, var(--pane-second, 50fr));
+  }
+  #app[data-split='columns']:has(> #modeline):has(> .aside-left.folded) {
+    grid-template-columns: var(--rail-width, 2.75rem) minmax(0, var(--pane-first, 50fr)) auto 7px minmax(0, var(--pane-second, 50fr));
+  }
+  #app[data-split]:has(> #modeline) > .aside-left { grid-row: 1 / -1; }
+  #app[data-split='columns'] > #modeline { grid-column: 2 / 4; }
+  #app[data-split='rows'] > #modeline { grid-column: 2 / -1; }
+
+  #app[data-split='columns'] > .pane-bar { grid-column: 4; grid-row: 1 / -1; }
+  #app[data-split='columns'] > .pane-frame { grid-column: 5; grid-row: 1 / -1; }
+  #app[data-split='rows'] > .pane-bar { grid-column: 2 / -1; grid-row: 6; }
+  #app[data-split='rows'] > .pane-frame { grid-column: 2 / -1; grid-row: 7; }
+
+  .pane-frame {
+    width: 100%;
+    height: 100%;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
-    --split-edit: 50%;
+    border: 0;
+    display: block;
   }
+  .pane-frame.pane-gone { display: none; }
 
-  #note-split > #note-edit,
-  #note-split > #note-view {
-    min-width: 0;
-    min-height: 0;
-    overflow-y: auto;
-    font-family: var(--font-baseline);
-    font-size: var(--font-baseline-size, 1rem);
-    line-height: var(--font-baseline-line-height, normal);
-    letter-spacing: var(--font-baseline-letter-spacing, normal);
-    font-weight: var(--font-baseline-weight, 400);
-  }
-
-  #note-split > #note-edit {
-    flex: 0 0 var(--split-edit);
-  }
-
-  #note-split > #note-view {
-    flex: 1 1 0;
-  }
-
-  /* the page beside the editor is for reading what is written: its controls are not for use */
-  #note-split > #note-view .note-body :is(input, select, textarea, button) {
-    pointer-events: none;
-  }
-
-  .note-split-bar {
-    flex: 0 0 7px;
+  .pane-bar {
+    --pane-line: to right;
     cursor: col-resize;
     touch-action: none;
-    background: linear-gradient(to right, transparent 3px, var(--border-faint) 3px 4px, transparent 4px);
+    background: linear-gradient(var(--pane-line), transparent 3px, var(--border-subtle) 3px 4px, transparent 4px);
   }
+  #app[data-split='rows'] > .pane-bar { --pane-line: to bottom; cursor: row-resize; }
 
-  .note-split-bar:hover,
-  .note-split-bar:focus-visible,
-  #note-split.dragging .note-split-bar {
+  .pane-bar:hover,
+  .pane-bar:focus-visible,
+  #app.pane-dragging > .pane-bar {
     outline: none;
-    background: linear-gradient(to right, transparent 2px, var(--accent) 2px 5px, transparent 5px);
+    background: linear-gradient(var(--pane-line), transparent 2px, var(--accent) 2px 5px, transparent 5px);
   }
+  #app.pane-dragging { user-select: none; }
+  #app.pane-dragging > :not(.pane-bar) { pointer-events: none; }
 
-  #note-split.dragging {
-    cursor: col-resize;
-    user-select: none;
-  }
+  /* the pane without the focus: its modeline is dimmed, as Vim's is */
+  #app[data-pane-focus='second'] > #modeline > *,
+  html[data-pane]:not([data-pane-focused]) #modeline > * { opacity: 0.45; }
 
-  #note-split.dragging > * {
-    pointer-events: none;
-  }
-
-  #note-split.dragging > .note-split-bar {
-    pointer-events: auto;
-  }
+  /* the second pane's own page: no sidebar */
+  html[data-pane] #app:has(> #modeline) { grid-template-columns: 0 minmax(0, 1fr) auto; }
 
   .cm-editor {
     font-family: var(--font-mono);
@@ -2860,12 +2851,12 @@
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
-  .note-edit-head .note-source[aria-pressed='true'] {
+  .note-edit-head .note-source[aria-pressed='true'],
+  .note-split-toggle[aria-pressed='true'] {
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
   :is(.note-edit-lock, .note-source)[hidden] { display: none; }
-  #note-split .note-header-btn:is(.note-edit-lock, .note-source):not(.note-edit-head *) { display: none; } /* the editor beside the page has it */
 
   .cm-wysiwyg .wysiwyg-page :is(input, button, select, textarea) {
     pointer-events: none;

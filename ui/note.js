@@ -10,7 +10,7 @@ import { mergeNotes, sameNote } from './note-merge.js';
 import { bindingOf, taskOf } from './bound-value.js';
 import { buildAside } from './aside.js';
 import { contentTypes, noteType, isMarkupType } from './content-types.js';
-import { invoke as appInvoke, listen, scopeMedia, currentVault } from './bridge.js';
+import { inHiddenFrame, invoke as appInvoke, listen, scopeMedia, currentVault } from './bridge.js';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { renderCharts } from './charts.js';
@@ -27,6 +27,7 @@ import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { openContextMenu } from './context-menu.js';
 import { createNoteHistory } from './note-history.js';
+import { createPanes } from './panes.js';
 import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
@@ -38,7 +39,7 @@ import { noteEditorExtensions } from './note-editor.js';
 import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
-import { SETTINGS_ID, SETTINGS_TITLE, applySettings, landing, loadSettings, titleSpacing } from './settings.js';
+import { SETTINGS_ID, SETTINGS_TITLE, applySettings, landing, loadSettings, titleSpacing, whenSettingsApplied } from './settings.js';
 import { CLEANED_DELIMITERS, cleanTitle, lastPart, titleCleanups, titleUnder } from './title-spacing.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
@@ -72,12 +73,14 @@ let teardown = null;
  * The one page: a single note. View mode shows it fully rendered; `i` opens
  * the editor, Esc Esc (a double click) returns to the view. Notes are saved on
  * leaving edit mode and with `:w`.
+ *
+ * `pane` is given to the second pane of a split (panes.js): what the first pane's page does for it. It has no sidebar.
  */
-export function showNote(root, status, onLock, notice = '', capture = null) {
+export function showNote(root, status, onLock, notice = '', capture = null, pane = null) {
   if (teardown) teardown();
   root.replaceChildren();
   const vaultId = currentVault();
-  const ui = pageState.use(scopeOf(status, vaultId)); // what this vault's page was left as (ui-state.js)
+  const ui = pane ? pageState.share(pane.ui) : pageState.use(scopeOf(status, vaultId)); // what this vault's page was left as (ui-state.js)
   const invoke = (command, args = {}) => appInvoke(command, vaultId ? { ...args, vaultId } : args);
 
   /** `invoke`, except that a failure after which the vault is closed takes over the window: with no
@@ -95,9 +98,6 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   // the app opens on a blank note, then lands on today's journal (`land`): nothing is kept until it has something in it (see `isBlank`)
   const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' }; // see putOnPage
   let mode = 'view'; // 'view' or 'edit'
-  let split = false; // the editor beside the page (Side by Side), which is `mode` 'edit' with the page left showing
-  let previewTimer = 0;
-  let previewTicket = 0;
   const RANA = 'text/vnd.coqui'; // a note written in Rana, the one type WYSIWYG mode is for
   let vimMode = 'normal';
   let scratch = status.mode === 'scratch';
@@ -175,7 +175,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     onTitle: (id) => titleChat(id),
   });
   const inSession = window.parent !== window && !capture;
-  const postSessionAction = (action) => window.parent.postMessage({ type: 'coqui:session-action', action }, location.origin);
+  const shell = pane ? window.parent.parent : window.parent; // the second pane is in a frame of the vault's page
+  const postSessionAction = (action) => shell.postMessage({ type: 'coqui:session-action', action }, location.origin);
   const noteHeader = createNoteHeader({
     host: headerEl,
     viewEl,
@@ -183,7 +184,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     menuItems: () => locks.noteMenuItems(),
     onUnlock: () => enqueue(toggleLock),
     onSource: () => enqueue(toggleSource),
-    onSplit: () => enqueue(toggleSplit),
+    onSplit: () => toggleSplit(),
     sessionActions: inSession ? {
       onCapture: () => postSessionAction('capture'),
       onTransfer: () => postSessionAction('transfer'),
@@ -197,7 +198,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   };
   if (inSession) {
     window.addEventListener('message', onSessionMessage);
-    window.parent.postMessage({ type: 'coqui:session-state-request' }, location.origin);
+    shell.postMessage({ type: 'coqui:session-state-request' }, location.origin);
   }
   const chatHeader = createChatHeader({
     host: noteHeader.slot,
@@ -205,19 +206,56 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     onSetup: () => enqueue(() => setupModel({ chat: note.id })),
     onModel: () => enqueue(() => chooseModel(note.id)),
   });
-  root.append(aside, viewEl, editEl, stageEl, chatSide.el, cmdForm, message, modeline);
+  root.append(...(pane ? [] : [aside]), viewEl, editEl, stageEl, chatSide.el, cmdForm, message, modeline);
 
-  const sidebar = createSidebar({
+  // The split (panes.js). What the sidebar opens goes to the pane with the focus: `active()` is the page in it.
+  const panes = pane || capture ? null : createPanes({
+    root,
+    enqueue: (action) => enqueue(action),
+    setMessage: (text) => setMessage(text),
+    onChange: () => {
+      paintSplit();
+      sidebar.markCurrent();
+    },
+    self: {
+      save: async () => { syncFromEditor(); return save(); },
+      leaving: () => leaving(),
+      take: (left) => take(left),
+      focus: () => focusPane(),
+      openNote: (title) => openNote(title),
+      box: () => (mode === 'edit' && !stage.current ? editEl : stage.current ? stageEl : viewEl).getBoundingClientRect(),
+    },
+  });
+  let paneFocused = true; // in the second pane: whether it has the focus, as the first says
+  const isFocused = () => (pane ? paneFocused : !panes?.onSecond());
+  const inSplit = () => Boolean(pane || panes?.isOpen());
+  /** What can be asked of a pane's page from outside it: by the sidebar, the shell, and the other pane. */
+  const actions = {
+    openById: (id) => enqueue(() => openById(id)),
+    openNote: (title) => enqueue(() => openNote(title)),
+    promiseNote: (title) => enqueue(() => promiseNote(title)),
+    newNote: () => enqueue(() => newNote()),
+    importNote: () => enqueue(() => importFromMenu(false)),
+    newRepl: () => enqueue(() => openRepl()),
+    newChat: () => enqueue(() => newChat()),
+    link: (e) => onLinkClick(e),
+    noteId: () => note.id,
+  };
+  const active = () => panes?.active() ?? actions;
+  /** A file and the calendar are shown in the first pane, which has the sidebar they are of. */
+  const toFirst = () => { if (panes?.onSecond()) panes.focus(false); };
+
+  const sidebar = pane ? pane.sidebar : createSidebar({
     ui,
     aside,
     rail,
     panel,
     call,
     decorate: (target) => decorate(target),
-    getCurrentId: () => note.id,
-    onOpen: (id) => enqueue(() => openById(id)),
-    onLink: (e) => onLinkClick(e),
-    onFile: (entry) => enqueue(() => stage.viewFile(entry)),
+    getCurrentId: () => (panes?.onSecond() && panes.page() ? panes.page().noteId() : note.id),
+    onOpen: (id) => active().openById(id),
+    onLink: (e) => active().link(e),
+    onFile: (entry) => { toFirst(); return enqueue(() => stage.viewFile(entry)); },
     // opening Files shows the file last read, unless one is open already
     onFilesShown: () => {
       if (stage.current && !stage.current.panel) return;
@@ -234,20 +272,25 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       if (stage.current) enqueue(async () => stage.close());
     },
     // the calendar's main view takes the place of the note, as a file does
-    showMain: (html, opts) => stage.showPanel(html, opts),
+    showMain: (html, opts) => { toFirst(); return stage.showPanel(html, opts); },
     closeMain: (kind) => { if (stage.current?.panel === kind) stage.close(); },
-    onCreateNote: (title) => enqueue(() => promiseNote(title)),
-    onNewNote: () => enqueue(() => newNote()),
-    onImportNote: () => enqueue(() => importFromMenu(false)),
+    onCreateNote: (title) => active().promiseNote(title),
+    onNewNote: () => active().newNote(),
+    onImportNote: () => active().importNote(),
     getDialog: () => dialogEl,
-    onNewRepl: () => enqueue(() => openRepl()),
-    onNewChat: () => enqueue(() => newChat()),
+    onNewRepl: () => active().newRepl(),
+    onNewChat: () => active().newChat(),
     onAddModel: () => enqueue(() => setupModel()),
     // picking `/` or `-` for the tree, or how titles are spaced around it: every title cleaned, after asking
     onTitleSpacing: (delimiter) => enqueue(() => cleanUpTitles(delimiter)),
     setMessage: (text) => setMessage(text),
   });
-  const refreshSidebar = () => sidebar.refresh();
+  /** The vault has changed: the list is drawn again, and the other pane reads its note again if that is what changed. */
+  const refreshSidebar = () => {
+    if (pane) pane.changed();
+    else void panes?.page()?.sync();
+    return sidebar.refresh();
+  };
 
   // What is known of a note besides its text, under it: for the notes of the Notes panel, not for a chat, a REPL or a feed
   const noteFooter = createNoteFooter({ onTag: (tag) => enqueue(() => sidebar.showTag(tag)), onConvert: (type) => enqueue(() => convertTo(type)) });
@@ -310,7 +353,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   /** A note that holds a setting was saved (from its editor, or by a control on another note's page): apply it now. */
   function appliedSetting(saved) {
-    if (saved.id === SETTINGS_ID || saved.title === SETTINGS_TITLE) applySettings(saved.fields);
+    if (saved.id !== SETTINGS_ID && saved.title !== SETTINGS_TITLE) return;
+    applySettings(saved.fields);
+    pane?.applySettings(saved.fields);
   }
 
   /** This note was changed in the vault under us: take the saved version. */
@@ -327,6 +372,12 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
    */
   function setEditorText(text, { keepCursor = false, fresh = false } = {}) {
     if (!view) return;
+    if (keepCursor && !fresh) {
+      // only what differs, so the cursor stays where it is in the rest
+      const changes = lineChanges(view.state.doc.toString(), text.replace(/\r\n?/g, '\n'));
+      if (changes.length) view.dispatch({ changes });
+      return;
+    }
     // the history is part of the basic setup: taken out and put back, it starts empty
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },
@@ -408,11 +459,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   /** The page in view mode, drawn again: how every way back to the view ends. */
   async function showInView({ sidebar: refreshList = true } = {}) {
-    leaveSplit();
     mode = 'view';
     if (wysiwyg) setWysiwyg(false);
     setEditable(false);
-    if (document.activeElement) document.activeElement.blur();
+    if (document.activeElement && document.activeElement !== panes?.frame()) document.activeElement.blur(); // the other pane keeps the keyboard
     doubleEsc.reset();
     setMessage('');
     // the editor stays in front until the page behind it is drawn, and the page is where the editor was in the text
@@ -622,7 +672,18 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   sourceButton.append(icon('code'));
   sourceButton.addEventListener('mousedown', (e) => e.preventDefault());
   sourceButton.addEventListener('click', () => enqueue(toggleSource));
-  editHead.append(lockButton, sourceButton);
+  const splitButton = el('button', '', { type: 'button', className: 'note-header-btn note-split-toggle', ariaLabel: 'Side by Side' });
+  splitButton.append(icon('columns'));
+  splitButton.addEventListener('mousedown', (e) => e.preventDefault());
+  splitButton.addEventListener('click', () => toggleSplit());
+  editHead.append(lockButton, sourceButton, splitButton);
+  function paintSplit() {
+    const on = inSplit();
+    noteHeader.setSplit(!capture, on);
+    splitButton.setAttribute('aria-pressed', String(on));
+    splitButton.title = on ? 'Close the other pane (:only)' : 'Side by Side: a second pane (:vsp)';
+  }
+  paintSplit();
 
   // What is selected in the page as it is read, found in the note's own text (Extract cuts it from there). The page is
   // drawn from the text by the backend and keeps no map back, so the selection is matched by its words: the nth time
@@ -1206,7 +1267,6 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     shownNote = note.id;
     noteHeader.paint(note.id);
     noteHeader.setCanUnlock(!isAppsOwn(note) && note.lock !== 'locked' && !capture && !isReplNote(), note.content_type === RANA && !note.media);
-    noteHeader.setSplit(!note.media && note.lock !== 'locked' && !capture && !isReplNote(), split);
     paintHeaderTitle();
     paintChatHeader();
     void paintChatSide();
@@ -1217,7 +1277,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (mode === 'view' && !viewEl.hidden && !stage.current) {
       const active = document.activeElement;
       const inAppInput = active && active !== document.body && !viewEl.contains(active) && !active.closest('aside');
-      if (!inAppInput) focusLogInput(viewEl);
+      if (!inAppInput && isFocused()) focusLogInput(viewEl);
     }
   }
 
@@ -1505,7 +1565,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   async function pictured(run) {
     viewEl.classList.add('pictured');
     try {
-      return await run(viewArea());
+      const area = viewArea();
+      // the picture is taken of the window: a frame's place in it is added
+      const at = pane ? window.frameElement.getBoundingClientRect() : { left: 0, top: 0 };
+      return await run({ ...area, x: area.x + at.left, y: area.y + at.top });
     } finally {
       viewEl.classList.remove('pictured');
     }
@@ -1800,7 +1863,6 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.selectionSet) paintModeline();
           if (u.docChanged) scheduleAutosave();
-          if (u.docChanged && split) schedulePreview();
           if (capture && u.docChanged) { note.content = u.state.doc.toString(); capture.changed(!isBlank()); }
         }),
       ],
@@ -1915,7 +1977,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     } finally {
       viewEl.classList.remove('in-front');
       if (mode === 'edit') {
-        if (!split) viewEl.hidden = true;
+        viewEl.hidden = true;
         scrollEditor(at);
       }
     }
@@ -1932,93 +1994,105 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     }
   }
 
-  // ---- Side by Side ---------------------------------------------------------
-  // The editor and the page in one row, the page drawn from what is written as it is written. It is the editor of
-  // `enterEdit` with the page left showing: autosave, Esc Esc and the rest are the editor's own, and every way back to the
-  // view (`showInView`) puts the two where they were. It is asked for from the view, and asking again leaves it.
-  const splitEl = el('div', '', { id: 'note-split' });
-  const splitBar = el('div', '', { className: 'note-split-bar', role: 'separator', tabIndex: 0, title: 'Drag to resize; double-click to centre' });
-  splitBar.setAttribute('aria-orientation', 'vertical');
-  const SPLIT_KEY = 'note.split';
-
-  /** How much of the row the editor has, in percent. */
-  function setSplitAt(percent, keep = true) {
-    const at = Math.min(80, Math.max(20, Math.round(percent * 10) / 10));
-    splitEl.style.setProperty('--split-edit', `${at}%`);
-    splitBar.setAttribute('aria-valuenow', String(Math.round(at)));
-    if (keep) pageState.set(SPLIT_KEY, at);
+  // ---- the split (panes.js) -------------------------------------------------
+  /** Side by Side: a second pane beside this one, and with one there, only the pane with the focus. */
+  function toggleSplit() {
+    if (capture) return;
+    if (pane) return void pane.only();
+    return enqueue(() => (panes.isOpen() ? panes.only() : panes.open('columns')));
   }
-  splitBar.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    splitBar.setPointerCapture(e.pointerId);
-    splitEl.classList.add('dragging');
-    const move = (ev) => {
-      const box = splitEl.getBoundingClientRect();
-      setSplitAt(((ev.clientX - box.left) / box.width) * 100, false);
-    };
-    const up = () => {
-      splitBar.removeEventListener('pointermove', move);
-      splitBar.removeEventListener('pointerup', up);
-      splitBar.removeEventListener('pointercancel', up);
-      splitEl.classList.remove('dragging');
-      setSplitAt(Number.parseFloat(splitEl.style.getPropertyValue('--split-edit')));
-    };
-    splitBar.addEventListener('pointermove', move);
-    splitBar.addEventListener('pointerup', up);
-    splitBar.addEventListener('pointercancel', up);
-  });
-  splitBar.addEventListener('dblclick', () => setSplitAt(50));
-  splitBar.addEventListener('keydown', (e) => {
-    const step = { ArrowLeft: -2, ArrowRight: 2 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    setSplitAt(Number.parseFloat(splitEl.style.getPropertyValue('--split-edit')) + step);
-  });
-
-  function schedulePreview() {
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => void paintPreview(), 300);
+  function openSplit(dir, title) {
+    if (capture) return;
+    if (pane) return void pane.open(dir, title);
+    return panes.open(dir, title);
+  }
+  /** Close this pane. The second only asks: the first saves it, and must not be waited for (see panes.js). */
+  function closePane() {
+    if (pane) return void pane.close();
+    return panes.close(false);
+  }
+  function onlyPane() {
+    if (!inSplit()) return setMessage('There is one pane.');
+    if (pane) return void pane.only();
+    return panes.only();
   }
 
-  /** The page, drawn from what the editor holds. A text that does not draw (half written) leaves the last drawing. */
-  async function paintPreview() {
-    if (!split || !view) return;
-    const ticket = ++previewTicket;
-    try {
-      const html = await call('render', { content: view.state.doc.toString(), contentType: note.media ? note.content_type : typeSelect.value || note.content_type, noteId: note.id });
-      if (ticket !== previewTicket || !split) return;
-      bodyEl.innerHTML = html;
-      decorate(bodyEl);
-      void paintMeta();
-    } catch {
-      /* keep the last drawing */
+  /** What is on show, for another pane to show: the place, how far it is read, and the cursor when it is being edited. */
+  function leaving() {
+    const editing = mode === 'edit';
+    return { place: place(), top: (editing ? editEl : viewEl).scrollTop, editing, source: editing && !live, at: editing && view ? view.state.selection.main.head : 0 };
+  }
+
+  /** Show what another pane had on show (`leaving`). */
+  async function take({ place: to, top, editing, source, at }) {
+    if (to?.day) await openJournal(to.day);
+    else {
+      const n = to ? await call('get_note', { id: to.id }) : null;
+      if (n) await showLoaded(n);
+      else await showBlank();
     }
+    viewEl.scrollTop = top;
+    if (!editing) return;
+    enterEdit(false, source);
+    if (mode !== 'edit' || !view || note.media) return;
+    view.dispatch({ selection: { anchor: Math.min(at, view.state.doc.length) } });
   }
 
-  async function toggleSplit() {
-    if (split) return exitEdit();
-    if (mode !== 'view' || stage.current || capture || note.media || note.lock === 'locked' || isReplNote()) return;
-    enterEdit(); // it declines, with its reason, for a note that cannot be edited
-    if (mode !== 'edit') return;
-    split = true;
-    setSplitAt(Number.parseFloat(pageState.get(SPLIT_KEY, '50')) || 50, false);
-    root.insertBefore(splitEl, editEl);
-    splitEl.append(editEl, splitBar, viewEl);
-    viewEl.hidden = false;
-    noteHeader.setSplit(true, true);
-    await paintPreview();
-    view.focus();
+  /** The keyboard to what is on show here. */
+  function focusPane() {
+    if (mode === 'edit' && !stage.current && !note.media) view?.focus();
   }
 
-  /** Put the editor and the page back in the row of the page, as they were before. */
-  function leaveSplit() {
-    if (!split) return;
-    split = false;
-    clearTimeout(previewTimer);
-    previewTicket++;
-    root.insertBefore(viewEl, splitEl);
-    root.insertBefore(editEl, splitEl);
-    splitEl.remove();
+  /**
+   * The other pane, or something it did, changed the vault: when the note on show here is not as the vault has it, it is
+   * read again. What is written here and not saved is left alone: saving it puts the two together (`saveTogether`).
+   */
+  async function sync() {
+    if (capture || turnHere() || isReplNote()) return;
+    syncFromEditor();
+    if (!everSaved) {
+      // both panes on a day not written in yet: once the other has written in it, it is that note
+      const day = prefab && isBlank() && mode === 'view' && !stage.current ? note.title.replaceAll('/', '-') : null;
+      const made = day && (await call('journal', { date: day }).catch(() => null));
+      if (made?.saved && !everSaved && isBlank()) await showLoaded(made.note);
+      return;
+    }
+    const { id } = note;
+    const clean = () => { syncFromEditor(); return note.id === id && everSaved && base && sameNote(note, base) && !view?.composing && !dialogEl.open; };
+    if (!clean()) return;
+    const fresh = await call('get_note', { id }).catch(() => undefined);
+    if (fresh === undefined || !clean()) return;
+    if (!fresh) {
+      const name = note.title ? `“${note.title}”` : 'This note';
+      await showBlank();
+      return setMessage(`${name} was deleted.`);
+    }
+    if ((fresh.lock ?? null) !== note.lock) {
+      putOnPage(fresh, { saved: true });
+      return showInView({ sidebar: false });
+    }
+    if (sameNote({ ...fresh, fields: (fresh.fields ?? []).map(fieldShape) }, base)) {
+      base.revision = fresh.revision;
+      return;
+    }
+    applySaved(fresh);
+    if (mode === 'edit') {
+      if (!note.media) typeSelect.value = note.content_type;
+      tags.paint();
+      paintFields();
+    } else {
+      const top = viewEl.scrollTop;
+      await paintView();
+      viewEl.scrollTop = top;
+    }
+    paintModeline();
+  }
+
+  /** Before a note is locked again: what the other pane has written in it is saved while it still can be. */
+  async function settleOther() {
+    if (!pane) return !panes || panes.settle();
+    // the first may be waiting for this one: it is waited for, but not for ever
+    return Promise.race([pane.settle(), new Promise((done) => setTimeout(() => done(false), 3000))]);
   }
 
   async function exitEdit() {
@@ -2058,12 +2132,16 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     },
     refreshSidebar,
     setMessage,
+    settleOther,
+    changed: () => (pane ? pane.changed() : void panes?.page()?.sync()),
+    pane, // the first pane alone counts the time nothing is done, for both
   });
   const { draw, openLocked, lockNow, lockNote, changeNotePassword, removeLock } = locks;
 
   // ---- commands: :w, :saveas, :lock ---------------------------------------
 
   function openSaveAs() {
+    if (pane) return void pane.saveAs();
     if (!scratch) {
       setMessage('This vault is already saved.');
       return;
@@ -2110,10 +2188,12 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       if (!pass.value) return void (err.textContent = 'Enter a passphrase.');
       if (pass.value !== confirm.value) return void (err.textContent = 'The passphrases do not match.');
       if (!(await save())) return void (err.textContent = message.textContent);
+      if (!(await panes?.settle() ?? true)) return void (err.textContent = 'The note in the other pane could not be saved.');
       try {
         await call('save_scratch', { path: chosen, passphrase: pass.value });
         scratch = false;
         vaultPath = chosen;
+        panes?.page()?.vaultIs(chosen);
         dialogEl.close();
         paintModeline();
       } catch (ex) {
@@ -2130,12 +2210,18 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
    * Says whether the vault was closed.
    */
   async function lockVault({ discard = false } = {}) {
+    if (pane) return void pane.lockVault();
     if (scratch) {
       if (!discard && !(await confirmDialog('Discard this scratch vault?', 'This scratch vault exists only in memory and will be lost. Use :saveas first to keep it.', 'Discard'))) return false;
     } else {
+      if (panes && !(await panes.settle())) {
+        panes.focus(true);
+        return false;
+      }
       if (!(await save())) return false;
       await locks.drawn();
     }
+    panes?.drop();
     const closed = await invoke('lock');
     onLock(closed?.warning ?? '');
     return true;
@@ -2209,6 +2295,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   async function exportHtml() {
     if (dialogEl.open) return;
     if (mode === 'edit' && !(await save())) return;
+    if (!(await settleOther())) return setMessage('The note in the other pane could not be saved.');
     await locks.drawn();
     const name = scratch ? 'Notes' : vaultPath.split(/[\\/]/).pop().split('.')[0] || 'Notes';
     try {
@@ -2357,11 +2444,13 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   /** File ▸ Delete Vault: after asking, delete the open vault and return to the start. */
   async function deleteVault() {
+    if (pane) return void pane.deleteVault();
     if (dialogEl.open) return;
     const text = scratch
       ? 'This scratch vault exists only in memory. Everything in it will be lost.'
       : `This deletes the file ${vaultPath} and every note in it. It cannot be undone. Backups already made are kept (:backups).`;
     if (!(await confirmDialog('Delete this vault?', text, 'Delete vault'))) return;
+    panes?.drop();
     try {
       await invoke('delete_vault');
     } catch (e) {
@@ -2400,10 +2489,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       if (!/^(no note titled|several notes start)/.test(String(e))) return setMessage(String(e));
     }
     // `open_note` also takes the start of a title: here that is a title of its own
-    if (n?.title !== title) {
-      if (split) await showInView();
-      return promiseNote(title);
-    }
+    if (n?.title !== title) return promiseNote(title);
     await showLoaded(n);
     enterEdit();
   }
@@ -2739,15 +2825,18 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   /**
    * The editor commands: the one list, read both by the `:` box in view mode and by Vim's `:` in the editor. `name` is
-   * the full name, `short` the shortest prefix Vim takes for it (and a name the `:` box knows too). Each command takes
-   * the words typed after it.
+   * the full name, `short` the shortest prefix Vim takes for it (and a name the `:` box knows too), `also` other names of it.
+   * Each command takes the words typed after it, and all of that as it was typed.
    */
   const COMMANDS = [
-    { name: 'write', short: 'w', run: () => save() },
-    { name: 'close', short: 'c', run: () => closeNote() },
+    { name: 'write', short: 'w', run: (args, rest) => (rest ? saveTitled(rest) : save()) },
+    { name: 'close', short: 'c', run: () => (inSplit() ? closePane() : closeNote()) },
+    { name: 'split', short: 'sp', run: (args, rest) => openSplit('rows', unquoted(rest)) },
+    { name: 'vsplit', short: 'vs', also: ['vsp'], run: (args, rest) => openSplit('columns', unquoted(rest)) },
+    { name: 'only', short: 'on', run: () => onlyPane() },
     { name: 'saveas', short: 'sav', run: () => openSaveAs() },
     { name: 'lock', short: 'lock', run: () => lockVault() },
-    { name: 'quit', short: 'q', run: () => invoke('session_request_quit') },
+    { name: 'quit', short: 'q', run: () => (inSplit() ? closePane() : invoke('session_request_quit')) },
     { name: 'lock-note', short: 'lock-note', run: () => lockNote() },
     { name: 'lock-now', short: 'lock-now', run: () => lockNow() },
     { name: 'note-password', short: 'note-password', run: () => changeNotePassword() },
@@ -2773,13 +2862,35 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     { name: 'mcp', short: 'mcp', run: (args) => mcpCommand(args[0] || '') },
   ];
 
+  /** A title as it is typed after a command: with quotes around it, or without. */
+  const unquoted = (text) => (/^"[\s\S]*"$/.test(text) && text.length > 1 ? text.slice(1, -1) : text).trim();
+
+  /** `:w "Title"`: save the note under that title. One that has another is renamed, as by its title box, and links to it follow. */
+  async function saveTitled(text) {
+    const title = unquoted(text);
+    if (!title || /^"/.test(title)) return setMessage('Usage: :w "Title"');
+    if (isAppsOwn(note)) return setMessage(APPS_OWN_MESSAGE);
+    if (note.lock === 'locked') return setMessage('This note is locked: unlock it to rename it.');
+    if (turnHere()) return setMessage('This chat is being answered. Stop it to rename it.');
+    if (mode === 'view' && isReplNote()) return setMessage('A REPL cannot be renamed while it is on show.');
+    const was = note.title;
+    note.title = titleInput.value = title;
+    const saved = await save();
+    if (!saved) note.title = titleInput.value = was; // the title is taken, say: the reason is shown
+    paintHeaderTitle();
+    paintModeline();
+    if (!saved) return;
+    void paintMeta();
+    if (!message.textContent) setMessage(`Saved as “${note.title}”.`);
+  }
+
   /** A command line, as typed after `:`: the first word is the command, the rest are its arguments. */
   async function runCommand(text) {
-    const [name, ...args] = text.trim().split(/\s+/);
+    const [, name, rest] = /^([^\s"]*)\s*([\s\S]*)$/.exec(text.trim()); // `:w"Title"` needs no space
     if (!name) return;
-    const command = COMMANDS.find((c) => c.name === name || c.short === name);
+    const command = COMMANDS.find((c) => c.name === name || c.short === name || c.also?.includes(name));
     if (!command) return setMessage(`Not an editor command: ${name}`);
-    await command.run(args);
+    await command.run(rest ? rest.split(/\s+/) : [], rest);
   }
 
   for (const { name, short } of COMMANDS) {
@@ -2809,7 +2920,29 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   // ---- keys in view mode --------------------------------------------------
   const handleVimScroll = createVimScroll();
 
+  // Ctrl-W, then a key, as in Vim: the panes. Not while typing (Ctrl-W takes the last word back there).
+  let windowKeyAt = 0;
+  const onWindowKey = (e) => {
+    if (capture || e.isComposing) return false;
+    const taken = () => { e.preventDefault(); e.stopPropagation(); return true; };
+    if (windowKeyAt && Date.now() - windowKeyAt < 3000) {
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return false;
+      windowKeyAt = 0;
+      const k = e.key.toLowerCase();
+      if (!e.metaKey && !e.altKey && (pane ? pane.windowKey(k) : panes.windowKey(k))) return taken();
+      return false;
+    }
+    if (!e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'w' || dialogEl.open) return false;
+    const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
+    if (typing && !(view && view.contentDOM === typing && !/^(insert|replace)/.test(vimMode))) return false;
+    windowKeyAt = Date.now();
+    return taken();
+  };
+  /** The keyboard is still in this page after a press on the sidebar, but the second pane has the focus: the key is its. */
+  const forSecond = (e) => (panes?.onSecond() && e.target === document.body && !dialogEl.open ? panes.page() : null);
+
   const onKey = (e) => {
+    if (forSecond(e)) return forSecond(e).key(e);
     if (stage.current) {
       // Esc gives the stage up (an open Annotate form takes its own Esc first)
       if (e.key === 'Escape' && !dialogEl.open) {
@@ -2845,6 +2978,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (mode === 'view' || stage.current) paintModeline();
   };
   const onEscape = (e) => {
+    if (onWindowKey(e)) return;
+    if (forSecond(e)) return;
     if (e.isComposing) return;
     if (capture && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       if (e.isComposing) return;
@@ -2898,17 +3033,18 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   // A menu item pressed while a dialog is open is ignored; otherwise it takes its place in the queue.
   const fromMenu = (action, inCapture = false) => () => {
     if (capture && !inCapture) return;
+    if (!isFocused()) return; // the menu is for the pane with the focus
     if (!dialogEl.open) enqueue(action);
   };
   // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
   const events = createEvents(listen);
-  wireDisplay(events, { modelineToast: (text, opts) => paintModeline.toast(text, opts) });
+  if (!pane) wireDisplay(events, { modelineToast: (text, opts) => paintModeline.toast(text, opts) });
   events.on('chromium', () => sidebar.refreshIf('sidebar.chromium'));
   events.on('vault', (payload) => {
     void refreshSidebar();
     if (!capture && payload && payload.noteId) void reloadIfTouched([{ id: payload.noteId }]);
     // an MCP client wrote a note: the modeline says so, and opens it when pressed
-    if (!capture && payload?.by === 'mcp' && payload.action) {
+    if (!capture && !pane && payload?.by === 'mcp' && payload.action) {
       paintModeline.notice(mcpNotice(payload), {
         icon: 'plugs-connected',
         onClick: payload.action === 'deleted' ? null : () => enqueue(() => openById(payload.noteId)),
@@ -2929,7 +3065,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     ['note-password', fromMenu(changeNotePassword)],
     ['remove-lock', fromMenu(removeLock)],
     ['edit-note', fromMenu(async () => editNote())],
-    ['side-by-side', fromMenu(async () => toggleSplit())],
+    ['side-by-side', fromMenu(async () => void toggleSplit())],
     ['copy-note', fromMenu(copyNote)],
     ['find', fromMenu(async () => find(), true)],
     ['find-replace', fromMenu(async () => find({ replace: true }), true)],
@@ -2947,7 +3083,12 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     // of no file may be a DOI link (see `dragged_doi`)
     ['tauri://drag-drop', ({ payload }) => {
       const paths = payload?.paths ?? [];
-      if (capture || window.frameElement?.hidden || document.querySelector('dialog[open]')) return;
+      if (capture || pane || inHiddenFrame() || document.querySelector('dialog[open]')) return; // the first pane says whose it is
+      const over = panes?.page() && panes.frame().getBoundingClientRect();
+      const [x, y] = [(payload?.position?.x ?? -1) / devicePixelRatio, (payload?.position?.y ?? -1) / devicePixelRatio];
+      if (over && x >= over.left && x <= over.right && y >= over.top && y <= over.bottom) {
+        return void panes.page().drop(paths, { x: (x - over.left) * devicePixelRatio, y: (y - over.top) * devicePixelRatio });
+      }
       if (!paths.length) void enqueue(startDoi);
       else if (!libraryTakes(payload.position)) void enqueue(() => dropFiles(paths, payload.position));
     }],
@@ -2977,11 +3118,21 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   const dayTimer = capture ? 0 : setInterval(dayTurned, 60_000);
   const onVisible = () => { if (document.visibilityState === 'visible') dayTurned(); };
   if (!capture) document.addEventListener('visibilitychange', onVisible);
+  // a press in a pane, or the keyboard come to it, is what gives it the focus; the sidebar is of neither
+  const onPaneUse = (e) => {
+    if (pane) pane.focused();
+    else if (panes?.onSecond() && [viewEl, editEl, stageEl, chatSide.el, modeline, cmdForm].some((part) => part.contains(e.target))) panes.focus(false, false);
+  };
+  for (const name of ['pointerdown', 'focusin']) document.addEventListener(name, onPaneUse, true);
+  const offSettings = pane || capture ? () => {} : whenSettingsApplied((fields) => panes.page()?.applySettings(fields));
   teardown = () => {
+    panes?.drop();
+    offSettings();
+    for (const name of ['pointerdown', 'focusin']) document.removeEventListener(name, onPaneUse, true);
     clearTimeout(autosaveTimer);
     clearInterval(dayTimer);
     document.removeEventListener('visibilitychange', onVisible);
-    sidebar.dispose();
+    if (!pane) sidebar.dispose();
     for (const off of listening) off.then((f) => f());
     if (onCaptureInput) root.removeEventListener('input', onCaptureInput);
     if (onCaptureKey) root.removeEventListener('keydown', onCaptureKey);
@@ -3003,14 +3154,14 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     teardown = null;
   };
 
-  if (!capture) void call('lock_close', { noteId: null }).catch(() => {}); // a page that starts again has no note open
+  if (!capture && !pane) void call('lock_close', { noteId: null }).catch(() => {}); // a page that starts again has no note open
   if (capture) enterEdit();
   else { paintView().then(paintModeline); refreshSidebar(); }
   // the settings say what the window opens on; it lands there unless something was opened meanwhile
   const settled = loadSettings().catch(() => null);
   // a notice the page was started with (a vault's warning, why the last one closed) outlives the landing, which shows a
   // note and so clears the message line
-  if (!capture) void settled.then(() => enqueue(async () => {
+  if (!capture && !pane) void settled.then(() => enqueue(async () => {
     if (!everSaved && isBlank() && mode === 'view' && !stage.current) {
       await land();
       if (notice) setMessage(notice);
@@ -3030,13 +3181,17 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     root.addEventListener('keydown', onCaptureKey);
   }
   // the notes the app used to ship that you had edited are kept as your own: say so, once
-  if (!capture) void call('retired_kept').then((kept) => {
+  if (!capture && !pane) void call('retired_kept').then((kept) => {
     if (Array.isArray(kept) && kept.length) {
       setMessage(`The app no longer keeps its themes, fonts and panels as notes. Kept as your own, because you edited them: ${kept.join(', ')}`);
     }
   }, () => {});
   return {
-    prepare: () => enqueue(async () => { syncFromEditor(); return save(); }),
+    prepare: () => enqueue(async () => {
+      if (panes && !(await panes.settle())) return false;
+      syncFromEditor();
+      return save();
+    }),
     logout: (options) => enqueue(async () => { syncFromEditor(); return lockVault(options); }),
     content: () => { syncFromEditor(); return note.content; },
     blank: () => { syncFromEditor(); return isBlank(); },
@@ -3050,7 +3205,40 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       return ok;
     }),
     setBusy: (busy) => { savingCapture = busy; setEditable(!busy); for (const button of toolbar.querySelectorAll('button')) button.disabled = busy; },
-    pasteImage: (file = null) => pasteImageAsNote(file),
+    pasteImage: (file = null) => (panes?.active() ? panes.active().pasteImage(file) : pasteImageAsNote(file)),
     dispose: () => teardown?.(),
+    ...actions,
+    // for the first pane, of the second
+    sync: () => enqueue(sync),
+    leaving,
+    focusPane,
+    setFocused: (on) => { paneFocused = on; document.documentElement.toggleAttribute('data-pane-focused', on); },
+    begin: ({ title, ...left }) => enqueue(async () => {
+      await take({ ...left, editing: false });
+      if (title) await openNote(title);
+    }),
+    key: (e) => { onKey(e); },
+    drop: (paths, position) => enqueue(() => (paths.length ? dropFiles(paths, position) : startDoi())),
+    vaultIs: (path) => { scratch = false; vaultPath = path; paintModeline(); },
+    applySettings,
+    // for the second pane, of the first: asked, and not waited for but where it says so (panes.js)
+    forPane: panes && {
+      ui,
+      sidebar,
+      changed: () => void enqueue(sync),
+      settle: () => enqueue(async () => { syncFromEditor(); return save(); }),
+      attach: panes.attach,
+      focused: () => { if (!panes.onSecond()) panes.focus(true, false); },
+      open: (dir, title) => enqueue(() => panes.open(dir, title)),
+      close: () => enqueue(() => panes.close(true)),
+      only: () => enqueue(() => panes.only()),
+      windowKey: panes.windowKey,
+      saveAs: () => enqueue(() => openSaveAs()),
+      lockVault: () => enqueue(() => lockVault()),
+      deleteVault: () => enqueue(() => deleteVault()),
+      applySettings,
+      used: () => locks.used(),
+      opened: (id) => locks.opened(id),
+    },
   };
 }

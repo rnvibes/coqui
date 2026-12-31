@@ -46,9 +46,25 @@ async function start(notice = '') {
   }
 }
 
+/** The second pane of a split: the page again, in a frame of the first's (panes.js). */
+async function startPane() {
+  document.documentElement.dataset.vaultPage = '';
+  document.documentElement.dataset.pane = '';
+  const first = window.parent.coquiPage.forPane;
+  try {
+    setContentTypes(await invoke('content_types'));
+    window.coquiPage = showNote(root, await invoke('status'), () => {}, '', null, first);
+    first.attach(window.coquiPage, window.frameElement);
+  } catch (e) {
+    showFullScreenError(root, e);
+  }
+}
+
 const params = new URLSearchParams(location.search);
 if (params.has('capture')) {
   import('./quick-capture.js').then(({ startCapture }) => startCapture(root));
+} else if (params.has('pane')) {
+  startPane();
 } else if (currentVault() || location.pathname.includes('/harness/')) {
   start();
 } else {

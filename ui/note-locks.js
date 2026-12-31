@@ -9,17 +9,22 @@ export const KEYRING = 'vnd.note-keyring';
 /** Whether a note's page is kept with it for exports: not a keyring's, nor a member's, which an export cannot open. */
 export const keepsPage = (n) => !n.keyring && n.content_type !== KEYRING && !n.media;
 
-export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl, call, enqueue, save, syncFromEditor, putOnPage, showInView, cancelPaint, refreshSidebar, setMessage }) {
+export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl, call, enqueue, save, syncFromEditor, putOnPage, showInView, cancelPaint, refreshSidebar, setMessage, settleOther = async () => true, changed = () => {}, pane = null }) {
   // Opened one by one, and locked again by hand, after a while with nothing done, or with the vault.
   const IDLE = 10 * 60 * 1000;
   const openIds = new Set();
   let lastUsed = Date.now();
   const onUse = () => {
     lastUsed = Date.now();
+    pane?.used();
   };
   const USES = ['keydown', 'pointerdown', 'wheel'];
   for (const name of USES) document.addEventListener(name, onUse, { capture: true, passive: true });
-  const idleTimer = setInterval(() => {
+  const opened = (id) => {
+    openIds.add(id);
+    pane?.opened(id); // the first pane locks what is left open, in both
+  };
+  const idleTimer = pane ? 0 : setInterval(() => {
     if (openIds.size && Date.now() - lastUsed > IDLE) {
       onUse(); // asked for once
       enqueue(lockAll);
@@ -39,17 +44,18 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
 
   /** Show the note again as the vault now has it, with nothing of what it was left in the page. */
   async function showLock(n) {
-    if (n.lock === 'open') openIds.add(n.id);
+    if (n.lock === 'open') opened(n.id);
     else openIds.delete(n.id);
     cancelPaint();
     bodyEl.replaceChildren();
     putOnPage(n, { saved: true });
     await showInView();
+    changed();
   }
 
   async function openLocked(password) {
     const n = await call('lock_open', { noteId: note.id, password });
-    if (n.id !== note.id) return void openIds.add(n.id); // another note was gone to meanwhile
+    if (n.id !== note.id) return void opened(n.id); // another note was gone to meanwhile
     await showLock(n);
     if (keepsPage(n)) draw(n.id);
   }
@@ -58,6 +64,7 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
   async function lockNow() {
     if (note.lock !== 'open') return setMessage('This note is not an unlocked one.');
     if (!(await save())) return;
+    if (!(await settleOther())) return setMessage('Not locked: the note in the other pane could not be saved.');
     await drawing;
     await call('lock_close', { noteId: note.id });
     await showLock(await call('get_note', { id: note.id }));
@@ -65,10 +72,12 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
 
   async function lockAll() {
     if (note.lock === 'open' && !(await save())) return; // it cannot be saved: what was written is not thrown away
+    if (!(await settleOther())) return;
     await drawing;
     await call('lock_close', { noteId: null });
     openIds.clear();
     if (dialogEl.open) dialogEl.close();
+    changed();
     if (note.lock === 'open') {
       await showLock(await call('get_note', { id: note.id }));
       setMessage('Locked: nothing was done for a while.');
@@ -139,7 +148,9 @@ export function createNoteLocks({ note, getEverSaved, getBase, dialogEl, bodyEl,
     /** The drawing of open notes going on now, which locking and exporting wait for. */
     drawn: () => drawing,
     /** The note on the page was opened. */
-    opened: (id) => openIds.add(id),
+    opened,
+    /** Something was done in the other pane. */
+    used: onUse,
     openLocked,
     lockNow,
     lockNote,

@@ -13,6 +13,8 @@ let open = null;
  */
 export const pageState = {
   use: (scope) => (open = uiStore.open(scope)),
+  /** The state another page of the same vault has open: a second pane has the first's, so neither writes over the other. */
+  share: (state) => (open = state),
   get(key, fallback) {
     const value = open?.get(key);
     if (value !== undefined) return value;

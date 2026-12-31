@@ -158,6 +158,13 @@ export function landing() {
   return landingOn;
 }
 
+const told = new Set();
+/** Call `fn` with the settings each time they are applied here: a second pane has a page of its own to set. Gives what stops it. */
+export function whenSettingsApplied(fn) {
+  told.add(fn);
+  return () => told.delete(fn);
+}
+
 /** Set what the settings ask for on the page, and take off what they no longer ask for. No fields is the default theme. */
 export function applySettings(fields = []) {
   if (typeof document === 'undefined') return;
@@ -172,6 +179,7 @@ export function applySettings(fields = []) {
   style.setProperty('color-scheme', theme.scheme);
   document.documentElement.dataset.scheme = theme.scheme;
   applied = Object.keys(vars);
+  for (const fn of told) fn(fields);
 }
 
 /** What a generic family is called in a list of fonts. */

@@ -6,7 +6,9 @@
 //   __mock.vaultGone   what `status` says once a delete has closed the vault
 //   __mock.ui          Map of `scope\0key` to the JSON text the interface keeps (ui_state)
 
-const M = (window.__mock = window.__mock || { notes: new Map(), calls: [], fail: {}, delay: {}, vaultGone: false, ui: new Map() });
+// (a second pane, a page in a frame, has the first's: one vault)
+const shared = window.parent !== window ? window.parent.__mock : null;
+const M = (window.__mock = shared || window.__mock || { notes: new Map(), calls: [], fail: {}, delay: {}, vaultGone: false, ui: new Map() });
 
 // The window lands on today's journal (Settings ▸ Vault ▸ Opening). The suites start from a blank note, so the settings
 // say so, but for `?landing=journal` (the landing suite), where today is the day by the clock, as for the backend.

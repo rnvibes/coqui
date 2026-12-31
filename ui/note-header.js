@@ -102,8 +102,8 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
   source.append(icon('code'));
   if (onSource) source.addEventListener('click', () => onSource());
 
-  // Side by Side: the editor beside the page, drawn as it is written. It is asked for from the page, so it is here.
-  const split = el('button', '', { type: 'button', className: 'note-header-btn note-split-toggle', title: 'Side by Side: the editor beside the page', ariaLabel: 'Side by Side', ariaPressed: 'false', hidden: true });
+  // Side by Side: a second pane; with one open, it closes the pane without the focus. The editor's head has it too.
+  const split = el('button', '', { type: 'button', className: 'note-header-btn note-split-toggle', ariaLabel: 'Side by Side', ariaPressed: 'false', hidden: true });
   split.append(icon('columns'));
   if (onSplit) split.addEventListener('click', () => onSplit());
 
@@ -143,10 +143,11 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
       lock.hidden = !onUnlock || !can;
       source.hidden = !onSource || !can || !hasSource;
     },
-    /** Whether the note on the page can be written beside its page; `on` when it is. */
+    /** Whether there can be a second pane; `on` when there is. */
     setSplit(can, on) {
       split.hidden = !onSplit || !can;
       split.setAttribute('aria-pressed', String(on));
+      split.title = on ? 'Close the other pane (:only)' : 'Side by Side: a second pane (:vsp)';
     },
     setCanTransfer(canTransfer) {
       if (transfer) transfer.disabled = !canTransfer;

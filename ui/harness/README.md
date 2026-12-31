@@ -17,6 +17,7 @@ Then open one of:
 - `http://localhost:1430/harness/run.html?suite=wysiwyg`: WYSIWYG mode, the list keys and Scheme mode (see `docs/How WYSIWYG mode works.rana`)
 - `http://localhost:1430/harness/run.html?suite=live`: live mode: marks hidden away from the cursor, task boxes, links, and what `@(...)`, `{{...}}`, tables, math, code and tags show
 - `http://localhost:1430/harness/run.html?suite=seam`: unlocking a note and locking it again moves nothing: every block, the lock and the well are where they were
+- `http://localhost:1430/harness/run.html?suite=panes`: the split: two panes, their focus, what one must know of the other, closing either, and `:w "Title"`
 - `http://localhost:1430/harness/run.html?suite=repl`: the REPL's box as a terminal's: Enter that waits for the parentheses, Tab, Ctrl-C, Ctrl-L, and every session's history with Ctrl-R (see `docs/How to use the REPL.rana`)
 - `http://localhost:1430/harness/run.html?suite=transcribe`: a recording dropped on the text being written, on a note then locked or left, and on a note being read
 

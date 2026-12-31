@@ -5,6 +5,8 @@ import * as nativeEvents from '@tauri-apps/api/event';
 
 if (typeof window !== 'undefined' && window.parent !== window && window.parent.location.origin === window.location.origin) {
   window.__TAURI_INTERNALS__ = window.parent.__TAURI_INTERNALS__;
+  // what takes a listener away again is the window's too: a second pane that is closed must stop listening
+  if (window.parent.__TAURI_EVENT_PLUGIN_INTERNALS__) window.__TAURI_EVENT_PLUGIN_INTERNALS__ = window.parent.__TAURI_EVENT_PLUGIN_INTERNALS__;
 }
 
 let vaultId = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('vault');
@@ -20,10 +22,16 @@ export function invoke(command, args = {}) {
   });
 }
 
+/** Whether this page is out of sight: its frame, or the one that is in (a second pane is in a frame of its vault's page). */
+export function inHiddenFrame() {
+  for (let w = window; w.frameElement; w = w.parent) if (w.frameElement.hidden) return true;
+  return false;
+}
+
 const MENU = new Set(['new-note', 'new-chat', 'new-repl', 'save', 'save-note', 'save-note-as', 'clone', 'delete-note', 'delete-vault', 'paste-image', 'edit-note', 'side-by-side', 'copy-note', 'remove-thought-blocks', 'export-html', 'import-file', 'import-folder', 'lock-note', 'note-password', 'remove-lock', 'find', 'find-replace', 'find-next', 'find-previous', 'find-selection', 'extract-transclude', 'extract-link']);
 export function listen(name, handler) {
   return nativeEvents.listen(name, (event) => {
-    if (MENU.has(name) && window.frameElement?.hidden) return;
+    if (MENU.has(name) && inHiddenFrame()) return;
     if (event.payload?.vaultId && vaultId && event.payload.vaultId !== vaultId) return;
     handler(event);
   });
