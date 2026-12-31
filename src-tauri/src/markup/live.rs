@@ -54,7 +54,7 @@ fn reading(src: &str, a: usize, b: usize, inline: &HashSet<String>) -> Option<Re
     if text.starts_with("@(") || text.starts_with("{{") {
         return Some(Reading::Inline);
     }
-    if text.starts_with('$') || text.trim_start().starts_with("```") || text == "---" {
+    if text.starts_with('$') || text.trim_start().starts_with("```") || text.starts_with('&') || text == "---" {
         return Some(Reading::Alone);
     }
     if let Some(open) = tag::open_tag(text) {

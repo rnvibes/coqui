@@ -264,3 +264,11 @@ test('blocks that touch have the page\'s room between them, and those apart have
   assert.deepEqual(gapsIn(state, 0, src.length), [{ from: 12, size: '0.7em' }]);
   assert.deepEqual(seamsIn(EditorState.create({ doc: '# T\ntext\nmore' })), [{ from: 4, size: '0.32em' }]);
 });
+
+test('dots, dashes and arrows are drawn as the character they are read as, away from the cursor', () => {
+  const glyphs = (src, head) => liveMarks(stateOf(src, head)).filter((m) => m.type === 'glyph').map((m) => m.text).join('');
+  assert.equal(glyphs('next ... a--b x->y y<-x'), '…—→←');
+  assert.equal(glyphs('`a...b` \\... @(f "...") $a -> b$'), '');
+  assert.equal(glyphs('next ... and -- so', 6), '—');
+  assert.deepEqual(partsIn(stateOf('a &darr; `&darr;`')).map((p) => [p.kind, p.text]), [['entity', '&darr;']]);
+});

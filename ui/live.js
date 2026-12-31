@@ -13,6 +13,9 @@ import { coquiMarkup } from './lang/language.js';
 import { drawnCall } from './lang/thumbnails.js';
 import { barePrefix, listPrefix, schemeOpenAt } from './wysiwyg.js';
 
+/** What is typed for a character the keyboard has not, as the parser reads it. (An `&name;` is the backend's to read.) */
+const GLYPHS = { '...': '…', '--': '—', '->': '→', '<-': '←' };
+
 /** How many characters of mark open and close each format. */
 const FORMATS = { Strong: 2, Underline: 2, Emphasis: 1, Strike: 1, Subscript: 2, Superscript: 2, InlineCode: 1 };
 
@@ -213,6 +216,7 @@ function readLink(text, from) {
  *   { type: 'link', from, to, target }   a link's label
  *   { type: 'mono', from, to }           code in a line
  *   { type: 'format', from, to, name }   a bold, italic, underlined, struck, subscript or superscript span, marks and all
+ *   { type: 'glyph', from, to, text }    `...`, `--` or an arrow, drawn as the character it is read as
  *   { type: 'line', from, class, depth } how a whole line looks
  * Marks the selection touches are left as text.
  */
@@ -264,6 +268,8 @@ export function liveMarks(state, from = 0, to = state.doc.length) {
       if (!touched(at.from, end)) out.push({ type: 'item', from: at.from, to: end, ordinal: item.ordinal, done: p.box ? p.box !== '[ ]' : null });
     } else if (isRow(at) || inMath(at, a)) {
       return;
+    } else if (name === 'Ellipsis' || name === 'Dash' || name === 'Arrow') {
+      if (!touched(a, b)) out.push({ type: 'glyph', from: a, to: b, text: GLYPHS[doc.sliceString(a, b)] });
     } else if (name === 'InlineScript') {
       out.push({ type: 'mono', from: a, to: b });
     } else if (name === 'Escape') {
@@ -304,7 +310,7 @@ const VOID = new Set(['image', 'audio', 'video', 'input', 'hr', 'br', 'interstit
 
 /**
  * The parts of the note that are drawn as what they show, in order: `{ from, to, text, kind }`, with `kind` one of `script`
- * (an `@(...)`, a `{{...}}` or an `<image/>`), `table`, `math`, `code`, `rule` and `tag`. A tag is one with its body, and
+ * (an `@(...)`, a `{{...}}` or an `<image/>`), `table`, `math`, `code`, `rule`, `entity` (`&darr;`) and `tag`. A tag is one with its body, and
  * one in another is a piece of it; the rest may be in a tag, and are drawn by themselves while the cursor is in it.
  */
 export function partsIn(state) {
@@ -312,6 +318,7 @@ export function partsIn(state) {
   const closed = []; // what is read as it is written, where nothing else starts
   const scripts = [];
   const rules = [];
+  const entities = [];
   const tags = []; // each opening and closing tag, and each tag with a verbatim body
   const seen = new Set();
   const raw = state.field(rawField, false) ?? rawBlocks(doc);
@@ -325,6 +332,7 @@ export function partsIn(state) {
     seen.add(`${name}${from}`);
     if (['Code', 'Script', 'Math', 'Comment', 'InlineCode', 'InlineScript', 'Transclusion', 'WikiLink', 'Tag'].includes(name)) closed.push({ name, from, to });
     if (name === 'InlineScript' || name === 'Transclusion') scripts.push({ from, to });
+    else if (name === 'Entity') entities.push({ from, to });
     else if (name === 'RuleMark') rules.push({ from, to });
     else if (name === 'Tag' || name === 'CloseTag' || name === 'Code' || name === 'Script' || name === 'Math') tags.push({ name, from, to });
   });
@@ -337,6 +345,7 @@ export function partsIn(state) {
   const add = (kind, { from, to }) => out.push({ from, to, text: doc.sliceString(from, to), kind });
   for (const p of scripts) if (free(p.from)) add('script', p);
   for (const p of rules) if (free(p.from)) add('rule', p);
+  for (const p of entities) if (free(p.from) && !within(closed, p.from)) add('entity', p);
   for (const t of tables) if (!within(closed, t.from)) add('table', t);
   // (one in a quote has the quote's marks in it, and stays text)
   for (const r of raw) if (!within(closed, r.from) && !/^\s*>/.test(doc.lineAt(r.from).text)) add(doc.sliceString(r.from, r.to).trimStart().startsWith('$$') ? 'math' : 'code', r);
@@ -431,11 +440,31 @@ class ItemWidget extends WidgetType {
   }
 }
 
+class GlyphWidget extends WidgetType {
+  constructor(text) {
+    super();
+    this.text = text;
+  }
+  eq(other) {
+    return other.text === this.text;
+  }
+  toDOM() {
+    const glyph = document.createElement('span');
+    glyph.className = 'cm-live-glyph';
+    glyph.textContent = this.text;
+    return glyph;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
 const hidden = Decoration.replace({});
 
 function decorationOf(m) {
   if (m.type === 'hide') return hidden.range(m.from, m.to);
   if (m.type === 'item') return Decoration.replace({ widget: new ItemWidget(m.ordinal, m.done) }).range(m.from, m.to);
+  if (m.type === 'glyph') return Decoration.replace({ widget: new GlyphWidget(m.text) }).range(m.from, m.to);
   if (m.type === 'link') return Decoration.mark({ class: 'cm-live-link', attributes: { 'data-live-target': m.target, title: `${m.target} (Alt-click to edit)` } }).range(m.from, m.to);
   // (the editor's highlighting colours a format's marks and not what is between them, which is a parse of its own)
   if (m.type === 'format') return Decoration.mark({ class: `cm-live-${m.name.toLowerCase()}` }).range(m.from, m.to);
