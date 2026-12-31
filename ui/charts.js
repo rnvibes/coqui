@@ -287,7 +287,8 @@ function buildOption(spec, tokens) {
   if (type === 'heatmap') {
     const pts = seriesList[0]?.data || dataList;
     const vals = pts.map((p) => (Array.isArray(p) ? Number(p[2] ?? 0) : 0));
-    base.grid = { top: hasTitle ? 48 : 20, right: 20, bottom: 50, left: 60 };
+    // room under the grid for the day labels and, below them, the scale of colours
+    base.grid = { top: hasTitle ? 48 : 20, right: 20, bottom: 80, left: 60 };
     base.xAxis = { type: 'category', data: spec.x || [], axisLabel: { color: tokens.muted } };
     base.yAxis = { type: 'category', data: spec.y || [], axisLabel: { color: tokens.muted } };
     base.visualMap = {
@@ -319,6 +320,9 @@ function buildOption(spec, tokens) {
     type: type === 'scatter' && !xCats ? 'value' : 'category',
     data: xCats || undefined,
     name: spec.xLabel || undefined,
+    // under the axis, in the middle: at its end the name runs off the chart's right edge
+    nameLocation: spec.horizontal ? undefined : 'middle',
+    nameGap: spec.horizontal ? undefined : 28,
     nameTextStyle: { color: tokens.muted },
     axisLine: { lineStyle: { color: tokens.border } },
     axisLabel: { color: tokens.muted },
@@ -338,7 +342,7 @@ function buildOption(spec, tokens) {
   base.grid = {
     top: hasTitle ? 52 : 24,
     right: 20,
-    bottom: wantLegend ? 42 : 28,
+    bottom: (wantLegend ? 42 : 28) + (spec.xLabel && !spec.horizontal ? 22 : 0),
     left: 48,
     containLabel: true,
   };
