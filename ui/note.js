@@ -2185,6 +2185,75 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (paths.length) await startImport(paths);
   }
 
+  // ---- recordings dropped on the text being written ----
+  const hearing = new Set(); // the files being transcribed for this page, whose progress it shows
+  const fileName = (path) => path.split(/[\\/]/).pop();
+
+  /** Where in the text a drop at `position` lands, or null when it is not on a Rana text being written. */
+  function droppedAt(position) {
+    if (mode !== 'edit' || !view || stage.current || !position || note.media || note.content_type !== RANA) return null;
+    const [x, y] = [position.x / devicePixelRatio, position.y / devicePixelRatio];
+    const box = editorHost.getBoundingClientRect();
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+    return view.posAtCoords({ x, y }, false);
+  }
+
+  /** Files dropped on the page. A recording dropped on the text goes in there; everything else is imported. */
+  async function dropFiles(paths, position) {
+    const at = droppedAt(position);
+    const routed = at == null ? [] : await call('drop_plan', { paths });
+    const recordings = routed.filter((r) => r.route === 'recording');
+    if (!recordings.length) return startImport(paths);
+    // the players at once, on lines of their own after the line dropped on; what is said under each when it is known
+    const doc = view.state.doc;
+    const from = doc.lineAt(Math.min(at, doc.length)).to;
+    const [before, after] = [doc.sliceString(0, from), doc.sliceString(from, from + 2)];
+    const lead = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const trail = after === '\n\n' ? '' : '\n';
+    view.dispatch({ changes: { from, insert: lead + recordings.map((r) => r.tag).join('\n\n') + trail } });
+    const into = { id: note.id, locked: Boolean(note.lock) };
+    const rest = routed.filter((r) => r.route !== 'recording').map((r) => r.path);
+    // not in the queue: it takes a while, and the writing goes on. The other files open a note, so they are after
+    void (async () => {
+      for (const r of recordings) await transcribeInto(into, r);
+      if (rest.length) await enqueue(() => startImport(rest));
+    })();
+  }
+
+  /** Put what is said in a recording under its player in the note `id`, or in a note of its own if that is no longer on show. */
+  async function transcribeInto({ id, locked }, { path, tag }) {
+    const name = fileName(path);
+    setMessage(`Transcribing ${name}…`);
+    hearing.add(path);
+    let text;
+    try {
+      text = await call('transcribe_recording', { path });
+    } catch (e) {
+      return setMessage(`${name}: ${e}`);
+    } finally {
+      hearing.delete(path);
+    }
+    await enqueue(async () => {
+      if (!teardown) return; // the vault was closed
+      syncFromEditor();
+      const reading = mode !== 'edit';
+      if (note.id === id && note.content.includes(tag) && !(reading && stage.current)) {
+        if (reading) enterEdit();
+        if (mode === 'edit' && view) {
+          const end = view.state.doc.toString().indexOf(tag) + tag.length;
+          view.dispatch({ changes: { from: end, insert: `\n\n${text}` } });
+          if (reading) await exitEdit();
+          return setMessage(`Transcribed ${name}.`);
+        }
+      }
+      // what was for a locked note is not written where anyone can read it
+      if (locked) return setMessage(`${name} was not transcribed into the locked note, which was left. Drop it there again.`);
+      const kept = await call('import_recording', { path, text });
+      await refreshSidebar();
+      setMessage(kept.created ? `The note ${name} was dropped on was left: its transcript is the note “${kept.title}”.` : `${name} is already in the vault, as “${kept.title}”.`);
+    });
+  }
+
   /** What the note holds is saved first. The import itself is not waited for: a model may take minutes over a file. */
   async function startImport(paths) {
     syncFromEditor();
@@ -2217,12 +2286,15 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   }
 
   async function bringIn(paths) {
-    setMessage(paths.length === 1 ? `Importing ${paths[0].split(/[\\/]/).pop()}…` : `Importing ${paths.length} files…`);
+    setMessage(paths.length === 1 ? `Importing ${fileName(paths[0])}…` : `Importing ${paths.length} files…`);
     let done;
+    paths.forEach((p) => hearing.add(p));
     try {
       done = await importPaths({ dialogEl, call, paths });
     } catch (e) {
       return setMessage(String(e));
+    } finally {
+      paths.forEach((p) => hearing.delete(p));
     }
     if (!done) return setMessage('Import stopped.');
     // in its turn again: show what came in. With nothing to show, the note on show stays
@@ -2799,7 +2871,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       const paths = payload?.paths ?? [];
       if (capture || window.frameElement?.hidden || document.querySelector('dialog[open]')) return;
       if (!paths.length) void enqueue(startDoi);
-      else if (!libraryTakes(payload.position)) void enqueue(() => startImport(paths));
+      else if (!libraryTakes(payload.position)) void enqueue(() => dropFiles(paths, payload.position));
+    }],
+    ['transcribe:progress', ({ payload }) => {
+      if (hearing.has(payload?.path)) setMessage(`Transcribing ${fileName(payload.path)}… ${payload.done} done`);
     }],
     ['delete-note', fromMenu(deleteNote)],
     ['delete-vault', fromMenu(deleteVault)],

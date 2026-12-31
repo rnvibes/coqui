@@ -275,10 +275,13 @@ Drop files on the window, or use File ▸ _Import File…_. When it is done, a m
 | `.rana`, `.md`, `.org`, `.txt` | a note titled by its file name. A file that differs from the note of that name is asked about |
 | PDF, EPUB | a reference in the Library |
 | an image, `.html`, `.tid`, an Office file, a `.gguf` model | a note, made as the Files tab makes it |
+| a recording: `.m4a` (Voice Memos), `.mp3`, `.wav`, `.flac` | a note with a player and, under it, what is said in the recording |
 | any other text | marked up as Rana by the model of new chats where it recognizes the markup or structure, and otherwise kept as it is. Code, data and logs are always kept as they are |
 | any other binary | not taken, and the message says so |
 
 **Already there.** A file the vault holds is not made again: it is opened, and the message says it was skipped. Text is recognized by its contents, whatever it is now called, and a PDF or EPUB also when it has been moved or renamed. A PDF with the DOI and title of a reference you have joins that reference.
+
+**A recording.** It is transcribed on your computer; nothing is sent anywhere. This needs a speech model: put Qwen3-ASR and its `mmproj` file, both `.gguf`, in `~/Models`. Dropped on the text of a note you are editing, the player goes in there at once and the transcript under it when it is ready; you can go on writing. If you leave the note first, the transcript becomes a note of its own (for a locked note it is not kept: drop the recording there again). Read a transcript over: names are often misheard, and noise can be taken for words. A stretch the model could not follow is marked `[not understood, 2:00 to 4:00]`. The sound stays in its file, and the player stops working if the file is moved.
 
 **A DOI.** Drag a `doi.org` link (or any link or text that is one DOI) onto the window: doi.org is asked what it names, and the reference is added to the Library with its BibTeX fields. One the Library has already is opened instead. This sends the DOI to doi.org.
 

@@ -75,7 +75,7 @@ pub fn complete_path(typed: String) -> Vec<PathChoice> {
 }
 
 /// The note that is only the file `path`, as an `<image>`, `<audio>`, or `<video>` tag. None when the viewer has no tag for it.
-fn viewer_note(path: &str) -> Result<Option<String>, String> {
+pub(crate) fn viewer_note(path: &str) -> Result<Option<String>, String> {
     let mime = crate::media::mime_of(path);
     let (tag, label_attr) = if mime.starts_with("image/") {
         ("image", "alt")

@@ -38,6 +38,7 @@ mod llm;
 mod locked;
 mod template;
 mod thumbnail;
+mod transcribe;
 mod component;
 mod markdown;
 mod mcp;
@@ -256,6 +257,8 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             chromium::chromium_clip_note,
             import::import_file,
             import::import_dropped,
+            transcribe::transcribe_recording,
+            transcribe::import_recording,
             citation::doi::dragged_doi,
             citation::doi::reference_from_doi,
             import_text::drop_plan,

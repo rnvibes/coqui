@@ -1,7 +1,8 @@
 // A file dropped on the window or chosen in File ▸ Import, of any kind. The backend says where each goes (`drop_plan`):
 // text is scanned and applied (`import_text_scan`, `import_text_apply`; a file the vault already holds is skipped, and
 // one that differs from the note of its name is asked about here), a PDF or EPUB becomes a Library reference, a kind
-// with a routine of its own goes to `import_file`, and a binary with none is refused.
+// with a routine of its own goes to `import_file`, a recording is transcribed (`import_recording`), and a binary with
+// none is refused.
 
 import { el } from './dom.js';
 
@@ -122,8 +123,8 @@ export async function importPaths({ dialogEl, call, paths }) {
   for (const { path, route, reason } of routed) {
     try {
       if (route === 'refused') errors.push(`${baseName(path)}: ${reason}`);
-      else if (route === 'file') {
-        const note = await call('import_dropped', { path });
+      else if (route === 'file' || route === 'recording') {
+        const note = route === 'file' ? await call('import_dropped', { path }) : await call('import_recording', { path });
         if (note.created) applied.push({ path, action: 'new', id: note.id });
         else {
           skipped++;

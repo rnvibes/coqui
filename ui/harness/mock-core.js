@@ -405,10 +405,17 @@ const handlers = {
     M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
     return { title: 'amershi2019', created: true };
   },
+  transcribe_recording: ({ path }) => `What is said in ${path}.`,
+  import_recording: ({ path, text }) => {
+    const id = `heard-${path}`;
+    M.notes.set(id, { ...M.notes.values().next().value, id, title: `Heard ${path}`, content: text ?? `What is said in ${path}.`, content_type: 'text/vnd.coqui', tags: [], fields: [] });
+    return { id, title: `Heard ${path}`, created: true };
+  },
   import_dropped: ({ path }) => ({ id: `imported-${path}`, title: path, created: true }),
   // dropped and imported files: text by its extension, `.zip` refused, anything else a routine's
   drop_plan: ({ paths }) => paths.map((path) => /\.zip$/i.test(path)
     ? { path, route: 'refused', reason: 'a binary file of a kind Coqui does not take yet' }
+    : /\.(wav|mp3|flac|m4a)$/i.test(path) ? { path, route: 'recording', reason: null, tag: `<audio path="${path}"/>` }
     : { path, route: /\.(pdf|epub)$/i.test(path) ? 'source' : /\.(png|jpe?g|html)$/i.test(path) ? 'file' : 'text', reason: null }),
   import_text_scan: ({ paths }) => paths.map((path) => {
     const title = path.split('/').pop().replace(/\.[^.]*$/, '');

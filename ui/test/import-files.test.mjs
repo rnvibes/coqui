@@ -53,3 +53,17 @@ test('nothing chosen is no import', async () => {
   assert.deepEqual(await choosePaths(async () => null, false), []);
   assert.deepEqual(await choosePaths(async () => '/f', true), ['/f']);
 });
+
+test('a recording is transcribed into a note of its own, and that note is opened', async () => {
+  const calls = [];
+  const call = async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === 'drop_plan') return [{ path: '/a/take.m4a', route: 'recording', tag: '<audio path="/a/take.m4a"/>' }];
+    if (cmd === 'import_recording') return { id: 'n1', title: 'take', created: true };
+    throw new Error('unexpected ' + cmd);
+  };
+  const done = await importPaths({ dialogEl: null, call, paths: ['/a/take.m4a'] });
+  assert.deepEqual(calls[1], ['import_recording', { path: '/a/take.m4a' }]);
+  assert.equal(done.openId, 'n1');
+  assert.equal(done.summary, 'Imported 1.');
+});

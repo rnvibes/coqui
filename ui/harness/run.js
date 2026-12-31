@@ -15,6 +15,7 @@ import { runReplaceChecks } from './replace.js';
 import { runLandingChecks } from './landing.js';
 import { runQuitChecks } from './quit.js';
 import { runEscapeChecks } from './escape.js';
+import { runTranscribe } from './transcribe.js';
 
 const params = new URLSearchParams(location.search);
 const suite = params.get('suite') || 'checks';
@@ -34,8 +35,8 @@ function show(lines) {
 const links = 'other suites: ?suite=checks, ?suite=recording, ?suite=fuzz&seed=1&steps=60';
 
 async function main() {
-  if (suite === 'landing' || suite === 'escape' || suite === 'quit' || suite === 'replace' || suite === 'title-tree' || suite === 'checks' || suite === 'fuzz' || suite === 'capture' || suite === 'wysiwyg' || suite === 'live' || suite === 'seam' || suite === 'repl') {
-    const checks = suite === 'landing' ? await runLandingChecks() : suite === 'escape' ? await runEscapeChecks() : suite === 'quit' ? await runQuitChecks() : suite === 'replace' ? await runReplaceChecks() : suite === 'title-tree' ? await runTitleTreeChecks() : suite === 'repl' ? await runReplChecks() : suite === 'wysiwyg' ? await runWysiwygChecks() : suite === 'live' ? await runLiveChecks() : suite === 'seam' ? await runSeamChecks() : suite === 'capture' ? await runCaptureChecks() : suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
+  if (suite === 'transcribe' || suite === 'landing' || suite === 'escape' || suite === 'quit' || suite === 'replace' || suite === 'title-tree' || suite === 'checks' || suite === 'fuzz' || suite === 'capture' || suite === 'wysiwyg' || suite === 'live' || suite === 'seam' || suite === 'repl') {
+    const checks = suite === 'transcribe' ? await runTranscribe() : suite === 'landing' ? await runLandingChecks() : suite === 'escape' ? await runEscapeChecks() : suite === 'quit' ? await runQuitChecks() : suite === 'replace' ? await runReplaceChecks() : suite === 'title-tree' ? await runTitleTreeChecks() : suite === 'repl' ? await runReplChecks() : suite === 'wysiwyg' ? await runWysiwygChecks() : suite === 'live' ? await runLiveChecks() : suite === 'seam' ? await runSeamChecks() : suite === 'capture' ? await runCaptureChecks() : suite === 'fuzz' ? await runFuzz(Number(params.get('seed') || 1), Number(params.get('steps') || 60)) : await runChecks();
     const failed = checks.filter((c) => !c[1]);
     show([
       [`checks: ${checks.length - failed.length} passed, ${failed.length} failed`, failed.length ? 'fail' : 'pass'],

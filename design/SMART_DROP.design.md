@@ -6,7 +6,8 @@ Drop a file anywhere in Coqui and it does the obvious thing for what the file is
 the backend (`drop_plan` in `src-tauri/src/import_text.rs`, `import_dropped` in `import.rs`, the page side in
 `ui/import-files.js` and `ui/note.js`), and File ▸ Import takes the same route. Text with no routine of its own is
 marked up by the model of new chats (`src-tauri/src/refine.rs`). A dragged DOI link becomes a reference
-(`src-tauri/src/citation/doi.rs`), which is part of stage 3. Not built: the editor column (inserting at the drop
+(`src-tauri/src/citation/doi.rs`), which is part of stage 3. A recording is transcribed
+(`src-tauri/src/transcribe.rs`), and is the one kind the editor column is built for. Not built, for the other kinds: the editor column (inserting at the drop
 point), the hover label, `ui/smart-drop.js` as the one listener, and the Library zone registering with it.
 
 ## Today
@@ -31,6 +32,7 @@ The rule: **dropping on the text you are writing inserts something there; droppi
 | `.rana .txt .md .org`        | import, insert `[[Title]]`        | import (same questions as File ▸ Import), opened |
 | PDF, EPUB                    | make the reference, insert a link | make the reference, open it            |
 | HTML, `.tid`, Office files   | import, insert `[[Title]]`        | import, opened                         |
+| recording                    | insert a player, then the transcript under it | note with both, opened |
 | `.gguf`                      | model note, insert `[[Title]]`    | model note, opened                     |
 | folder                       | refused, with a message           | as File ▸ Import Folder                |
 | anything else                | refused, naming the file          | the same                               |

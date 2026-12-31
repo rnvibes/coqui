@@ -40,8 +40,8 @@ fn reads_as_text(path: &Path) -> std::io::Result<bool> {
     Ok(utf8 && !head.contains(&0))
 }
 
-/// Where a path goes: `folder` and `text` are imported here, `file` by `import_file`, `source` by the Library, and
-/// `refused` nowhere (with why).
+/// Where a path goes: `folder` and `text` are imported here, `file` by `import_file`, `source` by the Library,
+/// `recording` is transcribed (see `transcribe`), and `refused` goes nowhere (with why).
 fn route_of(path: &Path) -> (&'static str, Option<String>) {
     let name = path.to_string_lossy();
     if path.is_dir() {
@@ -52,6 +52,8 @@ fn route_of(path: &Path) -> (&'static str, Option<String>) {
         ("text", None)
     } else if crate::pdf::is_pdf(&name) || crate::epub::is_epub(&name) {
         ("source", None)
+    } else if crate::transcribe::is_recording(path) {
+        ("recording", None)
     } else if crate::import::importable(&name) {
         ("file", None)
     } else {
@@ -68,6 +70,8 @@ pub struct Routed {
     pub path: String,
     pub route: &'static str,
     pub reason: Option<String>,
+    /// For a recording, the tag that plays it.
+    pub tag: Option<String>,
 }
 
 /// What becomes of each dropped or chosen path.
@@ -77,7 +81,13 @@ pub fn drop_plan(paths: Vec<String>) -> Vec<Routed> {
         .into_iter()
         .map(|path| {
             let (route, reason) = route_of(Path::new(&path));
-            Routed { path, route, reason }
+            if route != "recording" {
+                return Routed { path, route, reason, tag: None };
+            }
+            match crate::files::viewer_note(&path) {
+                Ok(tag) => Routed { path, route, reason, tag },
+                Err(e) => Routed { path, route: "refused", reason: Some(e), tag: None },
+            }
         })
         .collect()
 }
@@ -151,7 +161,7 @@ fn made_from(conn: &Connection, id: &str, fields: &[FieldIn]) -> Result<bool, St
 }
 
 /// The title of a note, other than `but`, made from the file of this checksum: the same file under another name.
-fn held_as(conn: &Connection, hash: &str, but: Option<&str>) -> Result<Option<String>, String> {
+pub(crate) fn held_as(conn: &Connection, hash: &str, but: Option<&str>) -> Result<Option<String>, String> {
     conn.query_row(
         "SELECT n.title FROM note_field f JOIN notes n ON n.id = f.note_id WHERE f.name = ?1 AND f.value_text = ?2 AND n.id <> ?3 ORDER BY n.created LIMIT 1",
         [CAPTURED_SHA256, hash, but.unwrap_or("")],
