@@ -93,6 +93,7 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
             "Common gotchas",
             "Dune",
             "Hotkeys",
+            "How to make charts",
             "How to read feeds",
             "How to share notes with an AI",
             "How to use notes",

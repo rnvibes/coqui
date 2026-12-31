@@ -327,6 +327,7 @@ mod tests {
                 "Beta",
                 "Common gotchas",
                 "Hotkeys",
+                "How to make charts",
                 "How to read feeds",
                 "How to share notes with an AI",
                 "How to use notes",

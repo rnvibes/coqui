@@ -132,6 +132,14 @@ pub const BUILTINS: &[Builtin] = &[
         tags: &[HELP_TAG],
     },
     Builtin {
+        id: "builtin:how-to-make-charts",
+        title: "How to make charts",
+        content: include_str!("../../docs/How to make charts.rana"),
+        content_type: crate::content_type::NOTE,
+        fields: &[],
+        tags: &[HELP_TAG],
+    },
+    Builtin {
         id: "builtin:how-to-read-feeds",
         title: "How to read feeds",
         content: include_str!("../../docs/How to read feeds.rana"),
@@ -681,6 +689,7 @@ mod tests {
                 "Common gotchas",
                 "Hotkeys",
                 "How WYSIWYG mode works",
+                "How to make charts",
                 "How to read feeds",
                 "How to share notes with an AI",
                 "How to use notes",
@@ -869,7 +878,7 @@ mod tests {
     fn the_help_guides_are_tagged_parse_cleanly_and_link_only_to_notes_that_exist() {
         let conn = crate::db::open_scratch().unwrap();
         seed(&conn).unwrap();
-        assert_eq!(help().count(), 8);
+        assert_eq!(help().count(), 9);
         for b in help() {
             let parsed = crate::markup::parse_full(b.content);
             assert!(parsed.errors.is_empty(), "{}: {:?}", b.title, parsed.errors);
