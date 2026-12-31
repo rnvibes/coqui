@@ -7,7 +7,7 @@ A note is locked while you read it. Unlock it and you edit it in place, as it lo
 | the lock at the left of the note's header               | unlocks the note                                           |
 | the open lock, in the same place                        | saves the note and locks it                                |
 | `i` or `A` in view mode, `:wysiwyg` (`:wy`), `:e Title` | unlock it too                                              |
-| the `</>` beside the lock, `:source`                    | the note as the plain Rana text it is written in, and back |
+| the `</>` beside the lock, Cmd+Shift+I, `:source`       | the note as the plain Rana text it is written in, and back |
 | Esc Esc                                                 | saves and locks, as always                                 |
 
 ## What it looks like unlocked

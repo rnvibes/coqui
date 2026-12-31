@@ -98,7 +98,7 @@ export function createNoteHeader({ host, viewEl, textEl, menuItems, sessionActio
   if (onUnlock) lock.addEventListener('click', () => onUnlock());
 
   // Beside it: the note as the Rana text it is written in, for a note written in Rana.
-  const source = el('button', '', { type: 'button', className: 'note-header-btn note-source', title: 'The note as plain Rana text (:source)', ariaLabel: 'Plain Rana text', hidden: true });
+  const source = el('button', '', { type: 'button', className: 'note-header-btn note-source', title: 'The note as plain Rana text (Cmd+Shift+I)', ariaLabel: 'Plain Rana text', hidden: true });
   source.append(icon('code'));
   if (onSource) source.addEventListener('click', () => onSource());
 

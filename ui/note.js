@@ -19,6 +19,7 @@ import { highlightBlocks } from './lang/code.js';
 import { showFullScreenError } from './full-screen-error.js';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
+import { keymap } from '@codemirror/view';
 import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 
@@ -1544,7 +1545,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   function paintWriting() {
     const isSource = !live && !wysiwyg;
     sourceButton.setAttribute('aria-pressed', String(isSource));
-    sourceButton.title = isSource ? 'The note as its page (:source)' : 'The note as plain Rana text (:source)';
+    sourceButton.title = isSource ? 'The note as its page (Cmd+Shift+I)' : 'The note as plain Rana text (Cmd+Shift+I)';
     if (!view) return;
     view.dispatch({ effects: writing.reconfigure(writingExtension()) });
     view.measure(); // its lines are of another height now: the numbers beside them go by it
@@ -1713,6 +1714,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         editable.of(EditorView.editable.of(mode === 'edit')),
         noteEditorExtensions({ contentType: note.content_type, call, setup: setup.of(basicSetup), language: language.of(languageFor(note.content_type)) }),
         writing.of(writingExtension()),
+        // the source button's key; Quick Capture has no such button
+        capture ? [] : Prec.highest(keymap.of([{ key: 'Mod-Shift-i', preventDefault: true, run: () => (enqueue(toggleSource), true) }])),
         Prec.highest(
           EditorView.domEventHandlers({
             beforeinput: blockNonInsert,
@@ -2626,6 +2629,11 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (capture || mode !== 'view') return;
     if (e.target.closest && e.target.closest('input, textarea, select, dialog, .cm-editor')) return;
     if (handleVimScroll(e, viewEl)) return;
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      if (!note.lock || note.lock === 'open') enqueue(toggleSource);
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'i') {
       e.preventDefault();
