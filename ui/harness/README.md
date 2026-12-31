@@ -19,6 +19,10 @@ Then open one of:
 - `http://localhost:1430/harness/run.html?suite=seam`: unlocking a note and locking it again moves nothing: every block, the lock and the well are where they were
 - `http://localhost:1430/harness/run.html?suite=repl`: the REPL's box as a terminal's: Enter that waits for the parentheses, Tab, Ctrl-C, Ctrl-L, and every session's history with Ctrl-R (see `docs/How to use the REPL.rana`)
 - `http://localhost:1430/harness/run.html?suite=transcribe`: a recording dropped on the text being written, on a note then locked or left, and on a note being read
+
+Keep the page in view while a suite runs. A hidden page (the Browser pane behind another window, a tab in the background)
+has its timers slowed to a crawl: timing checks fail and a suite can seem never to finish. The results then start with a
+warning, and `window.__harness.hidden` is true; show the page and run it again.
 - `http://localhost:1430/harness/run.html?suite=quit`: `:q` / `:quit` ask the app to close, and logging out of a vault (what the first close does) saves the note on show, or asks first for a scratch vault
 - `http://localhost:1430/harness/run.html?suite=fuzz&seed=7&steps=80`: a seeded run of random actions (type, retitle, tag, save, open, delete, extract, switch tabs), with the fake backend sometimes slow or failing; after each one the page must still make sense. The same seed and steps replay the same run, so a failure comes with its seed. A suite takes a few seconds per ten steps
 

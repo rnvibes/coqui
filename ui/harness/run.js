@@ -22,7 +22,21 @@ const suite = params.get('suite') || 'checks';
 const results = document.getElementById('results');
 const ids = (value) => value.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>');
 
+// A page that is hidden (the Browser pane behind another window, a tab in the background) has its timers slowed to a
+// crawl, and the suites wait on timers: they then fail on timing, or seem never to finish. Say so while it runs, at the
+// top of the results, and in `window.__harness.hidden`.
+const HIDDEN = 'this page was hidden while it ran, so its timers were slowed: timing checks may fail and a suite may seem never to finish. Show the page and run it again.';
+let hidden = false;
+const noteHidden = () => {
+  if (!document.hidden || hidden) return;
+  hidden = true;
+  if (!window.__harness?.done) results.textContent = `running… (${HIDDEN})`;
+};
+document.addEventListener('visibilitychange', noteHidden);
+noteHidden();
+
 function show(lines) {
+  if (hidden) lines = [[`warning: ${HIDDEN}`, 'fail'], ...lines];
   results.replaceChildren();
   for (const [text, cls] of lines) {
     const line = document.createElement('div');
@@ -44,7 +58,7 @@ async function main() {
       ['', ''],
       [links, ''],
     ]);
-    window.__harness = { done: true, suite, failed: failed.length, checks };
+    window.__harness = { done: true, hidden, suite, failed: failed.length, checks };
     return;
   }
 
@@ -52,7 +66,7 @@ async function main() {
   if (params.get('record')) {
     await fetch('/__record', { method: 'POST', body: `${JSON.stringify(recording, null, 1)}\n` });
     show([[`recorded ${recording.length} steps into expected.json`, 'pass'], ['', ''], [links, '']]);
-    window.__harness = { done: true, suite, failed: 0, recorded: recording.length };
+    window.__harness = { done: true, hidden, suite, failed: 0, recorded: recording.length };
     return;
   }
   const expected = await (await fetch('./expected.json')).json();
@@ -72,10 +86,10 @@ async function main() {
     lines.push([`FAIL  expected ${expected.length} steps, got ${recording.length}`, 'fail']);
   }
   show([[`recording: ${recording.length - failed} of ${recording.length} steps match, ${failed} differ`, failed ? 'fail' : 'pass'], ...lines, ['', ''], [links, '']]);
-  window.__harness = { done: true, suite, failed };
+  window.__harness = { done: true, hidden, suite, failed };
 }
 
 main().catch((e) => {
   show([[`harness error: ${e && e.stack ? e.stack : e}`, 'fail']]);
-  window.__harness = { done: true, suite, failed: 1, error: String(e) };
+  window.__harness = { done: true, hidden, suite, failed: 1, error: String(e) };
 });

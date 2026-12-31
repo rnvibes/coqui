@@ -28,6 +28,7 @@ async function nextDay() {
 
 export async function runLandingChecks() {
   const out = [];
+  window.__checks = out; // read as it goes, when a step never finishes
   const check = (name, ok, detail = '') => out.push([name, Boolean(ok), ok ? '' : JSON.stringify(detail)]);
   await wait(500);
   const first = today();
