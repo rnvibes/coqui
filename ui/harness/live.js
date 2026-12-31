@@ -316,5 +316,29 @@ export async function runLiveChecks() {
   await escEsc();
   await wait(200);
   check('Esc Esc: back to the view, saved', !editing(), editing());
+
+  // a row typed at the end of a table: the table is text while it is written, not its last drawing with the new
+  // text beside it, until the backend has caught up
+  const ROWS = 'Rows\n\n| a | b |\n|---|---|\n| 1 | 2 |';
+  seed('TR', 'Rowed', ROWS);
+  await command('edit Rowed');
+  await wait(400);
+  check('the table at the end is drawn while the cursor is away from it', Boolean($('#note-edit .cm-live-part-block table')), lines());
+  await cursor(ROWS.length);
+  await wait(400);
+  const drawnTable = () => Boolean($('#note-edit .cm-live-part table'));
+  const typeAt = (insert) => editor().dispatch({ changes: { from: doc().length, insert }, selection: { anchor: doc().length + insert.length }, userEvent: 'input.type' });
+  typeAt('\n|');
+  await wait(20);
+  const afterEnter = { drawn: drawnTable(), lines: lines() };
+  typeAt(' 5');
+  await wait(20);
+  const afterTyping = { drawn: drawnTable(), lines: lines() };
+  check('a new row under the last: the table stays text', !afterEnter.drawn && afterEnter.lines.includes('|'), afterEnter);
+  check('and as the row is typed, nothing is drawn beside it', !afterTyping.drawn && afterTyping.lines.includes('| 5'), afterTyping);
+  await wait(400);
+  check('once the backend has caught up, it is still text where the cursor is', !drawnTable() && lines().includes('| 5'), lines());
+  await escEsc();
+  await wait(200);
   return out;
 }

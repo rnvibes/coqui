@@ -582,8 +582,11 @@ export function partsField(widget = () => undefined) {
     update(value, tr) {
       let { parts } = value;
       if (tr.docChanged) {
-        // a part goes along with the text around it, and is drawn as it was until its own text changes
+        // a part goes along with the text around it, and is drawn as it was until its own text changes. One the change
+        // touches, at an edge too, is text until the backend says what it is now: what is typed at its end may be more
+        // of it (a row under a table), and the old drawing would stand beside it, the cursor just past what it covered
         parts = parts
+          .filter((p) => !tr.changes.touchesRange(p.from, p.to))
           .map((p) => ({ ...p, from: tr.changes.mapPos(p.from, 1), to: tr.changes.mapPos(p.to, -1) }))
           .filter((p) => p.to > p.from && tr.state.sliceDoc(p.from, p.to) === p.text);
       }
