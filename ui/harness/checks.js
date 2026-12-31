@@ -208,6 +208,49 @@ export async function runChecks() {
   await command('close');
   await wait(100);
 
+  // News: the headlines under the note; new ones never move a line being read; Keep makes a note
+  const heads = () => $$('.headlines .headline').map((h) => h.textContent);
+  const hl = (id, t) => ({ id, title: t, link: `https://example.org/${id}`, published: '2026-03-16 14:30:00 UTC', source: 'Paper' });
+  await command('news');
+  await wait(250);
+  check('news: with no headlines it says how to have some', $('.headlines-empty') && title() === 'News', view());
+  M().nextHeadlines = [hl('h1', 'One <b>bold</b>'), hl('h2', 'Two')];
+  await command('news');
+  await wait(250);
+  check('news: the first are drawn as they come, as text and not HTML', heads().join('|') === 'One <b>bold</b>|Two' && !$('.headlines b'), heads());
+  $('.headline-keep').focus();
+  M().nextHeadlines = [hl('h3', 'Three'), hl('h1', 'One <b>bold</b>')];
+  M().delay.fetch_headlines = () => 200;
+  await command('news');
+  await wait(120);
+  $('.headline-keep').focus();
+  await wait(300);
+  delete M().delay.fetch_headlines;
+  check('news: a line being read is not moved by new ones', heads().join('|') === 'One <b>bold</b>|Two', heads());
+  document.activeElement.blur();
+  await command('news');
+  await wait(250);
+  check('news: which are there the next time', heads().join('|') === 'Three|One <b>bold</b>', heads());
+  M().calls.length = 0;
+  $('.headlines .headline').click();
+  await wait(50);
+  check('news: a headline opens in the browser, once', M().calls.filter((c) => c[0] === 'open_external').map((c) => c[1].url).join() === 'https://example.org/h3', M().calls);
+  $('.headline-keep').click();
+  await wait(100);
+  check('news: Keep makes a note of it and the button goes', M().notes.has('h3') && $$('.headline-keep').length === 1 && $('.headlines li').classList.contains('kept'), [...M().notes.keys()]);
+  $('.headlines .headline').click();
+  await wait(250);
+  check('news: and its line then opens the note', title() === 'Three', title());
+  M().notes.set('fd', { id: 'fd', title: 'A feed', content: '', content_type: 'text/vnd.coqui', tags: ['feed'], fields: [{ name: 'url', text: 'https://example.org/feed.xml' }] });
+  await command('open A feed');
+  await wait(250);
+  $('.feed-news').click();
+  await wait(100);
+  check('news: a feed is put in News from its note', M().newsFeeds.has('fd') && $('.feed-news').getAttribute('aria-pressed') === 'true', $('.feed-bar')?.textContent);
+  for (const id of ['news', 'h3', 'fd']) M().notes.delete(id);
+  await command('close');
+  await wait(100);
+
   // a path being typed in an <image> is completed from the folder; Tab takes one, and a folder opens the list again
   setDoc('<image path="/Pi');
   editor().dispatch({ selection: { anchor: editor().state.doc.length } });

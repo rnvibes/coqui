@@ -447,6 +447,27 @@ const handlers = {
     if (had) return { note: { ...had }, saved: true };
     return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [{ name: 'icon', text: 'icon:notebook', when: null }] }, saved: false };
   },
+  open_news: () => {
+    if (![...M.notes.values()].some((n) => n.fields.some((f) => f.name === 'coqui:headlines'))) M.notes.set('news', { id: 'news', title: 'News', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: 'coqui:headlines', text: 'true' }] });
+    return { ...M.notes.get('news') };
+  },
+  headlines: () => (M.headlines || []).map((h) => ({ ...h, kept: M.notes.has(h.id) })),
+  fetch_headlines: () => {
+    if (!M.nextHeadlines) return false;
+    M.headlines = M.nextHeadlines;
+    M.nextHeadlines = null;
+    return true;
+  },
+  keep_headline: ({ id }) => {
+    const h = M.headlines.find((x) => x.id === id);
+    M.notes.set(id, { id, title: h.title, content: '', content_type: 'text/vnd.coqui', tags: [], fields: [] });
+  },
+  news_feed: ({ note }) => ({ on: !!M.newsFeeds?.has(note), error: null }),
+  set_news_feed: ({ note, on }) => {
+    M.newsFeeds ??= new Set();
+    M.newsFeeds[on ? 'add' : 'delete'](note);
+    return { on, error: null };
+  },
   log_entry: ({ noteId, text }) => {
     const note = M.notes.get(noteId);
     if (!note) throw 'that note is gone';

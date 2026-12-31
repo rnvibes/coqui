@@ -2513,6 +2513,7 @@
     font-size: 0.9em;
   }
   .feed-bar .feed-status { opacity: 0.7; }
+  .feed-bar .feed-news[aria-pressed='true'] { color: var(--accent); }
   .feed-bar .feed-error { opacity: 1; color: var(--error, #c33); }
   .repl-composer {
     background: var(--bg-surface);

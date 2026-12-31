@@ -48,6 +48,7 @@ mod model_note;
 mod model_pool;
 mod model_setup;
 mod net;
+mod news;
 mod markup;
 use rana::node;
 mod ooxml;
@@ -191,6 +192,12 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             citation::prepare_citation,
             citation::update_citation_fields,
             feed::refresh_feed,
+            news::open_news,
+            news::headlines,
+            news::fetch_headlines,
+            news::keep_headline,
+            news::news_feed,
+            news::set_news_feed,
             files::list_dir,
             files::complete_path,
             files::view_file,

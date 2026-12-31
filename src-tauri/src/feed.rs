@@ -61,7 +61,7 @@ fn one_line(s: &str, max: usize) -> String {
 }
 
 /// A title the vault accepts: no `|`, brackets or quote (a link could not be written to it), on one line, and not too long.
-fn title_of(s: &str) -> String {
+pub(crate) fn title_of(s: &str) -> String {
     let t: String = one_line(s, MAX_TITLE).chars().map(|c| match c {
         '|' => '/',
         '[' => '(',
@@ -177,7 +177,7 @@ pub fn html_to_text(html: &str) -> String {
 // ------------------------------------------------------------------ dates and links
 
 /// A moment as a time field reads it: `2026-03-16 14:30:00 UTC`.
-fn field_time(ts: Timestamp) -> String {
+pub(crate) fn field_time(ts: Timestamp) -> String {
     ts.strftime("%Y-%m-%d %H:%M:%S UTC").to_string()
 }
 
@@ -418,7 +418,7 @@ fn value_text(raw: &str) -> String {
 
 /// Text to store as a text field: as it is, unless it would be read as a number, a date or true/false, or as quoted text,
 /// and then in quotes, which make it text.
-fn text_value(s: &str) -> String {
+pub(crate) fn text_value(s: &str) -> String {
     let one_line = one_line(s, 2000);
     match rana::fields::infer(&one_line) {
         rana::fields::FieldValue::Text(t) if t == one_line && !one_line.starts_with('"') => one_line,
@@ -430,7 +430,7 @@ fn field_of<'a>(note: &'a crate::note::NoteOut, name: &str) -> Option<&'a str> {
     note.fields.iter().find(|f| f.name == name).map(|f| f.text.trim()).filter(|t| !t.is_empty())
 }
 
-fn text_of(note: &crate::note::NoteOut, name: &str) -> Option<String> {
+pub(crate) fn text_of(note: &crate::note::NoteOut, name: &str) -> Option<String> {
     field_of(note, name).map(value_text).filter(|t| !t.is_empty())
 }
 
@@ -456,7 +456,7 @@ pub fn prepare(conn: &Connection, which: &str) -> Result<Job, String> {
     })
 }
 
-fn item_id(feed_id: &str, guid: &str) -> String {
+pub(crate) fn item_id(feed_id: &str, guid: &str) -> String {
     let mut h = Sha256::new();
     h.update(feed_id.as_bytes());
     h.update([0]);
@@ -464,7 +464,7 @@ fn item_id(feed_id: &str, guid: &str) -> String {
     format!("feed:{}", h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-fn title_taken(conn: &Connection, title: &str, id: &str) -> bool {
+pub(crate) fn title_taken(conn: &Connection, title: &str, id: &str) -> bool {
     conn.query_row("SELECT count(*) FROM notes WHERE title = ?1 AND id <> ?2", rusqlite::params![title, id], |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(true)
 }
 

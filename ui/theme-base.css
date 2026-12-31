@@ -283,3 +283,16 @@ aside.ui-callout:not(:has(> .ui-callout-title)) .ui-callout-body > :first-child 
 
 /* Citations */
 .ui-citation-error { color: var(--status-danger-ink); }
+
+/* the headlines of News, in the note's own type: where and when are quieter, and Keep is a bookmark in the margin of the
+   line pointed at, so it takes no room in the text */
+#note-view .headlines ul { margin: 0; padding: 0; list-style: none; }
+#note-view .headlines li { position: relative; margin: 0; padding: 0.3em 0; }
+#note-view .headlines a.headline { color: var(--text-main); text-decoration: none; }
+#note-view .headlines a.headline[href]:hover { text-decoration: underline; }
+#note-view .headlines .kept a.headline { color: var(--accent); }
+#note-view .headline-from { margin-left: 0.6em; color: var(--text-muted); font-size: 0.8em; }
+#note-view .headline-keep { position: absolute; left: -1.35em; top: 0.3em; margin: 0; padding: 0 0.2em; border: 0; background: none; box-shadow: none; color: var(--text-muted); font: inherit; line-height: inherit; cursor: pointer; opacity: 0; }
+#note-view .headlines li:hover .headline-keep, #note-view .headline-keep:focus-visible { opacity: 1; }
+#note-view .headline-keep:hover { color: var(--accent); }
+#note-view .headlines-empty { color: var(--text-muted); }

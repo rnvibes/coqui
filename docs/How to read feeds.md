@@ -13,10 +13,22 @@ Coqui can read RSS and Atom feeds. A feed is a note; what it brings are notes.
 
 The note for the feed also says when it was last fetched (`feed.fetched`) and, if the last try failed, why (`feed.error`).
 
+## News
+
+News lists the latest headlines of the feeds you choose, and saves none of them as notes.
+
+1. Open a feed's note and press **Show in News** under it. Pressing it again takes the feed out.
+2. `:news` opens the News note, made the first time. The newest 20 headlines are listed under whatever you write in it. A story two feeds have is listed once.
+3. A headline opens in the browser. The bookmark beside the line you point at keeps it: it makes a note of it with its link, source and date, and the headline then opens that note.
+
+Opening News fetches its feeds, each at most once an hour. New headlines never move a line you are reading: they are there the next time you open it. If a feed cannot be fetched its last headlines stay, and its note says why. Only the last set of each feed is kept, in the vault.
+
+A feed is fetched for News only at the address it had when you pressed **Show in News**. If the address changes, by your hand or an AI client's, the feed is out of News until you press it again.
+
 ## What keeps it safe
 
 The internet is reached from one place (`net.rs`), by a command the page runs on a note of yours. A script, the REPL, a chat
-and an MCP client cannot fetch anything, and nothing fetches by itself.
+and an MCP client cannot fetch anything. A feed is fetched when you press **Refresh feed**, or open News with that feed in it, and at no other time.
 
 - **Only `https`**, on port 443, with no user name or password in the address. The certificate is always checked.
 - **Only the public internet.** The name is looked up by the app and an address that is this machine, a private network, link-local (cloud metadata is there), multicast or reserved is refused, including an IPv4 address written inside an IPv6 one. The connection is made to the address that was checked, so a name that answers differently the second time gains nothing.

@@ -31,6 +31,7 @@ import { addImageThumbs } from './image-thumb.js';
 import { addImportButtons } from './import-button.js';
 import { addBakeButtons } from './bake-button.js';
 import { buildFeedBar, isFeed } from './feed-bar.js';
+import { buildHeadlines, isNews } from './news.js';
 import { buildModelBar, isModel } from './model-bar.js';
 import { addLogInputs, focusLogInput, logInputText } from './log-input.js';
 import { noteEditorExtensions } from './note-editor.js';
@@ -1154,10 +1155,16 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       else {
         const asked = performance.now();
         const html = await call('render', { content: note.content, contentType: note.content_type, noteId: note.id, ...(capture ? { draft: snapshot() } : {}) });
+        // read before the page is drawn, so the two are drawn at once
+        const news = !capture && isNews(note) ? await call('headlines').catch(() => []) : null;
         if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
         const drawing = performance.now();
         bodyEl.innerHTML = html;
         decorate(bodyEl);
+        if (news) {
+          bodyEl.append(headlinesOf(news));
+          void freshHeadlines(ticket, news.length === 0);
+        }
         void unlockInPlace(ticket);
         // how long showing it took here, and in all, for Settings ▸ Vault ▸ Performance (perf.rs); never waited for
         const done = performance.now();
@@ -1214,12 +1221,32 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     }
   }
 
+  const headlinesOf = (news) => buildHeadlines(news, {
+    onKeep: (id) => call('keep_headline', { id }).then(() => { void refreshSidebar(); return true; }, (e) => { setMessage(String(e)); return false; }),
+    onOpen: (id) => enqueue(() => openById(id)),
+  });
+
+  /** News is open: the feeds whose time has come are asked. What is new is drawn only if no line is being read, or there
+   *  were none; otherwise it is there the next time News is opened. */
+  async function freshHeadlines(ticket, none) {
+    if (mode !== 'view' || !(await call('fetch_headlines').catch(() => false))) return;
+    const news = await call('headlines').catch(() => null);
+    const old = bodyEl.querySelector('.headlines');
+    if (!news || !old || ticket !== paintTicket || mode !== 'view') return;
+    const read = viewEl.scrollTop > 0 || old.matches(':hover') || old.contains(document.activeElement) || !(window.getSelection()?.isCollapsed ?? true);
+    if (none || !read) old.replaceWith(headlinesOf(news));
+  }
+
   // A feed note: the bar under it fetches the feed. The backend does the fetching and writes what is new as notes; this page
   // reads the feed note again, which says when it was fetched and how it went.
   function paintFeedBar() {
     footerEl.querySelector('.feed-bar')?.remove();
     if (mode !== 'view' || stage.current || !isFeed(note)) return;
-    footerEl.prepend(buildFeedBar(note, () => enqueue(() => refreshFeed())));
+    const id = note.id;
+    footerEl.prepend(buildFeedBar(note, () => enqueue(() => refreshFeed()), {
+      state: () => call('news_feed', { note: id }).catch(() => null),
+      set: (on) => call('set_news_feed', { note: id, on }).catch((e) => { setMessage(String(e)); return null; }),
+    }));
   }
 
   // A model's note: the bar under it says how the model is, and loads it or lets it go. The backend keeps the model; this
@@ -2448,6 +2475,13 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     void refreshSidebar();
   }
 
+  /** `:news`: the note the headlines are under, made the first time. */
+  async function openNews() {
+    syncFromEditor();
+    if (!(await save())) return;
+    await showLoaded(await call('open_news'));
+  }
+
   /** `:journal` is today's journal, `:journal 2026-11-13` that day's: save this note, then show the day. */
   async function openJournal(date) {
     syncFromEditor();
@@ -2727,6 +2761,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     { name: 'open', short: 'o', run: (args) => openNote(args.join(' ')) },
     { name: 'edit', short: 'e', run: (args) => editTitled(args.join(' ')) },
     { name: 'journal', short: 'journal', run: (args) => openJournal(args[0] || '') },
+    { name: 'news', short: 'news', run: () => openNews() },
     { name: 'calendar', short: 'cal', run: (args) => openCalendar(args.join(' ')) },
     { name: 'chat', short: 'chat', run: () => newChat() },
     { name: 'model-setup', short: 'model-setup', run: () => setupModel() },
