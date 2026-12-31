@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTitle, titleCleanups } from '../title-spacing.js';
+import { cleanTitle, lastPart, titleCleanups, titleUnder } from '../title-spacing.js';
 
 test('a slash is written one way: tight or spaced, whatever spacing it had', () => {
   for (const t of ['Earth 2736/Nazghul/Ranks', 'Earth 2736 / Nazghul / Ranks', 'Earth 2736 /Nazghul  /  Ranks', ' Earth 2736/ Nazghul/Ranks ']) {
@@ -56,4 +56,20 @@ test('a vault’s renames leave locked, media and system notes, and never take a
   );
   assert.deepEqual(renames, [{ id: '1', from: 'A / B', to: 'A/B' }, { id: '8', from: 'F / G', to: 'F/G' }]);
   assert.deepEqual(taken, ['D / E', 'F /G']);
+});
+
+test('a note under another starts with its path, the mark written as the setting says', () => {
+  assert.equal(titleUnder('A/B/C', '/'), 'A/B/C/');
+  assert.equal(titleUnder('A / B', '/', 'tight'), 'A/B/');
+  assert.equal(titleUnder('A/B', '/', 'spaced'), 'A / B / ');
+  assert.equal(titleUnder('Plain', '/'), 'Plain/');
+  assert.equal(titleUnder('A:B', ':', 'spaced'), 'A:B:');
+});
+
+test('the last part of a path, and none for a title that is not one', () => {
+  assert.equal(lastPart('A/B/C', '/'), 'C');
+  assert.equal(lastPart('A / B / C d ', '/'), 'C d');
+  assert.equal(lastPart('A/B/', '/'), null);
+  assert.equal(lastPart('Plain', '/'), null);
+  assert.equal(lastPart('A/B', ''), null);
 });

@@ -21,6 +21,18 @@ export function cleanTitle(title, delimiter, spacing = DEFAULT_TITLE_SPACING) {
   return parts.join(spacing === 'spaced' ? ` ${delimiter} ` : delimiter);
 }
 
+/** What the title of a note under `title` starts with, in a tree split at `delimiter`: `A/B/C` gives `A/B/C/`. */
+export function titleUnder(title, delimiter, spacing = DEFAULT_TITLE_SPACING) {
+  const spaced = spacing === 'spaced' && CLEANED_DELIMITERS.includes(delimiter);
+  return `${cleanTitle(title.trim(), delimiter, spacing)}${spaced ? ` ${delimiter} ` : delimiter}`;
+}
+
+/** The last part of a title that is a path, as the tree shows it: `C` of `A/B/C`. Null when it is not one. */
+export function lastPart(title, delimiter) {
+  const parts = delimiter ? title.split(delimiter) : [];
+  return parts.length > 1 ? parts.at(-1).trim() || null : null;
+}
+
 /** Whether a listed note's title is one to clean: a note of the user's that can be renamed. */
 export function cleanable(n) {
   return !n.locked && !n.media && !n.system && !String(n.id).startsWith('builtin:') && !!n.title;

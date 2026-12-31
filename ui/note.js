@@ -37,7 +37,7 @@ import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
 import { SETTINGS_ID, SETTINGS_TITLE, applySettings, landing, loadSettings, titleSpacing } from './settings.js';
-import { CLEANED_DELIMITERS, cleanTitle, titleCleanups } from './title-spacing.js';
+import { CLEANED_DELIMITERS, cleanTitle, lastPart, titleCleanups, titleUnder } from './title-spacing.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -103,6 +103,7 @@ export function showNote(root, status, onLock, notice = '', capture = null) {
   let everSaved = false;
   let base = null; // the note as the vault had it when the page last read or saved it, with its `revision`
   let promise = null; // the title of a note started from a missing link, until it is saved
+  let begun = null; // { note, delimiter } of a New Tagged Note as it was started, until it is saved: the title is the path it is under
   let backTo = null; // the saved note last left for another: where Esc Esc goes from a new note nothing was written in
   let prefab = null; // a day's journal as it was made ({ title, content, tags, fields }), until something is written in it
   let view = null;
@@ -351,6 +352,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (note.lock === 'open') locks.opened(note.id);
     base = saved ? snapshot(n.revision) : null;
     promise = promised;
+    begun = null;
     prefab = made;
     setEditorText(note.content, { keepCursor, fresh });
     titleInput.value = note.title;
@@ -693,7 +695,8 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   function isBlank() {
     // a day's journal nobody has written in is not worth a row either
     const untouched = prefab && sameNote(note, { ...prefab, content_type: note.content_type });
-    return untouched || isBlankDraft(note, promise);
+    const asBegun = begun && sameNote(note, { ...begun.note, content_type: note.content_type });
+    return untouched || asBegun || isBlankDraft(note, promise);
   }
 
   /** The text a save is refused with when the note is not the one the page read (`CHANGED_SINCE` in note/mod.rs). */
@@ -778,7 +781,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (note.keyring) return; // taking a note out of its keyring is asked about, and not in the middle of writing
     if (note.id === SETTINGS_ID || note.title === SETTINGS_TITLE) return; // saving settings applies them: not half written
     const title = note.title.trim();
-    if (everSaved ? title !== (base?.title ?? '').trim() : !title || document.activeElement === titleInput) return;
+    if (everSaved ? title !== (base?.title ?? '').trim() : !title || onlyPath() || document.activeElement === titleInput) return;
     await save({ auto: true });
   }
 
@@ -807,7 +810,9 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       const name = note.title ? `“${note.title}”` : 'this note';
       if (!(await confirmDialog(`Take ${name} out of the keyring “${note.keyring}”?`, 'It becomes an ordinary note: searches, scripts and exports see what it says.', 'Take it out'))) return false;
     }
+    if (onlyPath()) note.title = titleInput.value = await freeTitle(`${note.title.trimEnd()}${/\s$/.test(begun.note.title) ? ' ' : ''}Note`);
     cleanOwnTitle(auto);
+    captionFromTitle();
     try {
       let saved;
       try {
@@ -822,6 +827,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       const wasTitled = everSavedTitle(base);
       base = saved;
       promise = null;
+      begun = null;
       prefab = null;
       setMessage(saved.copied ? `Yours was kept as “${saved.copied}”.` : '');
       // a note saved with no title is given one (`Note`, `Note/1`, ...): show the name it has
@@ -922,6 +928,30 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     if (clean === title) return;
     note.title = clean;
     titleInput.value = clean;
+  }
+
+  /** Whether a New Tagged Note has no name yet: its title is only the path it is under. */
+  const onlyPath = () => Boolean(begun?.delimiter) && note.title.trim() === begun.note.title.trim();
+
+  /**
+   * The caption of a New Tagged Note under a path is the last part of its title, unless it has one of its own. One that is
+   * the last part of a title follows it when the note is renamed.
+   */
+  function captionFromTitle() {
+    if (capture) return;
+    const field = note.fields.find((f) => f.name.trim() === 'caption');
+    const had = field?.text.trim() ?? '';
+    let caption = null;
+    if (!everSaved) {
+      if (begun?.delimiter && !had) caption = lastPart(note.title, begun.delimiter);
+    } else if (had && base && base.title !== note.title) {
+      const { notesDelimiter } = loadSidebarState(ui);
+      if (had === lastPart(base.title ?? '', notesDelimiter)) caption = lastPart(note.title, notesDelimiter);
+    }
+    if (!caption || caption === had) return;
+    if (field) field.text = caption;
+    else note.fields.push(fieldShape({ name: 'caption', text: caption }));
+    if (mode === 'edit' && !fieldsEl.contains(document.activeElement)) paintFields();
   }
 
   /**
@@ -2411,14 +2441,29 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     enterEdit();
   }
 
-  /** File ▸ New Note: save this note, then start a blank one in the editor, cursor on the title. */
-  async function newNote(withTags = []) {
+  /**
+   * New Tagged Note: a blank note tagged with this one. While the Notes tab shows titles as a tree, it is also under this
+   * one in it: its title starts as this one's path (`A/B/C/`), the cursor after it.
+   */
+  async function newTagged() {
+    const parent = note.title.trim();
+    const delimiter = loadSidebarState(ui).notesDelimiter || '';
+    await newNote([parent], delimiter && { title: titleUnder(parent, delimiter, titleSpacing()), delimiter });
+  }
+
+  /** File ▸ New Note: save this note, then start a blank one in the editor. `under` is the path its title starts with. */
+  async function newNote(withTags = [], under = null) {
     stage.close();
     if (!(await save())) return;
-    putOnPage({ ...blankNote(), tags: [...withTags] }, { saved: false });
+    putOnPage({ ...blankNote(under?.title), tags: [...withTags] }, { saved: false });
+    if (withTags.length) begun = { note: snapshot(), delimiter: under?.delimiter ?? '' };
     mode = 'view';
     viewEl.hidden = true;
-    enterEdit();
+    enterEdit(Boolean(under));
+    if (under) {
+      titleInput.setSelectionRange(titleInput.value.length, titleInput.value.length);
+      Vim.handleKey(getCM(view), 'i', 'user'); // the text is ready to be written in after the title
+    }
     await refreshSidebar();
   }
 
@@ -2434,7 +2479,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       openContextMenu(x, y, [
         { label: 'New Note', icon: 'note-pencil', act: () => enqueue(() => newNote()) },
         // tagged with this note, as Extract's note is (TiddlyWiki's "new here"): this note lists it among its tagged
-        { label: 'New Tagged Note', icon: 'tag', disabled: !note.title.trim(), act: () => enqueue(() => newNote([note.title.trim()])) },
+        { label: 'New Tagged Note', icon: 'tag', disabled: !note.title.trim(), act: () => enqueue(newTagged) },
         ...(picked ? [{ label: 'Extract', icon: 'hand-withdraw', disabled: note.lock, act: () => enqueue(() => (read ? extract('transclude', read) : extract('transclude', null, picked))) }] : []),
         '-',
         { label: 'Copy', icon: 'copy', title: picked ? 'Copy what is selected' : 'Copy the note’s text', act: () => enqueue(() => copyText(picked)) },

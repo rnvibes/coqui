@@ -174,5 +174,64 @@ export async function runTitleTreeChecks() {
   check('query changes do not dismiss unrelated stage content', closed === 0 && stageHost.textContent === 'Another stage page');
   host.remove();
   stageHost.remove();
+
+  // New Tagged Note: with the titles a tree, the new note is under the one it is tagged with
+  seed('ABC', 'A/B/C', 'the parent');
+  const tagged = async (from = 'A/B/C') => {
+    await command(`open ${from}`);
+    await wait(200);
+    const at = { bubbles: true, cancelable: true, clientX: 420, clientY: 60 };
+    $('#note-view .note-body').dispatchEvent(new MouseEvent('contextmenu', at));
+    await wait(50);
+    $$('.context-menu > button').find((b) => b.textContent.trim() === 'New Tagged Note').click();
+    await wait(300);
+  };
+  const box = () => $('input[name=title]');
+  const type = async (value) => {
+    box().value = value;
+    box().dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(30);
+  };
+  const byTitle = (t) => [...M().notes.values()].find((n) => n.title === t);
+  const caption = (n) => n?.fields.find((f) => f.name === 'caption')?.text;
+  await select('/');
+  await tagged();
+  check('new tagged note: its title starts as the path, the cursor after it', editing() && title() === 'A/B/C/' && document.activeElement === box() && box().selectionStart === 6 && box().selectionEnd === 6, title());
+  check('new tagged note: and the text is ready to be written in', $('#modeline').textContent.includes('INSERT'), $('#modeline').textContent);
+  const count = M().notes.size;
+  await escEsc();
+  await wait(300);
+  check('new tagged note: left as it was started, it is not kept', M().notes.size === count && title() === 'A/B/C', { size: M().notes.size, count, title: title() });
+  await tagged();
+  await type('A/B/C/D');
+  await escEsc();
+  await wait(400);
+  check('new tagged note: tagged, and its caption is the last part', byTitle('A/B/C/D')?.tags.join() === 'A/B/C' && caption(byTitle('A/B/C/D')) === 'D', byTitle('A/B/C/D'));
+  await command('edit A/B/C/D');
+  await wait(300);
+  await type('A/B/C/E');
+  await escEsc();
+  await wait(400);
+  check('new tagged note: the caption follows a rename', caption(byTitle('A/B/C/E')) === 'E', byTitle('A/B/C/E'));
+  seed('OWN', 'A/B/C/G', 'x');
+  M().notes.get('OWN').fields = [{ name: 'caption', text: 'Mine' }];
+  await command('edit A/B/C/G');
+  await wait(300);
+  await type('A/B/C/F');
+  await escEsc();
+  await wait(400);
+  check('new tagged note: a caption of its own stays', caption(byTitle('A/B/C/F')) === 'Mine', byTitle('A/B/C/F'));
+  await tagged();
+  setDoc('words');
+  await escEsc();
+  await wait(400);
+  check('new tagged note: written in with no name, it is a Note under the path', byTitle('A/B/C/Note')?.content === 'words', [...M().notes.values()].map((n) => n.title));
+  await select('');
+  await tagged();
+  check('new tagged note: with a flat list, no title', editing() && title() === '', title());
+  await type('Loose');
+  await escEsc();
+  await wait(400);
+  check('new tagged note: and no caption', byTitle('Loose')?.tags.join() === 'A/B/C' && caption(byTitle('Loose')) === undefined, byTitle('Loose'));
   return out;
 }

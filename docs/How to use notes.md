@@ -114,6 +114,11 @@ text and press a button to wrap it; press it again to take the format off. Point
 see what it writes. Cmd+B, Cmd+I and Cmd+U do the first three from the keyboard. Cmd+N starts a
 new note, and Cmd+S saves. The toolbar is there for notes written in Rana only.
 
+Right-click a note you are reading and choose **New Tagged Note** to start a note tagged with it. While the Notes tab shows
+titles as a tree (one of its *Title* marks is pressed), the new note is also under this one in the tree: from `A/B/C` its
+title starts as `A/B/C/`, with the cursor after it. Its `caption` field is then the last part of its title (`D` for
+`A/B/C/D`) unless you give it one, and follows that part when you rename the note. Left as it was started, it is not kept.
+
 **Edit ▸ Find** searches the note's text in the editor: **Find…** (Cmd+F) opens the search bar under it, **Find and
 Replace…** (Cmd+Option+F) opens it at the replace field, **Find Next** and **Find Previous** (Cmd+G, Cmd+Shift+G) go to the
 next match and the one before, and **Use Selection for Find** (Cmd+E) looks for what is selected. A note being read is
