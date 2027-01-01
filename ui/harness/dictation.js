@@ -215,6 +215,7 @@ export async function runDictation() {
   box().dispatch({ selection: { anchor: 10 } });
   box().focus();
   await wait(50);
+  check('note: its cursor is 3px wide, to be pointed at', getComputedStyle($('.cm-cursor-primary', box().dom)).borderLeftWidth === '3px', getComputedStyle($('.cm-cursor-primary', box().dom)).borderLeftWidth);
   M().saidLast = 'and the end.';
   await press();
   await say('is spoken');

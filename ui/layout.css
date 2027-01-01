@@ -2831,6 +2831,18 @@
     border-left-color: var(--accent) !important;
   }
 
+  /* in a note edited as its page it is also the record button (ui/dictation.js): wide enough to point at */
+  .cm-editor:is(.cm-live, .cm-wysiwyg):not(.cm-scheme-mode) .cm-cursor {
+    border-left-width: 3px !important;
+    margin-left: -1.5px !important;
+  }
+
+  /* room for half of it at the start of a line, which the edge would cut; the text stays where it is */
+  .cm-editor:is(.cm-live, .cm-wysiwyg) > .cm-scroller {
+    margin-left: -2px;
+    padding-left: 2px;
+  }
+
   .cm-editor .cm-fat-cursor {
     background: var(--accent) !important;
     color: var(--on-accent, var(--bg-surface)) !important;
