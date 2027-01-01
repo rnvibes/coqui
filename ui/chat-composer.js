@@ -195,7 +195,7 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
  * Supports:
  * - Previews of calls `@(...)` as they are typed (see lang/thumbnails.js): `@(image "Vegeta")` shows the image
  * - Pause (or play) and Stop in place of Send while an answer is written (`setTurn`)
- * - A record button: what you say is written in the box (see dictation.js)
+ * - The cursor is a record button: what you say is written in the box (see dictation.js)
  * - Live Vim mode toggle, kept with the page's state
  * - Cmd+V image paste -> editable note modal before saving to vault
  */
@@ -226,12 +226,12 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
   turnBtns.append(pauseBtn, stopBtn);
   const dictation = createDictation({
     call,
-    form,
-    getView: () => editorView,
-    onChange: () => { sendBtn.disabled = form.dataset.recording !== undefined; },
+    host: form,
+    allowed: () => !disabled, // the box is made anew when an answer ends
+    onChange: () => { sendBtn.disabled = dictation.busy(); },
     setMessage: (text) => setMessage?.(text),
   });
-  controls.append(vimSwitch, dictation.button, sendBtn, turnBtns);
+  controls.append(vimSwitch, sendBtn, turnBtns);
   form.append(editorHost, controls);
 
   let editorView = null;
@@ -245,7 +245,6 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
     sendBtn.hidden = disabled;
     turnBtns.hidden = !disabled;
     vimBtn.disabled = disabled;
-    dictation.allow(!disabled);
     pauseBtn.disabled = stopBtn.disabled = state === 'stopping';
     pauseBtn.replaceChildren(icon(paused ? 'play' : 'pause'));
     pauseBtn.title = paused ? 'Go on with the answer' : 'Pause the answer';
@@ -346,7 +345,7 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
       languageFor('text/vnd.coqui'),
       placeholder('Ask a question or paste a blob of text'),
       EditorView.lineWrapping,
-      dictation.follow,
+      dictation.extension,
       thumbnailPreviews('chat', call),
       EditorView.domEventHandlers({
         paste: onPaste,
@@ -383,9 +382,6 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
     el: form,
     setTurn,
     focus: () => editorView?.focus(),
-    destroy: () => {
-      dictation.destroy();
-      editorView?.destroy();
-    },
+    destroy: () => editorView?.destroy(),
   };
 }

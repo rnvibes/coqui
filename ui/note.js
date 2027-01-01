@@ -67,6 +67,7 @@ import { createModeline, mcpNotice } from './modeline.js';
 import { findAgain, openFind, selectedText } from './editor-find.js';
 import { wysiwyg as wysiwygMode } from './wysiwyg.js';
 import { drawWhole, live as liveMode } from './live.js';
+import { createDictation } from './dictation.js';
 
 let teardown = null;
 
@@ -414,6 +415,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       else visited.visit(place(), placeOf(n.id, saved, made));
       travelling = null;
     }
+    if (note.id !== n.id) dictation.giveUp(); // what is said for one note is not written in another
     const fresh = note.id !== n.id || (note.lock ?? null) !== (n.lock ?? null); // what was open is not to be undone back to
     note.lock = n.lock ?? null;
     note.keyring = n.keyring ?? null;
@@ -469,6 +471,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   async function showInView({ sidebar: refreshList = true } = {}) {
     mode = 'view';
     writeOn.giveUp();
+    dictation.giveUp();
     if (wysiwyg) setWysiwyg(false);
     setEditable(false);
     if (document.activeElement && document.activeElement !== panes?.frame()) document.activeElement.blur(); // the other pane keeps the keyboard
@@ -1887,6 +1890,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         capture ? [] : Prec.highest(keymap.of([{ key: 'Mod-Shift-i', preventDefault: true, run: () => (enqueue(toggleSource), true) }])),
         // the model writes the next sentence; in Quick Capture the key saves
         capture ? [] : [writeOn.extension, Prec.highest(keymap.of([{ key: 'Mod-Shift-Enter', preventDefault: true, run: writeOnHere }]))],
+        capture ? [] : dictation.extension,
         Prec.highest(
           EditorView.domEventHandlers({
             beforeinput: blockNonInsert,
@@ -1925,6 +1929,14 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       true,
     );
   }
+
+  // the cursor of a note edited as its page is a record button; the plain text has none
+  const dictation = createDictation({
+    call,
+    host: editorHost,
+    allowed: () => mode === 'edit' && !note.media && note.content_type === RANA && (live || wysiwyg),
+    setMessage: (text) => setMessage(text),
+  });
 
   /** Cmd+Shift+Enter: one more sentence at the cursor, by the model. */
   function writeOnHere(target) {
@@ -2138,6 +2150,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
 
   async function exitEdit() {
     if (capture) { syncFromEditor(); await showInView({ sidebar: false }); return; }
+    await dictation.finish();
     // a new note nothing was written in is not kept: Esc Esc backs out of it to the note that was on show before
     syncFromEditor();
     if (!everSaved && isBlank() && backTo) {
@@ -3190,6 +3203,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     stageEl.removeEventListener('scroll', onScroll);
     stage.close();
     writeOn.giveUp();
+    dictation.giveUp();
     if (view) view.destroy();
     teardown = null;
   };

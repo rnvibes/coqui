@@ -3063,24 +3063,52 @@
     opacity: 0.9;
   }
 
-  /* the record button: a red microphone, and a red square to stop it */
-  .llm-composer-controls .llm-record-btn {
-    padding: 0.3rem 0;
-    font-size: 1.15rem;
-    line-height: 1;
-    color: var(--recording);
-  }
+  :root { --recording: light-dark(#d1242f, #ff5a52); }
 
-  .llm-composer {
-    --recording: light-dark(#d1242f, #ff5a52);
-  }
-
-  .llm-composer[data-recording='live'] .llm-record-btn,
-  .llm-composer[data-recording='live'] .llm-record-btn:hover:not(:disabled) {
-    background: var(--recording);
-    border-color: var(--recording);
+  /* the cursor as a record button (ui/dictation.js): as narrow as the cursor and not seen, until the pointer rests on it */
+  .cm-mic {
+    position: absolute;
+    z-index: 5;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    display: grid;
+    place-items: center;
+    background: var(--accent);
     color: light-dark(#fff, #1a0505);
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0;
+    transform: scale(0.1, var(--cursor-high, 0.8));
+    pointer-events: none;
+    cursor: pointer;
+    transition: transform 0.2s ease-out, border-radius 0.2s ease-out, background-color 0.2s ease-out, opacity 0.2s ease-out;
   }
+
+  .cm-mic[hidden] { display: none; }
+  .cm-mic > i { opacity: 0; transition: opacity 0.2s ease-out; }
+  .cm-mic.shown > i { opacity: 1; }
+
+  .cm-mic.shown {
+    opacity: 1;
+    transform: none;
+    border-radius: 50%;
+    background: var(--recording);
+    pointer-events: auto;
+  }
+
+  .cm-mic:is([data-state='starting'], [data-state='finishing']) { opacity: 0.6; cursor: default; }
+  .cm-mic[data-state='live'] { animation: mic-breath 2.8s ease-in-out infinite; }
+
+  @keyframes mic-breath {
+    0%, 100% { box-shadow: 0 0 4px 0 color-mix(in srgb, var(--recording) 45%, transparent); }
+    50% { box-shadow: 0 0 14px 4px color-mix(in srgb, var(--recording) 55%, transparent); }
+  }
+
+  .cm-editor.cm-cursor-is-mic .cm-cursor-primary { visibility: hidden !important; }
 
   /* listening: the well has a red rim, and a red light around it that breathes. Over the aurora's, which is the model's */
   @keyframes recording-breath {
@@ -3095,7 +3123,9 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #note-view .llm-composer[data-recording='live'] .llm-composer-editor { animation: none; }
+    #note-view .llm-composer[data-recording='live'] .llm-composer-editor,
+    .cm-mic[data-state='live'] { animation: none; }
+    .cm-mic, .cm-mic > i { transition: none; }
   }
 
   /* while an answer is written, in Send's place: pause or play, and stop */

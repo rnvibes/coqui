@@ -1,6 +1,7 @@
-// The record button of a chat's box. What is said is the fake's (`M.said`, and `M.saidLast` when it is stopped).
+// The cursor as a record button, in a chat's box and in a note edited as its page. What is said is the fake's (`M.said`, and
+// `M.saidLast` when it is stopped).
 
-import { $, M, emit, key, message, wait } from './drive.js';
+import { $, M, command, editing, editor, emit, escEsc, key, message, seed, title, wait } from './drive.js';
 
 export async function runDictation() {
   const out = [];
@@ -11,32 +12,86 @@ export async function runDictation() {
   await wait(400);
 
   const form = () => $('#note-view .llm-composer');
-  const box = () => $('.cm-content', form()).cmTile.view;
+  let box = () => $('.cm-content', form()).cmTile.view; // the editor at hand: the chat's, then the note's
   const text = () => box().state.doc.toString();
   const cursor = () => box().state.selection.main.head;
-  const record = () => $('.llm-record-btn', form());
+  const mic = () => $('.cm-mic', box().dom);
+  const shown = () => mic().classList.contains('shown');
+  const listening = () => mic().dataset.state === 'live';
   const send = () => $('.llm-send-btn', form());
-  const sent = () => M().calls.filter((c) => (c.cmd ?? c[0]) === 'llm_chat').length;
+  const sent = () => M().calls.filter((c) => c[0] === 'llm_chat').length;
   const put = (doc, at) => box().dispatch({ changes: { from: 0, to: text().length, insert: doc }, selection: { anchor: at } });
   const say = async (words) => {
     M().said = [words];
     await wait(120);
   };
+  const place = () => {
+    const c = box().coordsAtPos(cursor());
+    return { x: c.left, y: (c.top + c.bottom) / 2 };
+  };
+  const mouse = (type, { x, y }, target = box().contentDOM, init = {}) => target.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, ...init }));
+  const hover = async () => {
+    const p = place();
+    mouse('mousemove', { x: p.x + 60, y: p.y });
+    mouse('mousemove', p);
+    await wait(250);
+  };
   const press = async () => {
-    record().click();
+    if (!listening()) await hover();
+    mic().click();
     await wait(150);
   };
   const glow = () => getComputedStyle($('.llm-composer-editor', form()));
 
-  const calm = glow().borderColor;
-  check('a microphone is beside Send', record()?.querySelector('.ph-microphone') && !record().disabled, form()?.innerHTML.slice(-400));
+  check('there is no button for it beside Send', form() && !form().querySelector('.llm-composer-controls .ph-microphone'), form()?.innerHTML.slice(-300));
+  put('some words here', 10);
+  box().focus();
+  await wait(50);
 
+  // when it is a microphone, and when it stays a cursor
+  mouse('mousemove', place());
+  await wait(300);
+  check('the pointer is on the cursor because it was just put there: it stays a cursor', !shown(), null);
+  mouse('mousemove', { x: place().x + 60, y: place().y });
+  mouse('mousemove', place());
+  await wait(50);
+  const early = shown();
+  mouse('mousemove', { x: place().x + 60, y: place().y });
+  await wait(250);
+  check('the pointer passing over it does nothing', !early && !shown(), { early });
+  await hover();
+  const timing = getComputedStyle(mic()).transition;
+  for (const a of mic().getAnimations()) a.finish(); // a pane nobody looks at does not move them
+  const r = mic().getBoundingClientRect();
+  const p = place();
+  check('resting on it, it is a round microphone, where the cursor was', shown() && mic().querySelector('.ph-microphone') && Math.abs(r.width - 22) < 1 && Math.abs((r.left + r.right) / 2 - p.x) < 2 && Math.abs((r.top + r.bottom) / 2 - p.y) < 2 && getComputedStyle(mic()).borderRadius === '50%', { shown: shown(), r, p });
+  check('and the cursor itself is not drawn meanwhile', getComputedStyle($('.cm-cursor-primary', box().dom)).visibility === 'hidden', null);
+  check('it takes 0.2 seconds, easing out', timing.includes('transform 0.2s ease-out'), timing);
+  mouse('mousemove', { x: p.x + 40, y: p.y });
+  await wait(20);
+  check('the pointer leaves: a cursor again', !shown(), null);
+  await hover();
+  key(box().contentDOM, 'Shift');
+  check('a key: a cursor again', !shown(), null);
+  await hover();
+  mouse('mousedown', place(), mic());
+  mouse('mousemove', { x: box().coordsAtPos(4).left, y: p.y }, document);
+  mouse('mouseup', { x: box().coordsAtPos(4).left, y: p.y }, document);
+  mic().click();
+  await wait(100);
+  check('a press that is dragged selects from the cursor, and does not record', !listening() && box().state.selection.main.from === 4 && box().state.selection.main.to === 10, { sel: box().state.selection.main, on: listening() });
+
+  // talking
+  put('', 0);
+  const calm = glow().borderColor;
   await press();
-  check('pressed, it is a stop button, and the box has a glow that moves', record().querySelector('.ph-stop') && glow().borderColor !== calm && glow().animationName === 'recording-breath', { border: glow().borderColor, anim: glow().animationName });
+  check('pressed, it is a stop button, and the box has a glow that moves', listening() && mic().querySelector('.ph-stop') && glow().borderColor !== calm && glow().animationName === 'recording-breath', { border: glow().borderColor, anim: glow().animationName });
   await say('First words.');
   check('what is said is in the box while you talk', text() === 'First words.', text());
   await say('Then more.');
   check('and the next phrase goes on in the same paragraph', text() === 'First words. Then more.', text());
+  const m = mic().getBoundingClientRect();
+  check('the stop button and the cursor go along with the words', cursor() === text().length && Math.abs((m.left + m.right) / 2 - place().x) < 12, { at: cursor(), m, p: place() });
   key(box().contentDOM, 'Enter');
   await wait(50);
   check('Enter and Send do nothing meanwhile', !sent() && send().disabled && text() === 'First words. Then more.', { sent: sent(), text: text() });
@@ -44,8 +99,8 @@ export async function runDictation() {
   M().saidLast = 'The end.';
   await press();
   check('stopped: the last of it is there, nothing is sent', text() === 'Typed: First words. Then more. The end.' && !sent(), text());
-  check('the cursor is at its end, in the box', cursor() === text().length && document.activeElement === box().contentDOM, { at: cursor(), of: text().length, focus: document.activeElement?.className });
-  check('the glow is gone, the microphone is back and Send works', glow().borderColor !== '' && glow().animationName !== 'recording-breath' && record().querySelector('.ph-microphone') && !send().disabled, glow().animationName);
+  check('the cursor is a cursor again, at its end, in the box', cursor() === text().length && document.activeElement === box().contentDOM && !shown(), { at: cursor(), of: text().length, focus: document.activeElement?.className, shown: shown() });
+  check('the glow is gone and Send works', glow().animationName !== 'recording-breath' && !send().disabled, glow().animationName);
   key(box().contentDOM, 'z', { metaKey: true, ctrlKey: !/Mac/.test(navigator.platform), keyCode: 90 });
   check('one undo takes back one phrase', text() === 'Typed: First words. Then more.', text());
 
@@ -55,6 +110,17 @@ export async function runDictation() {
   await press();
   await press();
   check('said in the middle of a text, it goes there, and the cursor after it', text() === 'before between after' && cursor() === 14, { text: text(), at: cursor() });
+
+  // by the keys
+  put('', 0);
+  M().saidLast = 'by key';
+  const keys = () => key(box().contentDOM, 'd', { metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), shiftKey: true, keyCode: 68 });
+  keys();
+  await wait(150);
+  const began = listening();
+  keys();
+  await wait(150);
+  check('Cmd+Shift+D starts it and stops it', began && text() === 'by key', { began, text: text() });
 
   // Vim: from normal mode, where the cursor is on the last letter
   $('.llm-vim-switch input', form()).click();
@@ -67,11 +133,12 @@ export async function runDictation() {
   await press();
   check('with Vim keys it goes after the letter the cursor is on, and you can type on', text() === 'abc def' && cursor() === 7 && box().cm?.state.vim.insertMode, { text: text(), at: cursor(), vim: box().cm?.state.vim?.insertMode });
   $('.llm-vim-switch input', form()).click();
+  box().focus();
 
   // what goes wrong is said, and what was there stays
   M().noMicrophone = 'Coqui may not use the microphone.';
   await press();
-  check('with no microphone it says so and is as it was', message().includes('may not use the microphone') && !record().disabled && !form().dataset.recording && text() === 'abc def', { msg: message(), text: text() });
+  check('with no microphone it says so and is as it was', message().includes('may not use the microphone') && !listening() && !form().dataset.recording && text() === 'abc def', { msg: message(), text: text() });
   delete M().noMicrophone;
   M().saidLast = '';
   M().saidMissed = true;
@@ -82,9 +149,58 @@ export async function runDictation() {
 
   // left while it listens
   await press();
+  const heard = listening();
   await emit('new-note');
   await wait(400);
-  check('when the chat is left the microphone goes off, and the note now open keeps the cursor', (M().dictation.cancelled || M().dictation.stopped) && !document.activeElement?.closest('.llm-composer'), M().dictation);
+  check('when the chat is left the microphone goes off, and the note now open keeps the cursor', heard && (M().dictation.cancelled || M().dictation.stopped) && !document.activeElement?.closest('.llm-composer'), { heard, d: M().dictation });
+
+  // a note, edited as its page
+  if (editing()) await escEsc();
+  seed('DIC', 'Spoken', 'First line\n\nlast line');
+  seed('DIC2', 'Other', 'untouched');
+  const kept = () => M().notes.get('DIC').content;
+  await command('open Spoken');
+  await wait(300);
+  key(document.body, 'i');
+  await wait(300);
+  box = editor;
+  box().dispatch({ selection: { anchor: 10 } });
+  box().focus();
+  await wait(50);
+  M().saidLast = 'and the end.';
+  await press();
+  await say('is spoken');
+  check('note: its cursor is a record button too', listening() && text() === 'First line is spoken\n\nlast line', { on: listening(), text: text() });
+  await press();
+  check('note: stopped, the cursor is after what was said', text() === 'First line is spoken and the end.\n\nlast line' && cursor() === text().indexOf('\n') && !shown(), { text: text(), at: cursor() });
+  M().saidLast = 'Said last.';
+  box().dispatch({ selection: { anchor: text().length } });
+  await press();
+  await escEsc();
+  await wait(400);
+  check('note: Esc Esc while it listens waits for the last words, and saves them', !editing() && kept().endsWith('last line Said last.') && M().dictation.stopped, kept());
+
+  // another note is opened: nothing said for the one is written in the other
+  key(document.body, 'i');
+  await wait(300);
+  await press();
+  const on = listening();
+  await emit('new-note');
+  M().said = ['stray words'];
+  await wait(400);
+  check('note: when another is opened the microphone goes off, and nothing is written in it', on && (M().dictation.cancelled || M().dictation.stopped) && !text().includes('stray') && !text().includes('Said last'), { on, text: text(), d: M().dictation });
+
+  // the plain text has none
+  await escEsc();
+  await command('open Other');
+  await wait(300);
+  key(document.body, 'i');
+  await wait(300);
+  key(editor().contentDOM, 'i', { metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), shiftKey: true, keyCode: 73 });
+  await wait(300);
+  box().focus();
+  await hover();
+  check('note: as plain Rana text its cursor is only a cursor', title() === 'Other' && editing() && !shown(), { title: title(), editing: editing(), shown: shown() });
   delete M().saidLast;
   return out;
 }

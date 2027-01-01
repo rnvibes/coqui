@@ -338,7 +338,7 @@ A model's note is one with a `model-file` field:
 
 The bar on the right of a chat is what that chat is set to; the gear at the end of the modeline shows it and puts it away. **Chat** is its title, which is changed there: links to the chat follow. The sparkle beside it has the chat's model title it from what was said; a chat with nothing in it keeps its title, and the model is not asked. **Thinking** is whether the model thinks before it answers, and **Reasoning effort**, which is there when it does, how hard: a model whose template takes no level pays it no mind. Max tokens and context window, left empty, are the model's own, shown in grey. **System prompt** is the chat's `system-prompt` as it is written: text, or calls such as `@(note "Some prompt")`, which are run each time the model is asked.
 
-**Speaking a message.** Press the red microphone beside the box of a chat and talk. The box glows red while Coqui listens, and your words are written in it at each pause, where the cursor was. The button is now a red square: press it to stop. The last words are written, the cursor is after them, and nothing is sent until you send it. It needs the same speech model as a recording (see Bringing in files), and the first words take longer while that is loaded. The sound stays on this Mac and is not kept. macOS asks once whether Coqui may use the microphone; that is changed in System Settings, under Privacy & Security, Microphone.
+**Speaking a message.** The cursor in the box of a chat is a record button: see *Speaking instead of typing* below. Nothing is sent until you send it.
 
 A chat note keeps more than the conversation: what the model thought, in a `<thought>` block (when `save-thoughts` says so), and each tool call it made with what came back, in a `<tool name="...">` block, both above the answer. They are the log of how it got there, and they stay in the note, but the model is not given them again: on the next question it is given only the questions and the answers (an answer that was all tool calls is given as `(no reply)`), and so is the model that titles the chat. Tool calls kept before the `<tool>` block, between `**tool call begin**` and `**tool call end**`, are left out the same way.
 
@@ -353,6 +353,17 @@ One model is in memory at a time: another is loaded once the first is done answe
 | `(model:status "Title")`                           | `unloaded`, `loading`, `loaded`, `busy`, or `failed: ` and why                      |
 | `(model:loaded? "Title")`                          | whether it is in memory                                                             |
 | `(model:load! "Title")`, `(model:unload! "Title")` | ask for it, without waiting. In a REPL, a chat or a tool; not in a page being drawn |
+
+## Speaking instead of typing
+
+In the box of a chat, and in a note you are editing as its page, the cursor is a record button. Rest the pointer on it and it turns into a red microphone. Press that and talk: your words are written there at each pause, and the button, now a stop button, goes along with them. Press it again to stop. The last words are written, and the cursor is after them. **Cmd+Shift+D** starts and stops it too.
+
+- **Just after a click** the pointer is on the cursor already, and it stays a cursor: move the pointer away and back. Typing makes it a cursor again, and dragging from it selects text.
+- **One undo** takes back one phrase.
+- **Leaving.** Esc Esc waits for the last words and saves them with the note. Opening something else turns the microphone off, and what was not written yet is dropped.
+- **Where it is not.** The plain Rana text of a note, notes of other types, and the inside of an `@(...)`.
+
+It needs the same speech model as a recording (see *Bringing in files* above), and the first words take longer while that is loaded. The sound stays on this Mac and is not kept. macOS asks once whether Coqui may use the microphone; that is changed in System Settings, under Privacy & Security, Microphone.
 
 ## Letting a chat run commands on this Mac
 
