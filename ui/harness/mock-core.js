@@ -407,7 +407,7 @@ const handlers = {
     M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
     return { title: 'amershi2019', created: true };
   },
-  // the microphone: what the suite puts in `M.said` is heard, and `M.saidLast` when it is stopped. A string is an error
+  // the microphone: what the suite puts in `M.said` is heard, and `M.saidLast` when it is stopped; `M.draft` is the phrase being said
   dictation_start: () => {
     if (M.noMicrophone) throw M.noMicrophone;
     M.dictation = { id: crypto.randomUUID(), stopped: false };
@@ -416,8 +416,11 @@ const handlers = {
   dictation_next: async () => {
     await new Promise((r) => setTimeout(r, 20));
     const text = (M.said ?? []).splice(0).join(' ');
-    if (!M.dictation.stopped) return { text, done: false, missed: false };
-    return { text: [text, M.saidLast].filter(Boolean).join(' '), done: true, missed: Boolean(M.saidMissed) };
+    const alarm = M.alarm ?? null;
+    M.alarm = null;
+    if (!M.dictation.stopped) return { text, said: text, draft: text ? null : M.draft ?? null, done: false, missed: false, alarm };
+    const all = [text, M.saidLast].filter(Boolean).join(' ');
+    return { text: all, said: all, draft: null, done: true, missed: Boolean(M.saidMissed), alarm };
   },
   dictation_stop: () => { M.dictation.stopped = true; },
   dictation_cancel: () => { M.dictation.cancelled = true; },

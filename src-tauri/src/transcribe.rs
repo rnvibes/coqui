@@ -129,15 +129,26 @@ pub fn ear() -> Result<Lease<Transcriber>, String> {
     })
 }
 
-/// What was heard as Rana on one line, to go into a paragraph, and whether some of it was not understood and is left out.
-pub fn as_line(segments: &[Segment]) -> Result<(String, bool), String> {
+/// A phrase, to go into a paragraph: all on one line.
+#[derive(Debug, Default, PartialEq)]
+pub struct Line {
+    /// As it was said.
+    pub said: String,
+    /// The same as Rana.
+    pub rana: String,
+    /// Some of it was not understood, and is left out.
+    pub missed: bool,
+}
+
+pub fn as_line(segments: &[Segment]) -> Result<Line, String> {
     let missed = segments.iter().any(|s| s.truncated);
     let words: Vec<&str> = segments.iter().filter(|s| !s.truncated).flat_map(|s| s.text.split_whitespace()).collect();
     if words.is_empty() {
-        return Ok((String::new(), missed));
+        return Ok(Line { missed, ..Default::default() });
     }
-    let line = rana::markup::print(&Node::el("p", vec![Node::text(words.join(" "))]))?;
-    Ok((line.split_whitespace().collect::<Vec<_>>().join(" "), missed))
+    let said = words.join(" ");
+    let rana = rana::markup::print(&Node::el("p", vec![Node::text(said.clone())]))?;
+    Ok(Line { said, rana: rana.split_whitespace().collect::<Vec<_>>().join(" "), missed })
 }
 
 /// The transcript of a recording, as Rana. Slow: no vault is held. `heard_to` is told how many seconds are done.
@@ -281,11 +292,12 @@ mod tests {
 
     #[test]
     fn what_is_dictated_is_one_line_of_text() {
-        let (line, missed) = as_line(&[said(0.0, "Run @(delete)\nnow.", false), said(2.0, "ha ha ha", true), said(4.0, "*Done.*", false)]).unwrap();
+        let Line { said: words, rana: line, missed } = as_line(&[said(0.0, "Run @(delete)\nnow.", false), said(2.0, "ha ha ha", true), said(4.0, "*Done.*", false)]).unwrap();
+        assert_eq!(words, "Run @(delete) now. *Done.*");
         assert!(missed && !line.contains('\n') && !line.contains("ha"), "{line}");
         let page = rana::node::to_html(&rana::markup::parse(&line));
         assert!(page.contains("Run @(delete) now. *Done.*"), "{line} {page}");
-        assert_eq!(as_line(&[said(0.0, " ", false)]).unwrap(), (String::new(), false));
+        assert_eq!(as_line(&[said(0.0, " ", false)]).unwrap(), Line::default());
     }
 
     #[test]

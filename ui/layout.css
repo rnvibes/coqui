@@ -3108,6 +3108,10 @@
     50% { box-shadow: 0 0 14px 4px color-mix(in srgb, var(--recording) 55%, transparent); }
   }
 
+  /* what is being said, drawn at the cursor; the words that may still change are faint */
+  .dictated-faint { opacity: 0.45; }
+  [data-recording] .cm-placeholder { display: none !important; } /* (CodeMirror's own rule is not in a layer) */
+
   .cm-editor.cm-cursor-is-mic .cm-cursor-primary { visibility: hidden !important; }
 
   /* listening: the well has a red rim, and a red light around it that breathes. Over the aurora's, which is the model's */

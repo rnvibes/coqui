@@ -40,7 +40,7 @@ const FRAME_MS = 16;
 export const typedNext = (behind) => Math.ceil(behind / 10);
 
 /** The end of `text` at `n`, or after a character of two halves that `n` would cut. */
-const whole = (text, n) => (/[\uD800-\uDBFF]/.test(text[n - 1] ?? '') ? n + 1 : n);
+export const whole = (text, n) => (/[\uD800-\uDBFF]/.test(text[n - 1] ?? '') ? n + 1 : n);
 
 class Typed extends WidgetType {
   constructor(text) { super(); this.text = text; }

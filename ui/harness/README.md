@@ -20,7 +20,7 @@ Then open one of:
 - `http://localhost:1430/harness/run.html?suite=panes`: the split: two panes, their focus, what one must know of the other, closing either, and `:w "Title"`
 - `http://localhost:1430/harness/run.html?suite=repl`: the REPL's box as a terminal's: Enter that waits for the parentheses, Tab, Ctrl-C, Ctrl-L, and every session's history with Ctrl-R (see `docs/How to use the REPL.rana`)
 - `http://localhost:1430/harness/run.html?suite=transcribe`: a recording dropped on the text being written, on a note then locked or left, and on a note being read
-- `http://localhost:1430/harness/run.html?suite=dictation`: the cursor as a record button, in a chat's box and in a note: when it is one, where the words go, the glow, Vim keys, leaving, and what goes wrong
+- `http://localhost:1430/harness/run.html?suite=dictation`: the cursor as a record button, in a chat's box and in a note: when it is one, the words typing themselves, where they go, the glow, Vim keys, leaving, and what goes wrong
 
 Keep the page in view while a suite runs. A hidden page (the Browser pane behind another window, a tab in the background)
 has its timers slowed to a crawl: timing checks fail and a suite can seem never to finish. The results then start with a
