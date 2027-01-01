@@ -16,6 +16,7 @@ import { runLandingChecks } from './landing.js';
 import { runQuitChecks } from './quit.js';
 import { runEscapeChecks } from './escape.js';
 import { runTranscribe } from './transcribe.js';
+import { runDictation } from './dictation.js';
 import { runPanesChecks } from './panes.js';
 import { runWriteOnChecks } from './write-on.js';
 
@@ -56,6 +57,7 @@ const SUITES = {
   panes: runPanesChecks,
   'write-on': runWriteOnChecks,
   transcribe: runTranscribe,
+  dictation: runDictation,
   landing: runLandingChecks,
   escape: runEscapeChecks,
   quit: runQuitChecks,

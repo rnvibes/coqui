@@ -172,6 +172,7 @@ fn switch(open: &mut Option<Session>, to: Option<Session>) -> Option<Session> {
     let before = std::mem::replace(open, to);
     crate::script::forget_vault();
     crate::model_note::forget();
+    crate::dictate::forget();
     crate::transcribe::forget();
     before
 }

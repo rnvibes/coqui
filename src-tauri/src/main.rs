@@ -18,6 +18,7 @@ mod deps;
 mod dialect;
 mod dialect_template;
 mod doc_ir;
+mod dictate;
 mod epub;
 mod events;
 mod writes;
@@ -267,6 +268,10 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             chromium::chromium_clip_note,
             import::import_file,
             import::import_dropped,
+            dictate::dictation_start,
+            dictate::dictation_next,
+            dictate::dictation_stop,
+            dictate::dictation_cancel,
             transcribe::transcribe_recording,
             transcribe::import_recording,
             citation::doi::dragged_doi,

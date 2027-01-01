@@ -2,6 +2,7 @@ import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { vim } from '@replit/codemirror-vim';
+import { createDictation } from './dictation.js';
 import { el, icon } from './dom.js';
 import { tagsEditor } from './tags.js';
 import { languageFor } from './lang/language.js';
@@ -194,6 +195,7 @@ export function openPasteImageModal(prep, { call, onSaved, onCancel, setMessage 
  * Supports:
  * - Previews of calls `@(...)` as they are typed (see lang/thumbnails.js): `@(image "Vegeta")` shows the image
  * - Pause (or play) and Stop in place of Send while an answer is written (`setTurn`)
+ * - A record button: what you say is written in the box (see dictation.js)
  * - Live Vim mode toggle, kept with the page's state
  * - Cmd+V image paste -> editable note modal before saving to vault
  */
@@ -222,7 +224,14 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
   stopBtn.append(icon('stop'));
   const turnBtns = el('div', '', { className: 'llm-turn-btns', hidden: true });
   turnBtns.append(pauseBtn, stopBtn);
-  controls.append(vimSwitch, sendBtn, turnBtns);
+  const dictation = createDictation({
+    call,
+    form,
+    getView: () => editorView,
+    onChange: () => { sendBtn.disabled = form.dataset.recording !== undefined; },
+    setMessage: (text) => setMessage?.(text),
+  });
+  controls.append(vimSwitch, dictation.button, sendBtn, turnBtns);
   form.append(editorHost, controls);
 
   let editorView = null;
@@ -236,6 +245,7 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
     sendBtn.hidden = disabled;
     turnBtns.hidden = !disabled;
     vimBtn.disabled = disabled;
+    dictation.allow(!disabled);
     pauseBtn.disabled = stopBtn.disabled = state === 'stopping';
     pauseBtn.replaceChildren(icon(paused ? 'play' : 'pause'));
     pauseBtn.title = paused ? 'Go on with the answer' : 'Pause the answer';
@@ -306,7 +316,7 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
       {
         key: 'Enter',
         run() {
-          if (!disabled) form.requestSubmit();
+          if (!disabled && !dictation.busy()) form.requestSubmit();
           return true;
         },
       },
@@ -336,6 +346,7 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
       languageFor('text/vnd.coqui'),
       placeholder('Ask a question or paste a blob of text'),
       EditorView.lineWrapping,
+      dictation.follow,
       thumbnailPreviews('chat', call),
       EditorView.domEventHandlers({
         paste: onPaste,
@@ -360,7 +371,7 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (disabled) return;
+    if (disabled || dictation.busy()) return; // what is being said is not sent half written
     const text = editorView.state.doc.toString();
     if (!text.trim()) return;
     if (onSubmit(text) === false) return; // what was typed stays
@@ -372,6 +383,9 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
     el: form,
     setTurn,
     focus: () => editorView?.focus(),
-    destroy: () => editorView?.destroy(),
+    destroy: () => {
+      dictation.destroy();
+      editorView?.destroy();
+    },
   };
 }

@@ -407,6 +407,20 @@ const handlers = {
     M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
     return { title: 'amershi2019', created: true };
   },
+  // the microphone: what the suite puts in `M.said` is heard, and `M.saidLast` when it is stopped. A string is an error
+  dictation_start: () => {
+    if (M.noMicrophone) throw M.noMicrophone;
+    M.dictation = { id: crypto.randomUUID(), stopped: false };
+    return M.dictation.id;
+  },
+  dictation_next: async () => {
+    await new Promise((r) => setTimeout(r, 20));
+    const text = (M.said ?? []).splice(0).join(' ');
+    if (!M.dictation.stopped) return { text, done: false, missed: false };
+    return { text: [text, M.saidLast].filter(Boolean).join(' '), done: true, missed: Boolean(M.saidMissed) };
+  },
+  dictation_stop: () => { M.dictation.stopped = true; },
+  dictation_cancel: () => { M.dictation.cancelled = true; },
   transcribe_recording: ({ path }) => `What is said in ${path}.`,
   import_recording: ({ path, text }) => {
     const id = `heard-${path}`;

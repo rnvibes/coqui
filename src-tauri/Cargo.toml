@@ -49,6 +49,7 @@ teke-time = { path = "../../teke/crates/teke-time" }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 url = "2"
 tauri-plugin-global-shortcut = "2"
+cpal = "0.18.2" # the microphone (dictate.rs)
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSUserDefaults", "NSData", "NSDictionary", "NSError"] }

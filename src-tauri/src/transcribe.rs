@@ -14,7 +14,7 @@ use teke::{Segment, TranscribeOptions, Transcriber};
 use teke_select::{gguf::Header, pair};
 
 use crate::import::{Brought, CAPTURED_AT, CAPTURED_BY, CAPTURED_PATH, CAPTURED_SHA256};
-use crate::model_pool::Pool;
+use crate::model_pool::{Lease, Pool};
 use crate::note::{write_note_refreshing, FieldIn, NoteIn};
 
 /// The kinds of recording taken, by extension.
@@ -112,17 +112,37 @@ fn as_rana(segments: &[Segment]) -> Result<String, String> {
     Ok(rana::markup::print(&Node::Fragment(nodes))?.trim().to_string())
 }
 
-/// The transcript of a recording, as Rana. Slow: no vault is held. `heard_to` is told how many seconds are done.
-fn transcript(path: &Path, mut heard_to: impl FnMut(f32)) -> Result<String, String> {
+/// Said before the microphone or a file is opened for nothing.
+pub fn installed() -> Result<(PathBuf, PathBuf), String> {
+    let folder = crate::llm::expand_tilde("~/Models");
+    speech_model(Path::new(&folder)).ok_or_else(|| "there is no speech model: put Qwen3-ASR and its mmproj file (both .gguf) in ~/Models".into())
+}
+
+/// The speech model, loaded if it is not.
+pub fn ear() -> Result<Lease<Transcriber>, String> {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| POOL.start(None));
-    let folder = crate::llm::expand_tilde("~/Models");
-    let (model, projector) = speech_model(Path::new(&folder))
-        .ok_or("there is no speech model: put Qwen3-ASR and its mmproj file (both .gguf) in ~/Models")?;
-    let ear = POOL.take(&model.to_string_lossy(), Some(UNLOAD_AFTER), || {
+    let (model, projector) = installed()?;
+    POOL.take(&model.to_string_lossy(), Some(UNLOAD_AFTER), || {
         crate::model_note::start_backend();
         Transcriber::load(&model, &projector, &teke::Config::default().model).map_err(|e| format!("the speech model did not load: {e}"))
-    })?;
+    })
+}
+
+/// What was heard as Rana on one line, to go into a paragraph, and whether some of it was not understood and is left out.
+pub fn as_line(segments: &[Segment]) -> Result<(String, bool), String> {
+    let missed = segments.iter().any(|s| s.truncated);
+    let words: Vec<&str> = segments.iter().filter(|s| !s.truncated).flat_map(|s| s.text.split_whitespace()).collect();
+    if words.is_empty() {
+        return Ok((String::new(), missed));
+    }
+    let line = rana::markup::print(&Node::el("p", vec![Node::text(words.join(" "))]))?;
+    Ok((line.split_whitespace().collect::<Vec<_>>().join(" "), missed))
+}
+
+/// The transcript of a recording, as Rana. Slow: no vault is held. `heard_to` is told how many seconds are done.
+fn transcript(path: &Path, mut heard_to: impl FnMut(f32)) -> Result<String, String> {
+    let ear = ear()?;
     let converted = match path.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")) {
         true => Some(as_wav(path, ear.sample_rate())?),
         false => None,
@@ -257,6 +277,15 @@ mod tests {
         assert_eq!(as_rana(&all).unwrap(), "One. And then we left.\n\n[not understood, 4:00 to 6:00]\n\nBack again.");
         assert_eq!(as_rana(&[said(0.0, " ", false), said(0.0, "beetje", true)]).unwrap(), "");
         assert_eq!(as_rana(&[]).unwrap(), "");
+    }
+
+    #[test]
+    fn what_is_dictated_is_one_line_of_text() {
+        let (line, missed) = as_line(&[said(0.0, "Run @(delete)\nnow.", false), said(2.0, "ha ha ha", true), said(4.0, "*Done.*", false)]).unwrap();
+        assert!(missed && !line.contains('\n') && !line.contains("ha"), "{line}");
+        let page = rana::node::to_html(&rana::markup::parse(&line));
+        assert!(page.contains("Run @(delete) now. *Done.*"), "{line} {page}");
+        assert_eq!(as_line(&[said(0.0, " ", false)]).unwrap(), (String::new(), false));
     }
 
     #[test]

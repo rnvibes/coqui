@@ -3063,6 +3063,41 @@
     opacity: 0.9;
   }
 
+  /* the record button: a red microphone, and a red square to stop it */
+  .llm-composer-controls .llm-record-btn {
+    padding: 0.3rem 0;
+    font-size: 1.15rem;
+    line-height: 1;
+    color: var(--recording);
+  }
+
+  .llm-composer {
+    --recording: light-dark(#d1242f, #ff5a52);
+  }
+
+  .llm-composer[data-recording='live'] .llm-record-btn,
+  .llm-composer[data-recording='live'] .llm-record-btn:hover:not(:disabled) {
+    background: var(--recording);
+    border-color: var(--recording);
+    color: light-dark(#fff, #1a0505);
+  }
+
+  /* listening: the well has a red rim, and a red light around it that breathes. Over the aurora's, which is the model's */
+  @keyframes recording-breath {
+    0%, 100% { box-shadow: 0 0 8px -2px color-mix(in srgb, var(--recording) 45%, transparent), inset 0 0 18px -6px color-mix(in srgb, var(--recording) 30%, transparent); }
+    50% { box-shadow: 0 0 20px 1px color-mix(in srgb, var(--recording) 60%, transparent), inset 0 0 24px -4px color-mix(in srgb, var(--recording) 45%, transparent); }
+  }
+
+  #note-view .llm-composer[data-recording='live'] .llm-composer-editor {
+    border-color: var(--recording);
+    box-shadow: 0 0 12px -1px color-mix(in srgb, var(--recording) 55%, transparent);
+    animation: recording-breath 2.8s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #note-view .llm-composer[data-recording='live'] .llm-composer-editor { animation: none; }
+  }
+
   /* while an answer is written, in Send's place: pause or play, and stop */
   .llm-turn-btns {
     flex: 1;
