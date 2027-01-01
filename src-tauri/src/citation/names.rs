@@ -3,14 +3,26 @@
 //! printed name into BibTeX's `Family, Given`. Every style, the cite key and the Library use these.
 
 /// Split BibTeX's `author` (or `editor`) list into people: `" and "` separates them, and so does `;`, which file
-/// metadata and older notes use.
+/// metadata and older notes use. Inside braces (`{Food and Drug Administration}`) neither does.
 pub fn split_authors(raw: &str) -> Vec<String> {
-    raw.split(';')
-        .flat_map(|part| part.split(" and "))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .collect()
+    let mut out = Vec::new();
+    let (mut from, mut depth) = (0, 0i32);
+    for (at, c) in raw.char_indices() {
+        let apart = match c {
+            '{' => { depth += 1; 0 }
+            '}' => { depth -= 1; 0 }
+            ';' if depth <= 0 => 1,
+            ' ' if depth <= 0 && at >= from && raw[at..].starts_with(" and ") => 5,
+            _ => 0,
+        };
+        if apart > 0 {
+            out.push(&raw[from..at]);
+            // the space after `and` may be the one before the next
+            from = at + if apart == 5 { 4 } else { 1 };
+        }
+    }
+    out.push(&raw[from..]);
+    out.into_iter().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string).collect()
 }
 
 /// The family name of one person: everything before the comma of `"Jaynes, E. T."`, or the last word of
@@ -20,9 +32,12 @@ pub fn family_name(name: &str) -> String {
 }
 
 /// One person's `(family, given)`. `"Family, Given"` and `"Family, Jr., Given"` are read as written; `"Given Family"`
-/// takes the last word, with lowercase particles, as the family name.
+/// takes the last word, with lowercase particles, as the family name. A name in braces, an organization's, is all family name.
 pub fn parse_name(raw: &str) -> (String, String) {
     let raw = raw.trim();
+    if let Some(one) = raw.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+        return (one.trim().to_string(), String::new());
+    }
     if let Some((family, rest)) = raw.split_once(',') {
         let given = match rest.split_once(',') {
             Some((_suffix, given)) => given,
@@ -115,6 +130,8 @@ mod tests {
         assert_eq!(split_authors("Jaynes, E. T. and Bretthorst, G. L."), ["Jaynes, E. T.", "Bretthorst, G. L."]);
         assert_eq!(split_authors("A. One; B. Two"), ["A. One", "B. Two"]);
         assert!(split_authors("  ").is_empty());
+        assert_eq!(split_authors("{Food and Drug Administration} and Doe, J."), ["{Food and Drug Administration}", "Doe, J."]);
+        assert_eq!(parse_name("{Food and Drug Administration}"), ("Food and Drug Administration".into(), String::new()));
     }
 
     #[test]

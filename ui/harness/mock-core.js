@@ -292,7 +292,7 @@ const handlers = {
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     if (location === 'sidebar.collapsed') {
       const panel = (at, label, icon) => `<a href="#" role="button" class="rail-panel" data-panel="${at}" title="${label}" aria-label="${label}"><span class="ph ph-${icon}" aria-hidden="true"></span></a>`;
-      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${M.withChats ? panel('sidebar.chats', 'Chats', 'chat-dots') : ''}${panel('sidebar.files', 'Files', 'folder')}${panel('sidebar.calendar', 'Calendar', 'calendar')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
+      return `<nav class="rail" data-location="sidebar.collapsed"><div class="rail-panels">${panel('sidebar.notes', 'Notes', 'notebook')}${M.withChats ? panel('sidebar.chats', 'Chats', 'chat-dots') : ''}${M.withLibrary ? panel('sidebar.library', 'Library', 'books') : ''}${panel('sidebar.files', 'Files', 'folder')}${panel('sidebar.calendar', 'Calendar', 'calendar')}</div><a href="#" role="button" class="rail-fold" data-fold="" title="Fold the sidebar" aria-label="Fold the sidebar"><span class="ph ph-sidebar-simple" aria-hidden="true"></span></a></nav>`;
     }
     // the Chats panel, as the backend draws it, with what the template holds
     if (location === 'sidebar.chats') {
@@ -308,6 +308,7 @@ const handlers = {
         : '<div class="side-title">New chats</div>';
       return `<div class="side-panel chat-settings" data-location="sidebar.chats.settings">${top}<label class="chat-setting"><span class="chat-setting-name">Thinking</span><input type="checkbox" data-bind="fields.thinking" data-note="${n.id}"${set('thinking') === 'on' ? ' checked' : ''}></label>${set('thinking') === 'on' ? `<label class="chat-setting"><span class="chat-setting-name">Reasoning effort</span><select data-bind="fields.reasoning-effort" data-note="${n.id}"><option value="">Default</option><option value="low">Low</option></select></label>` : ''}${number('max-tokens', 'Max tokens')}${number('context-window', 'Context window')}<label class="chat-system"><span class="chat-setting-name">System prompt</span><textarea data-bind="fields.system-prompt" data-note="${n.id}" rows="6">${set('system-prompt')}</textarea></label></div>`;
     }
+    if (location === 'sidebar.library') return '<div class="side-panel library-panel" data-location="sidebar.library"><div class="library-add" data-mount="library-add"></div></div>';
     if (location === 'sidebar.files') return '<div class="file-explorer-mount" data-mount="files" data-location="sidebar.files"></div>';
     // the calendar, much reduced: tabs over lists whose rows say what the focus becomes, and a main page that says its focus
     if (location === 'sidebar.calendar') {
@@ -402,6 +403,22 @@ const handlers = {
   },
   // a dragged link is what the suite last put in `M.dragged`
   dragged_doi: () => M.dragged ?? { doi: null, link: false },
+  // entries: each `@type{key` is a reference, one without a key is refused
+  clipboard_text: () => M.clipboard ?? null,
+  import_references: ({ text }) => {
+    const out = { made: [], kept: [], errors: [] };
+    for (const [, key] of text.matchAll(/@\w+\{(\w*)/g)) {
+      if (!key) out.errors.push('an @book has no title and no author');
+      else if (byTitle(key)) out.kept.push(key);
+      else {
+        M.notes.set(`ref-${key}`, { ...M.notes.values().next().value, id: `ref-${key}`, title: key, content: 'the entry', content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
+        out.made.push(key);
+      }
+    }
+    if (!out.made.length && !out.kept.length && !out.errors.length) throw 'no BibTeX or .nbib entry was found in it';
+    return out;
+  },
+  import_reference_file: ({ path }) => handlers.import_references({ text: M.files?.[path] ?? '' }),
   reference_from_doi: ({ doi }) => {
     const id = 'imported-doi';
     M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
@@ -435,7 +452,7 @@ const handlers = {
   drop_plan: ({ paths }) => paths.map((path) => /\.zip$/i.test(path)
     ? { path, route: 'refused', reason: 'a binary file of a kind Coqui does not take yet' }
     : /\.(wav|mp3|flac|m4a)$/i.test(path) ? { path, route: 'recording', reason: null, tag: `<audio path="${path}"/>` }
-    : { path, route: /\.(pdf|epub)$/i.test(path) ? 'source' : /\.(png|jpe?g|html)$/i.test(path) ? 'file' : 'text', reason: null }),
+    : { path, route: /\.(pdf|epub)$/i.test(path) ? 'source' : /\.n?bib$/i.test(path) ? 'entries' : /\.(png|jpe?g|html)$/i.test(path) ? 'file' : 'text', reason: null }),
   import_text_scan: ({ paths }) => paths.map((path) => {
     const title = path.split('/').pop().replace(/\.[^.]*$/, '');
     return { path, title, status: byTitle(title) ? 'same' : 'new', can_update: false, copy_title: null, error: null };
@@ -634,6 +651,7 @@ const handlers = {
     const at = (n) => `${here === '/' ? '' : here}/${n}`;
     return { path: here, parent: here === '/' ? null : here.slice(0, here.lastIndexOf('/')) || '/', entries: [{ name: 'src', path: at('src'), is_dir: true }, { name: 'a.txt', path: at('a.txt'), is_dir: false }, { name: 'Pic.PNG', path: at('Pic.PNG'), is_dir: false }, { name: 'Read.md', path: at('Read.md'), is_dir: false }] };
   },
+  entry_types: () => ({ types: ['article', 'book'], orders: { article: ['author', 'title', 'journal'], book: ['author', 'title', 'publisher'] } }),
   prepare_citation: () => null,
   ensure_citation: ({ path }) => M.citations?.[path] ?? null,
   update_citation_fields: ({ title, entryType, fields }) => {

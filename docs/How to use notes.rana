@@ -274,6 +274,7 @@ Drop files on the window, or use File ▸ _Import File…_. When it is done, a m
 | ---- | --------------- |
 | `.rana`, `.md`, `.org`, `.txt` | a note titled by its file name. A file that differs from the note of that name is asked about |
 | PDF, EPUB | a reference in the Library |
+| `.bib`, `.nbib` | a reference in the Library for each entry in it |
 | an image, `.html`, `.tid`, an Office file, a `.gguf` model | a note, made as the Files tab makes it |
 | a recording: `.m4a` (Voice Memos), `.mp3`, `.wav`, `.flac` | a note with a player and, under it, what is said in the recording |
 | any other text | marked up as Rana by the model of new chats where it recognizes the markup or structure, and otherwise kept as it is. Code, data and logs are always kept as they are |
@@ -284,6 +285,8 @@ Drop files on the window, or use File ▸ _Import File…_. When it is done, a m
 **A recording.** It is transcribed on your computer; nothing is sent anywhere. This needs a speech model: put Qwen3-ASR and its `mmproj` file, both `.gguf`, in `~/Models`. Dropped on the text of a note you are editing, the player goes in there at once and the transcript under it when it is ready; you can go on writing. If you leave the note first, the transcript becomes a note of its own (for a locked note it is not kept: drop the recording there again). Read a transcript over: names are often misheard, and noise can be taken for words. A stretch the model could not follow is marked `[not understood, 2:00 to 4:00]`. The sound stays in its file, and the player stops working if the file is moved.
 
 **A DOI.** Drag a `doi.org` link (or any link or text that is one DOI) onto the window: doi.org is asked what it names, and the reference is added to the Library with its BibTeX fields. One the Library has already is opened instead. This sends the DOI to doi.org.
+
+**BibTeX and PubMed entries.** The top of the Library panel takes a `.bib` file, or the `.nbib` file PubMed's Cite button gives, dropped there or chosen. Copied entries need no file: with the Library open press Cmd+V, or its **Paste BibTeX or .nbib** button. Every entry becomes a reference, and one the Library has (the same DOI and title, or the same title, first author and year) is not made again. A reference keeps the cite key its entry came with; one with no key, or with a record's name for a key (`DBLP:conf/...`), is given one. LaTeX's accents and escapes become the characters they stand for, and BibLaTeX's names BibTeX's (`journaltitle` is `journal`, `date` is `year` and `month`). An entry that is broken is named, and the others are still added.
 
 A note made from a file says where it came from (`coqui:captured-path`), and, unless it is an image, a reference or a model, when (`coqui:captured-at`) and how its text was made (`coqui:captured-by`: `prefab`, `model` or `verbatim`). The file on disk is not touched. A dropped folder gives its `.rana`, `.md`, `.org` and `.txt` files.
 

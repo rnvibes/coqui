@@ -15,6 +15,7 @@ point), the hover label, `ui/smart-drop.js` as the one listener, and the Library
 | Gesture                                | What happens                                                      |
 |----------------------------------------|-------------------------------------------------------------------|
 | Drop a PDF or EPUB on the Library zone | a reference is made (`ensure_citation`, `ui/library-add.js`)      |
+| Drop a `.bib` or `.nbib` anywhere      | a reference for each entry (`src-tauri/src/citation/entries.rs`)  |
 | Drop any file anywhere else            | nothing                                                           |
 | Paste an image in the editor           | kept in the vault, `<image note="…"/>` at the cursor              |
 | Paste an image outside the editor      | staged as a new image note                                        |

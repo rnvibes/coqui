@@ -1,6 +1,8 @@
 // The top of the Library panel, where a reference is added: a dropzone that is also a button (a file dropped on it, or
-// chosen when it is pressed, is scanned and its reference made, see `ensure_citation`), and a form that makes a
-// reference of no file from an entry typed in BibTeX's terms (see `new_reference`).
+// chosen when it is pressed, is scanned and its reference made, see `ensure_citation`; a .bib or .nbib file gives a
+// reference for each of its entries, see `import_reference_file`), a button that does the same with the entries on the
+// clipboard, as Cmd+V does while the panel is on show, and a form that makes a reference of no file from an entry typed
+// in BibTeX's terms (see `new_reference`).
 
 import { listen } from './bridge.js';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -10,9 +12,18 @@ import { el, icon } from './dom.js';
 /** The files that can be sources: what the viewer scans for a reference. */
 const SOURCE = /\.(pdf|epub)$/i;
 
+/** The files that hold references written by another program. */
+const ENTRIES = /\.(bib|nbib)$/i;
+
+/** Text that is such a file's: a line that starts a BibTeX entry, or one of a PubMed record. The backend reads it; this
+ *  only tells a paste that is the Library's from any other. */
+const ENTRY_TEXT = /^\s*@[a-z]+\s*[{(]|^(PMID|OWN |STAT|TI {2}|BTI )- /im;
+
+const ZONE_TEXT = 'Drop a PDF, EPUB, .bib or .nbib, or choose one';
+
 // The window, not the page, is told of a file dropped on it (with the paths, which a page's own drop never has): the one
 // dropzone shown takes it if it lands there.
-let shown = null; // { zone, add(path) }
+let shown = null; // { root, zone, add(path), paste(text) }
 let listening = false;
 
 /** Whether a drop at `position` is the dropzone's, and so not for the page to import. */
@@ -36,6 +47,29 @@ function listenForDrops() {
   }).catch(() => {});
 }
 
+// Entries pasted while the panel is on show are the Library's, unless they are pasted into text being written elsewhere:
+// then they are that text. One of the form's own boxes is no place for a whole entry, so there they are the Library's too.
+function listenForPaste() {
+  document.addEventListener('paste', (e) => {
+    if (e.defaultPrevented || !shown?.root.isConnected || !shown.root.getClientRects().length || document.querySelector('dialog[open]')) return;
+    const into = e.target instanceof Element ? e.target.closest('input, textarea, [contenteditable]') : null;
+    if (into && !shown.root.contains(into)) return;
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (!ENTRY_TEXT.test(text)) return;
+    e.preventDefault();
+    shown.paste(text);
+  });
+}
+
+/** What an import of several entries did, in a line; one that only made or found one reference shows it instead. */
+function entriesSummary({ made, kept }) {
+  const parts = [];
+  if (made.length) parts.push(`added ${made.length}`);
+  if (kept.length) parts.push(`${kept.length} already in the Library`);
+  const text = parts.join(', ');
+  return text && `${text[0].toUpperCase()}${text.slice(1)}.`;
+}
+
 /**
  * The dropzone and the form, built once and put back in the panel each time it is drawn, so what is typed survives a
  * redraw. `onOpen(id)` opens a note; `refresh()` draws the sidebar again.
@@ -51,40 +85,69 @@ export function libraryAdd({ call, onOpen, refresh }) {
   };
 
   // the dropzone
-  const zone = el('button', '', { type: 'button', className: 'library-drop', title: 'Drop a PDF or EPUB here, or press to choose one' });
-  const zoneText = el('span', 'Drop a PDF or EPUB, or choose one');
+  const zone = el('button', '', { type: 'button', className: 'library-drop', title: 'Drop a file here, or press to choose one' });
+  const zoneText = el('span', ZONE_TEXT);
   zone.append(icon('file-arrow-down'), zoneText);
+  const pasteButton = el('button', '', { type: 'button', className: 'side-btn library-paste', title: 'Add the references on the clipboard (Cmd+V does the same here)' });
+  pasteButton.append(icon('clipboard-text'), el('span', 'Paste BibTeX or .nbib'));
+  const zoneSaid = el('p', '', { role: 'status', className: 'library-said' });
   const zoneErr = el('p', '', { role: 'alert', className: 'library-error' });
   let adding = false;
-  const add = async (path) => {
+  /** Do `work` with the dropzone saying `doing`; what goes wrong is said under it. One at a time. */
+  const working = async (doing, work) => {
     if (adding) return;
-    zoneErr.textContent = '';
-    if (!SOURCE.test(path)) return void (zoneErr.textContent = 'Only a PDF or an EPUB can be added as a source.');
+    zoneErr.textContent = zoneSaid.textContent = '';
     adding = true;
     zone.classList.add('working');
-    zoneText.textContent = `Reading ${path.split('/').pop()}…`;
+    zoneText.textContent = doing;
     try {
-      // a file that has a reference already has it opened
-      const cite = await call('ensure_citation', { path });
-      await show(cite.title);
+      await work();
     } catch (e) {
       zoneErr.textContent = String(e);
     } finally {
       adding = false;
       zone.classList.remove('working');
-      zoneText.textContent = 'Drop a PDF or EPUB, or choose one';
+      zoneText.textContent = ZONE_TEXT;
     }
   };
+  const showEntries = async (done) => {
+    zoneErr.textContent = done.errors.join('\n');
+    const all = [...done.made, ...done.kept];
+    if (all.length === 1) return show(all[0]);
+    zoneSaid.textContent = entriesSummary(done);
+    if (done.made.length) await refresh();
+  };
+  const add = (path) => {
+    const doing = `Reading ${path.split('/').pop()}…`;
+    if (ENTRIES.test(path)) return working(doing, async () => showEntries(await call('import_reference_file', { path })));
+    // a file that has a reference already has it opened
+    if (SOURCE.test(path)) return working(doing, async () => show((await call('ensure_citation', { path })).title));
+    zoneSaid.textContent = '';
+    zoneErr.textContent = 'Only a PDF, an EPUB, a .bib or a .nbib can be added here.';
+  };
+  const paste = (text) => working('Reading what was pasted…', async () => showEntries(await call('import_references', { text })));
+  pasteButton.addEventListener('click', async () => {
+    let text;
+    try {
+      text = await call('clipboard_text');
+    } catch (e) {
+      return void (zoneErr.textContent = String(e));
+    }
+    if (text?.trim()) return void paste(text);
+    zoneSaid.textContent = '';
+    zoneErr.textContent = 'There is no text on the clipboard.';
+  });
   zone.addEventListener('click', async () => {
     let path;
     try {
-      path = await openDialog({ title: 'Add a source', multiple: false, filters: [{ name: 'PDF or EPUB', extensions: ['pdf', 'epub'] }] });
+      path = await openDialog({ title: 'Add to the Library', multiple: false, filters: [{ name: 'PDF, EPUB, BibTeX or nbib', extensions: ['pdf', 'epub', 'bib', 'nbib'] }] });
     } catch (e) {
       return void (zoneErr.textContent = String(e));
     }
     if (typeof path === 'string') void add(path);
   });
-  shown = { zone, add };
+  if (!shown) listenForPaste();
+  shown = { root, zone, add, paste };
   listenForDrops();
 
   // the form: the entry type, then the fields that type asks for (as the backend lists them, see `field_order`), then
@@ -138,6 +201,6 @@ export function libraryAdd({ call, onOpen, refresh }) {
       err.textContent = String(e);
     });
 
-  root.append(zone, zoneErr, form);
+  root.append(zone, pasteButton, zoneSaid, zoneErr, form);
   return { root };
 }

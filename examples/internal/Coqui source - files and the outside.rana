@@ -82,12 +82,13 @@ An import from a note checks the source offset again: the parser must still find
 | `key.rs` | the cite key (`fu2008`, made unique as `fu2008a`)
 | `bookends.rs` | the rules scan of a document's first and last pages
 | `extract.rs` | the order sources are asked: the file's own metadata, the page scan, the local model (only for what the pages support), then the file name
+| `entries.rs` | BibTeX and PubMed's `.nbib`, from a file or pasted: read entry by entry, LaTeX undone, a work the Library has left alone
 | `store.rs` | reference notes in the vault: find the one a file has, make one, save edits
 | `style.rs` | APA 7, MLA 9, Chicago and BibTeX rendering
 
 The extraction runs off the main thread when a file is opened, before anyone quotes it. A model's suggestion is kept only if the pages bear it out (`bookends::grounded`); a title or author the pages never print is dropped. Nothing is invented to fill a gap: `Anonymous`, `n.d.` and `Untitled` are what a style prints, never what is stored.
 
-`<citation>` draws an entry in a chosen style. The Library panel adds a reference by file drop or by typing an entry.
+`<citation>` draws an entry in a chosen style. The Library panel adds a reference by file drop, by pasting BibTeX or `.nbib`, or by typing an entry.
 
 ## Feeds
 

@@ -19,6 +19,7 @@ import { runTranscribe } from './transcribe.js';
 import { runDictation } from './dictation.js';
 import { runPanesChecks } from './panes.js';
 import { runWriteOnChecks } from './write-on.js';
+import { runLibrary } from './library.js';
 
 const params = new URLSearchParams(location.search);
 const suite = params.get('suite') || 'checks';
@@ -56,6 +57,7 @@ const SUITES = {
   checks: runChecks,
   panes: runPanesChecks,
   'write-on': runWriteOnChecks,
+  library: runLibrary,
   transcribe: runTranscribe,
   dictation: runDictation,
   landing: runLandingChecks,

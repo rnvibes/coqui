@@ -5,11 +5,13 @@
 //! - [`names`], [`ids`], [`key`]: personal names, identifiers and dates, and the cite key. One of each.
 //! - [`bookends`]: the rules scan of a document's first and last pages.
 //! - [`extract`]: the order the sources are asked in: the file, the scan, the model, the file's name.
+//! - [`entries`]: BibTeX and `.nbib` entries, from a file or pasted.
 //! - [`store`]: reference notes in the vault.
 //! - [`style`]: the citation styles.
 
 mod bookends;
 pub mod doi;
+pub mod entries;
 mod extract;
 mod ids;
 mod key;

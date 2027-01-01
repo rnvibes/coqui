@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use uuid::Uuid;
 
+use super::entries::first_family;
 use super::ids::bare_doi;
 use super::key::{cite_key, unique_title};
 use super::names::split_authors;
@@ -71,21 +72,42 @@ pub fn attach_file(conn: &Connection, title: &str, path: &str) -> Result<(), Str
     Ok(())
 }
 
+/// The reference that is the work `cite` is: one with its title, first author and year, unless both have a DOI and they
+/// differ. A DOI alone does not say so: the chapters of a book may all be given the book's.
+pub fn find_same_entry(conn: &Connection, cite: &Citation) -> Result<Option<String>, String> {
+    if cite.has("doi") {
+        if let Some(kept) = super::same_work(conn, cite)? {
+            return Ok(Some(kept.key));
+        }
+    }
+    let same = |kept: &Citation| {
+        first_family(kept) == first_family(cite)
+            && kept.field("year") == cite.field("year")
+            && !(kept.has("doi") && cite.has("doi") && !kept.field("doi").eq_ignore_ascii_case(cite.field("doi")))
+    };
+    let titled = all_with(conn, &note_field_name("title"), cite.field("title"))?;
+    Ok(titled.into_iter().find(|title| load_reference(conn, title).is_some_and(|kept| same(&kept))))
+}
+
 /// The oldest reference whose field `name` is `value`.
 fn find_with(conn: &Connection, name: &str, value: &str) -> Result<Option<String>, String> {
-    conn.query_row(
+    Ok(all_with(conn, name, value)?.into_iter().next())
+}
+
+/// The references whose field `name` is `value`, the oldest first.
+fn all_with(conn: &Connection, name: &str, value: &str) -> Result<Vec<String>, String> {
+    let mut found = conn
+        .prepare_cached(
         "SELECT n.title
          FROM notes n
          JOIN note_field f ON f.note_id = n.id AND f.name = ?1 AND f.value_text = ?2 COLLATE NOCASE
          WHERE EXISTS (SELECT 1 FROM note_tag t WHERE t.note_id = n.id AND t.tag = ?3)
             OR EXISTS (SELECT 1 FROM note_field b WHERE b.note_id = n.id AND (b.name = ?4 OR b.name LIKE 'bibtex-%'))
-         ORDER BY n.created ASC
-         LIMIT 1",
-        rusqlite::params![name, value, REFERENCE_TAG, ENTRY_TYPE_FIELD],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(|e| e.to_string())
+         ORDER BY n.created ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let titles = found.query_map(rusqlite::params![name, value, REFERENCE_TAG, ENTRY_TYPE_FIELD], |r| r.get(0)).map_err(|e| e.to_string())?;
+    titles.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 /// The entry the note titled `title` holds, if there is such a note.
@@ -123,10 +145,11 @@ fn with_entry(fields: impl IntoIterator<Item = FieldIn>, cite: &Citation) -> Vec
 }
 
 /// Make the reference note for the file at `path` from what was found of it, and return its title (the cite key). An
-/// empty `path` is a reference of no file: it names none.
+/// empty `path` is a reference of no file: it names none. An entry that came with a key keeps it.
 pub fn create_reference(conn: &Connection, path: &str, found: &Citation) -> Result<String, String> {
     let from = captured(path);
-    let title = unique_title(conn, &cite_key(found, path))?;
+    let key = if found.key.is_empty() { cite_key(found, path) } else { found.key.clone() };
+    let title = unique_title(conn, &key)?;
     let cite = Citation { key: title.clone(), ..found.clone() };
     let table = table_content(&cite);
     let built_in = NoteIn {

@@ -1,6 +1,6 @@
 //! A file dropped on Coqui or chosen in File ▸ Import. `drop_plan` says where each one goes: a kind with a routine of
-//! its own (an image, a model, HTML, `.tid`, an Office file) to `import_file`, a PDF or EPUB to the Library, and text
-//! here. A binary with no routine is refused.
+//! its own (an image, a model, HTML, `.tid`, an Office file) to `import_file`, a PDF, an EPUB, a `.bib` or a `.nbib` to the Library, and
+//! text here. A binary with no routine is refused.
 //!
 //! Text files become notes, each titled by its file name. A Rana file (`.rana`, what the exporter writes) is a Rana note
 //! as it is; plain text, Markdown and Org files are what the Files tab makes of them. Any other text is marked up by the
@@ -40,7 +40,7 @@ fn reads_as_text(path: &Path) -> std::io::Result<bool> {
     Ok(utf8 && !head.contains(&0))
 }
 
-/// Where a path goes: `folder` and `text` are imported here, `file` by `import_file`, `source` by the Library,
+/// Where a path goes: `folder` and `text` are imported here, `file` by `import_file`, `source` and `entries` by the Library,
 /// `recording` is transcribed (see `transcribe`), and `refused` goes nowhere (with why).
 fn route_of(path: &Path) -> (&'static str, Option<String>) {
     let name = path.to_string_lossy();
@@ -52,6 +52,8 @@ fn route_of(path: &Path) -> (&'static str, Option<String>) {
         ("text", None)
     } else if crate::pdf::is_pdf(&name) || crate::epub::is_epub(&name) {
         ("source", None)
+    } else if crate::citation::entries::is_entry_file(path) {
+        ("entries", None)
     } else if crate::transcribe::is_recording(path) {
         ("recording", None)
     } else if crate::import::importable(&name) {
@@ -563,11 +565,13 @@ mod tests {
     #[test]
     fn each_dropped_path_goes_to_its_routine_and_only_an_unknown_binary_is_refused() {
         let dir = folder("route");
-        let files: [(&str, &[u8], &str); 8] = [
+        let files: [(&str, &[u8], &str); 10] = [
             ("a.md", b"# a", "text"),
             ("a.rst", b"a\n=\n", "text"),
             ("README", b"hello", "text"),
             ("a.pdf", b"%PDF", "source"),
+            ("a.bib", b"@book{a}", "entries"),
+            ("a.nbib", b"PMID- 1", "entries"),
             ("a.html", b"<p>a</p>", "file"),
             ("a.png", b"\x89PNG\0", "file"),
             ("a.docx", b"PK\x03\x04\0", "file"),

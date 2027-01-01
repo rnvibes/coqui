@@ -1,6 +1,7 @@
 // A file dropped on the window or chosen in File ▸ Import, of any kind. The backend says where each goes (`drop_plan`):
 // text is scanned and applied (`import_text_scan`, `import_text_apply`; a file the vault already holds is skipped, and
-// one that differs from the note of its name is asked about here), a PDF or EPUB becomes a Library reference, a kind
+// one that differs from the note of its name is asked about here), a PDF or EPUB becomes a Library reference, a .bib or
+// .nbib gives one for each of its entries, a kind
 // with a routine of its own goes to `import_file`, a recording is transcribed (`import_recording`), and a binary with
 // none is refused.
 
@@ -137,11 +138,20 @@ export async function importPaths({ dialogEl, call, paths }) {
           skipped++;
           same ??= cite.title;
         }
+      } else if (route === 'entries') {
+        const done = await call('import_reference_file', { path });
+        // the first is what is opened
+        for (const [at, title] of done.made.entries()) {
+          applied.push({ path, action: 'new', id: at || applied.length ? null : (await call('open_note', { title })).id });
+        }
+        skipped += done.kept.length;
+        same ??= done.kept[0] ?? null;
+        errors.push(...done.errors.map((e) => `${baseName(path)}: ${e}`));
       }
     } catch (e) {
       errors.push(`${baseName(path)}: ${e}`);
     }
   }
-  const openId = applied.find((a) => !a.error)?.id ?? null;
+  const openId = applied.find((a) => !a.error && a.id)?.id ?? null;
   return { openId, openTitle: openId ? null : same, summary: importSummary(applied, skipped, errors) };
 }
