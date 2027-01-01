@@ -92,7 +92,7 @@ function render(content, contentType, noteId) {
         const task = /^\* \[( |x)\] (.*)$/.exec(f.text);
         return task ? `<input type="checkbox"${task[1] === 'x' ? ' checked' : ''} data-task-at="2" data-task-note="${noteId}" data-task-field="${f.name}"> ${esc(task[2])}` : esc(f.text);
       };
-      const rows = fields.map((f) => `<tr><td class="interstitial-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="interstitial-text">${cell(f)}</td></tr>`).join('');
+      const rows = fields.map((f) => `<tr data-log-entry="${f.name}" data-log-entry-note="${noteId}"><td class="interstitial-time">${Number(f.name.slice(0, 2))}:${f.name.slice(3)}</td><td class="interstitial-text"><p>${cell(f)}</p></td></tr>`).join('');
       const focusAttr = log.focus === 'false' ? '' : ' data-log-focus="true"';
       const entry = `<tr class="interstitial-entry"><td class="interstitial-time interstitial-now"></td><td class="interstitial-text"><input type="text" class="interstitial-log-input" data-log-note="${noteId}"${focusAttr}></td></tr>`;
       out += boxShown || rows ? `<div class="interstitial-log-box"><table class="interstitial-log"><tbody>${boxShown ? entry : ''}${rows}</tbody></table></div>` : '';
@@ -477,6 +477,15 @@ const handlers = {
     const field = note.fields.find((f) => f.name === key);
     if (field) field.text = `${field.text}\n\n${text}`;
     else note.fields.push({ name: key, text });
+    return { ...note };
+  },
+  set_log_entry: ({ noteId, field, was, text }) => {
+    const note = M.notes.get(noteId);
+    const entry = note && note.fields.find((f) => f.name === field);
+    if (!entry) throw 'that entry is gone';
+    if (entry.text !== was) throw 'the entry has changed since you began to edit it: press Escape, and edit it again';
+    if (text) entry.text = text;
+    else note.fields = note.fields.filter((f) => f !== entry);
     return { ...note };
   },
   set_field_task: ({ noteId, field, at, done }) => {

@@ -213,6 +213,7 @@ fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool
             bake::bake_script,
             journal::journal,
             journal::log_entry,
+            journal::set_log_entry,
             journal::set_field_task,
             calendar::open_calendar,
             calendar::render_calendar,

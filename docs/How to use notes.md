@@ -383,12 +383,14 @@ The `<interstitial-log/>` (or `<interstitial-log sort="descending"/>` to list th
 sorting is by time alone) shows a table of the time of each entry and what happened then. Its first row is the box to log
 the next entry, with the time that entry will have beside it, as a clock that keeps up to date (its colon blinks, the
 times of the entries below do not). The box is a three-line note editor, with the same Rana and Scheme grammars,
-syntax highlighting, formatting shortcuts and completion, without a toolbar. Shift+Enter adds a line. Type in the box and press Enter: the entry goes in under the current minute
+syntax highlighting, formatting shortcuts and completion, without a toolbar. Under the clock are two buttons: the pencil writes as
+the page looks, which is how the box starts, and `</>` as plain Rana text. Shift+Enter adds a line. Type in the box and press Enter: the entry goes in under the current minute
 (`9:31`), and the box is ready for the next one. A
 second entry in the same minute is added to that minute, as a paragraph of its own. Each entry is a field of the note
 named for the time (`09:31`, with the zero, so the entries stay in order), and its text is markup, so a checklist
-(`* [ ] call back`) can be written in it and ticked in the log. You can add and change entries in the field editor too,
-which is how to log something at a time that has passed.
+(`* [ ] call back`) can be written in it and ticked in the log. The same two buttons are under the time of every entry, and open it
+to be edited in its place: Enter keeps it, under the time it has, and Escape leaves it as it was. An entry left empty is taken
+out of the log. You can add and change entries in the field editor too, which is how to log something at a time that has passed.
 
 A log can be switched off, which takes the box away and leaves the entries. `<interstitial-log disabled/>` is off (`disabled` by
 itself means `disabled="true"`). `date="2026-11-13"` says which day the log is for: when that is not today, the log

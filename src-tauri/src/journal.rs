@@ -141,6 +141,29 @@ pub fn tick_in(conn: &Connection, note_id: &str, field: &str, at: usize, done: b
     save(conn, &note, fields)
 }
 
+/// Write `text` as the entry `field` of a log, in place of `was`, the text the edit began with: an entry changed meanwhile is
+/// left alone. An entry left empty is taken out of the log.
+pub fn rewrite_in(conn: &Connection, note_id: &str, field: &str, was: &str, text: &str) -> Result<NoteOut, String> {
+    if !crate::markup::is_time_key(field) {
+        return Err(format!("`{field}` is not an entry of a log"));
+    }
+    let note = load_note(conn, note_id)?.ok_or_else(|| "that note is gone".to_string())?;
+    let Some(entry) = note.fields.iter().find(|f| f.name == field) else {
+        return Err("that entry is gone".into());
+    };
+    if entry.text != was {
+        return Err("the entry has changed since you began to edit it: press Escape, and edit it again".into());
+    }
+    let text = text.trim();
+    let fields = note
+        .fields
+        .iter()
+        .filter(|f| f.name != field || !text.is_empty())
+        .map(|f| FieldIn { name: f.name.clone(), text: if f.name == field { text.to_string() } else { f.text.clone() } })
+        .collect();
+    save(conn, &note, fields)
+}
+
 fn save(conn: &Connection, note: &NoteOut, fields: Vec<FieldIn>) -> Result<NoteOut, String> {
     write_note_refreshing(
         conn,
@@ -177,6 +200,14 @@ pub fn log_entry(state: crate::session::VaultState, note_id: String, text: Strin
     let guard = crate::vault::hold(&state.session);
     let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
     log_in_at(&session.conn, &note_id, &text, jiff::Zoned::now())
+}
+
+/// An entry of an `<interstitial-log/>` edited in its place.
+#[tauri::command(async)]
+pub fn set_log_entry(state: crate::session::VaultState, note_id: String, field: String, was: String, text: String) -> Result<NoteOut, String> {
+    let guard = crate::vault::hold(&state.session);
+    let session = guard.as_ref().ok_or_else(|| "no vault is open".to_string())?;
+    rewrite_in(&session.conn, &note_id, &field, &was, &text)
 }
 
 /// A box ticked in an entry of an `<interstitial-log/>`.
@@ -323,6 +354,20 @@ mod tests {
         assert_eq!(tick_in(&conn, &note.id, "08:00", second, false).unwrap().fields[0].text, "* [ ] a\n* [ ] b");
         assert!(tick_in(&conn, &note.id, "08:00", 1, true).unwrap_err().contains("no longer there"));
         assert!(tick_in(&conn, &note.id, "09:00", 0, true).unwrap_err().contains("gone"));
+    }
+
+    #[test]
+    fn an_entry_is_edited_in_place_unless_it_changed_meanwhile_and_an_empty_one_is_taken_out() {
+        let conn = crate::db::open_scratch().unwrap();
+        let fields = vec![FieldIn { name: "08:00".into(), text: "one".into() }, FieldIn { name: "09:00".into(), text: "two".into() }, FieldIn { name: "mood".into(), text: "fine".into() }];
+        crate::note::write_note(&conn, &NoteIn { id: "n".into(), title: "n".into(), content: "<interstitial-log/>".into(), content_type: crate::content_type::NOTE.into(), tags: vec![], fields }).unwrap();
+        assert!(render(&conn, "n").contains("data-log-entry=\"08:00\" data-log-entry-note=\"n\""), "{}", render(&conn, "n"));
+        let texts = |n: &NoteOut| n.fields.iter().map(|f| format!("{}={}", f.name, f.text)).collect::<Vec<_>>();
+        assert_eq!(texts(&rewrite_in(&conn, "n", "08:00", "one", " **uno** ").unwrap()), ["08:00=**uno**", "09:00=two", "mood=fine"]);
+        assert!(rewrite_in(&conn, "n", "08:00", "one", "late").unwrap_err().contains("changed"));
+        assert!(rewrite_in(&conn, "n", "10:00", "", "x").unwrap_err().contains("gone"));
+        assert!(rewrite_in(&conn, "n", "mood", "fine", "x").unwrap_err().contains("not an entry"));
+        assert_eq!(texts(&rewrite_in(&conn, "n", "09:00", "two", "  ").unwrap()), ["08:00=**uno**", "mood=fine"]);
     }
 
     #[test]

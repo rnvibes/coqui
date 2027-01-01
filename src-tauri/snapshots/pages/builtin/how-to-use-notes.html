@@ -115,12 +115,14 @@ Opening has the window open on a blank note instead.</p><p>The <code>&lt;interst
 sorting is by time alone) shows a table of the time of each entry and what happened then. Its first row is the box to log
 the next entry, with the time that entry will have beside it, as a clock that keeps up to date (its colon blinks, the
 times of the entries below do not). The box is a three-line note editor, with the same Rana and Scheme grammars,
-syntax highlighting, formatting shortcuts and completion, without a toolbar. Shift+Enter adds a line. Type in the box and press Enter: the entry goes in under the current minute
+syntax highlighting, formatting shortcuts and completion, without a toolbar. Under the clock are two buttons: the pencil writes as
+the page looks, which is how the box starts, and <code>&lt;/&gt;</code> as plain Rana text. Shift+Enter adds a line. Type in the box and press Enter: the entry goes in under the current minute
 (<code>9:31</code>), and the box is ready for the next one. A
 second entry in the same minute is added to that minute, as a paragraph of its own. Each entry is a field of the note
 named for the time (<code>09:31</code>, with the zero, so the entries stay in order), and its text is markup, so a checklist
-(<code>* [ ] call back</code>) can be written in it and ticked in the log. You can add and change entries in the field editor too,
-which is how to log something at a time that has passed.</p><p>A log can be switched off, which takes the box away and leaves the entries. <code>&lt;interstitial-log disabled/&gt;</code> is off (<code>disabled</code> by
+(<code>* [ ] call back</code>) can be written in it and ticked in the log. The same two buttons are under the time of every entry, and open it
+to be edited in its place: Enter keeps it, under the time it has, and Escape leaves it as it was. An entry left empty is taken
+out of the log. You can add and change entries in the field editor too, which is how to log something at a time that has passed.</p><p>A log can be switched off, which takes the box away and leaves the entries. <code>&lt;interstitial-log disabled/&gt;</code> is off (<code>disabled</code> by
 itself means <code>disabled=&quot;true&quot;</code>). <code>date=&quot;2026-11-13&quot;</code> says which day the log is for: when that is not today, the log
 switches itself off, since an entry made now would be stamped with a time that is not of that day. That is why a day's
 journal is made with its date, and why yesterday's note shows its log without a box. <code>disabled=&quot;false&quot;</code> ignores the

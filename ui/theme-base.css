@@ -305,6 +305,16 @@ div.error { width: fit-content; max-width: 100%; margin: 0.7em 0; line-height: 1
 /* Citations */
 .ui-citation-error { color: var(--status-danger-ink); }
 
+/* an interstitial log is a ruled page: a line over each entry, and one between the times and the text. The day's heading
+   stands over the text, past the column of times (6.5rem) and the room beside it */
+#note-view table.interstitial-log td { padding: 0.6rem 0.9rem 1rem; border: 0; border-top: 1px solid var(--border-subtle); }
+#note-view table.interstitial-log tr:first-child > td { border-top-width: 2px; }
+#note-view table.interstitial-log td.interstitial-time { border-right: 2px solid var(--border-subtle); }
+#note-view table.interstitial-log td.interstitial-text > :first-child { margin-top: 0; }
+#note-view table.interstitial-log td.interstitial-text > :last-child { margin-bottom: 0; }
+#note-view h1:has(+ .interstitial-log-box) { margin-left: calc(6.5rem + 0.9rem); margin-bottom: 0.3rem; }
+#note-view h1 + .interstitial-log-box { margin-top: 0; }
+
 /* the headlines of News, in the note's own type: where and when are quieter, and Keep is a bookmark in the margin of the
    line pointed at, so it takes no room in the text */
 #note-view .headlines ul { margin: 0; padding: 0; list-style: none; }

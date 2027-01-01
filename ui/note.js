@@ -34,7 +34,7 @@ import { addBakeButtons } from './bake-button.js';
 import { buildFeedBar, isFeed } from './feed-bar.js';
 import { buildHeadlines, isNews } from './news.js';
 import { buildModelBar, isModel } from './model-bar.js';
-import { addLogInputs, focusLogInput, logInputText } from './log-input.js';
+import { addLogInputs, focusLogInput, logDrafts, logInputText, restoreLogDrafts } from './log-input.js';
 import { noteEditorExtensions } from './note-editor.js';
 import { createWriteOn } from './write-on.js';
 import { createStage } from './stage.js';
@@ -1103,7 +1103,13 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     addImportButtons(target, (noteId, at) => enqueue(() => importImage(noteId, at)));
     addImageThumbs(target, call);
     addBakeButtons(target, (noteId, at) => enqueue(() => bakeScript(noteId, at)));
-    addLogInputs(target, (noteId, text) => enqueue(() => logEntry(noteId, text)), call);
+    addLogInputs(target, {
+      onEntry: (noteId, text, finished) => enqueue(() => logEntry(noteId, 'log_entry', { noteId, text }, finished)),
+      onEdit: (edit, finished) => enqueue(() => logEntry(edit.noteId, 'set_log_entry', edit, finished)),
+      readEntry: readLogEntry,
+      call,
+      liveOptions,
+    });
     wireUiWidgets(target);
     wireCalendars(target, {
       getNote: () => ({ ...note, everSaved }),
@@ -1115,15 +1121,31 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     });
   }
 
-  /** Enter in the box of an interstitial log: the backend files the text under the current minute; this page follows. */
-  async function logEntry(noteId, text) {
+  /** The text of an entry of an interstitial log, to edit it; null when it is not there. */
+  async function readLogEntry(noteId, field) {
+    try {
+      const entry = (await call('get_note', { id: noteId }))?.fields.find((f) => f.name === field);
+      if (entry) return entry.text;
+      setMessage('That entry is gone.');
+    } catch (e) {
+      setMessage(String(e));
+    }
+    return null;
+  }
+
+  /**
+   * Enter in an interstitial log: the backend files a new entry under the current minute (`log_entry`), or writes one again
+   * (`set_log_entry`); this page follows. What could not be kept stays in its editor.
+   */
+  async function logEntry(noteId, command, args, finished) {
     if (noteId === note.id) {
       prefab = null; // the day has something in it now
       syncFromEditor();
       if (!(await save())) return;
     }
     try {
-      const changed = await call('log_entry', { noteId, text });
+      const changed = await call(command, args);
+      finished();
       if (changed.id === note.id) applySaved(changed);
       setMessage('');
     } catch (e) {
@@ -1229,8 +1251,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         const news = !capture && isNews(note) ? await call('headlines').catch(() => []) : null;
         if (ticket !== paintTicket) return; // a newer paint has started; this answer is old
         const drawing = performance.now();
+        const drafts = shownNote === note.id ? logDrafts(bodyEl) : []; // an entry being written outlives the page it is on
         bodyEl.innerHTML = html;
         decorate(bodyEl);
+        restoreLogDrafts(bodyEl, drafts);
         if (news) {
           bodyEl.append(headlinesOf(news));
           void freshHeadlines(ticket, news.length === 0);

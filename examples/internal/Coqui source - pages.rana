@@ -84,7 +84,7 @@ The backend stops at HTML. `ui/note.js` decorates the result after inserting it:
 + Lezer colourises code blocks, loading a language parser the first time it is needed (`ui/lang/code.js`);
 + task boxes become buttons that call `set_task`;
 + bound inputs send `set_bound` with the control's own state;
-+ log boxes call `log_entry` on Enter;
++ log boxes call `log_entry` on Enter, and the buttons under an entry's time open it to be edited, which calls `set_log_entry`;
 + image notes become thumbnails that open the image's note, and images of files get an "import into the vault" button;
 + draft scripts get a bake button;
 + tabs and spoilers are wired by `ui/ui-widgets.js`;

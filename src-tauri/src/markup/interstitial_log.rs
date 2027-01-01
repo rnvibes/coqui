@@ -100,8 +100,10 @@ pub(super) fn build(vault: &dyn Vault, scope: Option<&str>, stack: &mut Vec<Stri
         if !super::block::is_block(&entry) {
             entry = Node::el("p", vec![entry]);
         }
-        rows.push(Node::el(
+        // the row says which field it is, for the buttons the window puts under the time
+        rows.push(Node::el_attrs(
             "tr",
+            vec![("data-log-entry", key.clone()), ("data-log-entry-note", id.to_string())],
             vec![Node::el_attrs("td", vec![("class", "interstitial-time".into())], vec![Node::text(label(&key))]), Node::el_attrs("td", vec![("class", "interstitial-text".into())], vec![entry])],
         ));
     }
