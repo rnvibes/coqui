@@ -41,7 +41,7 @@ After resolve, every `<a data-target="Title">` is marked. If a note has the titl
 
 | Type | MIME | Page
 |---|---|---|
-| Rana | `text/vnd.coqui` | the markup parser
+| Rana | `text/vnd.rana` | the markup parser
 | Chat | `vnd.note-chat` | markup, then the chat UI
 | REPL | `vnd.note-repl` | markup, then the REPL UI; diagnostics go to the log note
 | Calendar | `vnd.note-calendar` | the note's prose, then a `<note-calendar>` the resolve pass fills

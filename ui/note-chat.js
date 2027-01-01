@@ -148,7 +148,7 @@ export function createNoteChat({ note, getMode, getEverSaved, stage, viewEl, bod
       .map((l) => (l.trim() ? `> ${l}` : '>'))
       .join('\n');
     try {
-      userPreview.innerHTML = await call('render', { content: quoted, contentType: 'text/vnd.coqui', noteId });
+      userPreview.innerHTML = await call('render', { content: quoted, contentType: 'text/vnd.rana', noteId });
       decorate(userPreview);
     } catch {
       userPreview.textContent = quoted;

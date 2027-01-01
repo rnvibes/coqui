@@ -71,7 +71,7 @@ Facts: author and committer on all 98 commits is `Blood Orange <blood.orange@nor
 - [x] `README.md`: Building, Contributing, License sections added
 - [x] `CONTRIBUTING.md`, `SECURITY.md` added (conduct section lives in CONTRIBUTING, as in teke)
 - [ ] Enable GitHub **private vulnerability reporting** (SECURITY.md depends on it)
-- [ ] README says "Rana" while the content type is still `text/vnd.coqui` and the project is called Coqui. Explain the naming in one paragraph (Rana = the markup language, Coqui = the app) so newcomers are not confused
+- [ ] README says "Rana" (and the content type is `text/vnd.rana`) while the project is called Coqui. Explain the naming in one paragraph (Rana = the markup language, Coqui = the app) so newcomers are not confused
 - [ ] README: add a screenshot and install/run instructions for end users (right now it is developer-only); there are no releases or binaries yet
 - [x] Working notes `BUGS.md`, `DIALECT_WISHLIST.md`, `RANA_UI_SIDEBAR.md`, `RANA_UI_STYLES.md` moved to `docs/internal/` (git-ignored, untracked); links to them removed (done 2026-11-17, uncommitted)
 - [ ] Convert the open items in `docs/internal/BUGS.md` (especially "Needs a decision") to GitHub issues after launch

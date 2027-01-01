@@ -158,7 +158,7 @@ A mistake in a template never stops a note from being read or written.
 - The cost of matching every rule on every page drawn, with a vault of thousands of notes and tens of rules. Tag and
   type rules are one indexed lookup; field rules may not be.
 - What a calendar, a chat, a REPL or a PDF reference shown through a template should do. Probably: only notes of type
-  Note (`text/vnd.coqui`) take a view template at all.
+  Note (`text/vnd.rana`) take a view template at all.
 
 ## Decisions to make
 

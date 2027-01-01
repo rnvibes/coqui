@@ -241,7 +241,7 @@ export async function saveSettings(updates) {
       id: SETTINGS_ID,
       title: current?.title || SETTINGS_TITLE,
       content: '',
-      content_type: current?.content_type || 'text/vnd.coqui',
+      content_type: current?.content_type || 'text/vnd.rana',
       tags: [],
       fields: mergeSettingFields(current?.fields ?? [], updates),
     },

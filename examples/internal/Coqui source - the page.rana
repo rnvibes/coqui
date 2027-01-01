@@ -130,7 +130,7 @@ The Chat pages of Settings edit the same notes the app reads: the chat defaults 
 
 ## WYSIWYG mode
 
-`ui/wysiwyg.js` adds a way to write a Rana note as if at a REPL: the blocks already finished are drawn as the page, and only the block being written is text. It is offered only for a note of type `text/vnd.coqui`, not an image or a locked note.
+`ui/wysiwyg.js` adds a way to write a Rana note as if at a REPL: the blocks already finished are drawn as the page, and only the block being written is text. It is offered only for a note of type `text/vnd.rana`, not an image or a locked note.
 
 The parser decides where a block ends, not the editor. The front end calls `open_block` (in `note/render.rs`, using `rana::markup::open_block_with`) with one more character than is in the note; the reply is the UTF-16 offset where the unfinished block starts. The text before it is rendered with `render`, and the last few rendered pages are cached. Backspace at the start of the text takes the newline before it, so the block above becomes text again.
 

@@ -278,7 +278,7 @@ pub fn importable(path: &str) -> bool {
 /// Bring the file `path` into the vault as a note and return it. A model (`.gguf`) is a note of what its header says,
 /// and stays where it is. An image is the same note as it would be from a tag
 /// (the same bytes are one note); a Markdown file is a new `text/markdown` note holding its text, and `.org`, `.tid`,
-/// and `.html` files are converted to Rana (`text/vnd.coqui`, or native type for `.tid`) with extracted metadata.
+/// and `.html` files are converted to Rana (`text/vnd.rana`, or native type for `.tid`) with extracted metadata.
 /// The file on disk is not touched.
 #[cfg(test)]
 pub fn import_file_in(conn: &Connection, path: &str, max_image: u64, max_text: u64) -> Result<NoteOut, String> {

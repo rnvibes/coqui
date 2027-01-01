@@ -329,7 +329,7 @@ mod tests {
         crate::builtin::seed(&conn).unwrap();
         put(&conn, "v", "Vegeta", "", &[("power-level", "18000")]);
         conn.execute("UPDATE notes SET content = 'The **Saiyan** prince' WHERE id = 'v'", []).unwrap();
-        conn.execute("UPDATE notes SET content_type = 'text/vnd.coqui' WHERE id = 'v'", []).unwrap();
+        conn.execute("UPDATE notes SET content_type = 'text/vnd.rana' WHERE id = 'v'", []).unwrap();
 
         // the app's own: a note is its text, a field its value
         let p = preview(&conn, false, "(note \"Vegeta\")", "chat").unwrap();

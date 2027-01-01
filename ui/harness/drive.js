@@ -21,7 +21,7 @@ export const click = async (element, ms = 100) => {
   await wait(ms);
 };
 
-export const seed = (id, title, content) => M().notes.set(id, { id, title, content, content_type: 'text/vnd.coqui', tags: [], fields: [] });
+export const seed = (id, title, content) => M().notes.set(id, { id, title, content, content_type: 'text/vnd.rana', tags: [], fields: [] });
 
 export const byTitleIn = (t) => [...M().notes.values()].find((n) => n.title === t);
 

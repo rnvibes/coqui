@@ -182,6 +182,9 @@ impl Drop for Scope<'_> {
 }
 
 pub fn write_note(conn: &Connection, note: &NoteIn) -> Result<Saved, String> {
+    if note.content_type == crate::content_type::NOTE_BEFORE {
+        return write_note(conn, &NoteIn { content_type: crate::content_type::NOTE.into(), ..note.clone() });
+    }
     for f in &note.fields {
         let name = f.name.trim();
         if name == SYSTEM_FIELD && !is_builtin_id(&note.id) {

@@ -77,10 +77,10 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
     assert_eq!(ok("status", json!({}))["mode"], "none");
     assert_eq!(ok("new_scratch", json!({}))["mode"], "scratch");
     let types = ok("content_types", json!({}));
-    assert!(types["types"].as_array().unwrap().len() >= 2 && types["default"] == "text/vnd.coqui");
+    assert!(types["types"].as_array().unwrap().len() >= 2 && types["default"] == "text/vnd.rana");
 
     // `noteId` and `contentType` are camelCase on the page, snake_case in the command; the note itself is as saved
-    let note = json!({ "id": "n1", "title": "Dune", "content": "**bold** [[Other]]", "content_type": "text/vnd.coqui", "tags": ["book"], "fields": [{ "name": "year", "text": "1965" }] });
+    let note = json!({ "id": "n1", "title": "Dune", "content": "**bold** [[Other]]", "content_type": "text/vnd.rana", "tags": ["book"], "fields": [{ "name": "year", "text": "1965" }] });
     let saved = ok("save_note", json!({ "note": note }));
     assert_eq!(saved["content"], "**bold** [[Other]]");
     ok("save_note", json!({ "note": { "id": "n2", "title": "Other", "content": "", "tags": [], "fields": [] } }));
@@ -111,9 +111,9 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
     assert_eq!(ok("open_note", json!({ "title": "Dun" }))["id"], "n1");
     assert_eq!(ok("note_label", json!({ "id": "abcdef123456", "title": "" })), "Untitled (abcdef12)");
 
-    let html = ok("render", json!({ "content": "**bold** [[Other]]", "contentType": "text/vnd.coqui", "noteId": "n1" }));
+    let html = ok("render", json!({ "content": "**bold** [[Other]]", "contentType": "text/vnd.rana", "noteId": "n1" }));
     assert!(html.as_str().unwrap().contains("<strong>bold</strong>") && html.as_str().unwrap().contains("data-target=\"Other\""), "{html}");
-    assert_eq!(ok("prettify", json!({ "content": "a", "contentType": "text/vnd.coqui" })).as_str().is_some(), true);
+    assert_eq!(ok("prettify", json!({ "content": "a", "contentType": "text/vnd.rana" })).as_str().is_some(), true);
 
     // a bound control and a task, as the page sends them
     ok("save_note", json!({ "note": { "id": "n3", "title": "T", "content": "* [ ] one\n", "tags": [], "fields": [] } }));
@@ -125,7 +125,7 @@ fn the_page_can_save_open_and_render_a_note_through_the_real_commands() {
     std::fs::write(&file, b"\x89PNG wiring").unwrap();
     let text = format!("see <image path=\"{}\" alt=\"w\"/>", file.display());
     ok("save_note", json!({ "note": { "id": "n4", "title": "Pics", "content": text, "tags": [], "fields": [] } }));
-    let page = ok("render", json!({ "content": text, "contentType": "text/vnd.coqui", "noteId": "n4" }));
+    let page = ok("render", json!({ "content": text, "contentType": "text/vnd.rana", "noteId": "n4" }));
     assert!(page.as_str().unwrap().contains("data-import-at=\"4\"") && page.as_str().unwrap().contains("data-import-note=\"n4\""), "{page}");
     let imported = ok("import_image", json!({ "noteId": "n4", "at": 4 }));
     let name = file.file_name().unwrap().to_str().unwrap();
@@ -161,11 +161,11 @@ fn a_note_is_locked_opened_saved_and_let_go_through_the_real_commands() {
     let ok = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
     let why = |cmd: &str, args: Value| call(&window, cmd, args).unwrap_err().as_str().unwrap().to_string();
     ok("new_scratch", json!({}));
-    let note = |content: &str| json!({ "id": "d", "title": "Diary", "content": content, "content_type": "text/vnd.coqui", "tags": [], "fields": [{ "name": "mood", "text": "fine" }] });
+    let note = |content: &str| json!({ "id": "d", "title": "Diary", "content": content, "content_type": "text/vnd.rana", "tags": [], "fields": [{ "name": "mood", "text": "fine" }] });
     let saved = ok("save_note", json!({ "note": note("secret\n\n* [ ] box"), "base": null }));
     assert!(why("lock_note", json!({ "noteId": "d", "base": saved["revision"], "password": "short" })).contains("at least 8"));
     let open = ok("lock_note", json!({ "noteId": "d", "base": saved["revision"], "password": "long enough" }));
-    assert_eq!((open["lock"].clone(), open["content_type"].clone()), (json!("open"), json!("text/vnd.coqui")));
+    assert_eq!((open["lock"].clone(), open["content_type"].clone()), (json!("open"), json!("text/vnd.rana")));
     let again = ok("save_note", json!({ "note": note("secret two\n\n* [ ] box"), "base": open["revision"] }));
     let drawn = ok("lock_draw", json!({ "noteId": "d" }));
     assert!(drawn["html"].as_str().unwrap().contains("secret two") && drawn["revision"] == again["revision"], "{drawn}");
@@ -323,7 +323,7 @@ fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real
     // cited in a note, in APA 7 and MLA 9
     let text = "<citation note=\"bhagat2003\" inline page=\"98\"/>\n\n<citation note=\"bhagat2003\"/>\n\n<citation note=\"bhagat2003\" format=\"mla9\"/>";
     ok("save_note", json!({ "note": { "id": "essay", "title": "Essay", "content": text, "tags": [], "fields": [] } }));
-    let html = ok("render", json!({ "content": text, "contentType": "text/vnd.coqui", "noteId": "essay" })).as_str().unwrap().to_string();
+    let html = ok("render", json!({ "content": text, "contentType": "text/vnd.rana", "noteId": "essay" })).as_str().unwrap().to_string();
     for want in ["(Bhagat &amp; Floury, 2003, p. 98)", "Bhagat, E., &amp; Floury, J. (2003).", "<em>Social Text</em>", "https://doi.org/10.1000/x1", "Bhagat, E., and J. Floury."] {
         assert!(html.contains(want), "`{want}` in {html}");
     }
@@ -348,7 +348,7 @@ fn references_are_migrated_on_unlock_then_made_edited_and_cited_through_the_real
         let again = ok("ensure_citation", json!({ "path": pdf }));
         assert_eq!((again["created"].as_bool(), again["title"].as_str()), (Some(false), Some(title.as_str())), "a second quote finds the same one");
         let cite = format!("<citation note=\"{title}\" narrative/>");
-        let html = ok("render", json!({ "content": cite, "contentType": "text/vnd.coqui", "noteId": "essay" })).as_str().unwrap().to_string();
+        let html = ok("render", json!({ "content": cite, "contentType": "text/vnd.rana", "noteId": "essay" })).as_str().unwrap().to_string();
         assert!(html.contains("Doe"), "{html}");
     }
     ok("lock", json!({}));
@@ -434,8 +434,8 @@ fn capture_makes_a_scratch_destination_and_draft_preview_does_not_save() {
     let target = ok("capture_target", json!({}));
     assert_eq!(target["mode"], "scratch");
     let id = &target["id"];
-    let draft = json!({ "id": "draft", "title": "Captured", "content": "**preview** <script>(note-title *self*)</script>", "content_type": "text/vnd.coqui", "tags": [], "fields": [] });
-    let html = ok("render", json!({ "vaultId": id, "content": draft["content"], "draft": draft, "contentType": "text/vnd.coqui", "noteId": "draft" }));
+    let draft = json!({ "id": "draft", "title": "Captured", "content": "**preview** <script>(note-title *self*)</script>", "content_type": "text/vnd.rana", "tags": [], "fields": [] });
+    let html = ok("render", json!({ "vaultId": id, "content": draft["content"], "draft": draft, "contentType": "text/vnd.rana", "noteId": "draft" }));
     assert!(html.as_str().unwrap().contains("<strong>preview</strong>"), "{html}");
     assert!(html.as_str().unwrap().contains("Captured"), "draft scripts see their unsaved note: {html}");
     assert!(ok("get_note", json!({ "vaultId": id, "id": "draft" })).is_null(), "preview never creates a note");

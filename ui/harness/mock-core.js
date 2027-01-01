@@ -16,7 +16,7 @@ if (new URLSearchParams(location.search).get('landing') === 'journal') {
   const d = new Date();
   M.today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 } else if (!M.notes.has('builtin:settings')) {
-  M.notes.set('builtin:settings', { id: 'builtin:settings', title: '@:/settings', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: 'ui.landing', text: 'blank' }] });
+  M.notes.set('builtin:settings', { id: 'builtin:settings', title: '@:/settings', content: '', content_type: 'text/vnd.rana', tags: [], fields: [{ name: 'ui.landing', text: 'blank' }] });
 }
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -411,7 +411,7 @@ const handlers = {
       if (!key) out.errors.push('an @book has no title and no author');
       else if (byTitle(key)) out.kept.push(key);
       else {
-        M.notes.set(`ref-${key}`, { ...M.notes.values().next().value, id: `ref-${key}`, title: key, content: 'the entry', content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
+        M.notes.set(`ref-${key}`, { ...M.notes.values().next().value, id: `ref-${key}`, title: key, content: 'the entry', content_type: 'text/vnd.rana', tags: ['bibtex'], fields: [] });
         out.made.push(key);
       }
     }
@@ -421,7 +421,7 @@ const handlers = {
   import_reference_file: ({ path }) => handlers.import_references({ text: M.files?.[path] ?? '' }),
   reference_from_doi: ({ doi }) => {
     const id = 'imported-doi';
-    M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.coqui', tags: ['bibtex'], fields: [] });
+    M.notes.set(id, { ...M.notes.values().next().value, id, title: 'amershi2019', content: doi, content_type: 'text/vnd.rana', tags: ['bibtex'], fields: [] });
     return { title: 'amershi2019', created: true };
   },
   // the microphone: what the suite puts in `M.said` is heard, and `M.saidLast` when it is stopped; `M.draft` is the phrase being said
@@ -444,7 +444,7 @@ const handlers = {
   transcribe_recording: ({ path }) => `What is said in ${path}.`,
   import_recording: ({ path, text }) => {
     const id = `heard-${path}`;
-    M.notes.set(id, { ...M.notes.values().next().value, id, title: `Heard ${path}`, content: text ?? `What is said in ${path}.`, content_type: 'text/vnd.coqui', tags: [], fields: [] });
+    M.notes.set(id, { ...M.notes.values().next().value, id, title: `Heard ${path}`, content: text ?? `What is said in ${path}.`, content_type: 'text/vnd.rana', tags: [], fields: [] });
     return { id, title: `Heard ${path}`, created: true };
   },
   import_dropped: ({ path }) => ({ id: `imported-${path}`, title: path, created: true }),
@@ -481,10 +481,10 @@ const handlers = {
     const title = `${day[0]}/${day[1]}/${day[2]}`;
     const had = byTitle(title);
     if (had) return { note: { ...had }, saved: true };
-    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.coqui', media: false, tags: ['Journal'], fields: [{ name: 'icon', text: 'icon:notebook', when: null }] }, saved: false };
+    return { note: { id: `journal-${day.join('')}`, title, content: `# ${day.join(' ')}\n\n<interstitial-log date="${day.join('-')}"/>\n`, content_type: 'text/vnd.rana', media: false, tags: ['Journal'], fields: [{ name: 'icon', text: 'icon:notebook', when: null }] }, saved: false };
   },
   open_news: () => {
-    if (![...M.notes.values()].some((n) => n.fields.some((f) => f.name === 'coqui:headlines'))) M.notes.set('news', { id: 'news', title: 'News', content: '', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: 'coqui:headlines', text: 'true' }] });
+    if (![...M.notes.values()].some((n) => n.fields.some((f) => f.name === 'coqui:headlines'))) M.notes.set('news', { id: 'news', title: 'News', content: '', content_type: 'text/vnd.rana', tags: [], fields: [{ name: 'coqui:headlines', text: 'true' }] });
     return { ...M.notes.get('news') };
   },
   headlines: () => (M.headlines || []).map((h) => ({ ...h, kept: M.notes.has(h.id) })),
@@ -496,7 +496,7 @@ const handlers = {
   },
   keep_headline: ({ id }) => {
     const h = M.headlines.find((x) => x.id === id);
-    M.notes.set(id, { id, title: h.title, content: '', content_type: 'text/vnd.coqui', tags: [], fields: [] });
+    M.notes.set(id, { id, title: h.title, content: '', content_type: 'text/vnd.rana', tags: [], fields: [] });
   },
   news_feed: ({ note }) => ({ on: !!M.newsFeeds?.has(note), error: null }),
   set_news_feed: ({ note, on }) => {
@@ -643,7 +643,7 @@ const handlers = {
     M.closed = [...(M.closed || []), session];
     return null;
   },
-  content_types: () => ({ default: 'text/vnd.coqui', types: [['text/vnd.coqui', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-repl', 'REPL'], ['vnd.note-calendar', 'Calendar'], ['text/x-scheme', 'Scheme'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.coqui', 'vnd.note-chat', 'vnd.note-repl', 'vnd.note-calendar'], converts: [['text/vnd.coqui', ['text/markdown']], ['text/markdown', ['text/vnd.coqui']]] }),
+  content_types: () => ({ default: 'text/vnd.rana', types: [['text/vnd.rana', 'Rana'], ['vnd.note-chat', 'Chat'], ['vnd.note-repl', 'REPL'], ['vnd.note-calendar', 'Calendar'], ['text/x-scheme', 'Scheme'], ['text/markdown', 'Markdown'], ['text/plain', 'Plain text']], markup: ['text/vnd.rana', 'vnd.note-chat', 'vnd.note-repl', 'vnd.note-calendar'], converts: [['text/vnd.rana', ['text/markdown']], ['text/markdown', ['text/vnd.rana']]] }),
   convert_text: ({ content, to }) => (to === 'text/markdown' ? `MD:${content}` : content.replace(/^MD:/, '')),
   complete_path: ({ typed }) => (typed === '/Pics/' ? [{ name: 'a.png', is_dir: false }] : typed.startsWith('/Pi') ? [{ name: 'Pics', is_dir: true }, { name: 'Pic.PNG', is_dir: false }] : []),
   list_dir: ({ path }) => {

@@ -2,7 +2,7 @@
 //! non-native document parsers (`.org`, `.tid`, `.html`, and future formats).
 //!
 //! Each format parser only needs to produce `Vec<DocBlock>`. This module provides the single
-//! `to_node` (for the allowlisted viewer) and `to_rana` (for importing into `text/vnd.coqui`).
+//! `to_node` (for the allowlisted viewer) and `to_rana` (for importing into `text/vnd.rana`).
 
 use std::path::Path;
 

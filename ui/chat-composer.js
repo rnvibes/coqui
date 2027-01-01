@@ -342,7 +342,7 @@ export function buildChatComposer({ call, onSubmit, onStop, onPause, onRefreshSi
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       submitKeymap,
-      languageFor('text/vnd.coqui'),
+      languageFor('text/vnd.rana'),
       placeholder('Ask a question or paste a blob of text'),
       EditorView.lineWrapping,
       dictation.extension,

@@ -55,7 +55,7 @@ pub(super) fn show(attrs: &[(String, String)], vault: &dyn Vault, scope: Option<
     crate::script::with_params(params, || show_given(attrs, &given, vault, scope, stack))
 }
 
-/// What every note has besides its text and dates, as its value and as it is shown: its type (`text/vnd.coqui`, shown as
+/// What every note has besides its text and dates, as its value and as it is shown: its type (`text/vnd.rana`, shown as
 /// `Rana`) and its tags. `None` when `field` is neither; blank when the note has none.
 pub(crate) fn built_in(field: &str, note_id: &str, vault: &dyn Vault) -> Option<(String, String)> {
     match field.trim() {

@@ -326,7 +326,7 @@ test('callsIn finds the closed @(...) calls, and not one in code or escaped', as
   const { EditorState } = await import('@codemirror/state');
   const { ensureSyntaxTree } = await import('@codemirror/language');
   const calls = (doc) => {
-    const state = EditorState.create({ doc, extensions: [languageFor('text/vnd.coqui')] });
+    const state = EditorState.create({ doc, extensions: [languageFor('text/vnd.rana')] });
     ensureSyntaxTree(state, doc.length, 1000);
     return callsIn(state);
   };

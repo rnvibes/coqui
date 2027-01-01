@@ -39,7 +39,7 @@ export async function runPanesChecks() {
   seed('p-a', 'Alpha', 'alpha text');
   seed('p-b', 'Beta', 'beta text');
   seed('p-c', 'Gamma', 'gamma text');
-  M().notes.set('p-s', { id: 'p-s', title: 'Sealed', content: 'sealed text', content_type: 'text/vnd.coqui', tags: [], fields: [], sealed: { password: 'x', open: true } });
+  M().notes.set('p-s', { id: 'p-s', title: 'Sealed', content: 'sealed text', content_type: 'text/vnd.rana', tags: [], fields: [], sealed: { password: 'x', open: true } });
   const listenersBefore = (window.__listeners['new-note'] || []).length;
   await command('open Alpha');
   await wait(200);

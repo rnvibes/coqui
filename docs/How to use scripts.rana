@@ -164,7 +164,7 @@ These put a note, or a field of one, on the page, as `<view>` does:
 A field is named in quotes, as a keyword or as a quoted symbol: `"power-level"`, `:power-level`, `'power-level`.
 What every note has is named the same way: `(field :title)`, `:created`, `:modified`, `:type` (shown by its name, `Rana`) and
 `:tags`. `field` puts a value on the page; to work with the value, read it: `(note-field "Vegeta" :type)` is
-`"text/vnd.coqui"`, and `(length (note-tags))` is how many tags this note has.
+`"text/vnd.rana"`, and `(length (note-tags))` is how many tags this note has.
 
 In the text of a note, `@(...)` runs Scheme where it stands: `Power: @(field 'power-level)`. A tool made with
 `def-tool` is called by its name, `@(weather :zip "04462")`.

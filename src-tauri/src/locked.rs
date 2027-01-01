@@ -181,7 +181,10 @@ impl Key {
     }
 
     fn inner(&self, block: &Block) -> Option<Inner> {
-        serde_json::from_slice(&self.unseal("source", &block.source)?).ok()
+        let mut inner: Inner = serde_json::from_slice(&self.unseal("source", &block.source)?).ok()?;
+        // its type is sealed with it, so bringing the vault up to date could not rename it
+        inner.content_type = types::settled(&inner.content_type).to_string();
+        Some(inner)
     }
 }
 

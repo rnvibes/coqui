@@ -741,13 +741,13 @@ fn a_note_keeps_its_content_type_and_defaults_to_the_note_type() {
     let conn = crate::db::open_scratch().unwrap();
     write_note(&conn, &with_content("a", "A", "x")).unwrap();
     write_note(&conn, &plain("p", "P", "x")).unwrap();
-    assert_eq!(load_note(&conn, "a").unwrap().unwrap().content_type, "text/vnd.coqui");
+    assert_eq!(load_note(&conn, "a").unwrap().unwrap().content_type, "text/vnd.rana");
     assert_eq!(load_note(&conn, "p").unwrap().unwrap().content_type, "text/plain");
     // the type can be changed later, and an input without one is a note
-    write_note(&conn, &NoteIn { content_type: "text/vnd.coqui".into(), ..plain("p", "P", "x") }).unwrap();
-    assert_eq!(load_note(&conn, "p").unwrap().unwrap().content_type, "text/vnd.coqui");
+    write_note(&conn, &NoteIn { content_type: "text/vnd.rana".into(), ..plain("p", "P", "x") }).unwrap();
+    assert_eq!(load_note(&conn, "p").unwrap().unwrap().content_type, "text/vnd.rana");
     let input: NoteIn = serde_json::from_str(r#"{"id":"z","title":"","content":"","tags":[],"fields":[]}"#).unwrap();
-    assert_eq!(input.content_type, "text/vnd.coqui");
+    assert_eq!(input.content_type, "text/vnd.rana");
 }
 
 #[test]
@@ -800,14 +800,23 @@ fn notes_from_before_the_type_was_settled_are_migrated() {
     conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('o', 'O', 'x', 'text/x-creole', 'x', 'x')", []).unwrap();
     crate::app_data::delete(&conn, crate::app_data::VAULT, "format").unwrap();
     crate::db::init(&conn).unwrap();
-    assert_eq!(load_note(&conn, "o").unwrap().unwrap().content_type, "text/vnd.coqui");
+    assert_eq!(load_note(&conn, "o").unwrap().unwrap().content_type, "text/vnd.rana");
+}
+
+#[test]
+fn the_old_name_of_ranas_type_still_works_in_a_script_and_is_saved_as_the_new_one() {
+    use crate::content_type::{by_name, NOTE, NOTE_BEFORE};
+    let conn = crate::db::open_scratch().unwrap();
+    write_note(&conn, &NoteIn { content_type: NOTE_BEFORE.into(), ..with_content("o", "O", "x") }).unwrap();
+    assert_eq!(load_note(&conn, "o").unwrap().unwrap().content_type, NOTE);
+    assert_eq!(by_name(NOTE_BEFORE).unwrap(), NOTE);
 }
 
 #[test]
 fn notes_and_fields_with_transclude_are_migrated_to_view() {
     let conn = crate::db::open_scratch().unwrap();
     conn.execute(
-        "INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('a', 'A', '<transclude note=\"B\"/> and <transclude note=\"C\"></transclude>', 'text/vnd.coqui', 'x', 'x')",
+        "INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('a', 'A', '<transclude note=\"B\"/> and <transclude note=\"C\"></transclude>', 'text/vnd.rana', 'x', 'x')",
         [],
     )
     .unwrap();
@@ -951,7 +960,7 @@ fn setting_a_value_on_an_unsaved_note_creates_it_and_a_new_title_renames_through
     let conn = crate::db::open_scratch().unwrap();
     let n = bind_set(&conn, "fresh", "fields.level", "3").unwrap();
     assert_eq!(n.id, "fresh");
-    assert_eq!(n.content_type, "text/vnd.coqui");
+    assert_eq!(n.content_type, "text/vnd.rana");
     write_note(&conn, &with_content("t", "Old", "x")).unwrap();
     write_note(&conn, &with_content("l", "L", "<link to=\"Old\"/>")).unwrap();
     bind_set(&conn, "t", "title", "New").unwrap();
@@ -1356,7 +1365,7 @@ fn notes_to_table_builds_a_table_from_fields_and_labels() {
     // the lazy form: no labels, so each key is Title-cased; a field no note has is a blank column
     let h = table_of(&conn, "(notes->table (note-query :tag \"anime\") :fields '(:title :year :doesnt-exist :content-type))");
     assert!(h.contains("<th>Title</th><th>Year</th><th>Doesnt Exist</th><th>Content Type</th>"), "{h}");
-    assert!(h.contains("<tr><td><data value=\"Akira\">Akira</data></td><td><data value=\"1988\">1988</data></td><td></td><td>text/vnd.coqui</td></tr>"), "{h}");
+    assert!(h.contains("<tr><td><data value=\"Akira\">Akira</data></td><td><data value=\"1988\">1988</data></td><td></td><td>text/vnd.rana</td></tr>"), "{h}");
     // labels and bare keys mix
     let h = table_of(&conn, "(notes->table (note-query :tag \"film\") :fields '(:title :doesnt-exist \"Likely Blank?\" :year))");
     assert!(h.contains("<th>Title</th><th>Likely Blank?</th><th>Year</th>") && h.contains("<td><data value=\"Heat\">Heat</data></td><td></td><td><data value=\"1995\">1995</data></td>"), "{h}");
@@ -1973,7 +1982,7 @@ fn a_notes_type_and_tags_are_shown_as_its_fields_are() {
     write_note(&conn, &tagged).unwrap();
     write_note(&conn, &with_fields("b", "B", &[])).unwrap();
     let v = |id: &str, src: &str| shown(&conn, id, src);
-    let kind = "<data value=\"text/vnd.coqui\">Rana</data>";
+    let kind = "<data value=\"text/vnd.rana\">Rana</data>";
     assert_eq!(v("a", "is of @(field :type) but"), format!("<p>is of {kind} but</p>"));
     assert_eq!(v("b", "@(field :type \"A\")"), format!("<p>{kind}</p>"));
     for src in ["<view field=\"type\" note=\"A\"/>", "{{A::type}}"] {
@@ -2024,7 +2033,7 @@ fn the_note_list_is_every_note_by_title_with_untitled_ones_last() {
     assert!(list_notes_in(&conn).unwrap().is_empty());
     write_note(&conn, &with_content("c", "cherry", "x")).unwrap();
     // a note with no title can no longer be saved, but a vault made before that can hold one
-    conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('u', '', 'x', 'text/vnd.coqui', '2026-01-01', '2026-01-01')", []).unwrap();
+    conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('u', '', 'x', 'text/vnd.rana', '2026-01-01', '2026-01-01')", []).unwrap();
     write_note(&conn, &with_content("b", "Banana", "x")).unwrap();
     write_note(&conn, &with_content("a", "apple", "x")).unwrap();
     let list = list_notes_in(&conn).unwrap();

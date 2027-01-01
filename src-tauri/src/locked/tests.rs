@@ -521,3 +521,17 @@ fn a_page_shows_a_member_image_from_the_address_that_is_never_kept() {
     assert!(page.contains(&crate::media::sealed_url(&load_note(&s.conn, "Wound").unwrap().unwrap().id)) && !page.contains("/note/"), "{page}");
     assert!(page.contains("data-locked-note=\"Wound\""), "marked, for the page to put the box to unlock it in its place: {page}");
 }
+
+#[test]
+fn a_note_locked_before_ranas_type_was_renamed_opens_and_unlocks_as_rana() {
+    let (s, key) = locked("**x**");
+    let mut b = block(&s.conn, "Diary").unwrap();
+    let text = String::from_utf8(key.unseal("source", &b.source).unwrap().to_vec()).unwrap();
+    assert!(text.contains(types::NOTE));
+    b.source = key.seal("source", text.replace(types::NOTE, types::NOTE_BEFORE).into_bytes()).unwrap();
+    put_block(&s.conn, "Diary", &b).unwrap();
+    let shell = || load_note(&s.conn, "Diary").unwrap().unwrap();
+    assert_eq!(opened(shell(), &b, &key).unwrap().content_type, types::NOTE);
+    unlock(&s.conn, "Diary", &key).unwrap();
+    assert_eq!((shell().content_type.as_str(), shell().content.as_str()), (types::NOTE, "**x**"));
+}

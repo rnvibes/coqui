@@ -8,7 +8,7 @@ import { parseMixed } from '@lezer/common';
 import { parser as markupParser } from './markup-parser.js';
 import { parser as schemeParser } from './scheme-parser.js';
 
-const NOTE_TYPE = 'text/vnd.coqui';
+const NOTE_TYPE = 'text/vnd.rana';
 
 const schemeStyle = styleTags({
   LineComment: t.lineComment,

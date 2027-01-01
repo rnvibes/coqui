@@ -3,7 +3,7 @@
 
 import { askChange, askLock, askRemove, keepDrawn } from './locked.js';
 
-const LOCKABLE = ['text/vnd.coqui', 'text/markdown', 'text/plain']; // as locked.rs has them, which has the last word
+const LOCKABLE = ['text/vnd.rana', 'text/markdown', 'text/plain']; // as locked.rs has them, which has the last word
 export const KEYRING = 'vnd.note-keyring';
 
 /** Whether a note's page is kept with it for exports: not a keyring's, nor a member's, which an export cannot open. */

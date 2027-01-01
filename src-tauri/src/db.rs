@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS notes (
     revision     INTEGER NOT NULL DEFAULT 0,
     title        TEXT NOT NULL DEFAULT '',
     content      TEXT NOT NULL DEFAULT '',
-    content_type TEXT NOT NULL DEFAULT 'text/vnd.coqui',
+    content_type TEXT NOT NULL DEFAULT 'text/vnd.rana',
     created      TEXT NOT NULL,
     modified     TEXT NOT NULL
 );
@@ -85,7 +85,7 @@ DROP TABLE IF EXISTS event_batch;
 "#;
 
 /// The format of the vaults this app writes: one more each time what is in them is changed by a step of its own (`init`).
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 /// Where a vault says its format. A vault from before formats (they all said `schema_version` 1) has none.
 const FORMAT_KEY: &str = "format";
 
@@ -140,6 +140,9 @@ pub(crate) fn init(conn: &Connection) -> Result<(), String> {
     if from.is_none() {
         before_formats(conn)?;
     }
+    if from.unwrap_or(0) < 2 {
+        name_rana(conn)?;
+    }
     // notes written before edges existed get their edges once
     if crate::app_data::get(conn, crate::app_data::VAULT, "edges_indexed")?.is_none() {
         crate::note::reindex_all(conn)?;
@@ -172,9 +175,23 @@ fn before_formats(conn: &Connection) -> Result<(), String> {
         [],
     )
     .map_err(|e| e.to_string())?;
-    // the types this app used before it settled on text/vnd.coqui
-    conn.execute("UPDATE notes SET content_type = 'text/vnd.coqui' WHERE content_type IN ('text/x-creole', 'text/x-coqui')", [])
+    // the types this app used before it settled on text/vnd.rana
+    conn.execute("UPDATE notes SET content_type = 'text/vnd.rana' WHERE content_type IN ('text/x-creole', 'text/x-coqui')", [])
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Format 2: the type of a note in Rana is named for the markup. It is also what a template makes, and in the conditions of
+/// the queries scripts ran. A locked note's type is sealed with it, and is renamed as it is opened (`locked.rs`).
+fn name_rana(conn: &Connection) -> Result<(), String> {
+    use crate::content_type::{NOTE, NOTE_BEFORE};
+    for sql in [
+        "UPDATE notes SET content_type = ?1 WHERE content_type = ?2",
+        "UPDATE note_field SET value_text = ?1 WHERE name = 'coqui:creates' AND trim(value_text) = ?2",
+        "UPDATE OR REPLACE note_dep SET key = replace(key, '\"' || ?2 || '\"', '\"' || ?1 || '\"') WHERE kind = 'query' AND instr(key, '\"' || ?2 || '\"') > 0",
+    ] {
+        conn.execute(sql, [NOTE, NOTE_BEFORE]).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -377,6 +394,29 @@ mod tests {
         let text: String = conn.query_row("SELECT content FROM notes WHERE id = 'j'", [], |r| r.get(0)).unwrap();
         assert_eq!(text, "# Day\n\n<interstitial-log date=\"2026-11-18\"/>\n");
         init(&conn).unwrap(); // starting again changes nothing
+    }
+
+    #[test]
+    fn a_vault_from_before_the_type_was_named_for_rana_is_renamed_once() {
+        use crate::content_type::{MARKDOWN, NOTE, NOTE_BEFORE};
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        for (id, kind) in [("a", NOTE_BEFORE), ("m", MARKDOWN)] {
+            conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES (?1, ?1, 'says text/vnd.coqui', ?2, '', 'then')", [id, kind]).unwrap();
+        }
+        conn.execute("INSERT INTO note_field (note_id, name, ord, value_type, value_text) VALUES ('a', 'coqui:creates', 0, 'text', ?1), ('a', 'mine', 0, 'text', ?1)", [NOTE_BEFORE]).unwrap();
+        conn.execute("INSERT INTO note_dep (src_id, kind, key) VALUES ('a', 'query', '{\"type\":\"text/vnd.coqui\"}')", []).unwrap();
+        crate::app_data::set(&conn, crate::app_data::VAULT, FORMAT_KEY, "1").unwrap();
+        assert!(needs_upgrade(&conn).unwrap(), "so it is backed up first");
+        init(&conn).unwrap();
+        assert!(!needs_upgrade(&conn).unwrap());
+        let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(one("SELECT content_type FROM notes WHERE id = 'a'"), NOTE);
+        assert_eq!(one("SELECT content_type FROM notes WHERE id = 'm'"), MARKDOWN);
+        assert_eq!(one("SELECT content || modified FROM notes WHERE id = 'a'"), "says text/vnd.coquithen", "what was written is let be");
+        assert_eq!(one("SELECT value_text FROM note_field WHERE name = 'coqui:creates'"), NOTE);
+        assert_eq!(one("SELECT value_text FROM note_field WHERE name = 'mine'"), NOTE_BEFORE);
+        assert_eq!(one("SELECT key FROM note_dep"), "{\"type\":\"text/vnd.rana\"}");
     }
 
     #[test]

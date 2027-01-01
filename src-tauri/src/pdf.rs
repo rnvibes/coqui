@@ -211,7 +211,7 @@ pub fn render_pages(path: &str, start: usize, end: usize, median_size: f32, tota
     Ok(doc_ir::to_node(&blocks, Path::new(path).parent()))
 }
 
-/// Convert a single 1-based `page_num` of a PDF file into Rana markup (`text/vnd.coqui`).
+/// Convert a single 1-based `page_num` of a PDF file into Rana markup (`text/vnd.rana`).
 pub fn to_rana_page(path: &str, page_num: usize) -> Result<PdfImport, String> {
     let pdfium = bind_pdfium()?;
     let doc = load(&pdfium, path)?;

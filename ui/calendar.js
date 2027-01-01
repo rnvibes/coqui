@@ -230,7 +230,7 @@ export async function openCreateEventModal(dayStr, { call, setMessage, dialogEl,
   const editorHost = el('div', '', { className: 'cal-create-editor' });
   const cmView = new EditorView({
     doc: prefab?.content ?? '',
-    extensions: [basicSetup, languageFor('text/vnd.coqui'), EditorView.lineWrapping],
+    extensions: [basicSetup, languageFor('text/vnd.rana'), EditorView.lineWrapping],
     parent: editorHost,
   });
   dialogEl.addEventListener('close', () => cmView.destroy(), { once: true });
@@ -341,7 +341,7 @@ export async function openCreateEventModal(dayStr, { call, setMessage, dialogEl,
           id: crypto.randomUUID(),
           title,
           content: cmView.state.doc.toString(),
-          content_type: 'text/vnd.coqui',
+          content_type: 'text/vnd.rana',
           tags,
           fields: nonEmptyFields,
         },

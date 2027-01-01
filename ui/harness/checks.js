@@ -112,7 +112,7 @@ export async function runChecks() {
   $$('.context-submenu > button').find((b) => b.textContent.trim() === 'Org…').click();
   await wait(150);
   const exported = M().calls.find((c) => c[0] === 'export_note')?.[1];
-  check('context menu: Export To ▸ Org writes the note as Org, where the user picks, and says where', !$('.context-menu') && exported?.to === 'org' && exported.content === M().notes.get('L').content && exported.contentType === 'text/vnd.coqui' && message().includes('/tmp/Light.org'), { exported, message: message() });
+  check('context menu: Export To ▸ Org writes the note as Org, where the user picks, and says where', !$('.context-menu') && exported?.to === 'org' && exported.content === M().notes.get('L').content && exported.contentType === 'text/vnd.rana' && message().includes('/tmp/Light.org'), { exported, message: message() });
   await rightClick($('#note-view .note-body'));
   item('Copy To').click();
   await wait(50);
@@ -241,7 +241,7 @@ export async function runChecks() {
   $('.headlines .headline').click();
   await wait(250);
   check('news: and its line then opens the note', title() === 'Three', title());
-  M().notes.set('fd', { id: 'fd', title: 'A feed', content: '', content_type: 'text/vnd.coqui', tags: ['feed'], fields: [{ name: 'url', text: 'https://example.org/feed.xml' }] });
+  M().notes.set('fd', { id: 'fd', title: 'A feed', content: '', content_type: 'text/vnd.rana', tags: ['feed'], fields: [{ name: 'url', text: 'https://example.org/feed.xml' }] });
   await command('open A feed');
   await wait(250);
   $('.feed-news').click();
@@ -405,7 +405,7 @@ export async function runChecks() {
   await wait(200);
   check('journal: and today again is the note that was made', title() === '2026/11/18' && $$('#note-view td.interstitial-time:not(.interstitial-now)').length === 2, title());
   // sort="descending" puts the latest entry first, and the box stays at the top
-  M().notes.set('S', { id: 'S', title: 'Sorted', content: '<interstitial-log sort="descending"/>', content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }, { name: '12:00', text: 'later' }] });
+  M().notes.set('S', { id: 'S', title: 'Sorted', content: '<interstitial-log sort="descending"/>', content_type: 'text/vnd.rana', tags: [], fields: [{ name: '08:00', text: 'early' }, { name: '12:00', text: 'later' }] });
   await command('open Sorted');
   await wait(200);
   check(
@@ -417,7 +417,7 @@ export async function runChecks() {
   let tagged = 0; // a note of its own for each, since opening one saves the note on show over it
   const rowsOf = async (tag) => {
     const n = ++tagged;
-    M().notes.set(`T${n}`, { id: `T${n}`, title: `Tagged ${n}`, content: tag, content_type: 'text/vnd.coqui', tags: [], fields: [{ name: '08:00', text: 'early' }] });
+    M().notes.set(`T${n}`, { id: `T${n}`, title: `Tagged ${n}`, content: tag, content_type: 'text/vnd.rana', tags: [], fields: [{ name: '08:00', text: 'early' }] });
     await command(`open Tagged ${n}`);
     await wait(150);
     return { entries: $$('#note-view td.interstitial-time:not(.interstitial-now)').length, box: Boolean($('#note-view tr.interstitial-entry [data-log-note] .cm-content')) };
@@ -459,7 +459,7 @@ export async function runChecks() {
     id: 'W',
     title: 'When',
     content: 'x',
-    content_type: 'text/vnd.coqui',
+    content_type: 'text/vnd.rana',
     tags: [],
     fields: [
       { name: 'routine', text: 'T09:00', when: 'floating' },
@@ -2136,8 +2136,8 @@ export async function runChecks() {
   await wait(120);
   const listedNotes = () => $$('aside .notes-panel-body a[data-id]').map((a) => a.textContent);
   const put = (id, title, content, content_type, tags, modified) => M().notes.set(id, { id, title, content, content_type, tags, fields: [], modified });
-  put('np-old', 'Older soup', 'leeks and potatoes', 'text/vnd.coqui', [], '2026-01-01T00:00:00Z');
-  put('np-new', 'Apple pie', 'crust', 'text/vnd.coqui', [], '2026-12-01T00:00:00Z');
+  put('np-old', 'Older soup', 'leeks and potatoes', 'text/vnd.rana', [], '2026-01-01T00:00:00Z');
+  put('np-new', 'Apple pie', 'crust', 'text/vnd.rana', [], '2026-12-01T00:00:00Z');
   put('np-chat', 'A soup chat', 'soup', 'vnd.note-chat', [], '2026-12-02T00:00:00Z');
   $('aside .notes-order').click(); // by title
   await wait(120);
@@ -2148,7 +2148,7 @@ export async function runChecks() {
   const newest = listedNotes();
   check('notes panel: newest change first', newest.indexOf('Apple pie') < newest.indexOf('Older soup'), newest);
   // a locked note's title is a fixed row of bullets against eyes over a shoulder, and the title when its row is pointed at
-  M().notes.set('np-locked', { id: 'np-locked', title: 'Locked diary', content: 'kept', content_type: 'text/vnd.coqui', tags: [], fields: [], modified: '2026-11-30T00:00:00Z', sealed: { password: 'x', open: false } });
+  M().notes.set('np-locked', { id: 'np-locked', title: 'Locked diary', content: 'kept', content_type: 'text/vnd.rana', tags: [], fields: [], modified: '2026-11-30T00:00:00Z', sealed: { password: 'x', open: false } });
   $('aside .notes-order').click();
   await wait(120);
   $('aside .notes-order').click();
@@ -2179,7 +2179,7 @@ export async function runChecks() {
   key(searchBox, 'Escape');
   await wait(150);
   check('notes panel: Esc in the box empties it and the list is back', searchBox.value === '' && listedNotes().length === newest.length, { value: searchBox.value, n: listedNotes().length });
-  put('np-toc', 'Kitchen', '* Recipes\n** [[Older soup]]\n** [[Apple pie]]\n* [[Shopping]]', 'text/vnd.coqui', ['TOC'], '2026-01-02T00:00:00Z');
+  put('np-toc', 'Kitchen', '* Recipes\n** [[Older soup]]\n** [[Apple pie]]\n* [[Shopping]]', 'text/vnd.rana', ['TOC'], '2026-01-02T00:00:00Z');
   panel('files');
   await wait(80);
   panel('notes');

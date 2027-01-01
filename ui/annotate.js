@@ -135,7 +135,7 @@ export function openAnnotate(
   titleLabel.append(titleInput);
   const where = el('p', `Path: ${folderOf(path)}`, { className: 'annotate-path', title: path });
   const editorHost = el('div', '', { className: 'annotate-text' });
-  const editor = new EditorView({ doc: note.content, extensions: [basicSetup, languageFor('text/vnd.coqui'), EditorView.lineWrapping], parent: editorHost });
+  const editor = new EditorView({ doc: note.content, extensions: [basicSetup, languageFor('text/vnd.rana'), EditorView.lineWrapping], parent: editorHost });
   const err = el('p', '', { role: 'alert' });
   const newNote = el('button', 'New note', { type: 'button', hidden: !existingNote });
   const cancel = el('button', 'Cancel', { type: 'button' });

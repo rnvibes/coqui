@@ -1,10 +1,13 @@
 //! What a note's text is, and so how it is read and shown. A type is a MIME
-//! type; `text/vnd.coqui` is the vendor form for this app's own markup (the way
+//! type; `text/vnd.rana` is the vendor form for Rana, this app's own markup (the way
 //! TiddlyWiki uses `text/vnd.tiddlywiki`), and is the default.
 
 use crate::node::Node;
 
-pub const NOTE: &str = "text/vnd.coqui";
+pub const NOTE: &str = "text/vnd.rana";
+/// What `NOTE` was called until the type was named for the markup and not the app. Vaults are brought up to the new name
+/// (`db.rs`); a script, or a note locked before then, may still say this one (`settled`).
+pub const NOTE_BEFORE: &str = "text/vnd.coqui";
 pub const LLM: &str = "vnd.note-chat";
 pub const CALENDAR: &str = "vnd.note-calendar";
 pub const SCHEME: &str = "text/x-scheme";
@@ -19,6 +22,15 @@ pub const ENCRYPTED: &str = "vnd.note-encrypted";
 /// A keyring: its text is an ordinary note's, and its `data` the key that locks the notes tagged with its title
 /// (design/KEYRING.design.md). It is made with `:keyring`, never by saving.
 pub const KEYRING: &str = "vnd.note-keyring";
+
+/// The type `t` names now.
+pub fn settled(t: &str) -> &str {
+    if t == NOTE_BEFORE {
+        NOTE
+    } else {
+        t
+    }
+}
 
 /// The types a note can have, with the name the editor shows for each.
 pub const ALL: &[(&str, &str)] = &[
@@ -89,6 +101,7 @@ pub fn content_types() -> Types {
 /// `image` / `media` for every image kept in the vault (a trailing `/` makes the family). The error lists what is known.
 pub fn by_name(name: &str) -> Result<String, String> {
     let n = name.trim().to_lowercase();
+    let n = settled(&n);
     if n == "encrypted" || n == ENCRYPTED {
         return Ok(ENCRYPTED.to_string());
     }

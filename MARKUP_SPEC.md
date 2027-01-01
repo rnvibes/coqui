@@ -8,11 +8,11 @@ Every note has a content type, a MIME type chosen in the editor's **Type** dropd
 
 | Type | Name | Reads the text as |
 |---|---|---|
-| `text/vnd.coqui` | Rana (default) | This markup. Links in it are edges, and renames rewrite them |
+| `text/vnd.rana` | Rana (default) | This markup. Links in it are edges, and renames rewrite them |
 | `text/markdown` | Markdown | CommonMark with tables, strikethrough and task lists, shown and nothing more. See below |
 | `text/plain` | Plain text | Nothing: shown exactly as typed, with no edges and no rewriting |
 
-`text/vnd.coqui` is the vendor form (as TiddlyWiki uses `text/vnd.tiddlywiki`), since a subtype like `text/note` is not registered. A type the app does not know is shown as typed. `type` is a built-in property name, so it can't be a field. Transcluding a plain-text note shows it as typed.
+`text/vnd.rana` is the vendor form (as TiddlyWiki uses `text/vnd.tiddlywiki`), since a subtype like `text/note` is not registered. A type the app does not know is shown as typed. `type` is a built-in property name, so it can't be a field. Transcluding a plain-text note shows it as typed.
 
 **Markdown** (`markdown.rs`, the `pulldown-cmark` parser) is read into the same node tree and so goes through the same allowlisted writer. It takes part in nothing:
 

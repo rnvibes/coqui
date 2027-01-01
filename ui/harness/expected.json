@@ -5,7 +5,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
   "message": "",
   "sidebar": [],
@@ -33,7 +33,7 @@
   "editHidden": false,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "INSERT ▸ Untitled Note ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [],
@@ -52,7 +52,7 @@
   "editHidden": false,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "First",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "INSERT ▸ First ▸ scratch  ‖  4 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [],
@@ -71,7 +71,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
@@ -85,7 +85,7 @@
   "editorDoc": "Hello <link to=\"Other\"/> world",
   "focus": "body",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "render"
@@ -97,7 +97,7 @@
   "editHidden": false,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "INSERT ▸ Other ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
@@ -111,7 +111,7 @@
   "editorDoc": "",
   "focus": "div(editor)",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component"
   ]
@@ -122,7 +122,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
@@ -137,7 +137,7 @@
   "editorDoc": "other body",
   "focus": "body",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "render"
@@ -149,7 +149,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
@@ -164,7 +164,7 @@
   "editorDoc": "Hello <link to=\"Other\"/> world",
   "focus": "body",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "get_note:{\"id\":\"<id>\"}",
@@ -179,7 +179,7 @@
   "editHidden": false,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "NORMAL ▸ Untitled Note ▸ scratch  ‖  0 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
@@ -194,7 +194,7 @@
   "editorDoc": "",
   "focus": "input[title][Note(n)]",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "draw_component",
@@ -207,7 +207,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
@@ -234,7 +234,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" href=\"#\">Other</a> world</p></div><footer></footer></note>",
   "title": "First",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ First ▸ scratch  ‖  4 words ◂ All",
   "message": "",
   "sidebar": [
@@ -256,7 +256,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
@@ -271,7 +271,7 @@
   "editorDoc": "other body",
   "focus": "body",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"First\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "open_note:{\"title\":\"Oth\"}",
@@ -286,7 +286,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Other ▸ scratch  ‖  2 words ◂ All",
   "message": "Not an editor command: nonsense",
   "sidebar": [
@@ -308,7 +308,7 @@
   "editHidden": false,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "INSERT ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ Ln 1, Col 1 ◂ All",
   "message": "",
   "sidebar": [
@@ -330,7 +330,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
@@ -345,7 +345,7 @@
   "editorDoc": "other body",
   "focus": "body",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.coqui\",\"tags\":[\"x\"],\"fields\":[{\"name\":\"dose\",\"text\":\"5\"}]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Other\",\"content\":\"other body\",\"content_type\":\"text/vnd.rana\",\"tags\":[\"x\"],\"fields\":[{\"name\":\"dose\",\"text\":\"5\"}]}",
    "draw_component",
    "draw_component",
    "render"
@@ -357,7 +357,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
@@ -379,7 +379,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>other body</p></div><footer></footer></note>",
   "title": "Other",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Other ▸ x ▸ scratch  ‖  2 words ◂ All",
   "message": "",
   "sidebar": [
@@ -401,7 +401,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
   "message": "",
   "sidebar": [
@@ -427,7 +427,7 @@
   "editHidden": false,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>Hello <a data-target=\"Other\" class=\"missing\">Other</a> world</p></div><footer></footer></note>",
   "title": "Dup",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "NORMAL ▸ Dup ▸ scratch  ‖  1 word ◂ Ln 1, Col 1 ◂ All",
   "message": "a note titled \"Dup\" already exists",
   "sidebar": [
@@ -445,16 +445,16 @@
    "render",
    "draw_component",
    "draw_component",
-   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "render",
-   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"Hello <link to=\\\"Other\\\"/> world\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "draw_component",
    "draw_component",
-   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"second\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Dup\",\"content\":\"second\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "status"
   ]
  },
@@ -464,7 +464,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
   "message": "",
   "sidebar": [
@@ -479,7 +479,7 @@
   "editorDoc": "second",
   "focus": "body",
   "calls": [
-   "save_note:{\"id\":\"<id>\",\"title\":\"Dup two\",\"content\":\"second\",\"content_type\":\"text/vnd.coqui\",\"tags\":[],\"fields\":[]}",
+   "save_note:{\"id\":\"<id>\",\"title\":\"Dup two\",\"content\":\"second\",\"content_type\":\"text/vnd.rana\",\"tags\":[],\"fields\":[]}",
    "draw_component",
    "draw_component",
    "render"
@@ -491,7 +491,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p>second</p></div><footer></footer></note>",
   "title": "Dup two",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Dup two ▸ scratch  ‖  1 word ◂ All",
   "message": "",
   "sidebar": [
@@ -584,7 +584,7 @@
   "editHidden": true,
   "viewHtml": "<note><header></header><div class=\"note-body\"><p></p></div><footer></footer></note>",
   "title": "",
-  "type": "text/vnd.coqui",
+  "type": "text/vnd.rana",
   "modeline": "VIEW ▸ Untitled Note ▸ scratch  ‖  0 words ◂ All",
   "message": "",
   "sidebar": [],

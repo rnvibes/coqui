@@ -100,7 +100,7 @@ export function showNote(root, status, onLock, notice = '', capture = null, pane
   // the app opens on a blank note, then lands on today's journal (`land`): nothing is kept until it has something in it (see `isBlank`)
   const note = { id: crypto.randomUUID(), title: '', content_type: noteType(), media: false, tags: [], fields: [], content: '' }; // see putOnPage
   let mode = 'view'; // 'view' or 'edit'
-  const RANA = 'text/vnd.coqui'; // a note written in Rana, the one type WYSIWYG mode is for
+  const RANA = 'text/vnd.rana'; // a note written in Rana, the one type WYSIWYG mode is for
   let vimMode = 'normal';
   const writeOn = createWriteOn({
     ask: (before, onText) => call('llm_write_on', { before, contentType: note.content_type, soFar: channel(onText) }),
@@ -1547,7 +1547,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   // as a PNG (note_export.rs). Copy To puts it on the clipboard; Export To asks where the file goes, and writes it there.
   const FORMATS = [['md', 'Markdown', 'markdown-logo'], ['org', 'Org', 'tree-structure'], ['html', 'HTML', 'file-html']];
   /** Only Rana and Markdown have text that converts. */
-  const hasText = () => !note.media && ['text/vnd.coqui', 'text/markdown'].includes(note.content_type);
+  const hasText = () => !note.media && ['text/vnd.rana', 'text/markdown'].includes(note.content_type);
   const exportTitle = () => note.title.trim() || 'note';
 
   /**

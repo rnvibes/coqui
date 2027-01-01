@@ -81,7 +81,7 @@ function mountEditor(host, { doc = '', selection, source, label, call, liveOptio
       ])),
       editable.of(EditorView.editable.of(true)),
       EditorState.transactionFilter.of((tr) => submitting && tr.docChanged ? [] : tr),
-      noteEditorExtensions({ contentType: 'text/vnd.coqui', call }),
+      noteEditorExtensions({ contentType: 'text/vnd.rana', call }),
       writing.of(mode()),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true' }),
       EditorView.theme({

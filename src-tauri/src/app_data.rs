@@ -70,7 +70,7 @@ mod tests {
         assert_eq!(list(&conn, "x").unwrap(), [("a".to_string(), "4".to_string()), ("k".to_string(), "3".to_string())]);
         delete(&conn, "x", "k").unwrap();
         assert_eq!(get(&conn, "x", "k").unwrap(), None);
-        assert_eq!(get(&conn, VAULT, "format").unwrap().as_deref(), Some("1"), "the app's own bookkeeping is here");
+        assert_eq!(get(&conn, VAULT, "format").unwrap().as_deref(), Some("2"), "the app's own bookkeeping is here");
     }
 
     #[test]

@@ -671,7 +671,7 @@ mod tests {
 
     fn put(conn: &Connection, id: &str, title: &str, content: &str, fields: &[(&str, &str)]) {
         // as an older app seeded it: straight into the tables, so a `coqui:system` field is allowed
-        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES (?1, ?2, ?3, 'text/vnd.coqui', '2026-01-01', '2026-01-01')", rusqlite::params![id, title, content]).unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES (?1, ?2, ?3, 'text/vnd.rana', '2026-01-01', '2026-01-01')", rusqlite::params![id, title, content]).unwrap();
         for (i, (n, t)) in fields.iter().enumerate() {
             conn.execute("INSERT INTO note_field (note_id, name, value_type, value_text, ord) VALUES (?1, ?2, 'text', ?3, ?4)", rusqlite::params![id, n, t, i as i64]).unwrap();
         }
@@ -958,7 +958,7 @@ mod tests {
         let mine = NoteIn { id: "mine".into(), title: "Mine".into(), content: "x".into(), tags: vec![], fields: vec![FieldIn { name: crate::note::SYSTEM_FIELD.into(), text: "theme".into() }], content_type: crate::content_type::NOTE.into() };
         assert!(write_note(&conn, &mine).unwrap_err().contains("coqui:system"));
         assert!(load_note(&conn, "mine").unwrap().is_none());
-        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('forced', 'Forced', 'x', 'text/vnd.coqui', '2026-01-01', '2026-01-01')", []).unwrap();
+        conn.execute("INSERT INTO notes (id, title, content, content_type, created, modified) VALUES ('forced', 'Forced', 'x', 'text/vnd.rana', '2026-01-01', '2026-01-01')", []).unwrap();
         conn.execute("INSERT INTO note_field (note_id, name, value_type, value_text) VALUES ('forced', 'coqui:system', 'text', 'theme')", []).unwrap();
         assert_eq!(kind("forced"), None);
         let copy = crate::note::clone_note(&conn, CHAT_DEFAULTS_ID, "My chat").unwrap();

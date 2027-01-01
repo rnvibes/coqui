@@ -289,7 +289,7 @@ fn to_node_opts(src: &str, base: Option<&Path>, defs: Option<&Defs>, options: Op
     Node::Fragment(stack.pop().map(|f| f.kids).unwrap_or_default())
 }
 
-/// Convert CommonMark/GFM Markdown into Rana (`text/vnd.coqui`) via `doc_ir::to_rana`.
+/// Convert CommonMark/GFM Markdown into Rana (`text/vnd.rana`) via `doc_ir::to_rana`.
 pub fn to_rana(src: &str) -> String {
     use crate::doc_ir::{self, DocBlock, DocInline, DocListItem};
 

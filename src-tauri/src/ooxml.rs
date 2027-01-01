@@ -436,7 +436,7 @@ pub fn to_node(path: &str) -> Result<Node, String> {
     Ok(doc_ir::to_node(&blocks, Path::new(path).parent()))
 }
 
-/// Convert `.docx` or `.pptx` into Rana markup (`text/vnd.coqui`).
+/// Convert `.docx` or `.pptx` into Rana markup (`text/vnd.rana`).
 pub fn to_rana(path: &str) -> Result<OoxmlImport, String> {
     let (title, blocks) = open_blocks(path)?;
     Ok(OoxmlImport {

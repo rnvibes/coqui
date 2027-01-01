@@ -166,7 +166,7 @@ const PRELUDE: &str = r##"
               (list-ref d 4) (list-ref d 5) (list-ref d 6) (__fields (list-ref d 7)))))
 (define (__note-in-scope)
   (let ([d (__self)])
-    (if (null? d) (__note "" "" "" "text/vnd.coqui" "" "" '() (hash)) (__build d))))
+    (if (null? d) (__note "" "" "" "text/vnd.rana" "" "" '() (hash)) (__build d))))
 (define *self* (__note-in-scope))
 ;; a note is a note, or its title: wherever one is asked for, the title will do
 (define (__note-of title) (__build (__load title)))
@@ -4222,7 +4222,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             content: format!("body of {title}"),
-            content_type: "text/vnd.coqui".into(),
+            content_type: "text/vnd.rana".into(),
             created: "2026-01-01T00:00:00Z".into(),
             modified: "2026-02-01T00:00:00Z".into(),
             tags: vec![],
@@ -4661,8 +4661,8 @@ mod tests {
     #[test]
     fn a_notes_type_is_read_by_the_name_the_editor_gives_it() {
         for k in [":type", ":content-type"] {
-            assert_eq!(with_vault(&format!("(note-field *self* {k})")).unwrap(), "text/vnd.coqui");
-            assert_eq!(with_vault(&format!("(note:read {k})")).unwrap(), "text/vnd.coqui");
+            assert_eq!(with_vault(&format!("(note-field *self* {k})")).unwrap(), "text/vnd.rana");
+            assert_eq!(with_vault(&format!("(note:read {k})")).unwrap(), "text/vnd.rana");
         }
     }
 
