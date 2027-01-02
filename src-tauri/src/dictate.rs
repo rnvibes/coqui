@@ -279,7 +279,9 @@ struct Drafts {
 /// another way each time does not unsettle what comes after it. The full stop is the model's guess: more is being said.
 fn settle(before: &str, now: &str) -> Draft {
     let bare = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-    let words: Vec<&str> = now.trim_end_matches(['.', '。']).split_whitespace().collect();
+    // the full stop it puts after whatever it has heard so far is left out, in a quote too
+    let now = now.strip_suffix(".\"").map_or(now.trim_end_matches(['.', '。']).to_string(), |quote| format!("{quote}\""));
+    let words: Vec<&str> = now.split_whitespace().collect();
     let same = words.iter().zip(before.split_whitespace()).enumerate().filter(|(_, (a, b))| bare(a) == bare(b)).last().map_or(0, |(i, _)| i + 1);
     Draft { settled: words[..same].join(" "), faint: words[same..].join(" ") }
 }
@@ -703,6 +705,7 @@ mod tests {
         assert_eq!(settle("I can wreck.", "I can recognize speech"), draft("I can", "recognize speech"));
         assert_eq!(settle("we left.", "We left, then"), draft("We left,", "then"));
         assert_eq!(settle("one two three", "one two."), draft("one two", ""));
+        assert_eq!(settle("is \"bad.\"", "is \"bad man.\""), draft("is \"bad", "man\""));
         assert_eq!(settle("Koki is a base", "Kalki is a base of notes"), draft("Kalki is a base", "of notes"));
     }
 

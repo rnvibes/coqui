@@ -363,6 +363,7 @@ In the box of a chat, and in a note you are editing as its page, the cursor is a
 
 - **Just after a click** the pointer is on the cursor already, and it stays a cursor: move the pointer away and back. Typing makes it a cursor again, and dragging from it selects text.
 - **Faint words** may still change: the model hears a word better once it knows what follows. At a pause of about a second the phrase is heard once more as a whole, and only then is it part of the note.
+- **Quote unquote**, said aloud, puts the rest of what you say, up to the next pause, in quotes: *he says quote unquote socialism is scary* is written `he says "socialism is scary"`.
 - **One undo** takes back one phrase.
 - **A slow Mac.** The first time, Coqui times how long the model takes over 10 seconds of speech. If that is more than 0.6 seconds it says so, and your words may come late. If it is more than 2 seconds, they are written at each pause instead of as you say them. Other work for the graphics processor, such as a chat being answered, slows it too, so a Mac found slow is timed again at the next recording.
 - **Leaving.** Esc Esc waits for the last words and saves them with the note. Opening something else turns the microphone off, and what was not written yet is dropped.

@@ -4,10 +4,11 @@
 //! What was heard is text and never markup: it is written escaped, so that no words said, or made up by the model, are run.
 
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::{LazyLock, Once};
 use std::time::Duration;
 
 use rana::node::Node;
+use regex::Regex;
 use serde::Serialize;
 use tauri::{Emitter, Runtime};
 use teke::{Segment, TranscribeOptions, Transcriber};
@@ -140,13 +141,27 @@ pub struct Line {
     pub missed: bool,
 }
 
+/// "Quote unquote", said aloud, is not words but a mark that opens a quote, and nobody says where it closes: the rest of the
+/// phrase is in it. It is known by any of the ways the model spells it, in marks of its own or not. With nothing after it,
+/// it is only what was said.
+fn quoted(said: String) -> String {
+    static MARK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)["“”'‘]*\bquote[\s,.…–—-]+(?:un|en|end|and|an|in|on|n)[\s,.…–—-]*quote\b["“”'’,.:;…–—-]*\s*"#).expect("a pattern"));
+    let Some(mark) = MARK.find(&said) else { return said };
+    let rest = MARK.replace_all(&said[mark.end()..], "").replace(['"', '“', '”'], "");
+    if !rest.contains(char::is_alphanumeric) {
+        return said;
+    }
+    format!("{}\"{}\"", &said[..mark.start()], rest.trim())
+}
+
 pub fn as_line(segments: &[Segment]) -> Result<Line, String> {
     let missed = segments.iter().any(|s| s.truncated);
     let words: Vec<&str> = segments.iter().filter(|s| !s.truncated).flat_map(|s| s.text.split_whitespace()).collect();
     if words.is_empty() {
         return Ok(Line { missed, ..Default::default() });
     }
-    let said = words.join(" ");
+    let said = quoted(words.join(" "));
     let rana = rana::markup::print(&Node::el("p", vec![Node::text(said.clone())]))?;
     Ok(Line { said, rana: rana.split_whitespace().collect::<Vec<_>>().join(" "), missed })
 }
@@ -298,6 +313,26 @@ mod tests {
         let page = rana::node::to_html(&rana::markup::parse(&line));
         assert!(page.contains("Run @(delete) now. *Done.*"), "{line} {page}");
         assert_eq!(as_line(&[said(0.0, " ", false)]).unwrap(), Line::default());
+    }
+
+    #[test]
+    fn quote_unquote_puts_the_rest_of_the_phrase_in_quotes() {
+        let q = |s: &str| quoted(s.to_string());
+        assert_eq!(q("He claims it is \"quote unquote\" fucking scary, man."), "He claims it is \"fucking scary, man.\"");
+        for mark in ["quote unquote", "quote-unquote", "Quote, unquote,", "quote en quote", "quote-en-quote", "quote on quote", "quote and quote", "“quote unquote”", "quote... unquote..."] {
+            assert_eq!(q(&format!("He says {mark} socialism is scary")), "He says \"socialism is scary\"", "{mark}");
+        }
+        // as the model wrote it, of three voices
+        assert_eq!(q("He says, \"quote and quote, socialism is scary.\""), "He says, \"socialism is scary.\"");
+        assert_eq!(q("\"Quote unquote, socialism is scary.\""), "\"socialism is scary.\"");
+        assert_eq!(q("My quote-unquote friend never showed up."), "My \"friend never showed up.\"");
+        assert_eq!(q("Quote unquote socialism is scary."), "\"socialism is scary.\"");
+        assert_eq!(q("He says quote unquote \"scary,\" man"), "He says \"scary, man\"", "the model's own marks do not nest");
+        for as_said in ["They say quote unquote.", "I quote and unquote nothing", "a quote in quotes", "I quote him", "He said \"no\" to it"] {
+            assert_eq!(q(as_said), as_said);
+        }
+        let line = as_line(&[said(0.0, "He says quote unquote it's *fine*.", false)]).unwrap();
+        assert_eq!((line.said.as_str(), line.rana.as_str()), ("He says \"it's *fine*.\"", "He says \"it's \\*fine\\*.\""));
     }
 
     #[test]
