@@ -62,6 +62,8 @@ export async function runFuzz(seed, steps) {
   seedNote('B', 'Beta', 'beta [[Alpha]]');
   await wait(300);
   await emit('new-note'); // lists the seeded notes in the sidebar
+  // the flat list, whose rows are whole titles: a tree's are the last part of one (the title-tree suite checks that)
+  $('.notes-delimiter[aria-pressed="true"]')?.click();
   await wait(200);
   if (editing()) await escEsc();
   await wait(200);

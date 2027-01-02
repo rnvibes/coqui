@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectTitles, TITLE_DELIMITERS } from '../title-tree.js';
+import { keptDelimiter, projectTitles, TITLE_DELIMITERS } from '../title-tree.js';
 
 const note = (id, title, modified, extra = {}) => ({ id, title, label: title, modified, created: modified, ...extra });
 const children = [
@@ -102,4 +102,12 @@ test('two titles that differ only in spacing are both shown, the exact path firs
   const ids = roots[0].children.map((n) => n.note.id).sort();
   assert.deepEqual(ids, ['exact', 'spaced']);
   assert.deepEqual(roots[0].children.find((n) => n.note.id === 'exact').children.map((n) => n.note.id), ['kid']);
+});
+
+test('titles are split at / unless another mark, or the flat list, was picked', () => {
+  assert.equal(keptDelimiter(), '/');
+  assert.equal(keptDelimiter({ notesDelimiter: '' }), '/', 'flat from when it was the default');
+  assert.equal(keptDelimiter({ notesDelimiter: '', notesFlat: true }), '');
+  assert.equal(keptDelimiter({ notesDelimiter: '-' }), '-');
+  assert.equal(keptDelimiter({ notesDelimiter: '#' }), '/');
 });

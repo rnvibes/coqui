@@ -7,7 +7,7 @@ Behavioral specification and acceptance criteria, 2026-12-03. Implemented in the
 This change belongs to Notes Sidebar > Notes tab, in the filter above the note list. The filter is by title; there is
 no mode to choose. Delimiter toggle buttons occupy the next row, in a group labelled Title, one row of them: `/`, `\`,
 `-` and `:`. Pressing one turns on the title projection, split at that mark (and turns off any other); pressing the one
-that is on restores the flat list. Other projections, by tag for one, would be groups of their own beside it.
+that is on restores the flat list. `/` is on until something else is picked; the flat list, once picked, is kept. Other projections, by tag for one, would be groups of their own beside it.
 The Search and Index tabs retain their behavior.
 
 The delimiter controls presentation. The query text controls membership. The notes remain a flat collection in the

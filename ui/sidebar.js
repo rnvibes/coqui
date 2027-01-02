@@ -13,7 +13,7 @@ import { createNotesPanel } from './notes-panel.js';
 import { createSettingsPanel } from './settings-panel.js';
 import { askConfirm } from './dialogs.js';
 import { el, icon } from './dom.js';
-import { TITLE_DELIMITERS } from './title-tree.js';
+import { DEFAULT_TITLE_DELIMITER, keptDelimiter } from './title-tree.js';
 
 const STATE_KEY = 'coqui.sidebar';
 const FIRST_PANEL = 'sidebar.notes';
@@ -57,7 +57,8 @@ export function loadSidebarState(ui) {
     notesDesc: true,
     notesSystem: false,
     notesIndexTag: '',
-    notesDelimiter: '',
+    notesDelimiter: DEFAULT_TITLE_DELIMITER,
+    notesFlat: false,
     notesSearchIn: 'title',
     notesReplaceMode: 'glob',
   };
@@ -76,7 +77,8 @@ export function loadSidebarState(ui) {
       notesDesc: typeof kept.notesDesc === 'boolean' ? kept.notesDesc : sort !== 'title',
       notesSystem: kept.notesSystem === true,
       notesIndexTag: typeof kept.notesIndexTag === 'string' ? kept.notesIndexTag : '',
-      notesDelimiter: TITLE_DELIMITERS.includes(kept.notesDelimiter) ? kept.notesDelimiter : '',
+      notesDelimiter: keptDelimiter(kept),
+      notesFlat: kept.notesFlat === true,
       notesSearchIn: kept.notesSearchIn === 'content' ? 'content' : 'title',
       notesReplaceMode: ['glob', 'regex', 'plain'].includes(kept.notesReplaceMode) ? kept.notesReplaceMode : 'glob',
     };

@@ -1,5 +1,15 @@
 // A title hierarchy projects visible summaries without changing the saved notes.
 export const TITLE_DELIMITERS = ['', '/', ':', '-', '\\'];
+export const DEFAULT_TITLE_DELIMITER = '/';
+
+/**
+ * The delimiter the sidebar was left with. The flat list (`''`) is kept only when it was picked (`notesFlat`): the state
+ * is saved whole, so one from when flat was the default says `''` whether or not anybody chose it.
+ */
+export function keptDelimiter({ notesDelimiter, notesFlat } = {}) {
+  if (notesDelimiter && TITLE_DELIMITERS.includes(notesDelimiter)) return notesDelimiter;
+  return notesFlat === true ? '' : DEFAULT_TITLE_DELIMITER;
+}
 
 export function projectTitles(notes, { query = '', delimiter = '', sort = 'modified', desc = true } = {}) {
   const q = query.trim().toLowerCase();

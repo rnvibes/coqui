@@ -161,13 +161,14 @@ export async function runChecks() {
   await wait(50);
   check('convert: and the Markdown note offers Rana', ctx().map((b) => b.textContent.trim()).join() === 'Convert to Rana', ctx().map((b) => b.textContent));
   $('.context-menu')?.hidePopover();
-  // New Tagged Note: a blank note in the editor, tagged with this note's title, whether or not this note has tags
+  // New Tagged Note: a blank note in the editor, tagged with this note's title, whether or not this note has tags,
+  // and titled under it, as titles are a tree split at / unless another mark is picked
   await rightClick($('#note-view .note-body'));
   const newTagged = ctx().find((b) => b.textContent.trim() === 'New Tagged Note');
   check('context menu: New Tagged Note is on for a note with no tags', newTagged && !newTagged.disabled && M().notes.get('L').tags.length === 0, newTagged?.disabled);
   newTagged?.click();
   await wait(200);
-  check('context menu: New Tagged Note starts a note tagged with this note’s title', editing() && title() === '' && !!$('button[title="Remove Light"]'), { editing: editing(), title: title() });
+  check('context menu: New Tagged Note starts a note tagged with this note’s title, under it in the tree', editing() && title() === 'Light/' && !!$('button[title="Remove Light"]'), { editing: editing(), title: title() });
   await escEsc();
   M().notes.delete('L');
   await command('close');

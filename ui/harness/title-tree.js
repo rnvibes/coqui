@@ -39,8 +39,12 @@ export async function runTitleTreeChecks() {
   const writes = () => M().calls.filter(([c]) => c === 'save_note').length;
   const initialWrites = writes();
 
-  check('flat list is the default', !$('.title-tree') && !$('[aria-label="Search mode"]'));
-  check('the delimiters are toggles in a Title group below the filter, none on', delimiter().querySelector('legend')?.textContent === 'Title' && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && toggles().map((b) => b.textContent).join(' ') === '/ \\ - :' && !delimiter().querySelector('input') && toggles().every((b) => b.getAttribute('aria-pressed') === 'false'), toggles().map((b) => `${b.textContent}:${b.getAttribute('aria-pressed')}`));
+  const pressed = () => toggles().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.delimiter).join();
+  const keptState = () => JSON.parse([...M().ui].find(([k]) => k.endsWith('\0coqui.sidebar'))?.[1] ?? 'null');
+  check('a tree split at / is the default', Boolean($('.title-tree')) && pressed() === '/' && !$('[aria-label="Search mode"]'), pressed());
+  await select('');
+  check('pressing / gives the flat list, and it is kept as picked', !$('.title-tree') && pressed() === '' && keptState()?.notesFlat === true);
+  check('the delimiters are toggles in a Title group below the filter, none on once / is let go', delimiter().querySelector('legend')?.textContent === 'Title' && delimiter().getBoundingClientRect().top >= filter().getBoundingClientRect().bottom && toggles().map((b) => b.textContent).join(' ') === '/ \\ - :' && !delimiter().querySelector('input') && toggles().every((b) => b.getAttribute('aria-pressed') === 'false'), toggles().map((b) => `${b.textContent}:${b.getAttribute('aria-pressed')}`));
   const rowStyle = getComputedStyle(delimiter());
   const tops = new Set(toggles().map((t) => Math.round(t.getBoundingClientRect().top)));
   check('the toggles are one flex row, its own children', rowStyle.display === 'flex' && rowStyle.flexDirection === 'row' && toggles().every((t) => t.parentElement === delimiter()) && tops.size === 1, { display: rowStyle.display, direction: rowStyle.flexDirection, tops: [...tops] });

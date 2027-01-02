@@ -184,6 +184,7 @@ export function createNotesPanel({ call, state, save, getCurrentId, setMessage, 
     b.dataset.delimiter = d;
     b.addEventListener('click', () => {
       state.notesDelimiter = state.notesDelimiter === d ? '' : d;
+      state.notesFlat = !state.notesDelimiter; // the flat list, picked: kept over the default
       save();
       paintDelimiters();
       renderNotesList();
