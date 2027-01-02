@@ -25,6 +25,9 @@ to a flat list. This supersedes the earlier suggestion that clearing text resets
 Modified is the default ordering, with an ascending/descending control; the particular icons and placement remain
 presentation decisions. Existing note visibility rules continue to apply.
 
+A pasted image has no name of its own, so it is titled to fit the default: `Pasted/2027-01-02/14-30-12.png`, a branch for
+pasted images with one for each day (`pasted_title` in `src-tauri/src/import.rs`). Images pasted before keep their titles.
+
 ## Nodes and navigation
 
 Title mode offers a literal delimiter: `/`, `\`, `-`, or `:`. A title such as

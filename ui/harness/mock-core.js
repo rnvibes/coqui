@@ -371,13 +371,13 @@ const handlers = {
   },
   import_pasted_image: ({ mime }) => {
     const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
-    return `pasted-mock.${ext}`;
+    return `Pasted/2026-11-15/00-00-00.${ext}`;
   },
-  import_clipboard_image: () => 'pasted-mock.png',
+  import_clipboard_image: () => 'Pasted/2026-11-15/00-00-00.png',
   prepare_pasted_image: ({ mime, bytes }) => {
     const ext = mime?.includes('jpeg') ? 'jpg' : 'png';
     return {
-      title: `pasted-mock.${ext}`,
+      title: `Pasted/2026-11-15/00-00-00.${ext}`,
       mime: mime || 'image/png',
       bytes: bytes || [],
       data_url: 'data:image/png;base64,',

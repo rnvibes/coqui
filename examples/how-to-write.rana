@@ -243,7 +243,7 @@ Point at an image of a file in a note and a button appears in its upper right co
 
 Nothing is shown from the web: a page asks no server for anything, so `<image src="https://...">` is an error. To show a picture from a website, save it to your computer and point at it, or paste it, and keep it in the vault.
 
-Pasting an image while you read a note, or in a REPL, opens a dialog to keep it as an image note, and the note it makes is shown. While you edit a note, a pasted image is kept in the vault straight away, and `<image note="..."/>` is written where the cursor is.
+Pasting an image while you read a note, or in a REPL, opens a dialog to keep it as an image note, and the note it makes is shown. While you edit a note, a pasted image is kept in the vault straight away, and `<image note="..."/>` is written where the cursor is. It is titled by when it was pasted, as `Pasted/2027-01-02/14-30-12.png`, so the Notes list keeps pasted images together, a day to a branch.
 
 While you type a `path`, starting with `/` or `~/`, the editor lists the files and folders that fit. Press Tab (or Enter) to take the highlighted one; a folder ends in `/` and its contents are listed next.
 

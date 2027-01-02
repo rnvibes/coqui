@@ -578,6 +578,12 @@ fn normalize_pasted_image(mime: &str, bytes: &[u8], max: u64) -> Result<(String,
     Ok((final_mime, final_bytes))
 }
 
+/// The title of a pasted image, which comes with no name: `Pasted/2027-01-02/14-30-12.png`, so that the Notes tree, split
+/// at `/`, keeps them together, a day to a branch.
+fn pasted_title(at: &jiff::Zoned, ext: &str) -> String {
+    format!("Pasted/{}.{ext}", at.strftime("%Y-%m-%d/%H-%M-%S"))
+}
+
 /// Staged clipboard image ready for review/editing before committing to the vault.
 #[derive(serde::Serialize)]
 pub struct PreparedPastedImage {
@@ -600,9 +606,7 @@ pub fn prepare_pasted_image_in(
     let hash = sha256_hex(&final_bytes);
     let existing_title = existing(conn, &hash, &final_bytes)?;
     let ext = ext_for_mime(&final_mime);
-    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
-    let title_hint = format!("pasted-{stamp}.{ext}");
-    let title = free_title(conn, &title_hint)?;
+    let title = free_title(conn, &pasted_title(&jiff::Zoned::now(), ext))?;
     let mut fields = vec![FieldIn {
         name: CAPTURED_PATH.into(),
         text: "clipboard".to_string(),
@@ -661,15 +665,14 @@ pub fn commit_pasted_image_in(
     load_note(conn, &id)?.ok_or_else(|| "image note is gone".to_string())
 }
 
-/// Store pasted clipboard image bytes in the vault with a `pasted-<timestamp>` title and `coqui:captured-path = clipboard`.
+/// Store pasted clipboard image bytes in the vault titled by when it was pasted ([`pasted_title`]), with `coqui:captured-path = clipboard`.
 pub fn import_pasted_image_in(conn: &Connection, mime: &str, bytes: &[u8], max: u64) -> Result<String, String> {
     let (final_mime, final_bytes) = normalize_pasted_image(mime, bytes, max)?;
     let hash = sha256_hex(&final_bytes);
     if let Some(title) = existing(conn, &hash, &final_bytes)? {
         return Ok(title);
     }
-    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
-    let title_hint = format!("pasted-{stamp}.{}", ext_for_mime(&final_mime));
+    let title_hint = pasted_title(&jiff::Zoned::now(), ext_for_mime(&final_mime));
     make_note_with_source(conn, &title_hint, "clipboard", &final_mime, &final_bytes, &hash)
 }
 
@@ -1273,10 +1276,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_image_is_titled_under_the_day_it_was_pasted() {
+        let at = jiff::civil::date(2027, 1, 2).at(14, 30, 12, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+        assert_eq!(pasted_title(&at, "png"), "Pasted/2027-01-02/14-30-12.png");
+    }
+
+    #[test]
     fn pasted_image_sets_clipboard_path_and_deduplicates() {
         let conn = crate::db::open_scratch().unwrap();
         let title = import_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
-        assert!(title.starts_with("pasted-") && title.ends_with(".png"), "{title}");
+        assert!(title.starts_with("Pasted/") && title.ends_with(".png"), "{title}");
         let id = crate::note::find_note_id(&conn, &title).unwrap();
         let loaded = load_note(&conn, &id).unwrap().unwrap();
         assert_eq!(loaded.content_type, "image/png");
@@ -1349,7 +1358,7 @@ mod tests {
         let conn = crate::db::open_scratch().unwrap();
         const PNG: &[u8] = include_bytes!("../icons/32x32.png");
         let prep = prepare_pasted_image_in(&conn, "image/png", PNG, MAX_IMAGE_BYTES).unwrap();
-        assert!(prep.title.starts_with("pasted-") && prep.title.ends_with(".png"));
+        assert!(prep.title.starts_with("Pasted/") && prep.title.ends_with(".png"));
         assert!(prep.data_url.starts_with("data:image/png;base64,"));
         assert_eq!(prep.tags, vec!["png"]);
         assert!(prep.fields.iter().any(|f| f.name == CAPTURED_PATH && f.text == "clipboard"));
