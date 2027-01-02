@@ -27,6 +27,13 @@ export function titleUnder(title, delimiter, spacing = DEFAULT_TITLE_SPACING) {
   return `${cleanTitle(title.trim(), delimiter, spacing)}${spaced ? ` ${delimiter} ` : delimiter}`;
 }
 
+/** Whether `title` is under `parent` in a tree split at `delimiter`, however it is spaced: `A/B` and `A / B` are under `A`. */
+export function isUnder(title, parent, delimiter) {
+  if (!delimiter || !title.startsWith(parent)) return false;
+  const rest = title.slice(parent.length).trimStart();
+  return rest.startsWith(delimiter) && rest.length > delimiter.length;
+}
+
 /** The last part of a title that is a path, as the tree shows it: `C` of `A/B/C`. Null when it is not one. */
 export function lastPart(title, delimiter) {
   const parts = delimiter ? title.split(delimiter) : [];

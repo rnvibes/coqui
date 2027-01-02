@@ -41,7 +41,7 @@ import { createStage } from './stage.js';
 import { openExtract, transcludeOf } from './extract.js';
 import { openModelSetup } from './model-setup.js';
 import { SETTINGS_ID, SETTINGS_TITLE, applySettings, landing, loadSettings, titleSpacing, whenSettingsApplied } from './settings.js';
-import { CLEANED_DELIMITERS, cleanTitle, lastPart, titleCleanups, titleUnder } from './title-spacing.js';
+import { CLEANED_DELIMITERS, cleanTitle, isUnder, lastPart, titleCleanups, titleUnder } from './title-spacing.js';
 import { DoubleEsc } from './double-esc.js';
 import { lineChanges } from './prettify.js';
 import { languageFor } from './lang/language.js';
@@ -955,13 +955,16 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   /**
    * Only when the Notes tab shows a tree (a delimiter is chosen): the notes under the one renamed follow it. A child is a
    * title that is the old one, then the delimiter (spaces around it allowed), then more; it keeps that rest as it is and takes
-   * the new title in front. Locked notes and a child whose new title is already taken are left, and said so.
+   * the new title in front. A note given a title under its own (`A` to `A/B`) leaves them where they are: the branch has not
+   * moved, the note has gone into it, and `A/C` is its sibling. Locked notes and a child whose new title is already taken are
+   * left, and said so.
    */
   async function renameChildren(oldTitle, newTitle) {
     const delimiter = loadSidebarState(ui).notesDelimiter;
     if (!delimiter || capture) return;
     const old = oldTitle.trim();
     const fresh = newTitle.trim();
+    if (isUnder(fresh, old, delimiter)) return;
     let all;
     try {
       all = await call('list_notes');
@@ -969,11 +972,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
       return;
     }
     const taken = new Set(all.map((n) => n.title));
-    const kids = all.filter((n) => {
-      if (n.locked || n.media || n.id === note.id || !n.title.startsWith(old)) return false;
-      const rest = n.title.slice(old.length).trimStart();
-      return rest.startsWith(delimiter) && rest.length > delimiter.length;
-    });
+    const kids = all.filter((n) => !n.locked && !n.media && n.id !== note.id && isUnder(n.title, old, delimiter));
     // the longest first, so that a child is never renamed to the title of one still to come
     kids.sort((a, b) => b.title.length - a.title.length);
     let renamed = 0;

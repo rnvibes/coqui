@@ -230,6 +230,28 @@ export async function runTitleTreeChecks() {
   await escEsc();
   await wait(400);
   check('new tagged note: written in with no name, it is a Note under the path', byTitle('A/B/C/Note')?.content === 'words', [...M().notes.values()].map((n) => n.title));
+  // a note renamed to a title under its own takes none of its children there: they are its siblings now
+  const family = () => [...M().notes.values()].map((n) => n.title).filter((t) => /^[RS]\b/.test(t)).sort().join();
+  const rename = async (from, to) => {
+    await command(`edit ${from}`);
+    await wait(300);
+    await type(to);
+    await escEsc();
+    await wait(400);
+  };
+  seed('R', 'R', 'the parent');
+  seed('RC', 'R/C', 'a child');
+  await rename('R', 'R/B');
+  check('rename: R to R/B leaves R/C where it is', family() === 'R/B,R/C', family());
+  seed('R2', 'R', 'the parent again');
+  await command('open R');
+  await wait(200);
+  await command('w "R/D"');
+  await wait(400);
+  check('rename: and so does :w "R/D"', family() === 'R/B,R/C,R/D', family());
+  seed('R3', 'R', 'the parent once more');
+  await rename('R', 'S');
+  check('rename: R to S still takes its children along', family() === 'S,S/B,S/C,S/D', family());
   await select('');
   await tagged();
   check('new tagged note: with a flat list, no title', editing() && title() === '', title());

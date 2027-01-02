@@ -54,7 +54,8 @@ Only matching descendants are projected; opening a real parent does not broaden 
 - Creating a real parent does not rename or otherwise change its descendants.
 - Renaming a real note while a delimiter is selected renames its descendants the same way: their titles take the new
   prefix and keep the rest as it was. Locked notes, and children whose new title is already taken, are left as they
-  are and named in the message. With no delimiter selected, a rename touches no other note's title.
+  are and named in the message. Renaming a note to a title under its own (`A` to `A/B`) is not
+  a move of the branch: `A/C` stays `A/C`. With no delimiter selected, a rename touches no other note's title.
 - With `/` or `-` selected, titles are written one way around the delimiter, as Settings > Sidebar > Notes tree says:
   tight (`a/b`, the default) or spaced (`a / b`). A title is cleaned when it is saved. Picking the delimiter, or the
   spacing, asks once with the count and a few examples, then renames every title that is not clean; links to them are

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTitle, lastPart, titleCleanups, titleUnder } from '../title-spacing.js';
+import { cleanTitle, isUnder, lastPart, titleCleanups, titleUnder } from '../title-spacing.js';
 
 test('a slash is written one way: tight or spaced, whatever spacing it had', () => {
   for (const t of ['Earth 2736/Nazghul/Ranks', 'Earth 2736 / Nazghul / Ranks', 'Earth 2736 /Nazghul  /  Ranks', ' Earth 2736/ Nazghul/Ranks ']) {
@@ -72,4 +72,13 @@ test('the last part of a path, and none for a title that is not one', () => {
   assert.equal(lastPart('A/B/', '/'), null);
   assert.equal(lastPart('Plain', '/'), null);
   assert.equal(lastPart('A/B', ''), null);
+});
+
+test('a title is under another when the delimiter comes next, however it is spaced', () => {
+  assert.ok(isUnder('A/B', 'A', '/'));
+  assert.ok(isUnder('A / B', 'A', '/'));
+  assert.ok(!isUnder('A', 'A', '/'));
+  assert.ok(!isUnder('A/', 'A', '/'));
+  assert.ok(!isUnder('AB/C', 'A', '/'));
+  assert.ok(!isUnder('A/B', 'A', ''));
 });
