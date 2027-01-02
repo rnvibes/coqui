@@ -242,7 +242,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
     openById: (id) => enqueue(() => openById(id)),
     openNote: (title) => enqueue(() => openNote(title)),
     promiseNote: (title) => enqueue(() => promiseNote(title)),
-    newNote: () => enqueue(() => newNote()),
+    newNote: () => startNote(),
     importNote: () => enqueue(() => importFromMenu(false)),
     newRepl: () => enqueue(() => openRepl()),
     newChat: () => enqueue(() => newChat()),
@@ -608,6 +608,20 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   function enqueue(action) {
     queue = queue.then(action).catch((e) => { setMessage(String(e)); return false; });
     return queue;
+  }
+
+  /**
+   * New Note, as its turn in the queue comes: the note on the page is saved first. Until the blank one takes its place,
+   * nothing typed is taken, as it would be written in the note being left: a title for the new note would retitle the old.
+   */
+  function startNote() {
+    const wrote = editEl.contains(document.activeElement) ? document.activeElement : null;
+    editEl.inert = true;
+    return enqueue(newNote).finally(() => {
+      if (!editEl.inert) return;
+      editEl.inert = false; // it was not saved, and is still the note on the page: go on writing in it
+      wrote?.focus();
+    });
   }
 
   // ---- modeline -----------------------------------------------------------
@@ -2738,6 +2752,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   async function newNote(withTags = [], under = null) {
     stage.close();
     if (!(await save())) return;
+    editEl.inert = false; // see startNote
     putOnPage({ ...blankNote(under?.title), tags: [...withTags] }, { saved: false });
     if (withTags.length) begun = { note: snapshot(), delimiter: under?.delimiter ?? '' };
     mode = 'view';
@@ -2763,7 +2778,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
         { label: 'Back', icon: 'arrow-left', disabled: !visited.next('back', place()), act: () => enqueue(() => travel('back')) },
         { label: 'Forward', icon: 'arrow-right', disabled: !visited.next('forward', place()), act: () => enqueue(() => travel('forward')) },
         '-',
-        { label: 'New Note', icon: 'note-pencil', act: () => enqueue(() => newNote()) },
+        { label: 'New Note', icon: 'note-pencil', act: () => startNote() },
         // tagged with this note, as Extract's note is (TiddlyWiki's "new here"): this note lists it among its tagged
         { label: 'New Tagged Note', icon: 'tag', disabled: !note.title.trim(), act: () => enqueue(newTagged) },
         ...(picked ? [{ label: 'Extract', icon: 'hand-withdraw', disabled: note.lock, act: () => enqueue(() => (read ? extract('transclude', read) : extract('transclude', null, picked))) }] : []),
@@ -3082,10 +3097,10 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   stageEl.addEventListener('scroll', onScroll);
   viewEl.addEventListener('scroll', onScroll); // the note scrolls in its own area, not the page
   // A menu item pressed while a dialog is open is ignored; otherwise it takes its place in the queue.
-  const fromMenu = (action, inCapture = false) => () => {
+  const fromMenu = (action, inCapture = false, start = enqueue) => () => {
     if (capture && !inCapture) return;
     if (!isFocused()) return; // the menu is for the pane with the focus
-    if (!dialogEl.open) enqueue(action);
+    if (!dialogEl.open) start(action);
   };
   // Coqui's events (a script's `(display :toast ...)`): one channel, each topic to what shows it
   const events = createEvents(listen);
@@ -3105,7 +3120,7 @@ for (const [value, label] of contentTypes()) typeSelect.append(el('option', `${l
   // The backend's messages this page listens for: what each one does. Every one is taken away again in teardown.
   const LISTENERS = [
     // the menu
-    ['new-note', fromMenu(newNote)],
+    ['new-note', fromMenu(newNote, false, startNote)],
     ['remove-thought-blocks', fromMenu(removeThoughts)],
     ['new-chat', fromMenu(newChat)],
     ['new-repl', fromMenu(openRepl)],

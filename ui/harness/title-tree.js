@@ -230,6 +230,48 @@ export async function runTitleTreeChecks() {
   await escEsc();
   await wait(400);
   check('new tagged note: written in with no name, it is a Note under the path', byTitle('A/B/C/Note')?.content === 'words', [...M().notes.values()].map((n) => n.title));
+  // three new notes, each titled as New Note gives it: none has anything to do with the titles of the others
+  const started = () => [...M().notes.values()].map((n) => n.title).filter((t) => /^N\b/.test(t)).sort().join();
+  for (const t of ['N', 'N/C', 'N/B/B1']) {
+    await emit('new-note');
+    await wait(300);
+    await type(t);
+    setDoc(`text of ${t}`);
+  }
+  await escEsc();
+  await wait(400);
+  check('new notes: N, N/C and N/B/B1 keep their titles', started() === 'N,N/B/B1,N/C', started());
+  const iconAt = (prefix) => link(prefix).closest('li').querySelector(':scope > .ph').getBoundingClientRect().left;
+  check('a leaf is in line with the branches beside it', Math.abs(iconAt('N/C') - iconAt('N/B')) < 1, `leaf ${iconAt('N/C')}, branch ${iconAt('N/B')}`);
+  // the note left takes long to save: what is typed meanwhile is not put in it
+  await command('edit N');
+  await wait(300);
+  setDoc('more text');
+  M().delay.save_note = () => 500;
+  await emit('new-note');
+  await wait(50);
+  box().focus();
+  check('new note: nothing is typed in the note being left while it is saved', document.activeElement !== box() && title() === 'N', title());
+  await wait(900);
+  delete M().delay.save_note;
+  box().focus();
+  check('new note: and the new one is typed in when it comes', document.activeElement === box() && title() === '', title());
+  await type('N/D');
+  await escEsc();
+  await wait(400);
+  check('new notes: the one left kept its title', started() === 'N,N/B/B1,N/C,N/D', started());
+  // one that cannot be saved stays, and can still be written in
+  await command('edit N');
+  await wait(300);
+  setDoc('even more text');
+  M().fail.save_note = 'disk full';
+  await emit('new-note');
+  await wait(300);
+  delete M().fail.save_note;
+  box().focus();
+  check('new note: when the one left cannot be saved it stays, and can be written in', title() === 'N' && document.activeElement === box(), title());
+  await escEsc();
+  await wait(300);
   // a note renamed to a title under its own takes none of its children there: they are its siblings now
   const family = () => [...M().notes.values()].map((n) => n.title).filter((t) => /^[RS]\b/.test(t)).sort().join();
   const rename = async (from, to) => {
