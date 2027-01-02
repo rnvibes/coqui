@@ -5760,7 +5760,8 @@ a:any-link:hover {
   .index-tree .toc-fold {
     background: none;
     border: 0;
-    padding: 0 0.2rem 0 0;
+    width: 1.1rem;
+    padding: 0;
     color: var(--text-muted);
     cursor: pointer;
     display: inline-flex;
@@ -5771,8 +5772,10 @@ a:any-link:hover {
     transition: transform 120ms ease;
   }
 
-  .index-tree .toc-leaf {
-    padding-left: 1.1rem;
+  /* a leaf beside a branch stands where the branch's icon does, past the caret, so that the two are seen to be siblings; a
+     list with no branch in it, as the flat one, has no room left for a caret */
+  .notes-list-aside .index-tree:has(> .toc-branch) > li.toc-leaf {
+    padding-left: calc(0.4em + 1.1rem);
   }
 
   /* ---- Main-area Search & Batch workspace ---- */
